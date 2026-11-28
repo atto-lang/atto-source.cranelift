@@ -46,6 +46,12 @@ int main(int argc, char **argv) {
     for (body, expected) in [
         ("const Record r=(a=10);const Tuple t=(true,12);const struct s={a:20};return r.a+t[1]+s.a;", "42"),
         ("const Record<infer R> r=(a=-1);const Record<R> s=(a=43);return r.a+s.a;", "42"),
+        ("const a=40;const b=2;const r={:a,:b};return r.a+r.b;", "42"),
+        ("const a=40;const b=2;const r=(:,a,b);return r.a+r.b;", "42"),
+        ("const a=42;const r=(:a);return r.a;", "42"),
+        ("const a=42;const Record r={:a};return r.a;", "42"),
+        ("const a=42;const Record<infer R> r=(:,a);const Record<R> s=(a=42);return s.a;", "42"),
+        ("const r=(:);return 42;", "42"),
         ("const Record<infer R> r=(a=1,b=true);const Record<R> s=(b=false,a=11);const Tuple<infer T> t=(true,2);const Tuple<T> t2=(false,14);const struct<infer S> x={a:3};const struct<S> x2={a:23};return s.a+t2[1]+x2.a;", "48"),
     ] {
         fs::write(&src, format!("pub fnc main():int {{ {body} }}")).unwrap();
@@ -77,4 +83,16 @@ int main(int argc, char **argv) {
     assert_eq!(bad.status.code(),Some(1));
     assert!(bad.stdout.is_empty());
     assert!(String::from_utf8_lossy(&bad.stderr).contains("E_TYPE_MISMATCH"));
+    for (body, diagnostic) in [
+        ("val a=42;const r=(:,a);", "E_RECORD_CAPTURE"),
+        ("const a=42;const r={:a,a:1};", "E_DUPLICATE_FIELD"),
+        ("const r=(:,missing);", "E_RECORD_CAPTURE"),
+    ] {
+        fs::write(&src, format!("pub fnc main():int {{ {body} return 0; }}")).unwrap();
+        let bad = Command::new(env!("CARGO_BIN_EXE_orescranelift"))
+            .arg("emit-object").arg(&src).output().unwrap();
+        assert_eq!(bad.status.code(), Some(1), "{body}");
+        assert!(bad.stdout.is_empty(), "{body} emitted object");
+        assert!(String::from_utf8_lossy(&bad.stderr).contains(diagnostic), "{body}: {:?}", bad);
+    }
 }
