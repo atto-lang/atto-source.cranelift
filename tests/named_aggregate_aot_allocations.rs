@@ -29,8 +29,14 @@ fn aggregate_objects_are_memory_independent_and_execute() {
 extern int32_t oreslang_scalar_entry(int64_t,int64_t,int64_t,int64_t,int64_t*);
 static unsigned allocations, frees;
 void *__real_malloc(size_t);
+void *__real_calloc(size_t, size_t);
+void *__real_realloc(void *, size_t);
+void *__real_aligned_alloc(size_t, size_t);
 void __real_free(void *);
 void *__wrap_malloc(size_t n) { ++allocations; return __real_malloc(n); }
+void *__wrap_calloc(size_t n, size_t s) { ++allocations; return __real_calloc(n, s); }
+void *__wrap_realloc(void *p, size_t n) { ++allocations; return __real_realloc(p, n); }
+void *__wrap_aligned_alloc(size_t a, size_t n) { ++allocations; return __real_aligned_alloc(a, n); }
 void __wrap_free(void *p) { ++frees; __real_free(p); }
 int main(int argc, char **argv) {
   assert(argc == 2);
@@ -39,10 +45,37 @@ int main(int argc, char **argv) {
     int64_t out = -1;
     assert(oreslang_scalar_entry(0,0,0,0,&out)==0 && out==expected);
   }
-  assert(allocations==0 && frees==0);
+  if (allocations != 0 || frees != 0) return 77;
   return 0;
 }
 "#).unwrap();
+    let wrap_flags = [
+        "-std=c11", "-Wall", "-Wextra", "-Werror",
+        "-Wl,--wrap=malloc", "-Wl,--wrap=calloc", "-Wl,--wrap=realloc",
+        "-Wl,--wrap=aligned_alloc", "-Wl,--wrap=free",
+    ];
+    // Negative harness control: a native function computes the right answer
+    // but allocates/frees. Require the distinct allocation-failure status.
+    // Compile at O0 to avoid eliding the artificial allocation.
+    let allocating = dir.join("allocating.c");
+    let allocating_exe = dir.join("allocating");
+    fs::write(&allocating, r#"
+#include <stdint.h>
+#include <stdlib.h>
+int32_t oreslang_scalar_entry(int64_t a,int64_t b,int64_t c,int64_t d,int64_t *out) {
+    (void)a; (void)b; (void)c; (void)d;
+    void *p = malloc(8);
+    if (!p) return 1;
+    free(p);
+    *out = 42;
+    return 0;
+}
+"#).unwrap();
+    let control = Command::new("cc").args(wrap_flags).arg("-O0")
+        .arg(&c).arg(&allocating).arg("-o").arg(&allocating_exe).output().unwrap();
+    assert!(control.status.success(), "{}", String::from_utf8_lossy(&control.stderr));
+    assert_eq!(Command::new(&allocating_exe).arg("42").status().unwrap().code(), Some(77),
+        "allocation observer accepted an allocating native function");
     for (body, expected) in [
         ("const Record r=(a=10);const Tuple t=(true,12);const struct s={a:20};return r.a+t[1]+s.a;", "42"),
         ("const Record<infer R> r=(a=-1);const Record<R> s=(a=43);return r.a+s.a;", "42"),
@@ -74,7 +107,7 @@ int main(int argc, char **argv) {
         let symbols=Command::new("nm").arg("-u").arg(&obj).output().unwrap();
         assert!(symbols.status.success());
         assert!(symbols.stdout.is_empty(), "unexpected external symbol: {}",String::from_utf8_lossy(&symbols.stdout));
-        let link=Command::new("cc").args(["-std=c11","-Wall","-Wextra","-Werror","-Wl,--wrap=malloc","-Wl,--wrap=free"]).arg(&c).arg(&obj).arg("-o").arg(&exe).output().unwrap();
+        let link=Command::new("cc").args(wrap_flags).arg(&c).arg(&obj).arg("-o").arg(&exe).output().unwrap();
         assert!(link.status.success(), "{}",String::from_utf8_lossy(&link.stderr));
         assert!(Command::new(&exe).arg(expected).status().unwrap().success());
     }
