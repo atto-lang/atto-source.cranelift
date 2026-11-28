@@ -110,3 +110,54 @@ fn unsupported_void_nominal_and_malformed_return_spelling_still_rejects() {
         }
     }
 }
+
+#[test]
+fn bounded_scalar_prefix_refines_reference_and_executes_native() {
+    let tokens = ["<-", "•", "< -", "*", "->", ":"];
+    let mut words = vec![String::new()];
+    for a in tokens {
+        words.push(a.to_string());
+        for b in tokens { words.push(format!("{a} {b}")); }
+    }
+    let mut positive = 0;
+    let mut negative = 0;
+    for intro in ["", "fnc ", "routine "] {
+        for word in &words {
+            let expected = matches!(word.as_str(), "" | "<-" | "•");
+            let src = Source::new(&format!("{intro}<int> {word} main() {{ return 42; }}"));
+            for mode in ["check", "ir", "run"] {
+                let result = invoke(mode, &src);
+                if expected {
+                    assert_eq!(result.status.code(), Some(0), "{intro}{word} {mode}: {}", String::from_utf8_lossy(&result.stderr));
+                    if mode == "run" { assert_eq!(result.stdout, b"42\n"); positive += 1; }
+                } else {
+                    assert_eq!(result.status.code(), Some(1), "{intro}{word} {mode}");
+                    assert!(result.stdout.is_empty());
+                    negative += 1;
+                }
+            }
+        }
+        for marker in ["<-", "•"] {
+            let src = Source::new(&format!("{intro}int {marker} main() {{ return 42; }}"));
+            let result = invoke("run", &src);
+            assert_eq!(result.status.code(), Some(0));
+            assert_eq!(result.stdout, b"42\n");
+            positive += 1;
+        }
+    }
+    for source in [
+        "fnc <int> main(): int { return 42; }",
+        "fnc <int> main() -> int { return 42; }",
+        "fnc <void> main() { return 42; }",
+        "actor Worker as <int> receive() { return 42; } end",
+    ] {
+        let src = Source::new(source);
+        for mode in ["check", "ir", "run"] {
+            let result = invoke(mode, &src);
+            assert_eq!(result.status.code(), Some(1), "{source}");
+            assert!(result.stdout.is_empty());
+            negative += 1;
+        }
+    }
+    println!("CRANELIFT_PREFIX_NATIVE_GUESTS={positive} NEGATIVE_COMMANDS={negative}");
+}
