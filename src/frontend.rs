@@ -223,6 +223,7 @@ enum Token<'a> {
     Quoted(&'a str),
     Punct(u8),
     UnicodeNot,
+    ConditionalReturn(bool), // true means contiguous ?=
     End,
 }
 
@@ -375,6 +376,7 @@ struct Parser<'a> {
     unsigned_scalar: bool,
     attached_struct_target: bool,
     attached_scalar_values: bool,
+    conditional_ternary: bool,
 }
 
 fn identifier_start_width(text: &str, at: usize) -> usize {
@@ -462,6 +464,7 @@ impl<'a> Parser<'a> {
             unsigned_scalar: false,
             attached_struct_target: false,
             attached_scalar_values: false,
+            conditional_ternary: false,
         };
         p.next()?;
         Ok(p)
@@ -605,6 +608,13 @@ impl<'a> Parser<'a> {
             self.current = Token::Word("->");
             return Ok(());
         }
+        if self.input[start..].starts_with("^?") {
+            self.pos += 2;
+            let explicit = b.get(self.pos) == Some(&b'=');
+            if explicit { self.pos += 1; }
+            self.current = Token::ConditionalReturn(explicit);
+            return Ok(());
+        }
         let first = b[self.pos];
         self.pos += 1;
         // Stage-0 cannot bind injected state lifetimes or borrow authority.
@@ -640,6 +650,13 @@ impl<'a> Parser<'a> {
                 self.pos += width;
             }
             let spelling = &self.input[start..self.pos];
+            if spelling == "return" && b.get(self.pos) == Some(&b'?') {
+                self.pos += 1;
+                let explicit = b.get(self.pos) == Some(&b'=');
+                if explicit { self.pos += 1; }
+                self.current = Token::ConditionalReturn(explicit);
+                return Ok(());
+            }
             self.current = Token::Word(if spelling == "susp" {
                 "suspends"
             } else {
@@ -919,7 +936,7 @@ impl<'a> Parser<'a> {
         } else if first == b'!' && b.get(self.pos) != Some(&b'=') {
             // Bang invocation is not a runtime scalar call.
             return Err("CRANELIFT_MACRO_EXPANDER_REQUIRED: bang invocation requires compile-time macro expansion before AOT/CLIF; no runtime/JIT fallback".into());
-        } else if ((self.closed_option_profile || self.attached_struct_target) && first == b'?')
+        } else if ((self.closed_option_profile || self.attached_struct_target || self.conditional_ternary) && first == b'?')
             || b"()+-*/{}[];:,><=.!&|".contains(&first)
         {
             self.current = Token::Punct(first);
@@ -1646,6 +1663,96 @@ impl<'a> Parser<'a> {
         }
         Ok(lhs)
     }
+    // This deliberately small profile admits only closed i64 return tails.
+    // A literal bool can select an i64 ternary; no bool/int coercion is
+    // introduced and neither branch is parsed as an early-return statement.
+    fn conditional_int_operand(&mut self, depth: usize) -> Result<Expr, String> {
+        if depth > MAX_DEPTH { return Err("conditional ternary depth limit".into()); }
+        if matches!(self.current, Token::Word("true" | "false")) {
+            let truth = self.current == Token::Word("true");
+            self.next()?;
+            self.expect(Token::Punct(b'?'))?;
+            let yes = self.conditional_int_operand(depth + 1)?;
+            self.expect(Token::Punct(b':'))?;
+            let no = self.conditional_int_operand(depth + 1)?;
+            let condition = self.node(Expr::Literal(i64::from(truth)))?;
+            self.node(Expr::Choose(Box::new(condition), Box::new(yes), Box::new(no)))
+        } else {
+            self.expr(0, depth + 1)
+        }
+    }
+
+    fn conditional_selector(&mut self) -> Result<i64, String> {
+        let negative = self.take(Token::Punct(b'-'))?;
+        let Token::Number(raw) = self.current else {
+            return Err("E_CONDITIONAL_SELECTOR: expected signed int literal".into());
+        };
+        let digits = integer_digits(raw)?;
+        if digits.len() > 64 { return Err("E_CONDITIONAL_SELECTOR: literal limit".into()); }
+        let signed = if negative { format!("-{digits}") } else { digits };
+        let value = signed.parse::<i64>().map_err(|_| "E_CONDITIONAL_SELECTOR: i64 range")?;
+        self.next()?;
+        Ok(value)
+    }
+
+    fn approval_predicate(&mut self, selectors: &[i64]) -> Result<Expr, String> {
+        if selectors.len() <= 1 {
+            let (op, value) = if selectors.is_empty() { (1, 0) } else { (0, selectors[0]) };
+            let local = self.node(Expr::Local(0))?;
+            let literal = self.node(Expr::Literal(value))?;
+            return self.node(Expr::Compare(op, Box::new(local), Box::new(literal)));
+        }
+        let mid = selectors.len()/2;
+        let lhs = self.approval_predicate(&selectors[..mid])?;
+        let rhs = self.approval_predicate(&selectors[mid..])?;
+        let yes = self.node(Expr::Literal(1))?;
+        self.node(Expr::Choose(Box::new(lhs), Box::new(yes), Box::new(rhs)))
+    }
+
+    fn conditional_tail(&mut self) -> Result<Expr, String> {
+        // The nested isolated helper frames below contain only the evaluated
+        // operand. Reject outer captures until a typed remapping proof exists.
+        if !self.parameters.is_empty() || !self.bindings.is_empty() ||
+            !self.local_initializers.is_empty() || !self.named_aggregate_locals.is_empty() {
+            return Err("E_CONDITIONAL_PROFILE: closed scalar main required".into());
+        }
+        self.conditional_ternary = true;
+        let mut gates = Vec::new();
+        while let Token::ConditionalReturn(explicit) = self.current {
+            if gates.len() >= 16 { return Err("E_CONDITIONAL_LIMIT: return tail limit".into()); }
+            self.next()?;
+            let mut selectors = Vec::new();
+            if explicit {
+                let list = self.take(Token::Punct(b'['))?;
+                loop {
+                    if selectors.len() >= 64 { return Err("E_CONDITIONAL_LIMIT: selector limit".into()); }
+                    let selector = self.conditional_selector()?;
+                    if selectors.contains(&selector) { return Err("E_CONDITIONAL_SELECTOR: duplicate literal".into()); }
+                    selectors.push(selector);
+                    if !list || self.take(Token::Punct(b']'))? { break; }
+                    self.expect(Token::Punct(b','))?;
+                }
+            }
+            let operand = self.conditional_int_operand(0)?;
+            self.expect(Token::Punct(b';'))?;
+            gates.push((operand, selectors));
+        }
+        self.expect(Token::Word("return"))?;
+        let mut result = self.conditional_int_operand(0)?;
+        self.expect(Token::Punct(b';'))?;
+        self.conditional_ternary = false;
+        // Existing ScopedCall lowering evaluates its single argument once
+        // and captures it in local 0. Existing Choose lowering emits lazy
+        // CFG branches, so fallback gates are never evaluated on approval.
+        for (operand, selectors) in gates.into_iter().rev() {
+            let test = self.approval_predicate(&selectors)?;
+            let approved = self.node(Expr::Local(0))?;
+            let body = self.node(Expr::Choose(Box::new(test), Box::new(approved), Box::new(result)))?;
+            result = self.node(Expr::ScopedCall(vec![operand], vec![], Box::new(body)))?;
+        }
+        Ok(result)
+    }
+
     // Stage-0 can export only the compiled scalar main. No package linker or
     // nominal descriptors are available, and exports convey no guest authority.
     fn file_export(&mut self) -> Result<(), String> {
@@ -2048,19 +2155,27 @@ impl<'a> Parser<'a> {
                 .ok_or("scalar main requires a return")?
         } else {
             let inline_effects = self.inline_statements(0)?;
-            self.expect(Token::Word("return"))?;
-            let value = if matches!(self.current, Token::Word("seq" | "seq!")) && !self.next_significant_is(b'(') {
-                self.next()?;
-                self.sequence(0, b';', false)?
+            let value = if matches!(self.current, Token::ConditionalReturn(_)) ||
+                (self.current == Token::Word("return") &&
+                 (self.next_significant_word_is("true") || self.next_significant_word_is("false"))) {
+                if !inline_effects.is_empty() { return Err("E_CONDITIONAL_PROFILE: closed scalar tail required".into()); }
+                self.conditional_tail()?
             } else {
-                self.expr(0, 0)?
+                self.expect(Token::Word("return"))?;
+                let value = if matches!(self.current, Token::Word("seq" | "seq!")) && !self.next_significant_is(b'(') {
+                    self.next()?;
+                    self.sequence(0, b';', false)?
+                } else {
+                    self.expr(0, 0)?
+                };
+                self.expect(Token::Punct(b';'))?;
+                value
             };
             let result = if inline_effects.is_empty() {
                 value
             } else {
                 self.node(Expr::Sequence(inline_effects, Box::new(value)))?
             };
-            self.expect(Token::Punct(b';'))?;
             self.expect(Token::Punct(b'}'))?;
             result
         };
