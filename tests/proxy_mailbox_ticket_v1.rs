@@ -169,3 +169,88 @@ fn same_actor_incarnation_different_tenants_are_independent() {
     assert!(matches!(a.admit(rb, 99), Admission::Stale));
     assert!(a.conservation() && b.conservation());
 }
+
+#[test]
+fn exhaustive_mailbox_lifecycle_refinement() {
+    use proxy_mailbox_ticket_v1::{HostDelivery, HostTicket};
+    use std::collections::VecDeque;
+    let mut transitions = 0;
+    for trace in 0..32768 {
+        let m = Mailbox::new(11, 13, 14, 2).unwrap();
+        let foreign = Mailbox::new(11, 13, 14, 1).unwrap();
+        let ft = ticket(&foreign, route(999, 14), 999);
+        let fd = foreign.dispatch().unwrap();
+        let mut code = trace;
+        let mut queue = VecDeque::<usize>::new();
+        let mut current = None::<usize>;
+        let mut tickets: Vec<(HostTicket, TicketState)> = Vec::new();
+        let mut deliveries: Vec<(usize, HostDelivery)> = Vec::new();
+        let mut closed = false;
+        let mut fenced = false;
+        for step in 0..5 {
+            let action = code % 8;
+            code /= 8;
+            match action {
+                0 => {
+                    let result = m.admit(route(step + 1, 14), tickets.len() as i64 + 1);
+                    if closed { assert!(matches!(result, Admission::Closed)); }
+                    else if queue.len() == 2 { assert!(matches!(result, Admission::Full)); }
+                    else {
+                        let Admission::Admitted(t) = result else { panic!("admission denied"); };
+                        queue.push_back(tickets.len());
+                        tickets.push((t, TicketState::Admitted));
+                    }
+                }
+                1 => {
+                    let result = m.dispatch();
+                    if current.is_some() || fenced || queue.is_empty() { assert!(result.is_none()); }
+                    else {
+                        let id = queue.pop_front().unwrap();
+                        let d = result.unwrap();
+                        assert_eq!(d.value(), id as i64 + 1);
+                        tickets[id].1 = TicketState::Started;
+                        current = Some(id);
+                        deliveries.push((id, d));
+                    }
+                }
+                2..=4 => {
+                    let item = if action == 3 { deliveries.first() } else { deliveries.last() };
+                    if let Some((id, d)) = item {
+                        let expected = current == Some(*id) && !fenced;
+                        let actual = if action == 4 { m.panic(d) } else { m.commit(d, *id as i64 + 100) };
+                        assert_eq!(actual, expected);
+                        if expected {
+                            current = None;
+                            tickets[*id].1 = if action == 4 { TicketState::Failed } else { TicketState::Processed };
+                            if action == 4 {
+                                closed = true; fenced = true;
+                                for pending in queue.drain(..) { tickets[pending].1 = TicketState::Abandoned; }
+                            }
+                        }
+                    }
+                }
+                5 => { m.close(); closed = true; }
+                6 => {
+                    assert!(!m.commit(&fd, 999));
+                    assert!(!m.panic(&fd));
+                    assert!(m.snapshot(&ft).is_none());
+                    assert_eq!(foreign.snapshot(&ft).unwrap().state, TicketState::Started);
+                }
+                7 => {
+                    assert!(matches!(m.admit(route(step + 1, 99), 99), Admission::Stale));
+                    assert!(matches!(m.admit(Id { tenant: 0, ..route(step + 1, 14) }, 99), Admission::Invalid));
+                }
+                _ => unreachable!(),
+            }
+            for (id, (t, state)) in tickets.iter().enumerate() {
+                let s = m.snapshot(t).unwrap();
+                assert_eq!(s.state, *state);
+                assert_eq!(s.result, if *state == TicketState::Processed { Some(id as i64 + 100) } else { None });
+            }
+            assert!(m.conservation() && foreign.conservation());
+            transitions += 1;
+        }
+    }
+    assert_eq!(transitions, 163840);
+    println!("MAILBOX_LIFECYCLE_REFINEMENT traces=32768 transitions={transitions}");
+}
