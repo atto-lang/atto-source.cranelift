@@ -169,3 +169,42 @@ fn same_actor_incarnation_different_tenants_are_independent() {
     assert!(matches!(a.admit(rb, 99), Admission::Stale));
     assert!(a.conservation() && b.conservation());
 }
+
+#[test]
+fn mailbox_result_and_verified_receipt_stages_remain_distinct() {
+    use proxy_receipt_gate_v1::{ProxyReceiptGateV1, ReceiptEventV1 as Ev,
+        ReceiptStageV1 as Stage, ReceiptOutcomeV1 as Outcome};
+    let id = route(8000, 14);
+    let mail = Mailbox::new(11, 13, 14, 1).unwrap();
+    let mut gate = ProxyReceiptGateV1::new(id);
+    let admitted = ticket(&mail, id, 21);
+    // Local queue admission alone does not authenticate a remote receipt.
+    assert_eq!(gate.stage(), Stage::Dispatched);
+    assert!(!gate.destination_admitted());
+    assert!(!gate.apply_verified(Id { tenant: 88, ..id }, Ev::Admitted));
+    assert!(!gate.apply_verified(id, Ev::Processed));
+    // Model a trusted verifier calling the correlation gate explicitly.
+    assert!(gate.apply_verified(id, Ev::Admitted));
+    assert!(gate.destination_admitted());
+    assert!(!gate.durable_inbox() && !gate.durable_result());
+    assert!(gate.apply_verified(id, Ev::DurableInbox));
+    assert!(gate.durable_inbox());
+    let turn = mail.dispatch().unwrap();
+    assert!(gate.apply_verified(id, Ev::Started));
+    assert!(!gate.apply_verified(id, Ev::DurableResult));
+    assert!(mail.commit(&turn, 42));
+    assert_eq!(mail.snapshot(&admitted).unwrap().result, Some(42));
+    assert_eq!(gate.stage(), Stage::Started);
+    assert!(gate.apply_verified(id, Ev::Processed));
+    assert!(gate.apply_verified(id, Ev::DurableResult));
+    assert!(gate.durable_result());
+    assert_eq!(gate.outcome(), Outcome::Pending);
+    assert!(!gate.apply_verified(id, Ev::Failed));
+    assert!(mail.conservation());
+    let mut rejected = ProxyReceiptGateV1::new(id);
+    assert!(rejected.apply_verified(id, Ev::Rejected));
+    assert_eq!(rejected.outcome(), Outcome::Rejected);
+    let mut unknown = ProxyReceiptGateV1::new(id);
+    assert!(unknown.apply_verified(id, Ev::Indeterminate));
+    assert_eq!(unknown.outcome(), Outcome::Indeterminate);
+}
