@@ -1113,8 +1113,13 @@ impl<'a> Parser<'a> {
 
     fn aggregate_name(&mut self) -> Result<String, String> {
         let name = self.name()?;
-        if name.len() > 128 || is_java_v1_reserved_parameter_name(&name) ||
-            matches!(name.as_str(), "infer" | "main" | "Record" | "Tuple" | "struct" |
+        Self::validate_aggregate_name(&name)?;
+        Ok(name)
+    }
+
+    fn validate_aggregate_name(name: &str) -> Result<(), String> {
+        if name.len() > 128 || is_java_v1_reserved_parameter_name(name) ||
+            matches!(name, "infer" | "main" | "Record" | "Tuple" | "struct" |
                 "record" | "tuple" | "Integer" | "String" | "Bool" | "Any" | "Unknown" |
                 "Object" | "Error" | "Symbol" | "Array" | "List" | "Vector" | "Slice" |
                 "FixedArray" | "FixedList" | "Map" | "Set" | "Pair" | "Entry" | "Option" |
@@ -1132,7 +1137,7 @@ impl<'a> Parser<'a> {
                 "f32" | "f64" | "uint" | "decimal" | "bigint") {
             return Err("E_TYPE_NAME: reserved or oversized aggregate identifier".into());
         }
-        Ok(name)
+        Ok(())
     }
 
     // Lookahead is observational: restore lexer cursor, newline and one-shot gate.
@@ -2152,9 +2157,7 @@ impl<'a> Parser<'a> {
                 continue;
             }
             if kind == "const" && !typed && self.record_literal_ahead()? {
-                if name.len() > 128 || is_java_v1_reserved_parameter_name(&name) {
-                    return Err("E_TYPE_NAME: reserved or oversized aggregate identifier".into());
-                }
+                Self::validate_aggregate_name(&name)?;
                 self.finish_named_aggregate("Record", name, None, false)?;
                 continue;
             }
