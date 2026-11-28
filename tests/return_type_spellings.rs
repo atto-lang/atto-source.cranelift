@@ -110,3 +110,35 @@ fn unsupported_void_nominal_and_malformed_return_spelling_still_rejects() {
         }
     }
 }
+
+#[test]
+fn angle_return_executes_real_native_scalar_and_rejects_invalid_headers() {
+    let good = Source::new("pub fnc <int> main() { return 42; }");
+    let suffix = Source::new("pub fnc main():int { return 42; }");
+    for mode in ["check", "ir", "run"] {
+        let a = invoke(mode, &good);
+        let b = invoke(mode, &suffix);
+        assert_eq!(a.status.code(), Some(0), "{mode}: {}", String::from_utf8_lossy(&a.stderr));
+        assert_eq!(b.status.code(), Some(0));
+        assert_eq!(a.stdout, b.stdout);
+        if mode == "run" { assert_eq!(a.stdout, b"42\n"); }
+    }
+    for bad in [
+        "fnc <> main() { return 42; }",
+        "fnc <int main() { return 42; }",
+        "fnc <int,string> main() { return 42; }",
+        "fnc <Missing> main() { return 42; }",
+        "fnc <void> main() { return 42; }",
+        "fnc <int> main():int { return 42; }",
+        "fnc <int> main()->int { return 42; }",
+        "fnc <int> main() {}",
+    ] {
+        let src = Source::new(bad);
+        for mode in ["check", "ir", "run"] {
+            let got = invoke(mode, &src);
+            assert_eq!(got.status.code(), Some(1), "{mode} admitted {bad}");
+            assert!(got.stdout.is_empty());
+            assert!(!got.stderr.is_empty());
+        }
+    }
+}
