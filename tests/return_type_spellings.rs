@@ -118,10 +118,17 @@ fn angle_return_executes_real_native_scalar_and_rejects_invalid_headers() {
     for mode in ["check", "ir", "run"] {
         let a = invoke(mode, &good);
         let b = invoke(mode, &suffix);
-        assert_eq!(a.status.code(), Some(0), "{mode}: {}", String::from_utf8_lossy(&a.stderr));
+        assert_eq!(
+            a.status.code(),
+            Some(0),
+            "{mode}: {}",
+            String::from_utf8_lossy(&a.stderr)
+        );
         assert_eq!(b.status.code(), Some(0));
         assert_eq!(a.stdout, b.stdout);
-        if mode == "run" { assert_eq!(a.stdout, b"42\n"); }
+        if mode == "run" {
+            assert_eq!(a.stdout, b"42\n");
+        }
     }
     for bad in [
         "fnc <> main() { return 42; }",
