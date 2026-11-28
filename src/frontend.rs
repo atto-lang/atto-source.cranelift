@@ -856,6 +856,31 @@ impl<'a> Parser<'a> {
         Ok((false, value))
     }
 
+    // Lookahead uses the actual lexer, including comment skipping. Restore
+    // the cursor and one-shot admission flag even on lexical errors.
+    fn record_literal_ahead(&mut self) -> Result<bool, String> {
+        if !matches!(self.current, Token::Punct(b'(' | b'{')) { return Ok(false); }
+        let saved = (self.pos, self.current, self.allow_aggregate_wrapper_once);
+        let answer = (|| -> Result<bool, String> {
+            self.next()?;
+            if self.current == Token::Punct(b':') { return Ok(true); }
+            if !matches!(self.current, Token::Word(_)) { return Ok(false); }
+            self.next()?;
+            Ok(matches!(self.current, Token::Punct(b':' | b'=')))
+        })();
+        self.pos = saved.0;
+        self.current = saved.1;
+        self.allow_aggregate_wrapper_once = saved.2;
+        answer
+    }
+
+    fn record_const_field(&self, name: &str) -> Result<(bool, i64), String> {
+        self.bindings.iter().find(|(n,_,_)| n == name)
+            .and_then(|(_, value, _)| *value)
+            .map(|value| (false, value))
+            .ok_or_else(|| "E_RECORD_CAPTURE: requires initialized constexpr int".into())
+    }
+
     fn named_aggregate_binding(&mut self) -> Result<(), String> {
         let kind = match self.current {
             Token::Word("Record") => "Record",
@@ -870,7 +895,9 @@ impl<'a> Parser<'a> {
             introduce = self.take(Token::Word("infer"))?;
             let name = self.aggregate_name()?;
             self.expect(Token::Punct(b'>'))?;
-            if introduce && self.named_aggregate_types.contains_key(&name) {
+            if introduce && (self.named_aggregate_types.contains_key(&name) ||
+                self.parameters.contains(&name) || self.bindings.iter().any(|(n,_,_)| n == &name) ||
+                self.named_aggregate_locals.contains_key(&name)) {
                 return Err("E_DUPLICATE_TYPE: aggregate alias already declared".into());
             }
             if !introduce {
@@ -884,26 +911,62 @@ impl<'a> Parser<'a> {
         }
         let name = self.aggregate_name()?;
         if self.parameters.contains(&name) || self.bindings.iter().any(|(n,_,_)| n == &name)
-            || self.named_aggregate_locals.contains_key(&name) {
+            || self.named_aggregate_locals.contains_key(&name)
+            || self.named_aggregate_types.contains_key(&name)
+            || (introduce && alias.as_ref() == Some(&name)) {
             return Err("duplicate aggregate local".into());
         }
         if self.named_aggregate_locals.len() + self.bindings.len() >= MAX_LOCALS {
             return Err("local binding count exceeds 64".into());
         }
         self.expect(Token::Punct(b'='))?;
-        self.expect(Token::Punct(if kind == "struct" { b'{' } else { b'(' }))?;
+        self.finish_named_aggregate(kind, name, alias, introduce)
+    }
+
+    fn finish_named_aggregate(&mut self, kind: &'static str, name: String,
+                              alias: Option<String>, introduce: bool) -> Result<(), String> {
+        let braces = kind == "struct" || (kind == "Record" && self.current == Token::Punct(b'{'));
+        let close = Token::Punct(if braces { b'}' } else { b')' });
+        self.expect(Token::Punct(if braces { b'{' } else { b'(' }))?;
+        let mut marked = false;
+        let mut leading_capture = false;
+        if kind == "Record" && !braces && self.take(Token::Punct(b':'))? {
+            if self.current == close { marked = true; }
+            else if self.take(Token::Punct(b','))? {
+                marked = true;
+                if self.current == close { return Err("E_LITERAL_KIND: empty marker uses (:)".into()); }
+            } else { leading_capture = true; }
+        }
         let mut fields = std::collections::BTreeMap::new();
-        loop {
+        while self.current != close {
             if fields.len() >= 64 { return Err("aggregate field budget exceeded".into()); }
+            let capture = kind == "Record" && (std::mem::take(&mut leading_capture)
+                || self.take(Token::Punct(b':'))?);
             let key = if kind == "Tuple" { fields.len().to_string() } else { self.aggregate_name()? };
-            if kind != "Tuple" {
-                self.expect(Token::Punct(if kind == "struct" { b':' } else { b'=' }))?;
-            }
             if fields.contains_key(&key) { return Err("E_DUPLICATE_FIELD: duplicate field".into()); }
-            fields.insert(key, self.aggregate_literal_field()?);
+            let bare = marked && matches!(self.current, Token::Punct(b',' | b')'));
+            let value = if capture || bare {
+                self.record_const_field(&key)?
+            } else {
+                if kind == "Record" {
+                    if !self.take(Token::Punct(b':'))? { self.expect(Token::Punct(b'='))?; }
+                } else if kind == "struct" { self.expect(Token::Punct(b':'))?; }
+                if kind == "Record" {
+                    if let Token::Word(word) = self.current {
+                        if !matches!(word, "true" | "false") {
+                            let value = self.record_const_field(word)
+                                .map_err(|_| "E_TYPE_INFER_AMBIGUOUS: initialized constexpr int required")?;
+                            self.next()?;
+                            value
+                        } else { self.aggregate_literal_field()? }
+                    } else { self.aggregate_literal_field()? }
+                } else { self.aggregate_literal_field()? }
+            };
+            fields.insert(key, value);
             if !self.take(Token::Punct(b','))? { break; }
         }
-        self.expect(Token::Punct(if kind == "struct" { b'}' } else { b')' }))?;
+        if fields.is_empty() && !marked { return Err("E_LITERAL_KIND: empty aggregate requires explicit marker".into()); }
+        self.expect(close)?;
         self.expect(Token::Punct(b';'))?;
         let row = NamedAggregate { kind, fields };
         if let Some(alias) = alias {
@@ -1442,6 +1505,7 @@ impl<'a> Parser<'a> {
                 || self.parameters.contains(&name)
                 || self.bindings.iter().any(|(known, _, _)| known == &name)
                 || self.named_aggregate_locals.contains_key(&name)
+                || self.named_aggregate_types.contains_key(&name)
             {
                 return Err("invalid, reserved or duplicate local identifier".into());
             }
@@ -1452,6 +1516,10 @@ impl<'a> Parser<'a> {
                 return Err("local binding count exceeds 64".into());
             }
             self.expect(Token::Punct(b'='))?;
+            if kind == "const" && !typed && self.record_literal_ahead()? {
+                self.finish_named_aggregate("Record", name, None, false)?;
+                continue;
+            }
             let initializer = self.expr(0, 0)?;
             self.expect(Token::Punct(b';'))?;
             validate_ast_depth(&initializer)?;
