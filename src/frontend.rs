@@ -593,12 +593,12 @@ impl<'a> Parser<'a> {
                 }
             }
         }
-        if self.attached_struct_target && self.input[start..].starts_with('•') {
+        if self.input[start..].starts_with('•') {
             self.pos += '•'.len_utf8();
             self.current = Token::Word("•");
             return Ok(());
         }
-        if self.attached_struct_target && self.input[start..].starts_with("<-") {
+        if self.input[start..].starts_with("<-") {
             self.pos += 2;
             self.current = Token::Word("<-");
             return Ok(());
@@ -1924,7 +1924,19 @@ impl<'a> Parser<'a> {
         if self.current == Token::Word("await") {
             return Err("E_SUSPENDS_UNSUPPORTED: await requires continuation lowering".into());
         }
-        self.expect(Token::Word("fnc"))?;
+        let marked = self.take(Token::Word("fnc"))? || self.take(Token::Word("routine"))?;
+        let wrapped = self.take(Token::Punct(b'<'))?;
+        let prefix = wrapped || self.current == Token::Word("int");
+        if prefix {
+            self.expect(Token::Word("int"))?;
+            if wrapped { self.expect(Token::Punct(b'>'))?; }
+            let separator = self.take(Token::Word("<-"))? || self.take(Token::Word("•"))?;
+            if !wrapped && !separator {
+                return Err("E_RETURN_ANNOTATION: bare scalar prefix requires <- or •".into());
+            }
+        } else if !marked {
+            return Err("expected fnc/routine or scalar return prefix".into());
+        }
         if matches!(self.current, Token::Word("actor") | Token::Word("isoactor")) {
             return Err(
                 "Cranelift source actor hierarchy, traits and mailbox runtime unsupported".into(),
@@ -2004,18 +2016,23 @@ impl<'a> Parser<'a> {
         // Scalar entry has one proven result type: signed i64. `infer`
         // therefore infers i64 here; it does not admit nominal types or
         // general type inference. All supported return spellings are equivalent.
-        let colon_form = self.take(Token::Punct(b':'))?;
-        if !colon_form {
-            self.expect(Token::Punct(b'-'))?;
-            self.expect(Token::Punct(b'>'))?;
-        }
-        if !self.take(Token::Word("infer"))? {
-            self.expect(Token::Word("int"))?;
-        }
-        // Allow the explicit return/body separator only for colon-form
-        // declarations: `: int -> { ... }` and `: infer -> { ... }`.
-        if colon_form && self.take(Token::Punct(b'-'))? {
-            self.expect(Token::Punct(b'>'))?;
+        if prefix {
+            if matches!(self.current, Token::Punct(b':' | b'-')) {
+                return Err("E_RETURN_ANNOTATION: duplicate return type".into());
+            }
+        } else {
+            let colon_form = self.take(Token::Punct(b':'))?;
+            if !colon_form {
+                self.expect(Token::Punct(b'-'))?;
+                self.expect(Token::Punct(b'>'))?;
+            }
+            if !self.take(Token::Word("infer"))? {
+                self.expect(Token::Word("int"))?;
+            }
+            // Preserve the explicit return/body separator for colon forms.
+            if colon_form && self.take(Token::Punct(b'-'))? {
+                self.expect(Token::Punct(b'>'))?;
+            }
         }
         self.expect(Token::Punct(b'{'))?;
         if self.current == Token::Word("critical")
