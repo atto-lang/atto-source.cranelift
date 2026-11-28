@@ -17,6 +17,22 @@ fn actual_named_aggregate_guests_and_rejections() {
         "const Record<infer R> r=(a=1,b=true);const Tuple<infer T> t=(true,2);const struct<infer S> s={a:3};const Record<R> r2=(b=false,a=10);const Tuple<T> t2=(false,12);const struct<S> s2={a:20};return r2.a+t2[1]+s2.a;",
         "const Record r=(a=10);const Tuple t=(true,12);const struct s={a:20};return r.a+t[1]+s.a;",
         "const Record<infer R> r=(a=-1);const Record<R> s=(a=43);return r.a+s.a;",
+        "const r=(a:40,b:2);return r.a+r.b;",
+        "const r=(:,a:40,b:2);return r.a+r.b;",
+        "const r=(a=40,b=2);return r.a+r.b;",
+        "const r=(:,a=40,b=2);return r.a+r.b;",
+        "const r=(:,a:40,b=2,);return r.a+r.b;",
+        "const a=40;const b=2;const r=(:,a,b);return r.a+r.b;",
+        "const a=40;const b=2;const r=(:, :a,:b);return r.a+r.b;",
+        "const a=40;const b=2;const r=(:,a:a,b=b);return r.a+r.b;",
+        "const a=40;const b=2;const r={:a,:b};return r.a+r.b;",
+        "const a=42;const r=(:a);return r.a;",
+        "const r=(:);return 42;",
+        "const Record<infer R> r=(:);const Record<R> s=(:);return 42;",
+        "const Record<infer R> r=(a:1,b=true);const Record<R> s=(:,b:true,a=42);return s.a;",
+        "const a=42;const r=(a);return r;",
+        "const a=42;const r=(a::<int>);return r;",
+        "const a=42;const r=(:,/* field */a);return r.a;",
     ] {
         let guest=run("run",body);
         assert!(guest.status.success(),"{body}: {:?}",guest);
@@ -37,6 +53,19 @@ fn actual_named_aggregate_guests_and_rejections() {
         ("const Tuple<infer T> t=(1,true);const Tuple<T> s=(1);","E_TYPE_MISMATCH"),
         ("const struct<infer S> s={a:1};const Record<S> r=(a=1);","E_AGGREGATE_KIND"),
         ("const Record<infer R> r=(a=unknown);","E_TYPE_INFER_AMBIGUOUS"),
+        ("const r=(:,);","E_LITERAL_KIND"),
+        ("const r=(:,42);","expected identifier"),
+        ("const a=42;const r=(:,a,:a);","E_DUPLICATE_FIELD"),
+        ("const r=(:,a:1,a=2);","E_DUPLICATE_FIELD"),
+        ("const r=(:,missing);","E_RECORD_CAPTURE"),
+        ("const r=(:,a);const a=42;","E_RECORD_CAPTURE"),
+        ("val a=42;const r=(:,a);","E_RECORD_CAPTURE"),
+        ("const r=(:,a:1,2);","expected identifier"),
+        ("const r=(a=1,2);","expected identifier"),
+        ("const r=(:,\"first name\"=1);","expected identifier"),
+        ("const r=(:,a: :a);","E_TYPE_INFER_AMBIGUOUS"),
+        ("const a=42;const Record<infer a> r=(:,a);","E_DUPLICATE_TYPE"),
+        ("const Record<infer R> r=(:,a:1);const R=42;","duplicate local identifier"),
     ] {
         let bad=run("ir",&format!("{body} return 0;"));
         assert!(!bad.status.success(),"{body}");
