@@ -1935,7 +1935,8 @@ impl<'a> Parser<'a> {
                 return Err("E_RETURN_ANNOTATION: bare scalar prefix requires <- or •".into());
             }
         } else if !marked {
-            return Err("expected fnc/routine or scalar return prefix".into());
+            // Preserve the existing authoritative collection/profile denial dispatch.
+            return Err(format!("unexpected token at byte {}", self.pos));
         }
         if matches!(self.current, Token::Word("actor") | Token::Word("isoactor")) {
             return Err(
