@@ -141,6 +141,9 @@ fn actual_named_aggregate_guests_and_rejections() {
     // Lexical capture and explicit markers: real JIT and IR targets.
     for body in [
         "const r=(:,a:40,b:2);return r.a+r.b;",
+        "const r=(a:40,b:2);return r.a+r.b;",
+        "const r=(a=40,b=2);return r.a+r.b;",
+        "const a=42;const Record r={:a};return r.a;",
         "const r=(:,a=40,b=2);return r.a+r.b;",
         "const r=(:,a:40,b=2,);return r.a+r.b;",
         "const a=40;const b=2;const r=(:,a,b);return r.a+r.b;",
@@ -168,6 +171,9 @@ fn actual_named_aggregate_guests_and_rejections() {
         ("const a=42;const r=(:,a,:a);","E_DUPLICATE_FIELD"),
         ("const r=(:,a:1,a=2);","E_DUPLICATE_FIELD"),
         ("const r=(:,missing);","E_RECORD_CAPTURE"),
+        ("val a=42;const r=(:,a);","E_RECORD_CAPTURE"),
+        ("const a=42;const r={:a,a:1};","E_DUPLICATE_FIELD"),
+        ("const a=42;const r=(:,a: :a);","E_TYPE_INFER_AMBIGUOUS"),
         ("const r=(:,a);const a=42;","E_RECORD_CAPTURE"),
         ("const r=(:,a:1,2);","expected identifier"),
         ("const r=(:,\"first name\"=1);","expected identifier"),
