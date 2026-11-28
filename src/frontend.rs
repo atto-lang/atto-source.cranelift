@@ -3134,6 +3134,10 @@ pub fn parse(text: &str) -> Result<Program, String> {
     // A private function before main selects the existing bounded typed
     // helper grammar, not an unchecked retry after an authoritative denial.
     if parser.current == Token::Word("fnc")
+        // Angle/bare prefixes are scalar entry headers, not helper names.
+        // The authoritative program parser still checks the complete header.
+        && !parser.next_significant_is(b'<')
+        && !parser.next_significant_word_is("int")
         && !parser.next_significant_word_is("main")
         && !parser.next_significant_word_is("actor")
         && !parser.next_significant_word_is("isoactor")
