@@ -73,9 +73,65 @@ pub(crate) fn emit(source: &str, unit: &str) -> Result<String, String> {
     Ok(out)
 }
 
+
+/** Checked direct-call set for the closed scalar profile. This is a lower
+ * bound on general semantic dependencies, not a complete manifest. */
+pub(crate) fn emit_call_graph(source: &str, unit: &str) -> Result<String, String> {
+    if !logical_unit(unit) || source.starts_with('\u{feff}') || source.contains('\0') {
+        return Err("invalid source or logical unit identity".into());
+    }
+    let functions = parse_linked_native(source, &[])?;
+    let dependencies = linked_native::validate_direct_calls(&functions)?;
+    let mut names = std::collections::BTreeMap::new();
+    for f in &functions {
+        // Reject synthetic named-stage identities rather than claiming their
+        // pruned recursion edge is an ordinary checked source dependency.
+        if !identifier(&f.name) || f.params.len() != f.param_types.len()
+            || f.params.len() > 1024 || names.insert(f.name.clone(), format!("{}/{}", f.name, f.params.len())).is_some() {
+            return Err("unsupported checked call graph identity".into());
+        }
+    }
+    if functions.len() != dependencies.len() {
+        return Err("checked call graph inventory mismatch".into());
+    }
+    let mut edges = BTreeSet::new();
+    for (f, targets) in functions.iter().zip(dependencies.iter()) {
+        let owner = names.get(&f.name).ok_or("missing caller identity")?;
+        for target in targets {
+            let callee = names.get(target).ok_or("missing callee identity")?;
+            edges.insert((owner.as_str(), callee.as_str()));
+        }
+    }
+    let declarations = names.values().map(|id| format!("\"{id}\"")).collect::<Vec<_>>().join(",");
+    let calls = edges.iter().map(|(owner, target)| format!(r#"["{owner}","{target}"]"#)).collect::<Vec<_>>().join(",");
+    let digest = orescranelift::sha256::hex_digest(source.as_bytes());
+    let unit = unit.replace('"', "\\\"");
+    Ok(format!(
+        r#"{{"schema":"atto-index-checked-direct-calls-v1","producer":"atto-source.cranelift","unit":"{unit}","source_sha256":"{digest}","declarations":[{declarations}],"direct_calls":[{calls}],"dependency_complete":false}}"#
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checked_call_graph_includes_dormant_and_deduplicates_calls() {
+        let source = "fnc dormant(int x): int { return twice(x); } fnc twice(int x): int { return x + x; } fnc main(): int { return twice(3) + twice(4); }";
+        let graph = emit_call_graph(source, "logical/日本語").unwrap();
+        assert!(graph.contains(r#""declarations":["dormant/1","main/0","twice/1"]"#));
+        assert!(graph.contains(r#""direct_calls":[["dormant/1","twice/1"],["main/0","twice/1"]]"#));
+        assert!(graph.contains(r#""dependency_complete":false"#));
+        assert_eq!(graph, emit_call_graph(source, "logical/日本語").unwrap());
+        for bad in [
+            "fnc main(): int { return missing(1); }",
+            "fnc f(int x): int { return f(x); } fnc main(): int { return 0; }",
+            "fnc unused(): int { return true; } fnc main(): int { return 0; }",
+        ] {
+            assert!(emit_call_graph(bad, "logical").is_err(), "{bad}");
+        }
+        assert!(emit_call_graph(source, "../bad").is_err());
+    }
 
     const CHAIN: &str = "fnc increment(int input): int { return input + 1; }\nfnc twice(int input): int { return input + input; }\nfnc main(): int { return twice(increment(10)); }\n";
 
