@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 const MAX_RETAINED:usize=8*1024*1024;
 const MAX_OBJECT:usize=1024*1024;
-type Abi=(String,Vec<String>,Vec<ScalarType>,ScalarType);
+pub(crate) type Abi=(String,Vec<String>,Vec<ScalarType>,ScalarType);
 
 struct Generation {
     objects:BTreeMap<String,(ScalarFn,Vec<Abi>,Vec<u8>)>,
@@ -24,7 +24,7 @@ fn symbol(name:&str)->String{
     for b in name.bytes(){let _=write!(out,"{b:02x}");}
     out
 }
-fn emit(program:&[ScalarFn],function:&ScalarFn,dependencies:&[Abi])->Result<Vec<u8>,String>{
+pub(crate) fn emit(program:&[ScalarFn],function:&ScalarFn,dependencies:&[Abi])->Result<Vec<u8>,String>{
     let mut flags=settings::builder();
     flags.set("is_pic","true").map_err(|e|e.to_string())?;
     let isa=cranelift_native::builder().map_err(|e|e.to_string())?
@@ -55,26 +55,25 @@ fn emit(program:&[ScalarFn],function:&ScalarFn,dependencies:&[Abi])->Result<Vec<
     if bytes.is_empty()||bytes.len()>MAX_OBJECT{return Err("E_LINK_AOT_OBJECT_BUDGET".into());}
     Ok(bytes)
 }
+pub(crate) fn plan(source:&str)->Result<(Vec<ScalarFn>,Vec<Vec<Abi>>),String>{
+    let mut program=crate::functional_pipelines::parse_linked_native(source,&[])?;
+    if program.iter().any(|f|f.name.len()>128){return Err("E_LINK_AOT_NAME_BUDGET".into());}
+    program.sort_by(|a,b|a.name.cmp(&b.name));
+    let edges=validate_direct_calls(&program)?;
+    let bindings=program.iter().zip(&edges).map(|(f,edges)|program.iter()
+        .filter(|target|target.name==f.name||edges.contains(&target.name))
+        .map(|target|(target.name.clone(),target.params.clone(),target.param_types.clone(),target.return_type)).collect()).collect();
+    Ok((program,bindings))
+}
 impl LinkedObjectSession{
     // Closed local declarations only. No external import authority or disk
     // cache. Assume immutable host ISA/toolchain for this session's lifetime.
     pub fn build(&mut self,source:&str,cold:bool)->Result<ObjectBuild,String>{
-        let mut program=crate::functional_pipelines::parse_linked_native(source,&[])?;
-        if program.iter().any(|f|f.name.len()>128){return Err("E_LINK_AOT_NAME_BUDGET".into());}
-        program.sort_by(|a,b|a.name.cmp(&b.name));
-        // Derive edges after canonical ordering from the full current typed
-        // checker. Intrinsic-to-declaration resolution changes are reflected
-        // in this inventory even if the caller syntax has not changed.
-        let edges=validate_direct_calls(&program)?;
+        let (program,bindings)=plan(source)?;
         let prior=self.prior.as_ref().filter(|_|!cold);
         let mut objects=Vec::new();let mut next=BTreeMap::new();
         let (mut compiled,mut reused,mut total)=(0,0,0usize);
-        for (f,edges) in program.iter().zip(&edges){
-            // Include formal names, not merely machine arity: named actual
-            // binding can change while the machine signature stays equal.
-            let abi:Vec<Abi>=program.iter().filter(|target|
-                target.name==f.name||edges.contains(&target.name))
-                .map(|target|(target.name.clone(),target.params.clone(),target.param_types.clone(),target.return_type)).collect();
+        for (f,abi) in program.iter().zip(bindings){
             let bytes=if let Some((_,_,bytes))=prior.and_then(|p|p.objects.get(&f.name))
                 .filter(|(old,old_abi,_)|old==f&&old_abi==&abi){
                 reused+=1;bytes.clone()
