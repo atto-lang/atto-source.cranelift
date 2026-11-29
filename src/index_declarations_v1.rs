@@ -1,6 +1,6 @@
 //! Host-side facts-v1 projection of the checked closed native scalar graph.
 //! No source scanning for declaration metadata, no guest execution or codegen.
-use crate::functional_pipelines::{parse_linked_native, ScalarType};
+use crate::functional_pipelines::{parse_linked_native, ScalarType, Fn, Raw};
 use crate::linked_native;
 use std::collections::BTreeSet;
 use std::fmt::Write;
@@ -24,6 +24,70 @@ fn scalar(ty: ScalarType) -> &'static str {
         ScalarType::Int => "int",
         ScalarType::Bool => "bool",
     }
+}
+
+// Bounded projection of the validated scalar expression graph. No local
+// declaration or nested-call facts are guessed. A failed traversal discards
+// every provisional body record, including its prefix.
+fn body_facts(f: &Fn, functions: &[Fn]) -> Option<String> {
+    if !f.locals.is_empty() { return None; }
+    let id = format!("{}/{}", f.name, f.params.len());
+    let mut body = String::new();
+    let mut nodes = 0usize;
+    fn reads(e: &Raw, f: &Fn, id: &str, out: &mut String,
+             keys: &mut Vec<String>, nodes: &mut usize, depth: usize) -> Option<()> {
+        *nodes += 1;
+        if depth > 32 || *nodes > 4096 || out.len() > 4*1024*1024 { return None; }
+        match e {
+            Raw::Literal(_) | Raw::Bool(_) => Some(()),
+            Raw::Name(name) => {
+                if !f.params.contains(name) { return None; }
+                let key = format!("{id}#{name}@0");
+                writeln!(out, r#"{{"kind":"ref","fn":"{id}","binding":"{key}","access":"read","line":0,"col":0,"guard":null}}"#).ok()?;
+                if !keys.contains(&key) { keys.push(key); }
+                Some(())
+            }
+            Raw::Add(a,b) | Raw::Sub(a,b) | Raw::Mul(a,b) => {
+                reads(a,f,id,out,keys,nodes,depth+1)?;
+                reads(b,f,id,out,keys,nodes,depth+1)
+            }
+            _ => None,
+        }
+    }
+    fn flow(out: &mut String, id: &str, dst: &str, src: &str, rel: &str) -> Option<()> {
+        writeln!(out,r#"{{"kind":"flow","fn":"{id}","dst":"{dst}","src":"{src}","rel":"{rel}","line":0,"col":0,"guard":null}}"#).ok()
+    }
+    let dst = format!("{id}#return");
+    if let Raw::Call(target,args) = &f.result {
+        // Name/arity lookup is valid only in the checked unique-root graph.
+        // Named actuals and shadowed names are not in this projection.
+        if f.params.contains(target) { return None; }
+        let callee = functions.iter().find(|x| x.name == *target)?;
+        if !identifier(target) || args.len() != callee.params.len() { return None; }
+        let target_id = format!("{target}/{}", args.len());
+        let mut projected_args = Vec::new();
+        for (i,arg) in args.iter().enumerate() {
+            let mut keys=Vec::new();
+            reads(arg,f,&id,&mut body,&mut keys,&mut nodes,0)?;
+            let direct=matches!(arg,Raw::Name(_));
+            for key in &keys {
+                flow(&mut body,&id,&format!("{target_id}#param{i}"),key,
+                     if direct {"PASSED_AS"} else {"PASSED_DERIVED"})?;
+            }
+            let list=keys.iter().map(|k| format!("\"{k}\"")).collect::<Vec<_>>().join(",");
+            projected_args.push(format!(r#"{{"reads":[{list}],"direct":{direct}}}"#));
+        }
+        let arg_json=projected_args.join(",");
+        writeln!(body,r#"{{"kind":"call","fn":"{id}","callee":"{target_id}","call_kind":"call","certainty":"EXACT","args":[{arg_json}],"line":0,"col":0,"guard":null}}"#).ok()?;
+        flow(&mut body,&id,&dst,&format!("{target_id}#return"),"RETURNED_FROM")?;
+    } else {
+        let mut keys=Vec::new();
+        reads(&f.result,f,&id,&mut body,&mut keys,&mut nodes,0)?;
+        let rel=if matches!(&f.result,Raw::Name(_)) {"COPIED_FROM"} else {"DERIVED_FROM"};
+        for key in keys { flow(&mut body,&id,&dst,&key,rel)?; }
+    }
+    if body.len()>4*1024*1024 { return None; }
+    Some(body)
 }
 
 pub(crate) fn emit(source: &str, unit: &str) -> Result<String, String> {
@@ -59,16 +123,20 @@ pub(crate) fn emit(source: &str, unit: &str) -> Result<String, String> {
         if !identities.insert(id.clone()) {
             return Err("duplicate declaration identity".into());
         }
+        let body=body_facts(f,&functions);
+        let gap=if body.is_some() {"control-and-sites-not-exported"} else {"body-not-exported"};
         // All following interpolated strings are ASCII identifiers,
         // fixed scalar names, numeric counts, or a lowercase hexadecimal digest.
         writeln!(out,
-            r#"{{"kind":"function","id":"{id}","qname":"{}","arity":{},"owner":"top","ret":"{}","suspends":false,"line":0,"col":0,"end_line":0,"coverage":"partial","gaps":["body-not-exported","spans-not-exported"],"rejected":null}}"#,
+            r#"{{"kind":"function","id":"{id}","qname":"{}","arity":{},"owner":"top","ret":"{}","suspends":false,"line":0,"col":0,"end_line":0,"coverage":"partial","gaps":["{gap}","spans-not-exported"],"rejected":null}}"#,
             f.name, f.params.len(), scalar(f.return_type)).map_err(|e| e.to_string())?;
         for (i, (name, ty)) in f.params.iter().zip(&f.param_types).enumerate() {
             writeln!(out,
                 r#"{{"kind":"binding","id":"{id}#{name}@0","fn":"{id}","name":"{name}","type":"{}","mutable":false,"role":"param","param_index":{i},"line":0,"col":0}}"#,
                 scalar(*ty)).map_err(|e| e.to_string())?;
         }
+        if let Some(body)=body { out.push_str(&body); }
+        if out.len()>16*1024*1024 { return Err("index fact stream exceeds budget".into()); }
     }
     Ok(out)
 }
@@ -133,12 +201,31 @@ mod tests {
         assert!(emit_call_graph(source, "../bad").is_err());
     }
 
+    #[test]
+    fn exact_scalar_return_lineage_and_nested_rollback() {
+        let src="fnc subtract(int a, int b): int { return a - b; } fnc relay(int x, int y): int { return subtract(y, x + y + x); } fnc main(): int { return relay(3, 8); }";
+        let out=emit(src,"body").unwrap();
+        assert!(out.contains(r#""callee":"subtract/2","call_kind":"call","certainty":"EXACT","args":[{"reads":["relay/2#y@0"],"direct":true},{"reads":["relay/2#x@0","relay/2#y@0"],"direct":false}]"#));
+        let rows:Vec<_>=out.lines().filter(|r| r.contains(r#""fn":"relay/2""#)).collect();
+        assert_eq!(rows.iter().filter(|r| r.contains(r#""kind":"ref""#)).count(),4);
+        for (dst,src,rel) in [
+            ("subtract/2#param0","relay/2#y@0","PASSED_AS"),
+            ("subtract/2#param1","relay/2#x@0","PASSED_DERIVED"),
+            ("subtract/2#param1","relay/2#y@0","PASSED_DERIVED"),
+            ("relay/2#return","subtract/2#return","RETURNED_FROM")] {
+            assert_eq!(rows.iter().filter(|r| r.contains(&format!(r#""dst":"{dst}","src":"{src}","rel":"{rel}""#))).count(),1);
+        }
+        let nested=emit("fnc f(int a,int b):int{return a-b;} fnc g(int x):int{return f(x,f(x,1));} fnc main():int{return g(4);}","body").unwrap();
+        assert!(nested.lines().any(|r|r.contains(r#""id":"g/1""#)&&r.contains("body-not-exported")));
+        assert!(nested.lines().filter(|r|r.contains(r#""fn":"g/1""#)).all(|r|r.contains(r#""kind":"binding""#)));
+    }
+
     const CHAIN: &str = "fnc increment(int input): int { return input + 1; }\nfnc twice(int input): int { return input + input; }\nfnc main(): int { return twice(increment(10)); }\n";
 
     #[test]
     fn portable_declaration_projection() {
         let text = emit(CHAIN, "src/scalar_chain.atto").unwrap();
-        let rows: Vec<_> = text.lines().collect();
+        let rows: Vec<_> = text.lines().filter(|r| r.contains(r#""kind":"unit""#) || r.contains(r#""kind":"function""#) || r.contains(r#""kind":"binding""#)).collect();
         assert_eq!(rows.len(), 6);
         assert!(rows[0].contains(r#""source_sha256":"0f1e58f6498709a43f27e086211ab9cf9290ea8b01ec2c7678326669c1472ea6""#));
         assert!(rows[0].contains(r#""compiler":"atto-source.cranelift""#));
