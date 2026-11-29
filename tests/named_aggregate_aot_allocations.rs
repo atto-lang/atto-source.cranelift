@@ -59,8 +59,10 @@ void *__wrap_realloc(void *p,size_t n) { if (counting) ++allocations; return __r
 void *__wrap_aligned_alloc(size_t a,size_t n) { if (counting) ++allocations; return __real_aligned_alloc(a,n); }
 void __wrap_free(void *p) { if (counting) ++frees; __real_free(p); }
 int main(int argc, char **argv) {
-  assert(argc == 2);
+  assert(argc == 3);
   int64_t expected = strtoll(argv[1], 0, 10);
+  int input_dependent = atoi(argv[2]);
+  assert(input_dependent == 0 || input_dependent == 1);
   counting = 1;
   atto_calibrate_allocations();
   counting = 0;
@@ -68,20 +70,32 @@ int main(int argc, char **argv) {
   allocations = frees = 0;
   counting = 1;
   for (unsigned i=0; i<100; ++i) {
-    int64_t out = -1;
-    assert(oreslang_scalar_entry(0,0,0,0,&out)==0 && out==expected);
+    int64_t out = INT64_MIN;
+    int64_t input = (int64_t)i - 50;
+    assert(oreslang_scalar_entry(input,0,0,0,&out)==0);
+    assert(out == expected + (input_dependent ? input : 0));
   }
   counting = 0;
   assert(allocations==0 && frees==0);
   return 0;
 }
 "#).unwrap();
-    for (body, expected) in [
-        ("const Record r=(a=10);const Tuple t=(true,12);const struct s={a:20};return r.a+t[1]+s.a;", "42"),
-        ("const Record<infer R> r=(a=-1);const Record<R> s=(a=43);return r.a+s.a;", "42"),
-        ("const Record<infer R> r=(a=1,b=true);const Record<R> s=(b=false,a=11);const Tuple<infer T> t=(true,2);const Tuple<T> t2=(false,14);const struct<infer S> x={a:3};const struct<S> x2={a:23};return s.a+t2[1]+x2.a;", "48"),
+    // Constant-only projection plus parameter-dependent controls, all
+    // compiled to native object code and executed without a JIT.
+    for (body, expected, input_dependent) in [
+        ("const Record r=(a=10);const Tuple t=(true,12);const struct s={a:20};return r.a+t[1]+s.a;", "42", false),
+        ("const Record<infer R> r=(a=-1);const Record<R> s=(a=43);return r.a+s.a;", "42", false),
+        ("const Record<infer R> r=(a=1,b=true);const Record<R> s=(b=false,a=11);const Tuple<infer T> t=(true,2);const Tuple<T> t2=(false,14);const struct<infer S> x={a:3};const struct<S> x2={a:23};return s.a+t2[1]+x2.a;", "48", false),
+        ("const r=(a:40,b:2);return r.a+r.b+input;", "42", true),
+        ("const r=(:,a=40,b=2);return r.a+r.b+input;", "42", true),
+        ("const a=40;const b=2;const r=(:,a,b);return r.a+r.b+input;", "42", true),
+        ("const a=40;const b=2;const r=(:, :b,:a);return r.a+r.b+input;", "42", true),
+        ("const r=(:,c:3,a:1,b:2);return r.a+10*r.b+100*r.c+input;", "321", true),
+        ("const r=(b=2,c:3,a=1);return r.a+10*r.b+100*r.c+input;", "321", true),
+        ("const Record<infer R> r=(:);const Record<R> s=(:);return 17+input;", "17", true),
     ] {
-        fs::write(&src, format!("pub fnc main():int {{ {body} }}")).unwrap();
+        let params = if input_dependent { "int input" } else { "" };
+        fs::write(&src, format!("pub fnc main({params}):int {{ {body} }}")).unwrap();
         let output=Command::new(env!("CARGO_BIN_EXE_orescranelift")).arg("emit-object").arg(&src).output().unwrap();
         assert!(output.status.success(), "{body}: {}", String::from_utf8_lossy(&output.stderr));
         assert!(output.stderr.is_empty());
@@ -103,11 +117,19 @@ int main(int argc, char **argv) {
         assert!(symbols.stdout.is_empty(), "unexpected external symbol: {}",String::from_utf8_lossy(&symbols.stdout));
         let link=Command::new("cc").args(["-std=c11","-Wall","-Wextra","-Werror","-Wl,--wrap=malloc","-Wl,--wrap=calloc","-Wl,--wrap=realloc","-Wl,--wrap=aligned_alloc","-Wl,--wrap=free"]).arg(&c).arg(&calibration_obj).arg(&obj).arg("-o").arg(&exe).output().unwrap();
         assert!(link.status.success(), "{}",String::from_utf8_lossy(&link.stderr));
-        assert!(Command::new(&exe).arg(expected).status().unwrap().success());
+        assert!(Command::new(&exe).arg(expected)
+            .arg(if input_dependent { "1" } else { "0" }).status().unwrap().success());
     }
-    fs::write(&src,"pub fnc main():int { const Record<infer R> r=(a=1); const Record<R> s=(a=true); return 0; }").unwrap();
-    let bad=Command::new(env!("CARGO_BIN_EXE_orescranelift")).arg("emit-object").arg(&src).output().unwrap();
-    assert_eq!(bad.status.code(),Some(1));
-    assert!(bad.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&bad.stderr).contains("E_TYPE_MISMATCH"));
+    for (source, diagnostic) in [
+        ("pub fnc main():int { const Record<infer R> r=(a=1); const Record<R> s=(a=true); return 0; }", "E_TYPE_MISMATCH"),
+        ("pub fnc main():int { const r=(:,a:1,a=2); return 0; }", "E_DUPLICATE_FIELD"),
+        ("pub fnc main(int input):int { const r=(:,input); return 0; }", "E_RECORD_CAPTURE"),
+        ("pub fnc main():int { const r=(:,missing); return 0; }", "E_RECORD_CAPTURE"),
+    ] {
+        fs::write(&src, source).unwrap();
+        let bad=Command::new(env!("CARGO_BIN_EXE_orescranelift")).arg("emit-object").arg(&src).output().unwrap();
+        assert_eq!(bad.status.code(),Some(1));
+        assert!(bad.stdout.is_empty(), "{source}");
+        assert!(String::from_utf8_lossy(&bad.stderr).contains(diagnostic), "{source}: {:?}", bad);
+    }
 }
