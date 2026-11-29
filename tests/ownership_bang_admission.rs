@@ -1222,3 +1222,69 @@ fn binding_arrow_rejects_unproved_and_noncontextual_forms() {
         }
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn binding_arrow_linked_objects_preserve_snapshots() {
+    let dir = std::env::temp_dir().join(format!(
+        "atto-transfer-aot-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir(&dir).unwrap();
+    struct Cleanup(PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let _cleanup = Cleanup(dir.clone());
+    let host = dir.join("host.c");
+    let obj = dir.join("guest.o");
+    let bin = dir.join("guest");
+    std::fs::write(
+        &host,
+        r#"
+#include <stdint.h>
+#include <stdlib.h>
+#include <assert.h>
+extern int32_t oreslang_scalar_entry(int64_t,int64_t,int64_t,int64_t,int64_t*);
+int main(int argc,char **argv) {
+    assert(argc == 2);
+    int64_t expected = strtoll(argv[1],0,10);
+    for (int i=0;i<100;i++) {
+        int64_t out = INT64_MIN;
+        assert(oreslang_scalar_entry(0,0,0,0,&out)==0);
+        assert(out==expected);
+    }
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+    for (body, expected) in [
+        ("let a=21; let b <- a; set a=42; return b+b;", "42"),
+        ("let a=23; let b <- a; set a <- 25; return a+b;", "48"),
+    ] {
+        let source = format!("fnc main():int{{{body}}}");
+        let emitted = run_source(&source, "emit-object");
+        assert!(emitted.status.success(), "{source}: {emitted:?}");
+        assert!(emitted.stderr.is_empty());
+        assert!(!emitted.stdout.is_empty());
+        std::fs::write(&obj, emitted.stdout).unwrap();
+        let symbols = Command::new("nm").arg("-u").arg(&obj).output().unwrap();
+        assert!(symbols.status.success() && symbols.stdout.is_empty());
+        for opt in ["-O0", "-O2"] {
+            let linked = Command::new("cc")
+                .args(["-std=c11", "-Wall", "-Wextra", "-Werror", opt])
+                .arg(&host)
+                .arg(&obj)
+                .arg("-o")
+                .arg(&bin)
+                .output()
+                .unwrap();
+            assert!(linked.status.success(), "{linked:?}");
+            assert!(Command::new(&bin).arg(expected).status().unwrap().success());
+        }
+    }
+}
