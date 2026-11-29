@@ -2202,3 +2202,60 @@ mod incoming_scalar_ssa_evidence {
 
 #[path = "backend/native_readonly.rs"]
 pub(crate) mod native_readonly;
+
+#[cfg(test)]
+mod bounded_literal_mask_tests {
+    use super::*;
+
+    fn equality(slot: usize, literal: i64) -> Expr {
+        Expr::Compare(
+            0,
+            Box::new(Expr::Local(slot)),
+            Box::new(Expr::Literal(literal)),
+        )
+    }
+
+    fn either(left: Expr, right: Expr) -> Expr {
+        Expr::Choose(
+            Box::new(left),
+            Box::new(Expr::Literal(1)),
+            Box::new(right),
+        )
+    }
+
+    fn group(slot: usize, values: &[i64]) -> Expr {
+        let mut tree = equality(slot, values[0]);
+        for &value in &values[1..] {
+            tree = either(tree, equality(slot, value));
+        }
+        tree
+    }
+
+    #[test]
+    fn mask_recognizer_requires_one_pure_scalar_slot_and_boolean_success() {
+        let values = [-64, -63, -32, -1, 0, 1, 31, 63];
+        let tree = group(2, &values);
+        let (slot, lo, hi, words) = bounded_literal_mask(&tree).unwrap();
+        assert_eq!((slot, lo, hi), (2, -64, 63));
+        for v in -192i64..=192 {
+            let r = (v as u64 & 127) as usize;
+            let actual = v >= lo && v <= hi && (words[r >> 6] >> (r & 63)) & 1 != 0;
+            assert_eq!(actual, values.contains(&v));
+        }
+        assert!(bounded_literal_mask(&either(tree.clone(), equality(3, 2))).is_none());
+        assert!(bounded_literal_mask(&either(tree.clone(), equality(2, 64))).is_none());
+        assert!(bounded_literal_mask(&Expr::Choose(
+            Box::new(tree.clone()),
+            Box::new(Expr::Literal(2)),
+            Box::new(equality(2, 2)),
+        ))
+        .is_none());
+        assert!(bounded_literal_mask(&either(
+            tree,
+            Expr::Add(Box::new(Expr::Literal(1)), Box::new(Expr::Literal(0))),
+        ))
+        .is_none());
+        assert!(bounded_literal_mask(&group(2, &[0, 1, 2, 3, 4, 5, 6])).is_none());
+        assert!(bounded_literal_mask(&group(2, &(0..65).collect::<Vec<i64>>())).is_none());
+    }
+}
