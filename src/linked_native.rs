@@ -318,6 +318,11 @@ fn validate_named_graph(program: &[ScalarFn]) -> Result<bool, String> {
 /// Complete graph validation precedes IR emission, including *dormant*
 /// helpers; rejected sources never allocate executable code or print CLIF.
 pub fn validate(program: &[ScalarFn]) -> Result<(), String> {
+    validate_direct_calls(program).map(|_| ())
+}
+
+// Keep the typed dependency inventory from the same validation pass.
+pub(crate) fn validate_direct_calls(program: &[ScalarFn]) -> Result<Vec<Vec<String>>, String> {
     if program.is_empty() || program.len() > MAX_FUNCTIONS {
         return Err("E_LINK_FUNCTION_BUDGET".into());
     }
@@ -386,7 +391,7 @@ pub fn validate(program: &[ScalarFn]) -> Result<(), String> {
     for i in 0..program.len() {
         cycle_visit(i, &names, &edges, &mut states, 0)?;
     }
-    Ok(())
+    Ok(edges)
 }
 
 fn fail_on_overflow(builder: &mut FunctionBuilder, overflow: Value, failure: Block) {
@@ -772,6 +777,59 @@ mod tests {
     fn two_unit(source: &str, helper: &str) -> Vec<ScalarFn> {
         parse_linked_native(source, &[("twice".into(), "twice".into(), helper.into())])
             .expect("parse declared helper graph")
+    }
+
+    #[test]
+    fn exhaustive_three_helper_graph_matches_independent_oracle() {
+        fn value(edges: u16, node: usize, path: u8) -> Option<i64> {
+            let bit = 1u8 << node;
+            if path & bit != 0 {
+                return None;
+            }
+            let mut total = (node + 1) as i64;
+            for callee in 0..3 {
+                if edges & (1 << (node * 3 + callee)) != 0 {
+                    total += value(edges, callee, path | bit)?;
+                }
+            }
+            Some(total)
+        }
+
+        let mut accepted = 0;
+        let mut rejected = 0;
+        for edges in 0u16..512 {
+            let mut source = String::new();
+            for node in 0..3 {
+                let mut terms = vec![(node + 1).to_string()];
+                for callee in 0..3 {
+                    if edges & (1 << (node * 3 + callee)) != 0 {
+                        terms.push(format!("f{callee}(x)"));
+                    }
+                }
+                source.push_str(&format!(
+                    "fnc f{node}(int x):int{{return {};}} ",
+                    terms.join("+")
+                ));
+            }
+            source.push_str("pub fnc main():int{return f0(0)+f1(0)+f2(0);}");
+            let program = parse_linked_native(&source, &[]).expect("closed scalar declarations");
+            let expected = (0..3).try_fold(0i64, |sum, node| {
+                value(edges, node, 0).map(|v| sum + v)
+            });
+            let actual = validate(&program);
+            match expected {
+                Some(want) => {
+                    actual.expect("acyclic graph");
+                    assert_eq!(compile(&program).unwrap().run(&[]), Ok(want), "edges={edges}");
+                    accepted += 1;
+                }
+                None => {
+                    assert_eq!(actual, Err("E_LINK_CALL_CYCLE".into()), "edges={edges}");
+                    rejected += 1;
+                }
+            }
+        }
+        assert_eq!((accepted, rejected), (25, 487));
     }
 
     #[test]
