@@ -780,6 +780,59 @@ mod tests {
     }
 
     #[test]
+    fn exhaustive_three_helper_graph_matches_independent_oracle() {
+        fn value(edges: u16, node: usize, path: u8) -> Option<i64> {
+            let bit = 1u8 << node;
+            if path & bit != 0 {
+                return None;
+            }
+            let mut total = (node + 1) as i64;
+            for callee in 0..3 {
+                if edges & (1 << (node * 3 + callee)) != 0 {
+                    total += value(edges, callee, path | bit)?;
+                }
+            }
+            Some(total)
+        }
+
+        let mut accepted = 0;
+        let mut rejected = 0;
+        for edges in 0u16..512 {
+            let mut source = String::new();
+            for node in 0..3 {
+                let mut terms = vec![(node + 1).to_string()];
+                for callee in 0..3 {
+                    if edges & (1 << (node * 3 + callee)) != 0 {
+                        terms.push(format!("f{callee}(x)"));
+                    }
+                }
+                source.push_str(&format!(
+                    "fnc f{node}(int x):int{{return {};}} ",
+                    terms.join("+")
+                ));
+            }
+            source.push_str("pub fnc main():int{return f0(0)+f1(0)+f2(0);}");
+            let program = parse_linked_native(&source, &[]).expect("closed scalar declarations");
+            let expected = (0..3).try_fold(0i64, |sum, node| {
+                value(edges, node, 0).map(|v| sum + v)
+            });
+            let actual = validate(&program);
+            match expected {
+                Some(want) => {
+                    actual.expect("acyclic graph");
+                    assert_eq!(compile(&program).unwrap().run(&[]), Ok(want), "edges={edges}");
+                    accepted += 1;
+                }
+                None => {
+                    assert_eq!(actual, Err("E_LINK_CALL_CYCLE".into()), "edges={edges}");
+                    rejected += 1;
+                }
+            }
+        }
+        assert_eq!((accepted, rejected), (25, 487));
+    }
+
+    #[test]
     fn named_actuals_run_through_real_linked_native_code() {
         let prefix = "fnc f(int a,int b):int{return a*10+b;} ";
         for (call, expected) in [
