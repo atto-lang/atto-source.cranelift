@@ -318,6 +318,11 @@ fn validate_named_graph(program: &[ScalarFn]) -> Result<bool, String> {
 /// Complete graph validation precedes IR emission, including *dormant*
 /// helpers; rejected sources never allocate executable code or print CLIF.
 pub fn validate(program: &[ScalarFn]) -> Result<(), String> {
+    validate_direct_calls(program).map(|_| ())
+}
+
+// Keep the typed dependency inventory from the same validation pass.
+pub(crate) fn validate_direct_calls(program: &[ScalarFn]) -> Result<Vec<Vec<String>>, String> {
     if program.is_empty() || program.len() > MAX_FUNCTIONS {
         return Err("E_LINK_FUNCTION_BUDGET".into());
     }
@@ -386,7 +391,7 @@ pub fn validate(program: &[ScalarFn]) -> Result<(), String> {
     for i in 0..program.len() {
         cycle_visit(i, &names, &edges, &mut states, 0)?;
     }
-    Ok(())
+    Ok(edges)
 }
 
 fn fail_on_overflow(builder: &mut FunctionBuilder, overflow: Value, failure: Block) {
