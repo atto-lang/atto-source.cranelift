@@ -307,16 +307,18 @@ pub(crate) fn parse(source:&str)->R<Program>{
     demand(!matches!(n.as_str(),"self"|"super"|"main"|"new"|"make"|"class"|"as"|"pub"|"static"|"fnc"|"end"|"const"|"set"|"int"|"bool"),"E_CONTEXT_PROFILE","reserved contextual name")?;
     Ok(n)
  }
- fn contextual_args(r:&mut Reader<'_>,formals:&[Field],named_ok:bool)->R<Vec<Expr>>{
+ fn contextual_args(r:&mut Reader<'_>,formals:&[Field],named_ok:bool,env:&Slots)->R<Vec<Expr>>{
     r.ep(b'(')?;
     let mut slots=vec![None;formals.len()];
     let mut count=0usize;
     let mut style=None;
-    let env=Slots::new();
     if !r.p(b')')?{
         loop{
             demand(count<formals.len(),"E_CONTEXT_PROFILE","argument arity")?;
-            let named=matches!(r.p.current,Token::Word(_))&&r.p.next_significant_is(b'=');
+            let named=matches!(r.p.current,Token::Word(_)) && r.p.next_significant_offset().is_some_and(|at| {
+                let bytes=r.p.input.as_bytes();
+                bytes.get(at)==Some(&b'=') && bytes.get(at+1)!=Some(&b'=')
+            });
             demand(!named||named_ok,"E_CONTEXT_PROFILE","ordinary named arguments unsupported")?;
             demand(style.is_none_or(|s|s==named),"E_CONTEXT_PROFILE","mixed argument style")?;
             style=Some(named);
@@ -325,7 +327,7 @@ pub(crate) fn parse(source:&str)->R<Program>{
                 formals.iter().position(|f|f.name==key).ok_or("E_CONTEXT_PROFILE: unknown context key")?
             }else{count};
             demand(slots[i].is_none(),"E_CONTEXT_PROFILE","duplicate context key")?;
-            let value=r.expression(Some(&env),1,0)?;
+            let value=r.expression(Some(env),1,0)?;
             demand(Some(value.ty)==scalar(&formals[i].ty),"E_CONTEXT_PROFILE","argument type")?;
             // This is an explicit terminal-call lane: capturing here cannot
             // move an effect across a sibling or conditional expression.
@@ -362,21 +364,46 @@ pub(crate) fn parse(source:&str)->R<Program>{
     r.w("pub")?;r.ew("fnc")?;r.ew("main")?;r.ep(b'(')?;r.ep(b')')?;
     if !r.w("->")?{r.ep(b':')?}r.ew("int")?;r.ep(b'{')?;
     let mut aliases=BTreeMap::<String,Vec<Expr>>::new();
-    while r.w("const")?{
+    let mut scalar_env=Slots::new();
+    loop {
+        if r.w("let")? {
+            let name=contextual_name(&mut r)?;
+            let key=format!("$arg.{name}");
+            demand(name!=owner&&!aliases.contains_key(&name)&&!scalar_env.contains_key(&key),"E_CONTEXT_PROFILE","duplicate scalar binding")?;
+            r.ep(b'=')?;
+            let v=r.expression(Some(&scalar_env),1,0)?;
+            r.ep(b';')?;
+            let v=r.snapshot(v)?;
+            scalar_env.insert(key,v);
+            continue;
+        }
+        if r.w("set")? {
+            let name=contextual_name(&mut r)?;
+            let key=format!("$arg.{name}");
+            let ty=scalar_env.get(&key).ok_or("E_CONTEXT_PROFILE: unknown mutable scalar")?.ty;
+            r.ep(b'=')?;
+            let v=r.expression(Some(&scalar_env),1,0)?;
+            demand(v.ty==ty,"E_CONTEXT_PROFILE","scalar rebind type")?;
+            r.ep(b';')?;
+            let v=r.snapshot(v)?;
+            scalar_env.insert(key,v);
+            continue;
+        }
+        if !r.w("const")? {break}
         let name=contextual_name(&mut r)?;
-        demand(name!=owner&&!aliases.contains_key(&name)&&aliases.len()<64,"E_CONTEXT_PROFILE","binding name or budget")?;
+        demand(name!=owner&&!aliases.contains_key(&name)&&!scalar_env.contains_key(&format!("$arg.{name}"))&&aliases.len()<64,"E_CONTEXT_PROFILE","binding name or budget")?;
         r.ep(b'=')?;let receiver=contextual_name(&mut r)?;
         let captured=if receiver==owner{
-            r.ep(b':')?;r.ep(b':')?;contextual_args(&mut r,&context,true)?
+            r.ep(b':')?;r.ep(b':')?;contextual_args(&mut r,&context,true,&scalar_env)?
         }else{aliases.get(&receiver).cloned().ok_or("E_CONTEXT_PROFILE: unknown binding")?};
         r.ep(b';')?;aliases.insert(name,captured);
     }
     r.ew("return")?;let receiver=contextual_name(&mut r)?;
     let mut args=if receiver==owner{
-        r.ep(b':')?;r.ep(b':')?;contextual_args(&mut r,&context,true)?
+        r.ep(b':')?;r.ep(b':')?;contextual_args(&mut r,&context,true,&scalar_env)?
     }else{aliases.get(&receiver).cloned().ok_or("E_CONTEXT_PROFILE: unbound receiver")?};
     r.ep(b'.')?;demand(contextual_name(&mut r)?==member,"E_CONTEXT_PROFILE","member identity")?;
-    args.extend(contextual_args(&mut r,&ordinary,false)?);
+    args.extend(contextual_args(&mut r,&ordinary,false,&scalar_env)?);
     r.ep(b';')?;r.ep(b'}')?;r.expect(Token::End)?;
     Ok(Program{parameters:vec![],locals:r.locals,result:Expr::ScopedCall(args,vec![],Box::new(body.expr)),trace_steps:vec![]})
  }
