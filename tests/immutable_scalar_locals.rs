@@ -129,18 +129,6 @@ fn invalid_local_declarations_fail_before_jit() {
         ("fnc main():int{int a=7;val a=8;return a;}", "duplicate"),
         ("fnc main(x:int):int{int x=7;return x;}", "duplicate"),
         (
-            "fnc main(x:int):int{const a=x;return a;}",
-            "E_NON_CONST_INITIALIZER",
-        ),
-        (
-            "fnc main(x:int):int{int a=x+1;val b=a*2;return b;}",
-            "E_NON_CONST_INITIALIZER",
-        ),
-        (
-            "fnc main(x:int):int{val a=x;const b=a;return b;}",
-            "E_NON_CONST_INITIALIZER",
-        ),
-        (
             "fnc main():int{const a=9223372036854775807+1;return a;}",
             "E_CONST_OVERFLOW",
         ),
@@ -187,21 +175,161 @@ fn scalar_locals_do_not_bypass_ownership_or_actor_admission() {
 }
 
 #[test]
-fn terminal_wildcard_scalar_alias_native_jit() {
+fn ordinary_const_runtime_and_scalar_aliases_execute() {
+    for statement in [
+        "int a=x+2;",
+        "const int a=x+2;",
+        "const a:int=x+2;",
+        "const a as int=x+2;",
+        "const a=x+2;",
+        "val int a=x+2;",
+        "const mut int a=x+2;",
+        "const mut a as int=x+2;",
+    ] {
+        accepts(
+            &format!("fnc main(x:int):int{{{statement}return a;}}"),
+            &["40"],
+            "42\n",
+        );
+    }
+    accepts(
+        "fnc main(x:int):int{val a=x;const b=a;return b;}",
+        &["42"],
+        "42\n",
+    );
+    for statement in ["const a as int=x+1;", "int a=x+1;"] {
+        refuses(
+            &format!("fnc main(x:int):int{{{statement}return 42;}}"),
+            &["9223372036854775807"],
+            "overflow",
+        );
+    }
+    refuses(
+        "fnc main():int{const mut int a=1;a=42;return a;}",
+        &[],
+        "E_IMMUTABLE_REBIND",
+    );
+    refuses(
+        "fnc main():int{val mut int a=42;return a;}",
+        &[],
+        "E_MUT_BACKEND_UNSUPPORTED",
+    );
+    refuses(
+        "fnc main():int{const int a=1;const a as int=42;return a;}",
+        &[],
+        "duplicate",
+    );
+}
+
+#[test]
+fn typed_binding_arrow_native_guest() {
+    for body in [
+        "let int b=21;let int a<-b;return a+b;",
+        "let int a=0;let int b=21;set a<-b;return a+b;",
+        "let int a<-42;return a;",
+        "let int a=0;set a<-42;return a;",
+        "let int a<-21+21;return a;",
+        "let int a=21;let int a<-a;return a+a;",
+    ] {
+        accepts(&format!("fnc main():int{{{body}}}"), &[], "42\n");
+    }
+    for body in [
+        "const int a<-42;return a;",
+        "int a<-42;return a;",
+        "val int a<-42;return a;",
+        "let int a=0;set! a<-42;return a;",
+        "let int a=0;a<-42;return a;",
+        "let int a=0;set missing<-42;return a;",
+        "let int a=42;set a<-a;return a;",
+        "let int a<-true;return a;",
+        "let int a< -42;return a;",
+        "let int a<-b;return a;",
+    ] {
+        refuses(&format!("fnc main():int{{{body}}}"), &[], "");
+    }
+}
+
+#[test]
+fn primitive_declarations_require_explicit_initializers() {
+    for statement in [
+        "int x;",
+        "bool x;",
+        "string x;",
+        "let int x;",
+        "val int x;",
+        "const int x;",
+        "let x: int;",
+        "const x as int;",
+        "const mut int x;",
+        "val x;",
+        "let x;",
+    ] {
+        refuses(
+            &format!("fnc main():int{{{statement}return 42;}}"),
+            &[],
+            "E_MISSING_INITIALIZER",
+        );
+    }
+    accepts("fnc main():int{const x:=42;return x.value;}", &[], "42\n");
+    accepts("fnc main():int{int x=42;return x;}", &[], "42\n");
+}
+
+#[test]
+fn explicit_scalar_parameter_rebind_preserves_prior_versions() {
     for source in [
-        include_str!("../contracts/incoming-scalar-bindings-v1/incoming-alias-typed.atto"),
-        "fnc main():int{return match 40 over on _ as const z -> z+2 end;}",
-        "fnc main():int{return match 20 over on _ as rebind int z -> {z=z+1;z=z+1;return z+20;} end;}",
-        "fnc main():int{return match 42 over on _ as rebind -> rebind end;}",
-    ] { accepts(source, &[], "42\n"); }
-    accepts("fnc main(z:int):int{return match z over on _ as rebind int z -> {z=z+2;return z+20;} end;}", &["20"], "42\n");
+        "fnc main(rebind int n):int{set n=n+1;set n=n+1;return n;}",
+        "fnc main(rebind n:int):int{set n=n+2;return n;}",
+        "fnc main(rebind int n):int{val old=n;set n=n+2;return n-old+40;}",
+        "fnc main(rebind int n):int{set n=n+1;return sync task<int>{val x=n+1;return x;};}",
+    ] {
+        accepts(source, &["40"], "42\n");
+        refuses(source, &["9223372036854775807"], "overflow");
+        accepts(source, &["40"], "42\n");
+    }
+    accepts("fnc main(rebind:int):int{return rebind;}", &["42"], "42\n");
     for (source, diagnostic) in [
-        ("fnc main():int{return match 42 over on _ as int z -> {z=0;return z;} end;}", "E_IMMUTABLE_REBIND"),
-        ("fnc main():int{return match 42 over on _ as bool z -> 1 end;}", "E_TYPE"),
-        ("fnc main():int{return match 42 over on _ as rebind rebind int z -> z end;}", "E_SYNTAX"),
-        ("fnc main():int{return match 42 over on _ as mut z -> z end;}", "E_UNSUPPORTED"),
-        ("fnc main():int{return match 42 over on _ as int z when true -> z end;}", "MATCH_DEFAULT_BACKEND_UNSUPPORTED"),
-        ("fnc main():int{return match z over on _ as int z -> z end;}", "unbound"),
-    ] { refuses(source, &[], diagnostic); }
-    refuses("fnc main(x:int):int{return match x+1 over on _ as int z -> 42 end;}", &["9223372036854775807"], "overflow");
+        ("fnc main(int n):int{set n=42;return n;}", "E_IMMUTABLE_REBIND"),
+        ("fnc main(rebind int n):int{n=42;return n;}", "E_EXPLICIT_REBIND"),
+        ("fnc main(rebind int n):int{set missing=42;return n;}", "E_IMMUTABLE_REBIND"),
+        ("fnc main(rebind rebind int n):int{return n;}", "E_SYNTAX"),
+        ("fnc main(rebind int n):int{set n=42;set n=missing;return n;}", "unbound"),
+        ("fnc main(rebind int n):int{set n=41;return sync task<int>{val x=n;set n=42;return x;};}", "E_TASK_LOCAL"),
+    ] {
+        refuses(source, &["40"], diagnostic);
+    }
+}
+
+#[test]
+fn set_parameter_and_checked_compound_versions() {
+    for source in [
+        "fnc main(set int n):int{set n=n+2;return n;}",
+        "fnc main(set n:int):int{set n=n+2;return n;}",
+        "fnc main(set int n):int{set n++;set ++n;return n;}",
+        "fnc main(rebind int n):int{set n+=4;set n--;set --n;return n;}",
+        "fnc main(set int n):int{val old=n;set n=2;return old+n;}",
+        "fnc main(set int n):int{set n=n+1;return sync task<int>{val x=n+1;return x;};}",
+    ] {
+        accepts(source, &["40"], "42\n");
+    }
+    refuses(
+        "fnc main(set int n):int{set n++;return n;}",
+        &["9223372036854775807"],
+        "overflow",
+    );
+    refuses(
+        "fnc main(set int n):int{set n--;return n;}",
+        &["-9223372036854775808"],
+        "overflow",
+    );
+    for (source, diagnostic) in [
+        ("fnc main(int n):int{set n++;return n;}", "E_IMMUTABLE_REBIND"),
+        ("fnc main(set int n):int{n=42;return n;}", "E_EXPLICIT_REBIND"),
+        ("fnc main(set int n):int{set missing=42;return n;}", "E_IMMUTABLE_REBIND"),
+        ("fnc main(set int n):int{set n+ =2;return n;}", "E_SYNTAX"),
+        ("fnc main(set set int n):int{return n;}", "E_SYNTAX"),
+        ("fnc main(set rebind int n):int{return n;}", "E_SYNTAX"),
+        ("fnc main(set int n):int{set ++n++;return n;}", ""),
+    ] {
+        refuses(source, &["40"], diagnostic);
+    }
 }
