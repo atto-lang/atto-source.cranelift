@@ -750,7 +750,7 @@ fn prepare(program: &[ScalarFn]) -> Result<Prepared, String> {
 
 #[cfg(all(target_os="linux",target_arch="x86_64"))]
 #[path="linked_aot_objects.rs"]
-mod aot_objects;
+pub(crate) mod aot_objects;
 #[cfg(all(target_os="linux",target_arch="x86_64"))]
 pub use aot_objects::LinkedObjectSession;
 
