@@ -337,9 +337,18 @@ fn set_parameter_and_checked_compound_versions() {
         "overflow",
     );
     for (source, diagnostic) in [
-        ("fnc main(int n):int{set n++;return n;}", "E_IMMUTABLE_REBIND"),
-        ("fnc main(set int n):int{n=42;return n;}", "E_EXPLICIT_REBIND"),
-        ("fnc main(set int n):int{set missing=42;return n;}", "E_IMMUTABLE_REBIND"),
+        (
+            "fnc main(int n):int{set n++;return n;}",
+            "E_IMMUTABLE_REBIND",
+        ),
+        (
+            "fnc main(set int n):int{n=42;return n;}",
+            "E_EXPLICIT_REBIND",
+        ),
+        (
+            "fnc main(set int n):int{set missing=42;return n;}",
+            "E_IMMUTABLE_REBIND",
+        ),
         ("fnc main(set int n):int{set n+ =2;return n;}", "E_SYNTAX"),
         ("fnc main(set set int n):int{return n;}", "E_SYNTAX"),
         ("fnc main(set rebind int n):int{return n;}", "E_SYNTAX"),
