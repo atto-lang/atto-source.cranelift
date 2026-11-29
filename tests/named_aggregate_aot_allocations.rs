@@ -28,17 +28,34 @@ fn aggregate_objects_are_memory_independent_and_execute() {
 #include <assert.h>
 extern int32_t oreslang_scalar_entry(int64_t,int64_t,int64_t,int64_t,int64_t*);
 static unsigned allocations, frees;
+static int counting;
 void *__real_malloc(size_t);
+void *__real_calloc(size_t,size_t);
+void *__real_realloc(void *,size_t);
+void *__real_aligned_alloc(size_t,size_t);
 void __real_free(void *);
-void *__wrap_malloc(size_t n) { ++allocations; return __real_malloc(n); }
-void __wrap_free(void *p) { ++frees; __real_free(p); }
+void *__wrap_malloc(size_t n) { if (counting) ++allocations; return __real_malloc(n); }
+void *__wrap_calloc(size_t n,size_t s) { if (counting) ++allocations; return __real_calloc(n,s); }
+void *__wrap_realloc(void *p,size_t n) { if (counting) ++allocations; return __real_realloc(p,n); }
+void *__wrap_aligned_alloc(size_t a,size_t n) { if (counting) ++allocations; return __real_aligned_alloc(a,n); }
+void __wrap_free(void *p) { if (counting) ++frees; __real_free(p); }
 int main(int argc, char **argv) {
   assert(argc == 2);
   int64_t expected = strtoll(argv[1], 0, 10);
+  counting = 1;
+  void *p = __wrap_malloc(16); assert(p);
+  p = __wrap_realloc(p,32); assert(p); __wrap_free(p);
+  p = __wrap_calloc(2,8); assert(p); __wrap_free(p);
+  p = __wrap_aligned_alloc(16,32); assert(p); __wrap_free(p);
+  counting = 0;
+  assert(allocations==4 && frees==3);
+  allocations = frees = 0;
+  counting = 1;
   for (unsigned i=0; i<100; ++i) {
     int64_t out = -1;
     assert(oreslang_scalar_entry(0,0,0,0,&out)==0 && out==expected);
   }
+  counting = 0;
   assert(allocations==0 && frees==0);
   return 0;
 }
@@ -68,7 +85,7 @@ int main(int argc, char **argv) {
         let symbols=Command::new("nm").arg("-u").arg(&obj).output().unwrap();
         assert!(symbols.status.success());
         assert!(symbols.stdout.is_empty(), "unexpected external symbol: {}",String::from_utf8_lossy(&symbols.stdout));
-        let link=Command::new("cc").args(["-std=c11","-Wall","-Wextra","-Werror","-Wl,--wrap=malloc","-Wl,--wrap=free"]).arg(&c).arg(&obj).arg("-o").arg(&exe).output().unwrap();
+        let link=Command::new("cc").args(["-std=c11","-Wall","-Wextra","-Werror","-Wl,--wrap=malloc","-Wl,--wrap=calloc","-Wl,--wrap=realloc","-Wl,--wrap=aligned_alloc","-Wl,--wrap=free"]).arg(&c).arg(&obj).arg("-o").arg(&exe).output().unwrap();
         assert!(link.status.success(), "{}",String::from_utf8_lossy(&link.stderr));
         assert!(Command::new(&exe).arg(expected).status().unwrap().success());
     }
