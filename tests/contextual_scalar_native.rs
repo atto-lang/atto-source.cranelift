@@ -23,6 +23,10 @@ int main(void){for(int i=0;i<100;i++){int64_t out=17;int32_t status=oreslang_sca
 "#).unwrap();
     for (s,status,expected) in [
         (source("return Scale::(5,7).apply(7);"),0,42),
+        (source("let n = 5; const x = Scale::(offset=n+2,factor=n); const y = x; set n = 9; return y.apply(7);"),0,42),
+        (source("let n = 2; set n = n+3; return Scale::(n,n+2).apply(7);"),0,42),
+        (source("let flag = true; let n = 6; return Scale::(n,flag == true).apply(7);").replace("int offset","bool offset").replace("factor * value + offset","factor * value"),0,42),
+        (source("let n = 9223372036854775807; const x = Scale::(n+1,7); set n = 5; return Scale::(n,7).apply(7);"),1,17),
         (source("return Scale::(offset=7,factor=5).apply(7);"),0,42),
         (source("const x = Scale::(offset=7,factor=5); const y = x; return y.apply(7);"),0,42),
         (source("const x = Scale::(2,3); const y = Scale::(5,7); return y.apply(7);"),0,42),
@@ -54,5 +58,10 @@ int main(void){for(int i=0;i<100;i++){int64_t out=17;int32_t status=oreslang_sca
         source("return Scale::(5,7).apply(7);").replace("int value","int factor"),
         source("return Scale::(5,7).apply(7);").replace("factor * value + offset","self.x"),
         source("return 1 + Scale::(5,7).apply(7);"),
+        source("let n = 5; set n = true; return Scale::(n,7).apply(7);"),
+        source("let n = 5; const n = Scale::(5,7); return n.apply(7);"),
+        source("const x = Scale::(5,7); let x = 5; return x.apply(7);"),
+        source("const x = Scale::(5,7); set x = 5; return x.apply(7);"),
+        source("let n = n; return Scale::(5,7).apply(7);"),
     ]{let a=build(&s);assert!(!a.status.success()&&a.stdout.is_empty(),"{s}: {:?}",a);}
 }
