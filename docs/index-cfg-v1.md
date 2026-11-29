@@ -1,0 +1,18 @@
+# Experimental canonical scalar CFG evidence
+
+`orescranelift --index-cfg-v1 SOURCE LOGICAL.atto` uses the checked
+linked scalar graph from parse_linked_native and linked_native::validate,
+on current main. It exports the existing atto-index-scalar-cfg-v1 wire
+format rather than an alternate SSA protocol. Integer and Boolean values,
+lexical locals, checked add/subtract/multiply, typed comparisons, Boolean
+not/XOR, positional calls and conditional join block arguments are
+supported by the authored adapter. Unsupported short-circuit expressions,
+named reductions, tuples and other forms reject. Explicit exceptional
+edges are not modeled. Source/output <=1 MiB, 65 functions, 16 parameters
+per function, 128 total blocks, 4096 definitions, 16384 uses, 1024 UTF-8
+bytes for the restricted logical .atto unit. No guest dependency added.
+
+Native compiler emission uses signed-overflow instructions for the checked
+arithmetic labels. The adapter and native regression tests are authored
+but NOT_EXECUTED (local Rust/Cargo unavailable). No actual Cranelift
+compiler, guest, arithmetic trap equivalence or G8 certification claim.
