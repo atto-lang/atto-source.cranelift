@@ -1116,8 +1116,13 @@ impl<'a> Parser<'a> {
 
     fn aggregate_name(&mut self) -> Result<String, String> {
         let name = self.name()?;
-        if name.len() > 128 || is_java_v1_reserved_parameter_name(&name) ||
-            matches!(name.as_str(), "infer" | "main" | "Record" | "Tuple" | "struct" |
+        Self::validate_aggregate_name(&name)?;
+        Ok(name)
+    }
+
+    fn validate_aggregate_name(name: &str) -> Result<(), String> {
+        if name.len() > 128 || is_java_v1_reserved_parameter_name(name) ||
+            matches!(name, "infer" | "main" | "Record" | "Tuple" | "struct" |
                 "record" | "tuple" | "Integer" | "String" | "Bool" | "Any" | "Unknown" |
                 "Object" | "Error" | "Symbol" | "Array" | "List" | "Vector" | "Slice" |
                 "FixedArray" | "FixedList" | "Map" | "Set" | "Pair" | "Entry" | "Option" |
@@ -1135,7 +1140,33 @@ impl<'a> Parser<'a> {
                 "f32" | "f64" | "uint" | "decimal" | "bigint") {
             return Err("E_TYPE_NAME: reserved or oversized aggregate identifier".into());
         }
-        Ok(name)
+        Ok(())
+    }
+
+    // Lookahead is observational: restore lexer cursor, newline and one-shot gate.
+    fn record_literal_ahead(&mut self) -> Result<bool, String> {
+        if !matches!(self.current, Token::Punct(b'(' | b'{')) { return Ok(false); }
+        let saved = (self.pos, self.current, self.newline_before_current, self.allow_aggregate_wrapper_once);
+        let answer = (|| -> Result<bool, String> {
+            self.next()?;
+            if self.current == Token::Punct(b':') { return Ok(true); }
+            if !matches!(self.current, Token::Word(_)) { return Ok(false); }
+            self.next()?;
+            Ok(match self.current {
+                Token::Punct(b':') => !self.next_significant_is(b':') && !self.next_significant_is(b'='),
+                Token::Punct(b'=') => !self.next_significant_is(b'='),
+                _ => false,
+            })
+        })();
+        (self.pos, self.current, self.newline_before_current, self.allow_aggregate_wrapper_once) = saved;
+        answer
+    }
+
+    fn record_const_field(&self, name: &str) -> Result<(bool, i64), String> {
+        self.bindings.iter().find(|(n,_,_)| n == name)
+            .and_then(|(_, value, _)| *value)
+            .map(|value| (false, value))
+            .ok_or_else(|| "E_RECORD_CAPTURE: requires initialized constexpr int".into())
     }
 
     fn aggregate_literal_field(&mut self) -> Result<(bool, i64), String> {
@@ -1188,16 +1219,46 @@ impl<'a> Parser<'a> {
             return Err("local binding count exceeds 64".into());
         }
         self.expect(Token::Punct(b'='))?;
+        self.finish_named_aggregate(kind, name, alias, introduce)
+    }
+
+    fn finish_named_aggregate(&mut self, kind: &'static str, name: String,
+                              alias: Option<String>, introduce: bool) -> Result<(), String> {
         let brace = kind == "struct" || (kind == "Record" && self.current == Token::Punct(b'{'));
         let close = Token::Punct(if brace { b'}' } else { b')' });
         self.expect(Token::Punct(if brace { b'{' } else { b'(' }))?;
+        let mut marked = false;
+        let mut leading_capture = false;
+        // A leading colon followed by a comma or the matching closer is
+        // an explicit Record marker in either delimiter. Otherwise it is
+        // the first lexical capture item, not a distinct runtime value.
+        if kind == "Record" && self.take(Token::Punct(b':'))? {
+            if self.current == close { marked = true; }
+            else if self.take(Token::Punct(b','))? {
+                marked = true;
+                if self.current == close {
+                    return Err(if brace { "E_LITERAL_KIND: empty marker uses {:}" }
+                               else { "E_LITERAL_KIND: empty marker uses (:)" }.into());
+                }
+            } else { leading_capture = true; }
+        }
         let mut fields = std::collections::BTreeMap::new();
         if kind == "struct" && self.current == close {
             return Err("E_EMPTY_AGGREGATE: empty Struct not admitted".into());
         }
         while self.current != close {
             if fields.len() >= 64 { return Err("aggregate field budget exceeded".into()); }
+            let capture = kind == "Record" && (std::mem::take(&mut leading_capture)
+                || self.take(Token::Punct(b':'))?);
             let key = if kind == "Tuple" { fields.len().to_string() } else { self.aggregate_name()? };
+            if fields.contains_key(&key) { return Err("E_DUPLICATE_FIELD: duplicate field".into()); }
+            let bare = marked && (self.current == Token::Punct(b',') || self.current == close);
+            if capture || bare {
+                let value = self.record_const_field(&key)?;
+                fields.insert(key, value);
+                if !self.take(Token::Punct(b','))? { break; }
+                continue;
+            }
             if kind == "Record" {
                 // Only explicit Record wrappers enter this path. A contiguous
                 // := is a field separator, not a standalone Pair value.
@@ -1211,8 +1272,18 @@ impl<'a> Parser<'a> {
             } else if kind == "struct" {
                 self.expect(Token::Punct(b':'))?;
             }
-            if fields.contains_key(&key) { return Err("E_DUPLICATE_FIELD: duplicate field".into()); }
-            fields.insert(key, self.aggregate_literal_field()?);
+            let value = if kind == "Record" {
+                match self.current {
+                    Token::Word(word) if !matches!(word, "true" | "false") => {
+                        let value = self.record_const_field(word)
+                            .map_err(|_| "E_TYPE_INFER_AMBIGUOUS: initialized constexpr int required")?;
+                        self.next()?;
+                        value
+                    }
+                    _ => self.aggregate_literal_field()?,
+                }
+            } else { self.aggregate_literal_field()? };
+            fields.insert(key, value);
             if !self.take(Token::Punct(b','))? { break; }
         }
         self.expect(close)?;
@@ -2110,6 +2181,11 @@ impl<'a> Parser<'a> {
                 self.named_aggregate_locals.insert(name, NamedAggregate {
                     kind: "Tuple", fields: Default::default(),
                 });
+                continue;
+            }
+            if kind == "const" && !typed && self.record_literal_ahead()? {
+                Self::validate_aggregate_name(&name)?;
+                self.finish_named_aggregate("Record", name, None, false)?;
                 continue;
             }
             let initializer = self.expr(0, 0)?;
