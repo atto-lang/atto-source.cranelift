@@ -248,3 +248,28 @@ fn typed_binding_arrow_native_guest() {
         refuses(&format!("fnc main():int{{{body}}}"), &[], "");
     }
 }
+
+#[test]
+fn primitive_declarations_require_explicit_initializers() {
+    for statement in [
+        "int x;",
+        "bool x;",
+        "string x;",
+        "let int x;",
+        "val int x;",
+        "const int x;",
+        "let x: int;",
+        "const x as int;",
+        "const mut int x;",
+        "val x;",
+        "let x;",
+    ] {
+        refuses(
+            &format!("fnc main():int{{{statement}return 42;}}"),
+            &[],
+            "E_MISSING_INITIALIZER",
+        );
+    }
+    accepts("fnc main():int{const x:=42;return x.value;}", &[], "42\n");
+    accepts("fnc main():int{int x=42;return x;}", &[], "42\n");
+}

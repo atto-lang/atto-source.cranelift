@@ -2074,6 +2074,43 @@ impl<'a> Parser<'a> {
     }
     // Separate bounded quantity profile; every admitted quantity is typed
     // before erasure into the existing checked scalar IR.
+    // Diagnose a missing initializer without admitting any new value type.
+    // A bounded lookahead never consumes the authoritative parser's tokens.
+    fn missing_primitive_initializer(&self) -> bool {
+        let qualified = matches!(self.current, Token::Word("let" | "val" | "const"));
+        let primitive = |token| matches!(token, Token::Word("int" | "bool" | "string" | "String"));
+        if !qualified && !primitive(self.current) {
+            return false;
+        }
+        let Ok(mut scan) = Parser::new(&self.input[self.pos..]) else {
+            return false;
+        };
+        if self.current == Token::Word("const") && scan.current == Token::Word("mut")
+            && scan.next().is_err()
+        {
+            return false;
+        }
+        let first = if qualified {
+            let first = scan.current;
+            if scan.next().is_err() {
+                return false;
+            }
+            first
+        } else {
+            self.current
+        };
+        if primitive(first) && matches!(scan.current, Token::Word(_)) {
+            return scan.next().is_ok() && scan.current == Token::Punct(b';');
+        }
+        qualified && matches!(first, Token::Word(_))
+            && (scan.current == Token::Punct(b';')
+                || (matches!(scan.current, Token::Punct(b':') | Token::Word("as"))
+                    && scan.next().is_ok()
+                    && primitive(scan.current)
+                    && scan.next().is_ok()
+                    && scan.current == Token::Punct(b';')))
+    }
+
     fn program(mut self) -> Result<Program, String> {
         if self.current == Token::Word("type")
             || (self.current == Token::Word("define")
@@ -2344,6 +2381,9 @@ impl<'a> Parser<'a> {
         // Ordinary fixed scalar locals admit eager runtime initialization.
         // The file/module define-const environment exception is not local.
         loop {
+            if self.missing_primitive_initializer() {
+                return Err("E_MISSING_INITIALIZER: explicit initializer required".into());
+            }
             let mut kind = match self.current {
                 Token::Word("const") => "const",
                 Token::Word("int") => "int",
