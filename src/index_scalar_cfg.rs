@@ -195,3 +195,38 @@ pub(crate) fn emit(source: &str, unit: &str) -> Result<String, String> {
     Ok(out)
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const CHAIN: &str = "fnc increment(int input): int { return input + 1; }\nfnc twice(int input): int { return input + input; }\nfnc main(): int { return twice(increment(10)); }\n";
+    #[test]
+    fn canonical_chain_and_checked_add() {
+        let out=emit(CHAIN,"src/scalar_chain.atto").unwrap();
+        assert!(out.contains(r#""schema":"atto-index-scalar-cfg-v1""#));
+        assert!(out.contains(r#""source_sha256":"0f1e58f6498709a43f27e086211ab9cf9290ea8b01ec2c7678326669c1472ea6""#));
+        assert!(out.contains(r#"{"id":2,"type":"int","op":"CheckedAdd","left":0,"right":1}"#));
+        assert!(out.contains(r#"{"id":1,"type":"int","op":"Call","target":"increment","args":[0]}"#));
+        assert!(out.contains(r#"{"id":2,"type":"int","op":"Call","target":"twice","args":[1]}"#));
+        assert_eq!(out,emit(CHAIN,"src/scalar_chain.atto").unwrap());
+    }
+    #[test]
+    fn conditional_edges_supply_join_parameter() {
+        let out=emit("fnc main(): int { if true then return 42; fi return 21; }","main.atto").unwrap();
+        assert!(out.contains(r#""op":"branch","condition":0,"yes":{"target":"b1","args":[]},"no":{"target":"b2","args":[]}"#));
+        assert!(out.contains(r#""edge":{"target":"b3","args":[1]}"#));
+        assert!(out.contains(r#""edge":{"target":"b3","args":[2]}"#));
+        assert!(out.contains(r#""id":"b3","params":[{"id":3,"type":"int"}]"#));
+    }
+    #[test]
+    fn invalid_and_unsupported_sources_reject() {
+        for bad in ["fnc main(): int { return missing; }",
+                    "fnc main(): int { return true; }",
+                    "fnc main(): int { return absent(1); }"] {
+            assert!(emit(bad,"main.atto").is_err(),"{bad}");
+        }
+        for bad in ["../main.atto","main.ores","src//main.atto","src/a:b.atto"] {
+            assert!(emit(CHAIN,bad).is_err(),"{bad}");
+        }
+    }
+}
