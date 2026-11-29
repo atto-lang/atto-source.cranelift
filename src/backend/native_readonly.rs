@@ -12,6 +12,63 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{FuncId, Linkage, Module, default_libcall_names};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 
+/// Logical resource facts for the closed readonly lowering profile.
+/// Not a machine-stack bound, allocation observation or qualification token.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReadonlyResourceReceipt {
+    pub root_objects: usize,
+    pub root_payload_bytes: usize,
+    pub guest_call_depth: usize,
+    pub heap_ops: usize,
+}
+
+fn expr_depth(e: &Expr, earlier: &[usize]) -> Result<usize, String> {
+    match e {
+        Expr::Literal(_) | Expr::Local(_) | Expr::Field(_, _) => Ok(0),
+        Expr::Bin(_, left, right) => {
+            Ok(expr_depth(left, earlier)?.max(expr_depth(right, earlier)?))
+        }
+        Expr::Call(i, args) => {
+            let mut depth = *earlier.get(*i).ok_or("E_NATIVE_READONLY: invalid call rank")?;
+            // Arguments execute before the callee frame becomes live.
+            for arg in args {
+                if let Arg::Int(e) = arg {
+                    depth = depth.max(expr_depth(e, earlier)?);
+                }
+            }
+            Ok(depth)
+        }
+    }
+}
+
+fn body_rank(body: &Body, earlier: &[usize]) -> Result<usize, String> {
+    let mut depth = expr_depth(&body.result, earlier)?;
+    for init in &body.locals {
+        depth = depth.max(expr_depth(init, earlier)?);
+    }
+    depth
+        .checked_add(1)
+        .ok_or_else(|| "E_NATIVE_READONLY: call rank overflow".into())
+}
+
+fn resource_receipt(plan: &Plan) -> Result<ReadonlyResourceReceipt, String> {
+    let mut ranks = Vec::with_capacity(plan.helpers().len());
+    for helper in plan.helpers() {
+        ranks.push(body_rank(&helper.body, &ranks)?);
+    }
+    let root_payload_bytes = plan
+        .fields()
+        .len()
+        .checked_mul(8)
+        .ok_or("E_NATIVE_READONLY: payload overflow")?;
+    Ok(ReadonlyResourceReceipt {
+        root_objects: 1,
+        root_payload_bytes,
+        guest_call_depth: body_rank(plan.root(), &ranks)?,
+        heap_ops: 0,
+    })
+}
+
 fn require_ok(b: &mut FunctionBuilder<'_>, bad: Value, failure: Block) {
     let next = b.create_block();
     b.ins().brif(bad, failure, &[], next, &[]);
@@ -188,6 +245,13 @@ pub(crate) fn compile(plan: &Plan) -> Result<Compiled, String> {
     })
 }
 pub(crate) fn object(plan: &Plan) -> Result<Vec<u8>, String> {
+    object_with_receipt(plan).map(|(object, _)| object)
+}
+
+pub(crate) fn object_with_receipt(
+    plan: &Plan,
+) -> Result<(Vec<u8>, ReadonlyResourceReceipt), String> {
+    let receipt = resource_receipt(plan)?;
     let mut flags = settings::builder();
     flags.set("is_pic", "true").map_err(|e| e.to_string())?;
     let isa = cranelift_native::builder()
@@ -198,13 +262,41 @@ pub(crate) fn object(plan: &Plan) -> Result<Vec<u8>, String> {
         .map_err(|e| e.to_string())?;
     let mut module = ObjectModule::new(builder);
     lower(plan, &mut module, Linkage::Export)?;
-    module.finish().emit().map_err(|e| e.to_string())
+    let bytes = module.finish().emit().map_err(|e| e.to_string())?;
+    Ok((bytes, receipt))
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::frontend::native_readonly::parse;
     const S: &str = "// atto-ownership: borrow-default-v1\ndefine class Parcel as pub let int padding = 99; pub let int value = 21; end\nfnc get(Parcel p): int { return p.value; }\nfnc forward(Parcel p): int { return get(p); }\npub fnc main(): int { let p = new Parcel(); return forward(p) + get(p); }";
+    #[test]
+    fn readonly_resource_receipt_tracks_reachable_calls_and_payload() {
+        let (bytes, facts) = object_with_receipt(&parse(S).unwrap()).unwrap();
+        assert!(!bytes.is_empty());
+        assert_eq!(
+            facts,
+            ReadonlyResourceReceipt {
+                root_objects: 1,
+                root_payload_bytes: 16,
+                guest_call_depth: 3,
+                heap_ops: 0,
+            }
+        );
+        let shallow = S.replace("forward(p) + get(p)", "get(p) + get(p)");
+        let (_, facts) = object_with_receipt(&parse(&shallow).unwrap()).unwrap();
+        assert_eq!(facts.guest_call_depth, 2);
+        let wider = S.replace("pub let int value", "pub let int other = 0; pub let int value");
+        let (_, facts) = object_with_receipt(&parse(&wider).unwrap()).unwrap();
+        assert_eq!(facts.root_payload_bytes, 24);
+        let nested = S.replace(
+            "pub fnc main()",
+            "fnc scalar(Parcel p, int n): int { return n; } pub fnc main()",
+        ).replace("forward(p) + get(p)", "scalar(p, forward(p)) + get(p)");
+        let (_, facts) = object_with_receipt(&parse(&nested).unwrap()).unwrap();
+        assert_eq!(facts.guest_call_depth, 3);
+    }
+
     #[test]
     fn readonly_class_native_jit_and_object() {
         let plan = parse(S).unwrap();
