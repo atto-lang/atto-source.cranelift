@@ -43,6 +43,7 @@ jobs:
           cc --version
           nm --version
           node --version
+          cargo test --locked --bin orescranelift bounded_literal_mask_tests -- --nocapture
           cargo build --locked --bin orescranelift
           ATTO_CRANELIFT="$PWD/target/debug/orescranelift" node tests/native_scalar_switch_mask.mjs | tee "$RUNNER_TEMP/mask-guest.log"
           grep -Fx 'CRANELIFT_SWITCH_NATIVE_PASS probes=145 executions=22 negative=8' "$RUNNER_TEMP/mask-guest.log"
