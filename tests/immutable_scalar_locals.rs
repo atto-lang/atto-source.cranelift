@@ -273,3 +273,28 @@ fn primitive_declarations_require_explicit_initializers() {
     accepts("fnc main():int{const x:=42;return x.value;}", &[], "42\n");
     accepts("fnc main():int{int x=42;return x;}", &[], "42\n");
 }
+
+#[test]
+fn explicit_scalar_parameter_rebind_preserves_prior_versions() {
+    for source in [
+        "fnc main(rebind int n):int{set n=n+1;set n=n+1;return n;}",
+        "fnc main(rebind n:int):int{set n=n+2;return n;}",
+        "fnc main(rebind int n):int{val old=n;set n=n+2;return n-old+40;}",
+        "fnc main(rebind int n):int{set n=n+1;return sync task<int>{val x=n+1;return x;};}",
+    ] {
+        accepts(source, &["40"], "42\n");
+        refuses(source, &["9223372036854775807"], "overflow");
+        accepts(source, &["40"], "42\n");
+    }
+    accepts("fnc main(rebind:int):int{return rebind;}", &["42"], "42\n");
+    for (source, diagnostic) in [
+        ("fnc main(int n):int{set n=42;return n;}", "E_IMMUTABLE_REBIND"),
+        ("fnc main(rebind int n):int{n=42;return n;}", "E_EXPLICIT_REBIND"),
+        ("fnc main(rebind int n):int{set missing=42;return n;}", "E_IMMUTABLE_REBIND"),
+        ("fnc main(rebind rebind int n):int{return n;}", "E_SYNTAX"),
+        ("fnc main(rebind int n):int{set n=42;set n=missing;return n;}", "unbound"),
+        ("fnc main(rebind int n):int{set n=41;return sync task<int>{val x=n;set n=42;return x;};}", "E_TASK_LOCAL"),
+    ] {
+        refuses(source, &["40"], diagnostic);
+    }
+}
