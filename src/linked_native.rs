@@ -610,7 +610,7 @@ fn emit_expr(
     }
 }
 
-fn signature(module: &JITModule, helper_params: Option<usize>) -> cranelift_codegen::ir::Signature {
+fn signature(module: &impl Module, helper_params: Option<usize>) -> cranelift_codegen::ir::Signature {
     let mut signature = module.make_signature();
     if let Some(n) = helper_params {
         for _ in 0..n {
@@ -638,40 +638,12 @@ struct Prepared {
     clif: String,
 }
 
-fn prepare(program: &[ScalarFn]) -> Result<Prepared, String> {
-    validate(program)?;
-    let jit = JITBuilder::new(default_libcall_names()).map_err(|e| e.to_string())?;
-    let mut module = JITModule::new(jit);
-    let mut ids = HashMap::new();
-    let mut signatures = HashMap::new();
-    for (index, function) in program.iter().enumerate() {
+fn prepare_function(
+    module: &mut impl Module, program: &[ScalarFn], function: &ScalarFn,
+    ids: &HashMap<String,FuncId>,
+    signatures: &HashMap<String,cranelift_codegen::ir::Signature>,
+) -> Result<cranelift_codegen::Context,String> {
         let is_entry = function.name == "main";
-        let sig = signature(
-            &module,
-            if is_entry {
-                None
-            } else {
-                Some(function.params.len() + if function.name == NAMED_STAGE { 1 } else { 0 })
-            },
-        );
-        let symbol = if is_entry {
-            "atto_link_entry".to_owned()
-        } else {
-            format!("atto_link_helper_{index}")
-        };
-        let id = module
-            .declare_function(&symbol, Linkage::Local, &sig)
-            .map_err(|e| format!("E_LINK_DECLARE {e}"))?;
-        ids.insert(function.name.clone(), id);
-        signatures.insert(function.name.clone(), sig);
-    }
-    let entry = *ids.get("main").ok_or("E_LINK_MAIN_REQUIRED")?;
-    let mut contexts = Vec::with_capacity(program.len());
-    let mut clif = String::new();
-
-    for function in program {
-        let is_entry = function.name == "main";
-        let id = ids[&function.name];
         let mut ctx = module.make_context();
         ctx.func.signature = signatures[&function.name].clone();
         // Imports are declared before any body is emitted, supporting
@@ -726,6 +698,43 @@ fn prepare(program: &[ScalarFn]) -> Result<Prepared, String> {
         b.finalize(module.target_config());
         cranelift_codegen::verify_function(&ctx.func, module.isa())
             .map_err(|e| format!("E_LINK_CLIF_VERIFY {e}"))?;
+    Ok(ctx)
+}
+
+fn prepare(program: &[ScalarFn]) -> Result<Prepared, String> {
+    validate(program)?;
+    let jit = JITBuilder::new(default_libcall_names()).map_err(|e| e.to_string())?;
+    let mut module = JITModule::new(jit);
+    let mut ids = HashMap::new();
+    let mut signatures = HashMap::new();
+    for (index, function) in program.iter().enumerate() {
+        let is_entry = function.name == "main";
+        let sig = signature(
+            &module,
+            if is_entry {
+                None
+            } else {
+                Some(function.params.len() + if function.name == NAMED_STAGE { 1 } else { 0 })
+            },
+        );
+        let symbol = if is_entry {
+            "atto_link_entry".to_owned()
+        } else {
+            format!("atto_link_helper_{index}")
+        };
+        let id = module
+            .declare_function(&symbol, Linkage::Local, &sig)
+            .map_err(|e| format!("E_LINK_DECLARE {e}"))?;
+        ids.insert(function.name.clone(), id);
+        signatures.insert(function.name.clone(), sig);
+    }
+    let entry = *ids.get("main").ok_or("E_LINK_MAIN_REQUIRED")?;
+    let mut contexts = Vec::with_capacity(program.len());
+    let mut clif = String::new();
+
+    for function in program {
+        let id=ids[&function.name];
+        let ctx=prepare_function(&mut module,program,function,&ids,&signatures)?;
         clif.push_str(&format!("; linked function {}\n", function.name));
         clif.push_str(&ctx.func.display().to_string());
         clif.push('\n');
@@ -738,6 +747,12 @@ fn prepare(program: &[ScalarFn]) -> Result<Prepared, String> {
         clif,
     })
 }
+
+#[cfg(all(target_os="linux",target_arch="x86_64"))]
+#[path="linked_aot_objects.rs"]
+mod aot_objects;
+#[cfg(all(target_os="linux",target_arch="x86_64"))]
+pub use aot_objects::LinkedObjectSession;
 
 /// IR-only inspection: never define or finalize executable JIT allocations.
 pub fn render_ir(program: &[ScalarFn]) -> Result<String, String> {
