@@ -187,12 +187,30 @@ fn do_inline_void_only_diagnostics_reject_before_clif_or_execution() {
 #[test]
 fn inline_task_lexical_slots_and_explicit_rebinding() {
     for (source, args) in [
-        ("fnc main():int {return sync task<int> {val int n=40;return n+2;};}", &[][..]),
-        ("fnc main(v:int):int {val x=v+1;return sync task<int> {val y=x+1;return y;};}", &["40"][..]),
-        ("fnc main():int {return sync task<int> {val x=40;return sync task<int> {val y=x+2;return y;};};}", &[]),
-        ("fnc main():int {do sync task {val x=42;return;};return 42;}", &[]),
-        ("fnc main():int {return sync task {let int x=20;val before=x;set x=22;return before+x;};}", &[]),
-        ("fnc main():int {return sync task {let x=40;let x=x+2;return x;};}", &[]),
+        (
+            "fnc main():int {return sync task<int> {val int n=40;return n+2;};}",
+            &[][..],
+        ),
+        (
+            "fnc main(v:int):int {val x=v+1;return sync task<int> {val y=x+1;return y;};}",
+            &["40"][..],
+        ),
+        (
+            "fnc main():int {return sync task<int> {val x=40;return sync task<int> {val y=x+2;return y;};};}",
+            &[],
+        ),
+        (
+            "fnc main():int {do sync task {val x=42;return;};return 42;}",
+            &[],
+        ),
+        (
+            "fnc main():int {return sync task {let int x=20;val before=x;set x=22;return before+x;};}",
+            &[],
+        ),
+        (
+            "fnc main():int {return sync task {let x=40;let x=x+2;return x;};}",
+            &[],
+        ),
     ] {
         let fixture = Source::new(source);
         for mode in ["check", "ir", "run"] {

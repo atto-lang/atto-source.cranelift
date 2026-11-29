@@ -143,7 +143,10 @@ fn const_seq_folds_proven_constants_but_preserves_eager_runtime_traps() {
             Some(1),
             "{source}: discarded operand must trap"
         );
-        assert!(output.stdout.is_empty(), "{source}: no result after failed initializer");
+        assert!(
+            output.stdout.is_empty(),
+            "{source}: no result after failed initializer"
+        );
         assert!(
             String::from_utf8_lossy(&output.stderr).contains(diagnostic),
             "{source}: {}",

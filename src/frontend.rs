@@ -1152,17 +1152,23 @@ impl<'a> Parser<'a> {
             let mut mutable_locals = std::collections::BTreeSet::new();
             loop {
                 let mutable = self.take(Token::Word("let"))?;
-                let fixed = !mutable && (self.take(Token::Word("val"))?
-                    || self.take(Token::Word("const"))?);
+                let fixed = !mutable
+                    && (self.take(Token::Word("val"))? || self.take(Token::Word("const"))?);
                 let write = !mutable && !fixed && self.take(Token::Word("set"))?;
                 if !mutable && !fixed && !write {
                     break;
                 }
                 let typed = !write && self.take(Token::Word("int"))?;
                 let name = self.name()?;
-                let previous = self.bindings.iter().position(|(known, _, _)| known == &name);
+                let previous = self
+                    .bindings
+                    .iter()
+                    .position(|(known, _, _)| known == &name);
                 if is_java_v1_reserved_parameter_name(&name)
-                    || matches!(name.as_str(), "sync" | "task" | "yield" | "Integer" | "main" | "int" | "seq" | "set")
+                    || matches!(
+                        name.as_str(),
+                        "sync" | "task" | "yield" | "Integer" | "main" | "int" | "seq" | "set"
+                    )
                     || self.named_aggregate_locals.contains_key(&name)
                     || self.named_aggregate_types.contains_key(&name)
                 {
@@ -1214,7 +1220,9 @@ impl<'a> Parser<'a> {
                 || (payload == Some(true) && value.is_none())
                 || (payload == Some(false) && value.is_some())
             {
-                return Err("E_TASK_RETURN_TYPE: inline task payload and return do not agree".into());
+                return Err(
+                    "E_TASK_RETURN_TYPE: inline task payload and return do not agree".into(),
+                );
             }
             let value = match value {
                 Some(value) => value,
@@ -1277,23 +1285,109 @@ impl<'a> Parser<'a> {
     }
 
     fn validate_aggregate_name(name: &str) -> Result<(), String> {
-        if name.len() > 128 || is_java_v1_reserved_parameter_name(name) ||
-            matches!(name, "infer" | "main" | "Record" | "Tuple" | "struct" |
-                "record" | "tuple" | "Integer" | "String" | "Bool" | "Any" | "Unknown" |
-                "Object" | "Error" | "Symbol" | "Array" | "List" | "Vector" | "Slice" |
-                "FixedArray" | "FixedList" | "Map" | "Set" | "Pair" | "Entry" | "Option" |
-                "Result" | "Future" | "Channel" | "ActorId" | "ActorRef" | "Mutex" |
-                "MutexGuard" | "SharedMutex" | "Generator" | "Iterator" | "Function" |
-                "Fnc" | "string" | "bool" | "float" | "int" | "i64" | "void" | "self" |
-                "seq" | "sync" | "task" | "yield" | "unsafe" | "pipe" | "rpipe" |
-                "using" | "pure" | "begin" | "maybe" | "persistent" | "durable" |
-                "guard" | "boolean" | "Pointer" | "ActorMail" | "ReadLoan" | "WriteLoan" |
-                "Atomic" | "AtomicRef" | "AtomicBool" | "AtomicInt" | "AtomicLong" |
-                "AtomicI8" | "AtomicI16" | "AtomicI32" | "AtomicI64" | "AtomicU8" |
-                "AtomicU16" | "AtomicU32" | "AtomicU64" | "Arc" | "Weak" | "Box" | "Rc" |
-                "RwLock" | "RwLockReadGuard" | "RwLockWriteGuard" | "UnsafeCell" |
-                "i8" | "i16" | "i32" | "u8" | "u16" | "u32" | "u64" |
-                "f32" | "f64" | "uint" | "decimal" | "bigint") {
+        if name.len() > 128
+            || is_java_v1_reserved_parameter_name(name)
+            || matches!(
+                name,
+                "infer"
+                    | "main"
+                    | "Record"
+                    | "Tuple"
+                    | "struct"
+                    | "record"
+                    | "tuple"
+                    | "Integer"
+                    | "String"
+                    | "Bool"
+                    | "Any"
+                    | "Unknown"
+                    | "Object"
+                    | "Error"
+                    | "Symbol"
+                    | "Array"
+                    | "List"
+                    | "Vector"
+                    | "Slice"
+                    | "FixedArray"
+                    | "FixedList"
+                    | "Map"
+                    | "Set"
+                    | "Pair"
+                    | "Entry"
+                    | "Option"
+                    | "Result"
+                    | "Future"
+                    | "Channel"
+                    | "ActorId"
+                    | "ActorRef"
+                    | "Mutex"
+                    | "MutexGuard"
+                    | "SharedMutex"
+                    | "Generator"
+                    | "Iterator"
+                    | "Function"
+                    | "Fnc"
+                    | "string"
+                    | "bool"
+                    | "float"
+                    | "int"
+                    | "i64"
+                    | "void"
+                    | "self"
+                    | "seq"
+                    | "sync"
+                    | "task"
+                    | "yield"
+                    | "unsafe"
+                    | "pipe"
+                    | "rpipe"
+                    | "using"
+                    | "pure"
+                    | "begin"
+                    | "maybe"
+                    | "persistent"
+                    | "durable"
+                    | "guard"
+                    | "boolean"
+                    | "Pointer"
+                    | "ActorMail"
+                    | "ReadLoan"
+                    | "WriteLoan"
+                    | "Atomic"
+                    | "AtomicRef"
+                    | "AtomicBool"
+                    | "AtomicInt"
+                    | "AtomicLong"
+                    | "AtomicI8"
+                    | "AtomicI16"
+                    | "AtomicI32"
+                    | "AtomicI64"
+                    | "AtomicU8"
+                    | "AtomicU16"
+                    | "AtomicU32"
+                    | "AtomicU64"
+                    | "Arc"
+                    | "Weak"
+                    | "Box"
+                    | "Rc"
+                    | "RwLock"
+                    | "RwLockReadGuard"
+                    | "RwLockWriteGuard"
+                    | "UnsafeCell"
+                    | "i8"
+                    | "i16"
+                    | "i32"
+                    | "u8"
+                    | "u16"
+                    | "u32"
+                    | "u64"
+                    | "f32"
+                    | "f64"
+                    | "uint"
+                    | "decimal"
+                    | "bigint"
+            )
+        {
             return Err("E_TYPE_NAME: reserved or oversized aggregate identifier".into());
         }
         Ok(())
@@ -1301,25 +1395,45 @@ impl<'a> Parser<'a> {
 
     // Lookahead is observational: restore lexer cursor, newline and one-shot gate.
     fn record_literal_ahead(&mut self) -> Result<bool, String> {
-        if !matches!(self.current, Token::Punct(b'(' | b'{')) { return Ok(false); }
-        let saved = (self.pos, self.current, self.newline_before_current, self.allow_aggregate_wrapper_once);
+        if !matches!(self.current, Token::Punct(b'(' | b'{')) {
+            return Ok(false);
+        }
+        let saved = (
+            self.pos,
+            self.current,
+            self.newline_before_current,
+            self.allow_aggregate_wrapper_once,
+        );
         let answer = (|| -> Result<bool, String> {
             self.next()?;
-            if self.current == Token::Punct(b':') { return Ok(true); }
-            if !matches!(self.current, Token::Word(_)) { return Ok(false); }
+            if self.current == Token::Punct(b':') {
+                return Ok(true);
+            }
+            if !matches!(self.current, Token::Word(_)) {
+                return Ok(false);
+            }
             self.next()?;
             Ok(match self.current {
-                Token::Punct(b':') => !self.next_significant_is(b':') && !self.next_significant_is(b'='),
+                Token::Punct(b':') => {
+                    !self.next_significant_is(b':') && !self.next_significant_is(b'=')
+                }
                 Token::Punct(b'=') => !self.next_significant_is(b'='),
                 _ => false,
             })
         })();
-        (self.pos, self.current, self.newline_before_current, self.allow_aggregate_wrapper_once) = saved;
+        (
+            self.pos,
+            self.current,
+            self.newline_before_current,
+            self.allow_aggregate_wrapper_once,
+        ) = saved;
         answer
     }
 
     fn record_const_field(&self, name: &str) -> Result<(bool, i64), String> {
-        self.bindings.iter().find(|(n,_,_)| n == name)
+        self.bindings
+            .iter()
+            .find(|(n, _, _)| n == name)
             .and_then(|(_, value, _)| *value)
             .map(|value| (false, value))
             .ok_or_else(|| "E_RECORD_CAPTURE: requires initialized constexpr int".into())
@@ -1359,14 +1473,22 @@ impl<'a> Parser<'a> {
         let mut at = self.pos;
         loop {
             let width = whitespace_width(bytes, at);
-            if width != 0 { at += width; continue; }
+            if width != 0 {
+                at += width;
+                continue;
+            }
             if bytes.get(at..at.saturating_add(2)) == Some(&b"//"[..]) {
                 at += 2;
-                while at < bytes.len() && line_break_width(bytes, at) == 0 { at += 1; }
+                while at < bytes.len() && line_break_width(bytes, at) == 0 {
+                    at += 1;
+                }
                 continue;
             }
             if bytes.get(at..at.saturating_add(2)) == Some(&b"/*"[..]) {
-                at = match skip_block_comment(bytes, at) { Ok(end) => end, Err(_) => return false };
+                at = match skip_block_comment(bytes, at) {
+                    Ok(end) => end,
+                    Err(_) => return false,
+                };
                 continue;
             }
             return bytes.get(at..at.saturating_add(2)) == Some(&b":="[..]);
@@ -1374,7 +1496,8 @@ impl<'a> Parser<'a> {
     }
 
     fn take_pair_separator(&mut self) -> Result<bool, String> {
-        if self.current != Token::Punct(b':') || self.input.as_bytes().get(self.pos) != Some(&b'=') {
+        if self.current != Token::Punct(b':') || self.input.as_bytes().get(self.pos) != Some(&b'=')
+        {
             return Ok(false);
         }
         self.next()?;
@@ -1386,11 +1509,18 @@ impl<'a> Parser<'a> {
     // Only a complete factory followed by the local statement terminator
     // selects stored Pair admission; lookahead uses bounded lexer tokens.
     fn stored_pair_factory_ahead(&self) -> bool {
-        if self.current != Token::Word("Pair") { return false; }
-        let Ok(mut scan) = Parser::new(&self.input[self.pos..]) else { return false };
-        if scan.expect(Token::Punct(b'.')).is_err() ||
-           scan.expect(Token::Word("of")).is_err() ||
-           scan.expect(Token::Punct(b'(')).is_err() { return false; }
+        if self.current != Token::Word("Pair") {
+            return false;
+        }
+        let Ok(mut scan) = Parser::new(&self.input[self.pos..]) else {
+            return false;
+        };
+        if scan.expect(Token::Punct(b'.')).is_err()
+            || scan.expect(Token::Word("of")).is_err()
+            || scan.expect(Token::Punct(b'(')).is_err()
+        {
+            return false;
+        }
         let mut depth = 1usize;
         for _ in 0..MAX_NODES {
             match scan.current {
@@ -1404,7 +1534,9 @@ impl<'a> Parser<'a> {
                 }
                 _ => {}
             }
-            if scan.next().is_err() { return false; }
+            if scan.next().is_err() {
+                return false;
+            }
         }
         false
     }
@@ -1412,11 +1544,15 @@ impl<'a> Parser<'a> {
     fn local_pair_key(&mut self) -> Result<String, String> {
         if let Token::Quoted(raw) = self.current {
             let bytes = raw.as_bytes();
-            if bytes.len() < 2 || !matches!(bytes[0], b'\'' | b'"') ||
-               !bytes[1..bytes.len()-1].iter().all(|c| (32..=126).contains(c) && *c != 92 && *c != 36) {
+            if bytes.len() < 2
+                || !matches!(bytes[0], b'\'' | b'"')
+                || !bytes[1..bytes.len() - 1]
+                    .iter()
+                    .all(|c| (32..=126).contains(c) && *c != 92 && *c != 36)
+            {
                 return Err("E_PAIR_KEY_UNSUPPORTED: plain literal string required".into());
             }
-            let key = raw[1..raw.len()-1].to_owned();
+            let key = raw[1..raw.len() - 1].to_owned();
             self.next()?;
             return Ok(key);
         }
@@ -1424,32 +1560,47 @@ impl<'a> Parser<'a> {
     }
 
     fn publish_local_pair(&mut self, name: String, key: String, value: i64) -> Result<(), String> {
-        if name == "Pair" || self.parameters.iter().any(|n| n == "Pair") ||
-           self.bindings.iter().any(|(n,_,_)| n == "Pair") {
+        if name == "Pair"
+            || self.parameters.iter().any(|n| n == "Pair")
+            || self.bindings.iter().any(|(n, _, _)| n == "Pair")
+        {
             return Err("E_PAIR_SCOPE_UNSUPPORTED: competing Pair name".into());
         }
-        if self.parameters.contains(&name) || self.bindings.iter().any(|(n,_,_)| n == &name) ||
-           self.named_aggregate_locals.contains_key(&name) ||
-           self.named_aggregate_types.contains_key(&name) {
+        if self.parameters.contains(&name)
+            || self.bindings.iter().any(|(n, _, _)| n == &name)
+            || self.named_aggregate_locals.contains_key(&name)
+            || self.named_aggregate_types.contains_key(&name)
+        {
             return Err("E_DUPLICATE: duplicate Pair local".into());
         }
         if self.named_aggregate_locals.len() + self.bindings.len() >= MAX_LOCALS {
             return Err("local binding count exceeds 64".into());
         }
-        self.named_aggregate_locals.insert(name.clone(), NamedAggregate {
-            kind: "Pair", fields: std::collections::BTreeMap::from([("value".into(), (false, value))])
-        });
+        self.named_aggregate_locals.insert(
+            name.clone(),
+            NamedAggregate {
+                kind: "Pair",
+                fields: std::collections::BTreeMap::from([("value".into(), (false, value))]),
+            },
+        );
         self.local_pair_keys.insert(name, key);
         Ok(())
     }
 
-    fn local_pair_payload(&mut self, name: String, key: String, factory: bool) -> Result<(), String> {
+    fn local_pair_payload(
+        &mut self,
+        name: String,
+        key: String,
+        factory: bool,
+    ) -> Result<(), String> {
         // The existing checked constant evaluator is authoritative. No
         // runtime effect, parameter, owned value or mutable alias is erased.
         let expr = self.expr(0, 0)?;
         validate_ast_depth(&expr)?;
         let value = eval_const_i64(&expr)?;
-        if factory { self.expect(Token::Punct(b')'))?; }
+        if factory {
+            self.expect(Token::Punct(b')'))?;
+        }
         self.expect(Token::Punct(b';'))?;
         self.publish_local_pair(name, key, value)
     }
@@ -1462,11 +1613,25 @@ impl<'a> Parser<'a> {
         let name = self.aggregate_name()?;
         self.expect(Token::Punct(b'='))?;
         let origin = self.aggregate_name()?;
-        let key = self.local_pair_keys.get(&origin).ok_or("E_PAIR_TYPE: expected local Pair<int>")?.clone();
-        let row = self.named_aggregate_locals.get(&origin).ok_or("E_PAIR_TYPE: missing Pair provenance")?;
-        if row.kind != "Pair" { return Err("E_PAIR_TYPE: incompatible aggregate kind".into()); }
-        let &(is_bool, value) = row.fields.get("value").ok_or("E_PAIR_TYPE: missing Pair payload")?;
-        if is_bool { return Err("E_PAIR_TYPE: expected int payload".into()); }
+        let key = self
+            .local_pair_keys
+            .get(&origin)
+            .ok_or("E_PAIR_TYPE: expected local Pair<int>")?
+            .clone();
+        let row = self
+            .named_aggregate_locals
+            .get(&origin)
+            .ok_or("E_PAIR_TYPE: missing Pair provenance")?;
+        if row.kind != "Pair" {
+            return Err("E_PAIR_TYPE: incompatible aggregate kind".into());
+        }
+        let &(is_bool, value) = row
+            .fields
+            .get("value")
+            .ok_or("E_PAIR_TYPE: missing Pair payload")?;
+        if is_bool {
+            return Err("E_PAIR_TYPE: expected int payload".into());
+        }
         self.expect(Token::Punct(b';'))?;
         self.publish_local_pair(name, key, value)
     }
@@ -1520,8 +1685,13 @@ impl<'a> Parser<'a> {
         self.finish_named_aggregate(kind, name, alias, introduce)
     }
 
-    fn finish_named_aggregate(&mut self, kind: &'static str, name: String,
-                              alias: Option<String>, introduce: bool) -> Result<(), String> {
+    fn finish_named_aggregate(
+        &mut self,
+        kind: &'static str,
+        name: String,
+        alias: Option<String>,
+        introduce: bool,
+    ) -> Result<(), String> {
         let brace = kind == "struct" || (kind == "Record" && self.current == Token::Punct(b'{'));
         let close = Token::Punct(if brace { b'}' } else { b')' });
         self.expect(Token::Punct(if brace { b'{' } else { b'(' }))?;
@@ -1531,30 +1701,47 @@ impl<'a> Parser<'a> {
         // an explicit Record marker in either delimiter. Otherwise it is
         // the first lexical capture item, not a distinct runtime value.
         if kind == "Record" && self.take(Token::Punct(b':'))? {
-            if self.current == close { marked = true; }
-            else if self.take(Token::Punct(b','))? {
+            if self.current == close {
+                marked = true;
+            } else if self.take(Token::Punct(b','))? {
                 marked = true;
                 if self.current == close {
-                    return Err(if brace { "E_LITERAL_KIND: empty marker uses {:}" }
-                               else { "E_LITERAL_KIND: empty marker uses (:)" }.into());
+                    return Err(if brace {
+                        "E_LITERAL_KIND: empty marker uses {:}"
+                    } else {
+                        "E_LITERAL_KIND: empty marker uses (:)"
+                    }
+                    .into());
                 }
-            } else { leading_capture = true; }
+            } else {
+                leading_capture = true;
+            }
         }
         let mut fields = std::collections::BTreeMap::new();
         if kind == "struct" && self.current == close {
             return Err("E_EMPTY_AGGREGATE: empty Struct not admitted".into());
         }
         while self.current != close {
-            if fields.len() >= 64 { return Err("aggregate field budget exceeded".into()); }
-            let capture = kind == "Record" && (std::mem::take(&mut leading_capture)
-                || self.take(Token::Punct(b':'))?);
-            let key = if kind == "Tuple" { fields.len().to_string() } else { self.aggregate_name()? };
-            if fields.contains_key(&key) { return Err("E_DUPLICATE_FIELD: duplicate field".into()); }
+            if fields.len() >= 64 {
+                return Err("aggregate field budget exceeded".into());
+            }
+            let capture = kind == "Record"
+                && (std::mem::take(&mut leading_capture) || self.take(Token::Punct(b':'))?);
+            let key = if kind == "Tuple" {
+                fields.len().to_string()
+            } else {
+                self.aggregate_name()?
+            };
+            if fields.contains_key(&key) {
+                return Err("E_DUPLICATE_FIELD: duplicate field".into());
+            }
             let bare = marked && (self.current == Token::Punct(b',') || self.current == close);
             if capture || bare {
                 let value = self.record_const_field(&key)?;
                 fields.insert(key, value);
-                if !self.take(Token::Punct(b','))? { break; }
+                if !self.take(Token::Punct(b','))? {
+                    break;
+                }
                 continue;
             }
             if kind == "Record" {
@@ -1575,16 +1762,21 @@ impl<'a> Parser<'a> {
             let value = if kind == "Record" {
                 match self.current {
                     Token::Word(word) if !matches!(word, "true" | "false") => {
-                        let value = self.record_const_field(word)
-                            .map_err(|_| "E_TYPE_INFER_AMBIGUOUS: initialized constexpr int required")?;
+                        let value = self.record_const_field(word).map_err(
+                            |_| "E_TYPE_INFER_AMBIGUOUS: initialized constexpr int required",
+                        )?;
                         self.next()?;
                         value
                     }
                     _ => self.aggregate_literal_field()?,
                 }
-            } else { self.aggregate_literal_field()? };
+            } else {
+                self.aggregate_literal_field()?
+            };
             fields.insert(key, value);
-            if !self.take(Token::Punct(b','))? { break; }
+            if !self.take(Token::Punct(b','))? {
+                break;
+            }
         }
         self.expect(close)?;
         self.expect(Token::Punct(b';'))?;
@@ -2207,7 +2399,8 @@ impl<'a> Parser<'a> {
         let Ok(mut scan) = Parser::new(&self.input[self.pos..]) else {
             return false;
         };
-        if self.current == Token::Word("const") && scan.current == Token::Word("mut")
+        if self.current == Token::Word("const")
+            && scan.current == Token::Word("mut")
             && scan.next().is_err()
         {
             return false;
@@ -2224,7 +2417,8 @@ impl<'a> Parser<'a> {
         if primitive(first) && matches!(scan.current, Token::Word(_)) {
             return scan.next().is_ok() && scan.current == Token::Punct(b';');
         }
-        qualified && matches!(first, Token::Word(_))
+        qualified
+            && matches!(first, Token::Word(_))
             && (scan.current == Token::Punct(b';')
                 || (matches!(scan.current, Token::Punct(b':') | Token::Word("as"))
                     && scan.next().is_ok()
@@ -2404,8 +2598,8 @@ impl<'a> Parser<'a> {
         let mut rebindable = std::collections::BTreeSet::new();
         if !self.take(Token::Punct(b')'))? {
             loop {
-                let rebind = self.current == Token::Word("rebind")
-                    && !self.next_significant_is(b':');
+                let rebind =
+                    self.current == Token::Word("rebind") && !self.next_significant_is(b':');
                 if rebind {
                     self.next()?;
                     if self.current == Token::Word("rebind") && !self.next_significant_is(b':') {
@@ -2578,9 +2772,15 @@ impl<'a> Parser<'a> {
                 return Err("local binding count exceeds 64".into());
             }
             self.expect(Token::Punct(b'='))?;
-            if kind == "const" && !typed && matches!(self.current, Token::Word(_) | Token::Quoted(_)) && self.pair_separator_ahead() {
+            if kind == "const"
+                && !typed
+                && matches!(self.current, Token::Word(_) | Token::Quoted(_))
+                && self.pair_separator_ahead()
+            {
                 let key = self.local_pair_key()?;
-                if !self.take_pair_separator()? { return Err("E_PAIR_SYNTAX: expected contiguous :=".into()); }
+                if !self.take_pair_separator()? {
+                    return Err("E_PAIR_SYNTAX: expected contiguous :=".into());
+                }
                 self.local_pair_payload(name, key, false)?;
                 continue;
             }
@@ -2611,9 +2811,13 @@ impl<'a> Parser<'a> {
                 self.expect(Token::Punct(b'('))?;
                 self.expect(Token::Punct(b')'))?;
                 self.expect(Token::Punct(b';'))?;
-                self.named_aggregate_locals.insert(name, NamedAggregate {
-                    kind: "Tuple", fields: Default::default(),
-                });
+                self.named_aggregate_locals.insert(
+                    name,
+                    NamedAggregate {
+                        kind: "Tuple",
+                        fields: Default::default(),
+                    },
+                );
                 continue;
             }
             if kind == "const" && !typed && self.record_literal_ahead()? {
@@ -2649,7 +2853,9 @@ impl<'a> Parser<'a> {
             self.next()?;
             let name = self.name()?;
             if !rebindable.contains(&name) {
-                return Err("E_IMMUTABLE_REBIND: set requires a rebindable scalar parameter".into());
+                return Err(
+                    "E_IMMUTABLE_REBIND: set requires a rebindable scalar parameter".into(),
+                );
             }
             if self.local_initializers.len() >= MAX_LOCALS {
                 return Err("local binding count exceeds 64".into());
@@ -3809,41 +4015,85 @@ fn parse_scalar_binding_transfer(text: &str) -> Result<Program, String> {
     const ERR: &str = "E_BINDING_TRANSFER_PROFILE";
     let mut p = Parser::new(text)?;
     p.take(Token::Word("pub"))?;
-    for token in [Token::Word("fnc"), Token::Word("main"),
-        Token::Punct(b'('), Token::Punct(b')'), Token::Punct(b':'),
-        Token::Word("int"), Token::Punct(b'{')]
-    {
+    for token in [
+        Token::Word("fnc"),
+        Token::Word("main"),
+        Token::Punct(b'('),
+        Token::Punct(b')'),
+        Token::Punct(b':'),
+        Token::Word("int"),
+        Token::Punct(b'{'),
+    ] {
         p.expect(token)?;
     }
     fn name(p: &mut Parser<'_>) -> Result<String, String> {
-        let Token::Word(word) = p.current else { return Err(ERR.into()); };
+        let Token::Word(word) = p.current else {
+            return Err(ERR.into());
+        };
         if !word.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
             || !word.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
             || is_java_v1_reserved_parameter_name(word)
-            || matches!(word, "set" | "main" | "int" | "bool" | "boolean" | "seq" | "sync" | "yield" | "ref" | "deref" | "unref" | "drop" | "move" | "pin" | "freeze" | "weak" | "share" | "borrow" | "copy" | "take")
-        { return Err(ERR.into()); }
+            || matches!(
+                word,
+                "set"
+                    | "main"
+                    | "int"
+                    | "bool"
+                    | "boolean"
+                    | "seq"
+                    | "sync"
+                    | "yield"
+                    | "ref"
+                    | "deref"
+                    | "unref"
+                    | "drop"
+                    | "move"
+                    | "pin"
+                    | "freeze"
+                    | "weak"
+                    | "share"
+                    | "borrow"
+                    | "copy"
+                    | "take"
+            )
+        {
+            return Err(ERR.into());
+        }
         p.name()
     }
-    fn scalar(p: &mut Parser<'_>, slots: &std::collections::BTreeMap<String, usize>) -> Result<Expr, String> {
+    fn scalar(
+        p: &mut Parser<'_>,
+        slots: &std::collections::BTreeMap<String, usize>,
+    ) -> Result<Expr, String> {
         if let Token::Number(n) = p.current {
-            let value = integer_digits(n)?.parse::<i64>().map_err(|_| ERR.to_owned())?;
+            let value = integer_digits(n)?
+                .parse::<i64>()
+                .map_err(|_| ERR.to_owned())?;
             p.next()?;
             return p.node(Expr::Literal(value));
         }
         let source = name(p)?;
         p.node(Expr::Local(*slots.get(&source).ok_or(ERR)?))
     }
-    fn sum(p: &mut Parser<'_>, slots: &std::collections::BTreeMap<String, usize>) -> Result<Expr, String> {
+    fn sum(
+        p: &mut Parser<'_>,
+        slots: &std::collections::BTreeMap<String, usize>,
+    ) -> Result<Expr, String> {
         let mut result = scalar(p, slots)?;
         for _ in 0..MAX_LOCALS {
             if !matches!(p.current, Token::Punct(b'+' | b'-')) {
                 return Ok(result);
             }
             let add = p.take(Token::Punct(b'+'))?;
-            if !add { p.expect(Token::Punct(b'-'))?; }
+            if !add {
+                p.expect(Token::Punct(b'-'))?;
+            }
             let right = scalar(p, slots)?;
-            result = p.node(if add { Expr::Add(Box::new(result), Box::new(right)) }
-                else { Expr::Sub(Box::new(result), Box::new(right)) })?;
+            result = p.node(if add {
+                Expr::Add(Box::new(result), Box::new(right))
+            } else {
+                Expr::Sub(Box::new(result), Box::new(right))
+            })?;
         }
         Err(ERR.into())
     }
@@ -3851,7 +4101,9 @@ fn parse_scalar_binding_transfer(text: &str) -> Result<Program, String> {
     let mut locals = Vec::new();
     let mut saw_arrow = false;
     while p.current != Token::Word("return") {
-        if locals.len() >= MAX_LOCALS { return Err(ERR.into()); }
+        if locals.len() >= MAX_LOCALS {
+            return Err(ERR.into());
+        }
         let declaration = p.take(Token::Word("let"))?;
         if declaration {
             p.take(Token::Word("int"))?;
@@ -3859,7 +4111,9 @@ fn parse_scalar_binding_transfer(text: &str) -> Result<Program, String> {
             p.expect(Token::Word("set"))?;
         }
         let target = name(&mut p)?;
-        if !declaration && !slots.contains_key(&target) { return Err(ERR.into()); }
+        if !declaration && !slots.contains_key(&target) {
+            return Err(ERR.into());
+        }
         // Canonical lexer emits a contiguous <- token; trivia and bullet
         // cannot manufacture an ownership transfer.
         let arrow = p.take(Token::Word("<-"))?;
@@ -3869,7 +4123,10 @@ fn parse_scalar_binding_transfer(text: &str) -> Result<Program, String> {
             p.expect(Token::Punct(b'='))?;
         }
         let rhs = sum(&mut p, &slots)?;
-        if arrow && !declaration && matches!(&rhs, Expr::Local(slot) if Some(slot) == slots.get(&target)) {
+        if arrow
+            && !declaration
+            && matches!(&rhs, Expr::Local(slot) if Some(slot) == slots.get(&target))
+        {
             return Err(ERR.into());
         }
         validate_ast_depth(&rhs)?;
@@ -3877,14 +4134,21 @@ fn parse_scalar_binding_transfer(text: &str) -> Result<Program, String> {
         slots.insert(target, locals.len());
         locals.push(rhs);
     }
-    if !saw_arrow { return Err(ERR.into()); }
+    if !saw_arrow {
+        return Err(ERR.into());
+    }
     p.expect(Token::Word("return"))?;
     let result = sum(&mut p, &slots)?;
     p.expect(Token::Punct(b';'))?;
     p.expect(Token::Punct(b'}'))?;
     p.expect(Token::End)?;
     validate_ast_depth(&result)?;
-    Ok(Program { parameters: vec![], locals, result, trace_steps: vec![] })
+    Ok(Program {
+        parameters: vec![],
+        locals,
+        result,
+        trace_steps: vec![],
+    })
 }
 
 // Exact compiler-owned common-source #164 catalog; no runtime I/O.
@@ -3976,7 +4240,9 @@ pub fn parse(text: &str) -> Result<Program, String> {
         return Ok(program);
     }
     // An arrow dispatch hint is not authority; the pilot checks the entire source.
-    if text.contains("<-") && let Ok(program) = parse_scalar_binding_transfer(text) {
+    if text.contains("<-")
+        && let Ok(program) = parse_scalar_binding_transfer(text)
+    {
         return Ok(program);
     }
     let parser = Parser::new(text)?;

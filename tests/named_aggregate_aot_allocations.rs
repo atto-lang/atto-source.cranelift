@@ -186,13 +186,33 @@ int32_t oreslang_scalar_entry(int64_t a,int64_t b,int64_t c,int64_t d,int64_t *o
     for (body, expected, input_dependent) in [
         ("const r={:};return 42;", "42", false),
         ("const Record r={:};return 42;", "42", false),
-        ("const a=40;const b=2;const r={:,a,b};return r.a+r.b;", "42", false),
-        ("const a=40;const b=2;const r={:,:a,:b};return r.a+r.b;", "42", false),
-        ("const a=40;const b=2;const r={:,a,:b,};return r.a+r.b;", "42", false),
+        (
+            "const a=40;const b=2;const r={:,a,b};return r.a+r.b;",
+            "42",
+            false,
+        ),
+        (
+            "const a=40;const b=2;const r={:,:a,:b};return r.a+r.b;",
+            "42",
+            false,
+        ),
+        (
+            "const a=40;const b=2;const r={:,a,:b,};return r.a+r.b;",
+            "42",
+            false,
+        ),
         ("const a=40;const r={:,a,b:2};return r.a+r.b;", "42", false),
         ("const a=-7;const r={:,a};return r.a+49;", "42", false),
-        ("const Record<infer R> a={:};const Record<R> b={};return 42;", "42", false),
-        ("const a=42;const Record<infer R> r={:,a};const Record<R> s=(a=42);return s.a;", "42", false),
+        (
+            "const Record<infer R> a={:};const Record<R> b={};return 42;",
+            "42",
+            false,
+        ),
+        (
+            "const a=42;const Record<infer R> r={:,a};const Record<R> s=(a=42);return s.a;",
+            "42",
+            false,
+        ),
         (
             "const a=40;const b=2;const r={:a,:b};return r.a+r.b;",
             "42",
@@ -339,11 +359,26 @@ int32_t oreslang_scalar_entry(int64_t a,int64_t b,int64_t c,int64_t d,int64_t *o
         );
     }
     for (source, diagnostic) in [
-        ("pub fnc main():int { const r={:,}; return 0; }", "E_LITERAL_KIND"),
-        ("pub fnc main():int { const r={:,42}; return 0; }", "expected identifier"),
-        ("pub fnc main():int { const r={:,missing}; return 0; }", "E_RECORD_CAPTURE"),
-        ("pub fnc main():int { const a=42;const r={:,a,:a}; return 0; }", "E_DUPLICATE_FIELD"),
-        ("pub fnc main():int { const Record<infer R> r={:};const Record<R> s={a:1}; return 0; }", "E_TYPE_MISMATCH"),
+        (
+            "pub fnc main():int { const r={:,}; return 0; }",
+            "E_LITERAL_KIND",
+        ),
+        (
+            "pub fnc main():int { const r={:,42}; return 0; }",
+            "expected identifier",
+        ),
+        (
+            "pub fnc main():int { const r={:,missing}; return 0; }",
+            "E_RECORD_CAPTURE",
+        ),
+        (
+            "pub fnc main():int { const a=42;const r={:,a,:a}; return 0; }",
+            "E_DUPLICATE_FIELD",
+        ),
+        (
+            "pub fnc main():int { const Record<infer R> r={:};const Record<R> s={a:1}; return 0; }",
+            "E_TYPE_MISMATCH",
+        ),
         (
             "pub fnc main():int { val a=42;const r=(:,a); return 0; }",
             "E_RECORD_CAPTURE",
