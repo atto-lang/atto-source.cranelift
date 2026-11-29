@@ -110,3 +110,103 @@ fn unsupported_void_nominal_and_malformed_return_spelling_still_rejects() {
         }
     }
 }
+
+#[test]
+fn bounded_scalar_prefix_refines_reference_and_executes_native() {
+    let tokens = ["<-", "•", "< -", "*", "->", ":"];
+    let mut words = vec![String::new()];
+    for a in tokens {
+        words.push(a.to_string());
+        for b in tokens {
+            words.push(format!("{a} {b}"));
+        }
+    }
+    let mut positive = 0;
+    let mut negative = 0;
+    for intro in ["", "fnc ", "routine "] {
+        for word in &words {
+            let expected = matches!(word.as_str(), "" | "<-" | "•");
+            let src = Source::new(&format!("{intro}<int> {word} main() {{ return 42; }}"));
+            for mode in ["check", "ir", "run"] {
+                let result = invoke(mode, &src);
+                if expected {
+                    assert_eq!(
+                        result.status.code(),
+                        Some(0),
+                        "{intro}{word} {mode}: {}",
+                        String::from_utf8_lossy(&result.stderr)
+                    );
+                    if mode == "run" {
+                        assert_eq!(result.stdout, b"42\n");
+                        positive += 1;
+                    }
+                } else {
+                    assert_eq!(result.status.code(), Some(1), "{intro}{word} {mode}");
+                    assert!(result.stdout.is_empty());
+                    negative += 1;
+                }
+            }
+        }
+        for marker in ["<-", "•"] {
+            let src = Source::new(&format!("{intro}int {marker} main() {{ return 42; }}"));
+            let result = invoke("run", &src);
+            assert_eq!(result.status.code(), Some(0));
+            assert_eq!(result.stdout, b"42\n");
+            positive += 1;
+        }
+    }
+    for source in [
+        "fnc <int> main(): int { return 42; }",
+        "fnc <int> main() -> int { return 42; }",
+        "fnc <void> main() { return 42; }",
+        "actor Worker as <int> receive() { return 42; } end",
+    ] {
+        let src = Source::new(source);
+        for mode in ["check", "ir", "run"] {
+            let result = invoke(mode, &src);
+            assert_eq!(result.status.code(), Some(1), "{source}");
+            assert!(result.stdout.is_empty());
+            negative += 1;
+        }
+    }
+    println!("CRANELIFT_PREFIX_NATIVE_GUESTS={positive} NEGATIVE_COMMANDS={negative}");
+}
+
+#[test]
+fn angle_return_executes_real_native_scalar_and_rejects_invalid_headers() {
+    let good = Source::new("pub fnc <int> main() { return 42; }");
+    let suffix = Source::new("pub fnc main():int { return 42; }");
+    for mode in ["check", "ir", "run"] {
+        let a = invoke(mode, &good);
+        let b = invoke(mode, &suffix);
+        assert_eq!(
+            a.status.code(),
+            Some(0),
+            "{mode}: {}",
+            String::from_utf8_lossy(&a.stderr)
+        );
+        assert_eq!(b.status.code(), Some(0));
+        assert_eq!(a.stdout, b.stdout);
+        if mode == "run" {
+            assert_eq!(a.stdout, b"42\n");
+        }
+    }
+    for bad in [
+        "fnc <> main() { return 42; }",
+        "fnc <int main() { return 42; }",
+        "fnc <int,string> main() { return 42; }",
+        "fnc <Missing> main() { return 42; }",
+        "fnc <void> main() { return 42; }",
+        "fnc <int> main():int { return 42; }",
+        "fnc <int> main()->int { return 42; }",
+        "fnc <int> main() {}",
+    ] {
+        let src = Source::new(bad);
+        for mode in ["check", "ir", "run"] {
+            let got = invoke(mode, &src);
+            assert_eq!(got.status.code(), Some(1), "{mode} admitted {bad}");
+            assert!(got.stdout.is_empty());
+            assert!(!got.stderr.is_empty());
+        }
+    }
+}
