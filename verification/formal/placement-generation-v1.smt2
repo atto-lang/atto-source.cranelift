@@ -1,0 +1,50 @@
+; Abstract single-storage placement lifecycle from Plan::verify.
+; Models one typed Copy-i64 field, one optional pointer, and one saved snapshot.
+; Assumes physical layout/type checks and correct native lowering; no heap proof.
+(set-logic QF_BV)
+(declare-const state (_ BitVec 2)) ; 0 empty, 1 live, 2 freed
+(declare-const gen (_ BitVec 32))
+(declare-const bound Bool)
+(declare-const ptr_gen (_ BitVec 32))
+(declare-const field (_ BitVec 64))
+(declare-const payload (_ BitVec 64))
+(declare-const snapshot (_ BitVec 64))
+(declare-const op (_ BitVec 3)) ; 0 construct, 1 bind, 2 copy, 3 detach, 4 destroy, 5 free
+(declare-const typed Bool)
+(define-fun empty () Bool (= state #b00))
+(define-fun live () Bool (= state #b01))
+(define-fun freed () Bool (= state #b10))
+(define-fun current () Bool (and bound (= ptr_gen gen)))
+(define-fun valid () Bool
+ (and (bvule state #b10) (=> bound (and live current)) (=> live (distinct gen #x00000000))))
+(assert valid)
+(define-fun construct () Bool (and (= op #b000) empty (not bound) typed (distinct gen #xffffffff)))
+(define-fun bind () Bool (and (= op #b001) live (not bound)))
+(define-fun copy () Bool (and (= op #b010) live current typed))
+(define-fun detach () Bool (and (= op #b011) live current))
+(define-fun destroy () Bool (and (= op #b100) live (not bound)))
+(define-fun free () Bool (and (= op #b101) empty (not bound)))
+(define-fun admit () Bool (or construct bind copy detach destroy free))
+(define-fun next-state () (_ BitVec 2) (ite construct #b01 (ite destroy #b00 (ite free #b10 state))))
+(define-fun next-gen () (_ BitVec 32) (ite construct (bvadd gen #x00000001) gen))
+(define-fun next-bound () Bool (ite bind true (ite detach false bound)))
+(define-fun next-ptr () (_ BitVec 32) (ite bind gen ptr_gen))
+(define-fun next-field () (_ BitVec 64) (ite construct payload field))
+(define-fun next-snapshot () (_ BitVec 64) (ite copy field snapshot))
+(define-fun next-valid () Bool
+ (and (bvule next-state #b10) (=> next-bound (and (= next-state #b01) (= next-ptr next-gen)))
+      (=> (= next-state #b01) (distinct next-gen #x00000000))))
+; Invariant induction, no access without current generation, no destruction with alias.
+(push) (assert (not next-valid)) (check-sat) (pop)
+(push) (assert (and copy (or (not live) (not bound) (distinct ptr_gen gen)))) (check-sat) (pop)
+(push) (assert (and bound (or destroy free construct))) (check-sat) (pop)
+(push) (assert (and freed admit)) (check-sat) (pop)
+(push) (assert (and construct (not (bvugt next-gen gen)))) (check-sat) (pop)
+(push) (assert (and (not copy) (distinct next-snapshot snapshot))) (check-sat) (pop)
+(push) (assert (and (not admit) (or (distinct next-state state) (distinct next-gen gen) (distinct next-bound bound) (distinct next-ptr ptr_gen) (distinct next-field field) (distinct next-snapshot snapshot)))) (check-sat) (pop)
+; Nonvacuous construction, copy, destroy, and rejected free with live storage.
+(push) (assert construct) (check-sat) (pop)
+(push) (assert copy) (check-sat) (pop)
+(push) (assert destroy) (check-sat) (pop)
+(push) (assert (and live (= op #b101) (not admit))) (check-sat) (pop)
+(push) (assert (and empty (= gen #xffffffff) (= op #b000) typed (not admit))) (check-sat) (pop)
