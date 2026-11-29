@@ -206,7 +206,6 @@ impl Fence {
 mod tests {
     use super::*;
 
-
     #[test]
     fn exhaustive_small_fence_refinement() {
         // 8^5 action traces, two retained ticket identities and one foreign
@@ -239,7 +238,11 @@ mod tests {
                         }
                     }
                     1 | 2 => {
-                        let index = if action == 1 { 0 } else { tickets.len().saturating_sub(1) };
+                        let index = if action == 1 {
+                            0
+                        } else {
+                            tickets.len().saturating_sub(1)
+                        };
                         if let Some((ticket, live)) = tickets.get_mut(index) {
                             let result = fence.claim(ticket);
                             assert_eq!(result.is_some(), *live && !closed);
@@ -256,32 +259,44 @@ mod tests {
                             *live = false;
                         }
                     }
-                    4 => { leases.pop(); }
+                    4 => {
+                        leases.pop();
+                    }
                     5 => {
                         let allowed = !closed && leases.is_empty();
                         assert_eq!(fence.advance(generation), Ok(allowed));
                         if allowed {
                             generation += 1;
-                            for (_, live) in &mut tickets { *live = false; }
+                            for (_, live) in &mut tickets {
+                                *live = false;
+                            }
                         }
                     }
                     6 => {
                         assert_eq!(fence.close(), !closed);
                         closed = true;
-                        for (_, live) in &mut tickets { *live = false; }
+                        for (_, live) in &mut tickets {
+                            *live = false;
+                        }
                     }
                     7 => {
                         assert!(fence.claim(&foreign_ticket).is_none());
                         assert_eq!(foreign.counts(), (1, 0));
                         let result = fence.register(generation + 1);
-                        assert!(matches!(result, Err(AdmissionError::Closed | AdmissionError::StaleGeneration)));
+                        assert!(matches!(
+                            result,
+                            Err(AdmissionError::Closed | AdmissionError::StaleGeneration)
+                        ));
                     }
                     _ => unreachable!(),
                 }
                 let pending = tickets.iter().filter(|(_, live)| *live).count();
                 assert_eq!(fence.counts(), (pending, leases.len()));
                 assert!(pending + leases.len() <= 2);
-                assert_eq!(fence.retirement_ready(), closed && pending == 0 && leases.is_empty());
+                assert_eq!(
+                    fence.retirement_ready(),
+                    closed && pending == 0 && leases.is_empty()
+                );
                 transitions += 1;
             }
         }
@@ -432,8 +447,10 @@ mod tests {
                         });
                         if (index + round) % 2 == 0 {
                             let failure = result.unwrap_err();
-                            assert_eq!(failure.downcast_ref::<&str>().copied(),
-                                       Some("expected callback failure"));
+                            assert_eq!(
+                                failure.downcast_ref::<&str>().copied(),
+                                Some("expected callback failure")
+                            );
                         } else {
                             result.unwrap();
                         }
@@ -461,7 +478,8 @@ mod tests {
                     }
                     assert!(!pending[index].close());
                 }
-                for (index, (release, worker)) in releases.into_iter().zip(workers).enumerate().rev()
+                for (index, (release, worker)) in
+                    releases.into_iter().zip(workers).enumerate().rev()
                 {
                     release.send(()).unwrap();
                     worker.join().unwrap();
@@ -544,8 +562,10 @@ mod tests {
                         cancel_tx.send((ticket.clone(), (seed >> 5) & 31)).unwrap();
                         claim_tx.send((ticket.clone(), seed & 31)).unwrap();
                     }
-                    (claimed_rx.recv_timeout(LIMIT).unwrap(),
-                     cancelled_rx.recv_timeout(LIMIT).unwrap())
+                    (
+                        claimed_rx.recv_timeout(LIMIT).unwrap(),
+                        cancelled_rx.recv_timeout(LIMIT).unwrap(),
+                    )
                 };
                 assert_ne!(execution.is_some(), cancelled);
                 assert!(fence.claim(&ticket).is_none());
