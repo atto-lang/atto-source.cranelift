@@ -1126,6 +1126,11 @@ impl<'a> Parser<'a> {
         let mut captures = Vec::new();
         let mut bindings = Vec::new();
         for (index, name) in self.parameters.clone().into_iter().enumerate() {
+            // Capture the newest local parameter version below, never the
+            // superseded incoming parameter alongside the same lexical name.
+            if self.bindings.iter().any(|(bound, _, _)| bound == &name) {
+                continue;
+            }
             bindings.push((name, None, captures.len()));
             captures.push(self.node(Expr::Param(index))?);
         }
@@ -1968,9 +1973,7 @@ impl<'a> Parser<'a> {
                 if self.named_aggregate_locals.contains_key(s) {
                     return self.named_aggregate_projection(s);
                 }
-                let value = if let Some(index) = self.parameters.iter().position(|p| p == s) {
-                    Expr::Param(index)
-                } else if let Some((_, constant, runtime_slot)) =
+                let value = if let Some((_, constant, runtime_slot)) =
                     self.bindings.iter().find(|(name, _, _)| name == s)
                 {
                     // Const references are already typed/folded, while val
@@ -1979,6 +1982,8 @@ impl<'a> Parser<'a> {
                         Some(value) => Expr::Literal(*value),
                         None => Expr::Local(*runtime_slot),
                     }
+                } else if let Some(index) = self.parameters.iter().position(|p| p == s) {
+                    Expr::Param(index)
                 } else {
                     // Lexically valid non-ASCII names are not unsupported ASCII keywords.
                     if !s.is_ascii() {
@@ -2396,8 +2401,17 @@ impl<'a> Parser<'a> {
 
         self.expect(Token::Word("main"))?;
         self.expect(Token::Punct(b'('))?;
+        let mut rebindable = std::collections::BTreeSet::new();
         if !self.take(Token::Punct(b')'))? {
             loop {
+                let rebind = self.current == Token::Word("rebind")
+                    && !self.next_significant_is(b':');
+                if rebind {
+                    self.next()?;
+                    if self.current == Token::Word("rebind") && !self.next_significant_is(b':') {
+                        return Err("E_SYNTAX: duplicate rebind marker".into());
+                    }
+                }
                 let type_first = self.take(Token::Word("int"))?;
                 let name = self.name()?;
                 if name == "sync" {
@@ -2456,6 +2470,9 @@ impl<'a> Parser<'a> {
                 }
                 if self.parameters.len() == MAX_PARAMS {
                     return Err("parameter count exceeds four".into());
+                }
+                if rebind {
+                    rebindable.insert(name.clone());
                 }
                 self.parameters.push(name);
                 if !self.take(Token::Punct(b','))? {
@@ -2625,6 +2642,37 @@ impl<'a> Parser<'a> {
             // Bind only after the initializer passes admission, preventing
             // self and forward references and any hidden shadowing.
             self.bindings.push((name, constant, runtime_slot));
+        }
+        // Bounded callee-local scalar rebinding, not a mutable reference cell.
+        // Each initializer reads the previous SSA version before publication.
+        while self.current == Token::Word("set") && !self.next_significant_is(b'=') {
+            self.next()?;
+            let name = self.name()?;
+            if !rebindable.contains(&name) {
+                return Err("E_IMMUTABLE_REBIND: set requires a rebindable scalar parameter".into());
+            }
+            if self.local_initializers.len() >= MAX_LOCALS {
+                return Err("local binding count exceeds 64".into());
+            }
+            self.expect(Token::Punct(b'='))?;
+            let initializer = self.expr(0, 0)?;
+            self.expect(Token::Punct(b';'))?;
+            validate_ast_depth(&initializer)?;
+            let slot = self.local_initializers.len();
+            self.local_initializers.push(initializer);
+            if let Some(index) = self.bindings.iter().position(|(n, _, _)| n == &name) {
+                self.bindings[index] = (name, None, slot);
+            } else {
+                if self.bindings.len() >= MAX_LOCALS {
+                    return Err("local binding count exceeds 64".into());
+                }
+                self.bindings.push((name, None, slot));
+            }
+        }
+        if matches!(self.current, Token::Word(name) if rebindable.contains(name))
+            && self.next_significant_is(b'=')
+        {
+            return Err("E_EXPLICIT_REBIND: use set name = value".into());
         }
         if self.current == Token::Word("let") {
             // A denied 'let' may still conceal a reserved actor operation,
