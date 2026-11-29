@@ -183,3 +183,70 @@ fn do_inline_void_only_diagnostics_reject_before_clif_or_execution() {
         }
     }
 }
+
+#[test]
+fn inline_task_lexical_slots_and_explicit_rebinding() {
+    for (source, args) in [
+        (
+            "fnc main():int {return sync task<int> {val int n=40;return n+2;};}",
+            &[][..],
+        ),
+        (
+            "fnc main(v:int):int {val x=v+1;return sync task<int> {val y=x+1;return y;};}",
+            &["40"][..],
+        ),
+        (
+            "fnc main():int {return sync task<int> {val x=40;return sync task<int> {val y=x+2;return y;};};}",
+            &[],
+        ),
+        (
+            "fnc main():int {do sync task {val x=42;return;};return 42;}",
+            &[],
+        ),
+        (
+            "fnc main():int {return sync task {let int x=20;val before=x;set x=22;return before+x;};}",
+            &[],
+        ),
+        (
+            "fnc main():int {return sync task {let x=40;let x=x+2;return x;};}",
+            &[],
+        ),
+    ] {
+        let fixture = Source::new(source);
+        for mode in ["check", "ir", "run"] {
+            let got = call(mode, &fixture, if mode == "run" { args } else { &[] });
+            assert!(got.status.success(), "{mode}: {source}: {:?}", got.stderr);
+            if mode == "run" {
+                assert_eq!(got.stdout, b"42\n");
+            }
+        }
+    }
+    for source in [
+        "fnc main():int {do sync task {val x=42;};return x;}",
+        "fnc main():int {return sync task<int> {val x=x;return x;};}",
+        "fnc main():int {return sync task<int> {val x=1;val x=42;return x;};}",
+        "fnc main():int {return sync task<int> {let x=1;x=42;return x;};}",
+        "fnc main():int {return sync task<int> {val x=1;set x=42;return x;};}",
+        "fnc main():int {val x=1;return sync task<int> {val y=42;set x=2;return y;};}",
+        "fnc main():int {do sync task {val x=1;return x;};return 42;}",
+    ] {
+        let fixture = Source::new(source);
+        for mode in ["check", "ir", "run", "emit-object"] {
+            let got = call(mode, &fixture, &[]);
+            assert_eq!(got.status.code(), Some(1), "{mode}: {source}");
+            assert!(got.stdout.is_empty(), "{mode}: {source}");
+        }
+    }
+}
+
+#[test]
+fn unused_task_initializer_fault_is_eager() {
+    let fixture = Source::new(
+        "fnc main():int {return sync task<int> {val x=9223372036854775807+1;return 42;};}",
+    );
+    assert!(call("check", &fixture, &[]).status.success());
+    let got = call("run", &fixture, &[]);
+    assert_eq!(got.status.code(), Some(1));
+    assert!(got.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&got.stderr).contains("overflow"));
+}
