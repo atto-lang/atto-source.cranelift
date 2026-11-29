@@ -6,7 +6,6 @@ mod counted_static_ready;
 pub mod critical_gate;
 mod frontend;
 // Internal analysis only; no guest parking lowering.
-pub mod runtime_parking_effects;
 mod functional_pipelines;
 mod isolate;
 pub mod layout;
@@ -16,6 +15,7 @@ mod module_link;
 mod owned_region;
 #[allow(dead_code)]
 mod result_int_parse_v1;
+pub mod runtime_parking_effects;
 // Host-only continuation lease; compiler guest lowering remains gated.
 #[allow(dead_code)]
 mod select_continuation_fence;
@@ -25,8 +25,8 @@ mod state_region;
 #[allow(dead_code)]
 mod supervisor_stop;
 // Host-only proxy mailbox tickets; never guest-exposed or a transport ABI.
-pub mod proxy_receipt_gate_v1;
 pub mod proxy_mailbox_ticket_v1;
+pub mod proxy_receipt_gate_v1;
 pub mod uhl1;
 use std::io::{Read, Write};
 
@@ -213,7 +213,7 @@ fn run() -> Result<(), String> {
     let mut argv = std::env::args_os();
     let _ = argv.next();
     let mode = argv.next().ok_or(
-        "usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object <file.atto|file.ores> [i64 args...] or hotload-capabilities",
+        "usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-contextual-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object <file.atto|file.ores> [i64 args...] or hotload-capabilities",
     )?.into_string().map_err(|_| "invalid command mode encoding")?;
     if mode == "hotload-capabilities" {
         if argv.next().is_some() {
@@ -240,11 +240,12 @@ fn run() -> Result<(), String> {
             | "emit-object-u64"
             | "emit-object-strict"
             | "emit-attached-struct-object"
+            | "emit-contextual-object"
             | "emit-durable-counter-object"
             | "emit-durable-scalar-object"
             | "emit-counted-static-ready-object"
     ) {
-        return Err("usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object <file.atto|file.ores> [i64 args...] or hotload-capabilities".into());
+        return Err("usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-contextual-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object <file.atto|file.ores> [i64 args...] or hotload-capabilities".into());
     }
     let path = std::path::PathBuf::from(argv.next().ok_or("missing source file")?);
     // The stage-0 JIT ABI takes at most four i64 arguments. Reject surplus
@@ -259,6 +260,7 @@ fn run() -> Result<(), String> {
             | "emit-object-u64"
             | "emit-object-strict"
             | "emit-attached-struct-object"
+            | "emit-contextual-object"
             | "emit-durable-counter-object"
             | "emit-durable-scalar-object"
     ) && !supplied.is_empty()
@@ -295,10 +297,16 @@ fn run() -> Result<(), String> {
         let plan = frontend::native_readonly::parse(source)?;
         return match mode.as_str() {
             "check" => Ok(()),
-            "run" => { println!("{}", backend::native_readonly::compile(&plan)?.run(&[])?); Ok(()) },
+            "run" => {
+                println!("{}", backend::native_readonly::compile(&plan)?.run(&[])?);
+                Ok(())
+            }
             "emit-object" => {
                 let object = backend::native_readonly::object(&plan)?;
-                std::io::stdout().lock().write_all(&object).map_err(|e|e.to_string())
+                std::io::stdout()
+                    .lock()
+                    .write_all(&object)
+                    .map_err(|e| e.to_string())
             }
             _ => Err("E_NATIVE_READONLY: unsupported command mode".into()),
         };
@@ -317,13 +325,27 @@ fn run() -> Result<(), String> {
     }
     // Strict AOT admission is isolated from ordinary and linked-native dispatch.
     // Never emit bytes until the complete source proof has succeeded.
+    if mode == "emit-contextual-object" {
+        if !values.is_empty() || path.extension().and_then(|x| x.to_str()) != Some("atto") {
+            return Err("E_CONTEXT_PROFILE: expected .atto and no runtime arguments".into());
+        }
+        let program = frontend::attached_scalar_values::parse_contextual(source)?;
+        let object = backend::emit_object(&program)?;
+        return std::io::stdout()
+            .lock()
+            .write_all(&object)
+            .map_err(|e| e.to_string());
+    }
     if mode == "emit-attached-struct-object" {
         if path.extension().and_then(|x| x.to_str()) != Some("atto") {
             return Err("E_STRUCT_PROFILE: expected .atto source".into());
         }
         let program = frontend::attached_scalar_values::parse(source)?;
         let object = backend::emit_object(&program)?;
-        return std::io::stdout().lock().write_all(&object).map_err(|e| e.to_string());
+        return std::io::stdout()
+            .lock()
+            .write_all(&object)
+            .map_err(|e| e.to_string());
     }
     if mode == "emit-object-u64" {
         let parsed = frontend::parse_unsigned(source)?;
@@ -343,10 +365,11 @@ fn run() -> Result<(), String> {
     }
     // Complete typed placement grammar, retaining the shared source envelope.
     if matches!(mode.as_str(), "run" | "ir" | "check" | "emit-object")
-        && ((source.contains("Storage") && source.contains("RawPointer")) || (source.contains("struct") && source.contains("constructor")))
-        && let Ok(plan)=frontend::point_placement::parse(source)
+        && ((source.contains("Storage") && source.contains("RawPointer"))
+            || (source.contains("struct") && source.contains("constructor")))
+        && let Ok(plan) = frontend::point_placement::parse(source)
     {
-        return backend::placement_command(&plan,&mode,&values);
+        return backend::placement_command(&plan, &mode, &values);
     }
     // Imported and standalone multi-function scalar graphs use separate
     // checked native functions. Legacy single-main and strict pure-pipeline

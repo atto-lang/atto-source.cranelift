@@ -207,6 +207,104 @@ mod tests {
     use super::*;
 
     #[test]
+    fn exhaustive_small_fence_refinement() {
+        // 8^5 action traces, two retained ticket identities and one foreign
+        // owner. Oracle tracks abstract ticket state, not slot/free-list layout.
+        const DEPTH: usize = 5;
+        const TRACES: usize = 32768;
+        let mut transitions = 0;
+        for trace in 0..TRACES {
+            let fence = Fence::new(1, 2).unwrap();
+            let foreign = Fence::new(1, 2).unwrap();
+            let foreign_ticket = foreign.register(1).unwrap();
+            let mut code = trace;
+            let mut generation = 1;
+            let mut closed = false;
+            let mut tickets: Vec<(Ticket, bool)> = Vec::new();
+            let mut leases: Vec<Execution> = Vec::new();
+            for _ in 0..DEPTH {
+                let action = code % 8;
+                code /= 8;
+                let pending = tickets.iter().filter(|(_, live)| *live).count();
+                match action {
+                    0 => {
+                        let result = fence.register(generation);
+                        if closed {
+                            assert!(matches!(result, Err(AdmissionError::Closed)));
+                        } else if pending + leases.len() == 2 {
+                            assert!(matches!(result, Err(AdmissionError::Capacity)));
+                        } else {
+                            tickets.push((result.unwrap(), true));
+                        }
+                    }
+                    1 | 2 => {
+                        let index = if action == 1 {
+                            0
+                        } else {
+                            tickets.len().saturating_sub(1)
+                        };
+                        if let Some((ticket, live)) = tickets.get_mut(index) {
+                            let result = fence.claim(ticket);
+                            assert_eq!(result.is_some(), *live && !closed);
+                            if let Some(lease) = result {
+                                assert_eq!(lease.generation(), generation);
+                                leases.push(lease);
+                                *live = false;
+                            }
+                        }
+                    }
+                    3 => {
+                        if let Some((ticket, live)) = tickets.first_mut() {
+                            assert_eq!(ticket.close(), *live);
+                            *live = false;
+                        }
+                    }
+                    4 => {
+                        leases.pop();
+                    }
+                    5 => {
+                        let allowed = !closed && leases.is_empty();
+                        assert_eq!(fence.advance(generation), Ok(allowed));
+                        if allowed {
+                            generation += 1;
+                            for (_, live) in &mut tickets {
+                                *live = false;
+                            }
+                        }
+                    }
+                    6 => {
+                        assert_eq!(fence.close(), !closed);
+                        closed = true;
+                        for (_, live) in &mut tickets {
+                            *live = false;
+                        }
+                    }
+                    7 => {
+                        assert!(fence.claim(&foreign_ticket).is_none());
+                        assert_eq!(foreign.counts(), (1, 0));
+                        let result = fence.register(generation + 1);
+                        assert!(matches!(
+                            result,
+                            Err(AdmissionError::Closed | AdmissionError::StaleGeneration)
+                        ));
+                    }
+                    _ => unreachable!(),
+                }
+                let pending = tickets.iter().filter(|(_, live)| *live).count();
+                assert_eq!(fence.counts(), (pending, leases.len()));
+                assert!(pending + leases.len() <= 2);
+                assert_eq!(
+                    fence.retirement_ready(),
+                    closed && pending == 0 && leases.is_empty()
+                );
+                transitions += 1;
+            }
+        }
+        assert_eq!(transitions, 163840);
+        println!("CONTINUATION_FENCE_REFINEMENT traces={TRACES} transitions={transitions}");
+    }
+
+    #[test]
     fn lease_blocks_rollover_and_close_waits_for_physical_credit() {
         let fence = Fence::new(1, 2).unwrap();
         let a = fence.register(1).unwrap();
@@ -349,8 +447,10 @@ mod tests {
                         });
                         if (index + round) % 2 == 0 {
                             let failure = result.unwrap_err();
-                            assert_eq!(failure.downcast_ref::<&str>().copied(),
-                                       Some("expected callback failure"));
+                            assert_eq!(
+                                failure.downcast_ref::<&str>().copied(),
+                                Some("expected callback failure")
+                            );
                         } else {
                             result.unwrap();
                         }
@@ -378,7 +478,8 @@ mod tests {
                     }
                     assert!(!pending[index].close());
                 }
-                for (index, (release, worker)) in releases.into_iter().zip(workers).enumerate().rev()
+                for (index, (release, worker)) in
+                    releases.into_iter().zip(workers).enumerate().rev()
                 {
                     release.send(()).unwrap();
                     worker.join().unwrap();
@@ -461,8 +562,10 @@ mod tests {
                         cancel_tx.send((ticket.clone(), (seed >> 5) & 31)).unwrap();
                         claim_tx.send((ticket.clone(), seed & 31)).unwrap();
                     }
-                    (claimed_rx.recv_timeout(LIMIT).unwrap(),
-                     cancelled_rx.recv_timeout(LIMIT).unwrap())
+                    (
+                        claimed_rx.recv_timeout(LIMIT).unwrap(),
+                        cancelled_rx.recv_timeout(LIMIT).unwrap(),
+                    )
                 };
                 assert_ne!(execution.is_some(), cancelled);
                 assert!(fence.claim(&ticket).is_none());
