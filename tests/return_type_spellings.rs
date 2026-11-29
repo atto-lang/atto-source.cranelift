@@ -117,7 +117,9 @@ fn bounded_scalar_prefix_refines_reference_and_executes_native() {
     let mut words = vec![String::new()];
     for a in tokens {
         words.push(a.to_string());
-        for b in tokens { words.push(format!("{a} {b}")); }
+        for b in tokens {
+            words.push(format!("{a} {b}"));
+        }
     }
     let mut positive = 0;
     let mut negative = 0;
@@ -128,8 +130,16 @@ fn bounded_scalar_prefix_refines_reference_and_executes_native() {
             for mode in ["check", "ir", "run"] {
                 let result = invoke(mode, &src);
                 if expected {
-                    assert_eq!(result.status.code(), Some(0), "{intro}{word} {mode}: {}", String::from_utf8_lossy(&result.stderr));
-                    if mode == "run" { assert_eq!(result.stdout, b"42\n"); positive += 1; }
+                    assert_eq!(
+                        result.status.code(),
+                        Some(0),
+                        "{intro}{word} {mode}: {}",
+                        String::from_utf8_lossy(&result.stderr)
+                    );
+                    if mode == "run" {
+                        assert_eq!(result.stdout, b"42\n");
+                        positive += 1;
+                    }
                 } else {
                     assert_eq!(result.status.code(), Some(1), "{intro}{word} {mode}");
                     assert!(result.stdout.is_empty());

@@ -10,15 +10,24 @@ fn unbound_unicode_name_has_specific_diagnostic_and_no_object() {
     for name in ["未定義", "𠮷", "ρ"] {
         fs::write(&source, format!("pub fnc main(): int {{ return {name}; }}")).unwrap();
         let out = Command::new(env!("CARGO_BIN_EXE_orescranelift"))
-            .arg("emit-object").arg(&source).output().unwrap();
+            .arg("emit-object")
+            .arg(&source)
+            .output()
+            .unwrap();
         assert_eq!(out.status.code(), Some(1));
         assert!(out.stdout.is_empty());
         let diagnostic = String::from_utf8(out.stderr).unwrap();
-        assert!(diagnostic.contains(&format!("E_UNBOUND_LOCAL: unbound identifier: {name}")), "{diagnostic}");
+        assert!(
+            diagnostic.contains(&format!("E_UNBOUND_LOCAL: unbound identifier: {name}")),
+            "{diagnostic}"
+        );
     }
     fs::write(&source, "pub fnc main(): int { val int ρ = 42; return ρ; }").unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_orescranelift"))
-        .arg("emit-object").arg(&source).output().unwrap();
+        .arg("emit-object")
+        .arg(&source)
+        .output()
+        .unwrap();
     assert!(out.status.success());
     assert!(!out.stdout.is_empty());
     fs::remove_dir_all(dir).unwrap();
