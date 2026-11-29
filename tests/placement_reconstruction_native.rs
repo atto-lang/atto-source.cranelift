@@ -49,23 +49,44 @@ int main(void) {
     return 0;
 }
 "#,
-    ).unwrap();
+    )
+    .unwrap();
     for opt in ["-O0", "-O2"] {
         let link = Command::new("cc")
             .args(["-std=c11", "-Wall", "-Wextra", "-Werror", opt])
-            .arg(&host).arg(&obj).arg("-o").arg(&exe).output().unwrap();
+            .arg(&host)
+            .arg(&obj)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
         assert!(link.status.success(), "{:?}", link);
         assert!(Command::new(&exe).status().unwrap().success());
         println!("CRANELIFT_PLACEMENT_RECONSTRUCTION_NATIVE_PASS {opt} 10000");
     }
     for (from, to) in [
-        ("unref! p; destroy! s; new Payload(20,11)", "destroy! s; new Payload(20,11)"),
+        (
+            "unref! p; destroy! s; new Payload(20,11)",
+            "destroy! s; new Payload(20,11)",
+        ),
         ("destroy! s; new Payload(20,11)", "new Payload(20,11)"),
-        ("destroy! s; new Payload(20,11)", "destroy! s; free! s; new Payload(20,11)"),
-        ("new Payload(20,11) at s; ref! p to s;", "new Payload(20,11) at s;"),
+        (
+            "destroy! s; new Payload(20,11)",
+            "destroy! s; free! s; new Payload(20,11)",
+        ),
+        (
+            "new Payload(20,11) at s; ref! p to s;",
+            "new Payload(20,11) at s;",
+        ),
         ("unref! p; destroy! s; free! s;", "unref! p; free! s;"),
-        ("unref! p; destroy! s; free! s;", "unref! p; destroy! s; destroy! s; free! s;"),
-        ("destroy! s; new Payload(20,11)", "destroy! s; ref! p to s; new Payload(20,11)"),
+        (
+            "unref! p; destroy! s; free! s;",
+            "unref! p; destroy! s; destroy! s; free! s;",
+        ),
+        (
+            "destroy! s; new Payload(20,11)",
+            "destroy! s; ref! p to s; new Payload(20,11)",
+        ),
     ] {
         let bad = SOURCE.replace(from, to);
         assert_ne!(bad, SOURCE);
