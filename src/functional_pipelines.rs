@@ -835,10 +835,19 @@ pub(crate) fn parse_generic_identity(source: &str) -> Result<Option<Program>, St
         Ok(tokens) => tokens,
         Err(_) => return Ok(None),
     };
-    if !tokens.windows(3).any(|w| w[0] == "fnc" && w[2] == "<") {
+    // Return-first `fnc int <- main` also contains '<' after a word.
+    // Never select the generic lane for an ownership/return arrow.
+    if !tokens
+        .windows(4)
+        .any(|w| w[0] == "fnc" && w[2] == "<" && w[3] != "-")
+    {
         return Ok(None);
     }
-    let mut p = Parser { tokens, at: 0, max_arity: 1 };
+    let mut p = Parser {
+        tokens,
+        at: 0,
+        max_arity: 1,
+    };
     let mut functions = Vec::new();
     let mut formals = HashMap::<String, (String, String)>::new();
     loop {
@@ -894,19 +903,30 @@ pub(crate) fn parse_generic_identity(source: &str) -> Result<Option<Program>, St
             p.need("}")?;
             p.need("<eof>")?;
             normalized.push("<eof>".into());
-            let mut expression = Parser { tokens: normalized, at: 0, max_arity: 1 };
+            let mut expression = Parser {
+                tokens: normalized,
+                at: 0,
+                max_arity: 1,
+            };
             let result = expression.expr(0, 0, None)?;
             if expression.peek() != "<eof>" {
                 return Err("E_GENERIC_UNSUPPORTED: trailing expression tokens".into());
             }
             functions.push(Fn {
-                public, name, params: Vec::new(), param_types: Vec::new(),
-                return_type: ScalarType::Int, locals: Vec::new(), result,
+                public,
+                name,
+                params: Vec::new(),
+                param_types: Vec::new(),
+                return_type: ScalarType::Int,
+                locals: Vec::new(),
+                result,
             });
             return Ok(Some(compile_functions(functions)?));
         }
-        if public || matches!(name.as_str(), "main" | "init" | "_" | "self" | "arguments")
-            || functions.len() >= 15 || formals.contains_key(&name)
+        if public
+            || matches!(name.as_str(), "main" | "init" | "_" | "self" | "arguments")
+            || functions.len() >= 15
+            || formals.contains_key(&name)
         {
             return Err("E_GENERIC_UNSUPPORTED: private identity required".into());
         }
@@ -926,7 +946,8 @@ pub(crate) fn parse_generic_identity(source: &str) -> Result<Option<Program>, St
             }
             p.name()?
         };
-        if parameter == ty || parameter == name
+        if parameter == ty
+            || parameter == name
             || matches!(parameter.as_str(), "_" | "self" | "arguments")
         {
             return Err("E_GENERIC_BINDER: invalid value binder".into());
@@ -943,8 +964,13 @@ pub(crate) fn parse_generic_identity(source: &str) -> Result<Option<Program>, St
         p.need("}")?;
         formals.insert(name.clone(), (ty, parameter.clone()));
         functions.push(Fn {
-            public, name, params: vec![parameter.clone()], param_types: vec![ScalarType::Int],
-            return_type: ScalarType::Int, locals: Vec::new(), result: Raw::Name(parameter),
+            public,
+            name,
+            params: vec![parameter.clone()],
+            param_types: vec![ScalarType::Int],
+            return_type: ScalarType::Int,
+            locals: Vec::new(),
+            result: Raw::Name(parameter),
         });
     }
 }
