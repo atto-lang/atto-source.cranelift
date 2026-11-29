@@ -86,7 +86,11 @@ fn unsafe_is_reserved_before_native_emission() {
             let output = run_source(source, mode, &[]);
             assert!(!output.status.success(), "{mode} accepted {source}");
             assert!(output.stdout.is_empty(), "{mode} emitted an artifact");
-            assert!(String::from_utf8_lossy(&output.stderr).contains("E_UNSAFE_UNSUPPORTED"), "{mode}: {:?}", output.stderr);
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains("E_UNSAFE_UNSUPPORTED"),
+                "{mode}: {:?}",
+                output.stderr
+            );
         }
     }
 }

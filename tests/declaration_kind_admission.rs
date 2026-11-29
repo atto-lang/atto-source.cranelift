@@ -102,13 +102,15 @@ fn nominal_method_spelling_cannot_escape_unsupported_profile() {
             } else {
                 format!("{prefix}ping():int{{return 42;}}")
             };
-            let source = format!(
-                "define {kind} C as {member} end\npub fnc main():int{{return 0;}}\n"
-            );
+            let source =
+                format!("define {kind} C as {member} end\npub fnc main():int{{return 0;}}\n");
             for mode in ["run", "ir"] {
                 let output = run_source(&source, mode);
                 assert!(!output.status.success(), "{mode} accepted {source}");
-                assert!(output.stdout.is_empty(), "{mode} emitted output for {source}");
+                assert!(
+                    output.stdout.is_empty(),
+                    "{mode} emitted output for {source}"
+                );
                 let stderr = String::from_utf8_lossy(&output.stderr);
                 assert!(stderr.contains("DECL_KIND_UNSUPPORTED"), "{mode}: {stderr}");
             }
