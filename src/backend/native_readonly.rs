@@ -73,6 +73,31 @@ fn body(
     }
     expr(b, &body.result, &values, targets, failure)
 }
+// Logical guest depth: evaluated argument calls finish before their callee.
+fn body_rank(body: &Body, ranks: &[usize]) -> Result<usize, String> {
+    fn visit(expr: &Expr, ranks: &[usize], depth: &mut usize) -> Result<(), String> {
+        match expr {
+            Expr::Call(target, args) => {
+                let callee = ranks.get(*target).ok_or("missing earlier readonly rank")?;
+                *depth = (*depth).max(callee.checked_add(1).ok_or("readonly rank overflow")?);
+                for arg in args {
+                    if let Arg::Int(value) = arg { visit(value, ranks, depth)?; }
+                }
+            }
+            Expr::Bin(_, left, right) => {
+                visit(left, ranks, depth)?;
+                visit(right, ranks, depth)?;
+            }
+            Expr::Literal(_) | Expr::Local(_) | Expr::Field(_, _) => {}
+        }
+        Ok(())
+    }
+    let mut depth = 1;
+    for value in &body.locals { visit(value, ranks, &mut depth)?; }
+    visit(&body.result, ranks, &mut depth)?;
+    Ok(depth)
+}
+
 fn lower(
     plan: &Plan,
     module: &mut impl Module,
@@ -81,6 +106,7 @@ fn lower(
     let ptr = module.target_config().pointer_type();
     let mut ids = Vec::new();
     let mut ir = String::new();
+    let mut ranks = Vec::new();
     for (i, helper) in plan.helpers().iter().enumerate() {
         let mut sig = module.make_signature();
         for kind in &helper.params {
@@ -123,6 +149,7 @@ fn lower(
             .define_function(id, &mut ctx)
             .map_err(|e| e.to_string())?;
         ids.push(id);
+        ranks.push(body_rank(&helper.body, &ranks)?);
     }
     // Stable scalar entry ABI; the root owns the only stack allocation.
     let mut sig = module.make_signature();
@@ -171,6 +198,10 @@ fn lower(
     module
         .define_function(id, &mut ctx)
         .map_err(|e| e.to_string())?;
+    let depth = body_rank(plan.root(), &ranks)?;
+    let payload = plan.fields().len().checked_mul(8).ok_or("readonly payload overflow")?;
+    // Informational receipt excludes native spills, ABI frames and host allocations.
+    ir.push_str(&format!("\n; ATTO_READONLY_RESOURCE_V1 root_objects=1 root_payload_bytes={payload} guest_call_depth={depth} heap_ops=0\n"));
     Ok((id, ir))
 }
 pub(crate) fn compile(plan: &Plan) -> Result<Compiled, String> {
@@ -187,7 +218,7 @@ pub(crate) fn compile(plan: &Plan) -> Result<Compiled, String> {
         clif: ir,
     })
 }
-pub(crate) fn object(plan: &Plan) -> Result<Vec<u8>, String> {
+fn object_with_ir(plan: &Plan) -> Result<(Vec<u8>, String), String> {
     let mut flags = settings::builder();
     flags.set("is_pic", "true").map_err(|e| e.to_string())?;
     let isa = cranelift_native::builder()
@@ -197,8 +228,15 @@ pub(crate) fn object(plan: &Plan) -> Result<Vec<u8>, String> {
     let builder = ObjectBuilder::new(isa, "atto_readonly", default_libcall_names())
         .map_err(|e| e.to_string())?;
     let mut module = ObjectModule::new(builder);
-    lower(plan, &mut module, Linkage::Export)?;
-    module.finish().emit().map_err(|e| e.to_string())
+    let (_, ir) = lower(plan, &mut module, Linkage::Export)?;
+    let bytes = module.finish().emit().map_err(|e| e.to_string())?;
+    Ok((bytes, ir))
+}
+pub(crate) fn object(plan: &Plan) -> Result<Vec<u8>, String> {
+    object_with_ir(plan).map(|(bytes, _)| bytes)
+}
+pub(crate) fn verified_ir(plan: &Plan) -> Result<String, String> {
+    object_with_ir(plan).map(|(_, ir)| ir)
 }
 #[cfg(test)]
 mod tests {
@@ -222,6 +260,17 @@ mod tests {
                 .is_err()
         );
         assert_eq!(compiled.run(&[]).unwrap(), 42);
+    }
+    #[test]
+    fn readonly_resource_receipt_from_verified_aot_lowering() {
+        let receipt = |source: &str| verified_ir(&parse(source).unwrap()).unwrap();
+        assert!(receipt(S).contains("ATTO_READONLY_RESOURCE_V1 root_objects=1 root_payload_bytes=16 guest_call_depth=3 heap_ops=0"));
+        let leaf = S.replace("return forward(p) + get(p);", "return get(p) + get(p);");
+        assert!(receipt(&leaf).contains("ATTO_READONLY_RESOURCE_V1 root_objects=1 root_payload_bytes=16 guest_call_depth=2 heap_ops=0"));
+        let wide = S.replace("pub let int value = 21;", "pub let int value = 21; pub let int extra = 0;");
+        assert!(receipt(&wide).contains("ATTO_READONLY_RESOURCE_V1 root_objects=1 root_payload_bytes=24 guest_call_depth=3 heap_ops=0"));
+        let nested = S.replace("pub fnc main", "fnc combine(Parcel p, int x): int { return p.value + x; } pub fnc main").replace("return forward(p) + get(p);", "return combine(p, forward(p));");
+        assert!(receipt(&nested).contains("ATTO_READONLY_RESOURCE_V1 root_objects=1 root_payload_bytes=16 guest_call_depth=3 heap_ops=0"));
     }
     #[test]
     fn readonly_class_rejects_escape_and_unproved_shapes() {
