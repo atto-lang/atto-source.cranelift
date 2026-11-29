@@ -254,6 +254,7 @@ fn validate_guest_expr(
                                 }
                                 work.push((x, d + 1, count, 0));
                             }
+                            LoopStep::Exit(c, _) => work.push((c, d + 1, count, 0)),
                             LoopStep::Loop(c, ss) => {
                                 work.push((c, d + 1, count, 0));
                                 blocks.push((ss, count, mutable.clone(), d + 1));
@@ -325,16 +326,22 @@ fn validate_guest_expr(
     Ok(())
 }
 
-fn emit_scalar_loop(
-    condition: &Expr,
-    steps: &[crate::frontend::LoopStep],
-    b: &mut FunctionBuilder<'_>,
-    frame: &mut Vec<Value>,
+#[derive(Clone, Copy)]
+struct ScalarErrorBlocks {
     error: Block,
     divisor_error: Block,
     negative_exponent_error: Block,
     refinement_error: Block,
     i32_error: Block,
+    unsigned: bool,
+}
+
+fn emit_scalar_loop(
+    condition: &Expr,
+    steps: &[crate::frontend::LoopStep],
+    b: &mut FunctionBuilder<'_>,
+    frame: &mut Vec<Value>,
+    errors: ScalarErrorBlocks,
 ) {
     use crate::frontend::LoopStep;
     let count = frame.len();
@@ -343,6 +350,7 @@ fn emit_scalar_loop(
     let exit = b.create_block();
     for _ in 0..count {
         b.append_block_param(header, types::I64);
+        b.append_block_param(exit, types::I64);
     }
     let entry = frame
         .iter()
@@ -352,63 +360,47 @@ fn emit_scalar_loop(
     b.ins().jump(header, &entry);
     b.switch_to_block(header);
     let header_values = b.block_params(header).to_vec();
-    let test = emit(
-        condition,
-        b,
-        &[],
-        &header_values,
-        error,
-        divisor_error,
-        negative_exponent_error,
-        refinement_error,
-        i32_error,
-    );
-    let truth = b.ins().icmp_imm(IntCC::NotEqual, test, 0);
-    b.ins().brif(truth, body, &[], exit, &[]);
+    let test = emit(condition, b, &[], &header_values, errors);
+    let truth = b.ins().icmp_imm_s(IntCC::NotEqual, test, 0);
+    let false_args = header_values
+        .iter()
+        .copied()
+        .map(BlockArg::Value)
+        .collect::<Vec<_>>();
+    b.ins().brif(truth, body, &[], exit, &false_args);
     b.switch_to_block(body);
     b.seal_block(body);
     let mut current = header_values.clone();
     for step in steps {
         match step {
             LoopStep::Bind(x, _) => {
-                let value = emit(
-                    x,
-                    b,
-                    &[],
-                    &current,
-                    error,
-                    divisor_error,
-                    negative_exponent_error,
-                    refinement_error,
-                    i32_error,
-                );
+                let value = emit(x, b, &[], &current, errors);
                 current.push(value);
             }
             LoopStep::Set(i, x) => {
-                let value = emit(
-                    x,
-                    b,
-                    &[],
-                    &current,
-                    error,
-                    divisor_error,
-                    negative_exponent_error,
-                    refinement_error,
-                    i32_error,
-                );
+                let value = emit(x, b, &[], &current, errors);
                 current[*i] = value;
             }
-            LoopStep::Loop(c, ss) => emit_scalar_loop(
-                c,
-                ss,
-                b,
-                &mut current,
-                error,
-                divisor_error,
-                negative_exponent_error,
-                refinement_error,
-                i32_error,
-            ),
+            LoopStep::Loop(c, ss) => emit_scalar_loop(c, ss, b, &mut current, errors),
+            LoopStep::Exit(c, breaking) => {
+                let test = emit(c, b, &[], &current, errors);
+                let truth = b.ins().icmp_imm_s(IntCC::NotEqual, test, 0);
+                let next = b.create_block();
+                let values = current[..count]
+                    .iter()
+                    .copied()
+                    .map(BlockArg::Value)
+                    .collect::<Vec<_>>();
+                b.ins().brif(
+                    truth,
+                    if *breaking { exit } else { header },
+                    &values,
+                    next,
+                    &[],
+                );
+                b.switch_to_block(next);
+                b.seal_block(next);
+            }
         }
     }
     let back = current[..count]
@@ -420,7 +412,7 @@ fn emit_scalar_loop(
     b.seal_block(header);
     b.switch_to_block(exit);
     b.seal_block(exit);
-    *frame = header_values;
+    *frame = b.block_params(exit).to_vec();
 }
 
 fn emit(
@@ -428,40 +420,24 @@ fn emit(
     b: &mut FunctionBuilder,
     params: &[cranelift_codegen::ir::Value],
     locals: &[cranelift_codegen::ir::Value],
-    error: Block,
-    divisor_error: Block,
-    negative_exponent_error: Block,
-    refinement_error: Block,
-    i32_error: Block,
+    errors: ScalarErrorBlocks,
 ) -> Value {
+    let ScalarErrorBlocks {
+        error,
+        divisor_error,
+        negative_exponent_error,
+        refinement_error,
+        i32_error,
+        unsigned,
+    } = errors;
     use Expr::*;
     match e {
         Literal(v) => b.ins().iconst(types::I64, *v),
         Param(i) => params[*i],
         Local(i) => locals[*i],
         Compare(op, x, y) => {
-            let a = emit(
-                x,
-                b,
-                params,
-                locals,
-                error,
-                divisor_error,
-                negative_exponent_error,
-                refinement_error,
-                i32_error,
-            );
-            let z = emit(
-                y,
-                b,
-                params,
-                locals,
-                error,
-                divisor_error,
-                negative_exponent_error,
-                refinement_error,
-                i32_error,
-            );
+            let a = emit(x, b, params, locals, errors);
+            let z = emit(y, b, params, locals, errors);
             let cc = match op {
                 0 => IntCC::Equal,
                 1 => IntCC::NotEqual,
@@ -475,50 +451,20 @@ fn emit(
             b.ins().uextend(types::I64, cmp)
         }
         Choose(c, y, n) => {
-            let test = emit(
-                c,
-                b,
-                params,
-                locals,
-                error,
-                divisor_error,
-                negative_exponent_error,
-                refinement_error,
-                i32_error,
-            );
+            let test = emit(c, b, params, locals, errors);
             let yes = b.create_block();
             let no = b.create_block();
             let done = b.create_block();
             b.append_block_param(done, types::I64);
-            let truth = b.ins().icmp_imm(IntCC::NotEqual, test, 0);
+            let truth = b.ins().icmp_imm_s(IntCC::NotEqual, test, 0);
             b.ins().brif(truth, yes, &[], no, &[]);
             b.switch_to_block(yes);
             b.seal_block(yes);
-            let a = emit(
-                y,
-                b,
-                params,
-                locals,
-                error,
-                divisor_error,
-                negative_exponent_error,
-                refinement_error,
-                i32_error,
-            );
+            let a = emit(y, b, params, locals, errors);
             b.ins().jump(done, &[BlockArg::Value(a)]);
             b.switch_to_block(no);
             b.seal_block(no);
-            let z = emit(
-                n,
-                b,
-                params,
-                locals,
-                error,
-                divisor_error,
-                negative_exponent_error,
-                refinement_error,
-                i32_error,
-            );
+            let z = emit(n, b, params, locals, errors);
             b.ins().jump(done, &[BlockArg::Value(z)]);
             b.switch_to_block(done);
             b.seal_block(done);
@@ -527,56 +473,14 @@ fn emit(
         ScalarLoop(args, _, condition, steps, tail, body) => {
             let mut frame = args
                 .iter()
-                .map(|x| {
-                    emit(
-                        x,
-                        b,
-                        params,
-                        locals,
-                        error,
-                        divisor_error,
-                        negative_exponent_error,
-                        refinement_error,
-                        i32_error,
-                    )
-                })
+                .map(|x| emit(x, b, params, locals, errors))
                 .collect::<Vec<_>>();
-            emit_scalar_loop(
-                condition,
-                steps,
-                b,
-                &mut frame,
-                error,
-                divisor_error,
-                negative_exponent_error,
-                refinement_error,
-                i32_error,
-            );
+            emit_scalar_loop(condition, steps, b, &mut frame, errors);
             for x in tail {
-                let value = emit(
-                    x,
-                    b,
-                    &[],
-                    &frame,
-                    error,
-                    divisor_error,
-                    negative_exponent_error,
-                    refinement_error,
-                    i32_error,
-                );
+                let value = emit(x, b, &[], &frame, errors);
                 frame.push(value);
             }
-            emit(
-                body,
-                b,
-                &[],
-                &frame,
-                error,
-                divisor_error,
-                negative_exponent_error,
-                refinement_error,
-                i32_error,
-            )
+            emit(body, b, &[], &frame, errors)
         }
         ScopedCall(args, initializers, body) => {
             // The caller evaluates arguments exactly once, left-to-right.
@@ -584,109 +488,29 @@ fn emit(
             // at the call result. Branch-local emission occurs in the current CFG block.
             let mut frame = Vec::with_capacity(args.len() + initializers.len());
             for arg in args {
-                frame.push(emit(
-                    arg,
-                    b,
-                    params,
-                    locals,
-                    error,
-                    divisor_error,
-                    negative_exponent_error,
-                    refinement_error,
-                    i32_error,
-                ));
+                frame.push(emit(arg, b, params, locals, errors));
             }
             for init in initializers {
-                let value = emit(
-                    init,
-                    b,
-                    &[],
-                    &frame,
-                    error,
-                    divisor_error,
-                    negative_exponent_error,
-                    refinement_error,
-                    i32_error,
-                );
+                let value = emit(init, b, &[], &frame, errors);
                 frame.push(value);
             }
-            emit(
-                body,
-                b,
-                &[],
-                &frame,
-                error,
-                divisor_error,
-                negative_exponent_error,
-                refinement_error,
-                i32_error,
-            )
+            emit(body, b, &[], &frame, errors)
         }
-        InlineTask(body) => emit(
-            body,
-            b,
-            params,
-            locals,
-            error,
-            divisor_error,
-            negative_exponent_error,
-            refinement_error,
-            i32_error,
-        ),
+        InlineTask(body) => emit(body, b, params, locals, errors),
         Sequence(prefix, last) => {
             for part in prefix {
-                emit(
-                    part,
-                    b,
-                    params,
-                    locals,
-                    error,
-                    divisor_error,
-                    negative_exponent_error,
-                    refinement_error,
-                    i32_error,
-                );
+                emit(part, b, params, locals, errors);
             }
-            emit(
-                last,
-                b,
-                params,
-                locals,
-                error,
-                divisor_error,
-                negative_exponent_error,
-                refinement_error,
-                i32_error,
-            )
+            emit(last, b, params, locals, errors)
         }
         Seq(parts) => {
             // The source/host-AST gate guarantees a nonempty bounded list.
             // Emit every member: checked errors on discarded entries MUST
             // still branch before the result-store instruction.
             let (first, rest) = parts.split_first().expect("validated nonempty seq");
-            let mut value = emit(
-                first,
-                b,
-                params,
-                locals,
-                error,
-                divisor_error,
-                negative_exponent_error,
-                refinement_error,
-                i32_error,
-            );
+            let mut value = emit(first, b, params, locals, errors);
             for part in rest {
-                value = emit(
-                    part,
-                    b,
-                    params,
-                    locals,
-                    error,
-                    divisor_error,
-                    negative_exponent_error,
-                    refinement_error,
-                    i32_error,
-                );
+                value = emit(part, b, params, locals, errors);
             }
             value
         }
@@ -694,17 +518,7 @@ fn emit(
             // Signed Cranelift arithmetic shift of i64, preserving sign.
             // The parser admits only the constant 8, matching ODB1 byte
             // extraction for 0..i31::MAX without float narrowing.
-            let input = emit(
-                x,
-                b,
-                params,
-                locals,
-                error,
-                divisor_error,
-                negative_exponent_error,
-                refinement_error,
-                i32_error,
-            );
+            let input = emit(x, b, params, locals, errors);
             let eight = b.ins().iconst(types::I64, 8);
             b.ins().sshr(input, eight)
         }
@@ -712,28 +526,8 @@ fn emit(
             // Native signed-i64 bitwise primitives, not host-side emulation.
             // Emit and check each operand in lexical order before the bitwise
             // instruction; a checked arithmetic failure cannot be skipped.
-            let lhs = emit(
-                x,
-                b,
-                params,
-                locals,
-                error,
-                divisor_error,
-                negative_exponent_error,
-                refinement_error,
-                i32_error,
-            );
-            let rhs = emit(
-                y,
-                b,
-                params,
-                locals,
-                error,
-                divisor_error,
-                negative_exponent_error,
-                refinement_error,
-                i32_error,
-            );
+            let lhs = emit(x, b, params, locals, errors);
+            let rhs = emit(y, b, params, locals, errors);
             match e {
                 BitXor(_, _) => b.ins().bxor(lhs, rhs),
                 BitAnd(_, _) => b.ins().band(lhs, rhs),
@@ -742,17 +536,7 @@ fn emit(
             }
         }
         I32Checked(x) => {
-            let value = emit(
-                x,
-                b,
-                params,
-                locals,
-                error,
-                divisor_error,
-                negative_exponent_error,
-                refinement_error,
-                i32_error,
-            );
+            let value = emit(x, b, params, locals, errors);
             let below = b
                 .ins()
                 .icmp_imm_s(IntCC::SignedLessThan, value, i32::MIN as i64);
@@ -767,17 +551,7 @@ fn emit(
             value
         }
         RefinementCast(x, lo, hi) => {
-            let value = emit(
-                x,
-                b,
-                params,
-                locals,
-                error,
-                divisor_error,
-                negative_exponent_error,
-                refinement_error,
-                i32_error,
-            );
+            let value = emit(x, b, params, locals, errors);
             let below = b.ins().icmp_imm_s(IntCC::SignedLessThan, value, *lo);
             let above = b.ins().icmp_imm_s(IntCC::SignedGreaterThan, value, *hi);
             let invalid = b.ins().bor(below, above);
@@ -788,33 +562,16 @@ fn emit(
             value
         }
         Div(x, y) => {
-            let left = emit(
-                x,
-                b,
-                params,
-                locals,
-                error,
-                divisor_error,
-                negative_exponent_error,
-                refinement_error,
-                i32_error,
-            );
-            let right = emit(
-                y,
-                b,
-                params,
-                locals,
-                error,
-                divisor_error,
-                negative_exponent_error,
-                refinement_error,
-                i32_error,
-            );
+            let left = emit(x, b, params, locals, errors);
+            let right = emit(y, b, params, locals, errors);
             let zero = b.ins().icmp_imm_s(IntCC::Equal, right, 0);
             let nonzero = b.create_block();
             b.ins().brif(zero, divisor_error, &[], nonzero, &[]);
             b.switch_to_block(nonzero);
             b.seal_block(nonzero);
+            if unsigned {
+                return b.ins().udiv(left, right);
+            }
             let minimum = b.ins().icmp_imm_s(IntCC::Equal, left, i64::MIN);
             let minus_one = b.ins().icmp_imm_s(IntCC::Equal, right, -1);
             let overflow = b.ins().band(minimum, minus_one);
@@ -825,28 +582,8 @@ fn emit(
             b.ins().sdiv(left, right)
         }
         NamedRem(x, y) | NamedMod(x, y) => {
-            let left = emit(
-                x,
-                b,
-                params,
-                locals,
-                error,
-                divisor_error,
-                negative_exponent_error,
-                refinement_error,
-                i32_error,
-            );
-            let right = emit(
-                y,
-                b,
-                params,
-                locals,
-                error,
-                divisor_error,
-                negative_exponent_error,
-                refinement_error,
-                i32_error,
-            );
+            let left = emit(x, b, params, locals, errors);
+            let right = emit(y, b, params, locals, errors);
             let rem = checked_rem_values(left, right, b, divisor_error);
             if matches!(e, NamedRem(_, _)) {
                 rem
@@ -862,121 +599,43 @@ fn emit(
             }
         }
         NamedPow(x, y) => {
-            let base = emit(
-                x,
-                b,
-                params,
-                locals,
-                error,
-                divisor_error,
-                negative_exponent_error,
-                refinement_error,
-                i32_error,
-            );
-            let exponent = emit(
-                y,
-                b,
-                params,
-                locals,
-                error,
-                divisor_error,
-                negative_exponent_error,
-                refinement_error,
-                i32_error,
-            );
+            let base = emit(x, b, params, locals, errors);
+            let exponent = emit(y, b, params, locals, errors);
             checked_pow_values(base, exponent, b, error, negative_exponent_error)
         }
         _ => {
             let (value, overflow) = match e {
                 Neg(x) => {
-                    let rhs = emit(
-                        x,
-                        b,
-                        params,
-                        locals,
-                        error,
-                        divisor_error,
-                        negative_exponent_error,
-                        refinement_error,
-                        i32_error,
-                    );
+                    let rhs = emit(x, b, params, locals, errors);
                     let zero = b.ins().iconst(types::I64, 0);
                     b.ins().ssub_overflow(zero, rhs)
                 }
                 Add(x, y) => {
-                    let lhs = emit(
-                        x,
-                        b,
-                        params,
-                        locals,
-                        error,
-                        divisor_error,
-                        negative_exponent_error,
-                        refinement_error,
-                        i32_error,
-                    );
-                    let rhs = emit(
-                        y,
-                        b,
-                        params,
-                        locals,
-                        error,
-                        divisor_error,
-                        negative_exponent_error,
-                        refinement_error,
-                        i32_error,
-                    );
-                    b.ins().sadd_overflow(lhs, rhs)
+                    let lhs = emit(x, b, params, locals, errors);
+                    let rhs = emit(y, b, params, locals, errors);
+                    if unsigned {
+                        b.ins().uadd_overflow(lhs, rhs)
+                    } else {
+                        b.ins().sadd_overflow(lhs, rhs)
+                    }
                 }
                 Sub(x, y) => {
-                    let lhs = emit(
-                        x,
-                        b,
-                        params,
-                        locals,
-                        error,
-                        divisor_error,
-                        negative_exponent_error,
-                        refinement_error,
-                        i32_error,
-                    );
-                    let rhs = emit(
-                        y,
-                        b,
-                        params,
-                        locals,
-                        error,
-                        divisor_error,
-                        negative_exponent_error,
-                        refinement_error,
-                        i32_error,
-                    );
-                    b.ins().ssub_overflow(lhs, rhs)
+                    let lhs = emit(x, b, params, locals, errors);
+                    let rhs = emit(y, b, params, locals, errors);
+                    if unsigned {
+                        b.ins().usub_overflow(lhs, rhs)
+                    } else {
+                        b.ins().ssub_overflow(lhs, rhs)
+                    }
                 }
                 Mul(x, y) => {
-                    let lhs = emit(
-                        x,
-                        b,
-                        params,
-                        locals,
-                        error,
-                        divisor_error,
-                        negative_exponent_error,
-                        refinement_error,
-                        i32_error,
-                    );
-                    let rhs = emit(
-                        y,
-                        b,
-                        params,
-                        locals,
-                        error,
-                        divisor_error,
-                        negative_exponent_error,
-                        refinement_error,
-                        i32_error,
-                    );
-                    b.ins().smul_overflow(lhs, rhs)
+                    let lhs = emit(x, b, params, locals, errors);
+                    let rhs = emit(y, b, params, locals, errors);
+                    if unsigned {
+                        b.ins().umul_overflow(lhs, rhs)
+                    } else {
+                        b.ins().smul_overflow(lhs, rhs)
+                    }
                 }
                 _ => unreachable!(),
             };
@@ -1035,7 +694,20 @@ fn prepare_ir(
     source: &Program,
     module: &mut impl Module,
     linkage: Linkage,
+    unsigned: bool,
 ) -> Result<(cranelift_codegen::Context, cranelift_module::FuncId), String> {
+    prepare_ir_inner(source, module, linkage, unsigned, None)
+}
+fn prepare_ir_inner(
+    source: &Program,
+    module: &mut impl Module,
+    linkage: Linkage,
+    unsigned: bool,
+    placement: Option<&crate::frontend::point_placement::Plan>,
+) -> Result<(cranelift_codegen::Context, cranelift_module::FuncId), String> {
+    if let Some(plan) = placement {
+        plan.verify()?;
+    }
     validate_guest_program(source)?;
     validate_trace_steps(source)?;
     let mut sig = module.make_signature();
@@ -1049,7 +721,15 @@ fn prepare_ir(
         .push(AbiParam::new(module.target_config().pointer_type()));
     sig.returns.push(AbiParam::new(types::I32));
     let id = module
-        .declare_function("oreslang_scalar_entry", linkage, &sig)
+        .declare_function(
+            if unsigned {
+                "atto_u64_scalar_entry"
+            } else {
+                "oreslang_scalar_entry"
+            },
+            linkage,
+            &sig,
+        )
         .map_err(|e| e.to_string())?;
     let mut ctx = module.make_context();
     ctx.func.signature = sig;
@@ -1103,6 +783,14 @@ fn prepare_ir(
     let negative_exponent_error = b.create_block();
     let refinement_error = b.create_block();
     let i32_error = b.create_block();
+    let errors = ScalarErrorBlocks {
+        error: failure,
+        divisor_error,
+        negative_exponent_error,
+        refinement_error,
+        i32_error,
+        unsigned,
+    };
     b.append_block_params_for_function_params(entry);
     b.switch_to_block(entry);
     b.seal_block(entry);
@@ -1133,30 +821,109 @@ fn prepare_ir(
     for initializer in &source.locals {
         // A runtime val initializer runs once in lexical order, even if it
         // is unused; checked traps branch away before any output store.
-        let value = emit(
-            initializer,
-            &mut b,
-            &p[..4],
-            &locals,
-            failure,
-            divisor_error,
-            negative_exponent_error,
-            refinement_error,
-            i32_error,
-        );
+        let value = emit(initializer, &mut b, &p[..4], &locals, errors);
         locals.push(value);
     }
-    let value = emit(
-        &source.result,
-        &mut b,
-        &p[..4],
-        &locals,
-        failure,
-        divisor_error,
-        negative_exponent_error,
-        refinement_error,
-        i32_error,
-    );
+    let value = if let Some(plan) = placement {
+        use crate::frontend::point_placement::{Operand, Step};
+        use cranelift_codegen::ir::{StackSlotData, StackSlotKind};
+        // Closed source-defined nested signed-integer structs. The layout planner,
+        // not spelling or field count, supplies native sizes, alignment and offsets.
+        if ptr != types::I64 {
+            return Err("E_LAYOUT_TARGET: 64-bit native placement required".into());
+        }
+        let (layout, leaves) = plan.physical_slots()?;
+        let size = u32::try_from(layout.size).map_err(|_| "E_LAYOUT_LIMIT")?;
+        let align = u8::try_from(layout.align.trailing_zeros()).map_err(|_| "E_LAYOUT_LIMIT")?;
+        let slots = leaves
+            .iter()
+            .map(|(offset, storage)| {
+                let offset = i32::try_from(*offset).map_err(|_| "E_LAYOUT_LIMIT")?;
+                let ty = match storage.size {
+                    1 => types::I8,
+                    2 => types::I16,
+                    4 => types::I32,
+                    8 => types::I64,
+                    _ => return Err("E_LAYOUT_TARGET: unsupported field width".into()),
+                };
+                Ok((offset, ty))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        // Check the complete typed argument boundary before any construction
+        // store. Narrow host inputs cannot truncate or partially initialize storage.
+        for (i, size) in plan.parameter_sizes().into_iter().enumerate() {
+            let (lo, hi) = match size {
+                1 => (i64::from(i8::MIN), i64::from(i8::MAX)),
+                2 => (i64::from(i16::MIN), i64::from(i16::MAX)),
+                4 => (i64::from(i32::MIN), i64::from(i32::MAX)),
+                8 => continue,
+                _ => return Err("E_LAYOUT_TARGET".into()),
+            };
+            let below = b.ins().icmp_imm_s(IntCC::SignedLessThan, p[i], lo);
+            let above = b.ins().icmp_imm_s(IntCC::SignedGreaterThan, p[i], hi);
+            let bad = b.ins().bor(below, above);
+            let next = b.create_block();
+            b.ins().brif(bad, failure, &[], next, &[]);
+            b.switch_to_block(next);
+            b.seal_block(next);
+        }
+        let storage =
+            b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, size, align));
+        let mut copies = Vec::new();
+        for step in &plan.steps {
+            match step {
+                Step::Construct(values) => {
+                    for (v, &(offset, ty)) in values.iter().zip(&slots) {
+                        let value = match v {
+                            Operand::Literal(n) => b.ins().iconst(ty, *n),
+                            Operand::Parameter(i) => {
+                                if ty == types::I64 {
+                                    p[*i]
+                                } else {
+                                    b.ins().ireduce(ty, p[*i])
+                                }
+                            }
+                        };
+                        b.ins().stack_store(ptr, value, storage, offset);
+                    }
+                }
+                Step::CopyField(f) => {
+                    let (offset, ty) = slots[usize::from(*f)];
+                    let value = b.ins().stack_load(ptr, ty, storage, offset);
+                    copies.push(if ty == types::I64 {
+                        value
+                    } else {
+                        b.ins().sextend(types::I64, value)
+                    });
+                }
+                Step::Destroy | Step::Free => {
+                    for &(offset, ty) in &slots {
+                        let zero = b.ins().iconst(ty, 0);
+                        b.ins().stack_store(ptr, zero, storage, offset);
+                    }
+                }
+                Step::Bind | Step::Detach => {}
+            }
+        }
+        // Checked runtime arithmetic; known overflowing prefixes are rejected
+        // statically, and runtime failure leaves the output untouched.
+        let mut result = copies[plan.result[0].0];
+        for &(i, subtract) in &plan.result[1..] {
+            let (sum, overflow) = if subtract {
+                b.ins().ssub_overflow(result, copies[i])
+            } else {
+                b.ins().sadd_overflow(result, copies[i])
+            };
+            let next = b.create_block();
+            b.ins().brif(overflow, failure, &[], next, &[]);
+            b.switch_to_block(next);
+            b.seal_block(next);
+            result = sum;
+        }
+        result
+    } else {
+        emit(&source.result, &mut b, &p[..4], &locals, errors)
+    };
     b.ins().store(MemFlagsData::new(), value, p[4], 0);
     return_status(&mut b, 0, cleanup);
     for (block, status) in [
@@ -1206,13 +973,13 @@ fn jit_module() -> Result<JITModule, String> {
 // define_function, finalize_definitions, or executable-code allocation.
 pub fn render_ir(source: &Program) -> Result<String, String> {
     let mut module = jit_module()?;
-    let (ctx, _) = prepare_ir(source, &mut module, Linkage::Local)?;
+    let (ctx, _) = prepare_ir(source, &mut module, Linkage::Local, false)?;
     Ok(ctx.func.display().to_string())
 }
 
 pub fn compile(source: &Program) -> Result<Compiled, String> {
     let mut module = jit_module()?;
-    let (mut ctx, id) = prepare_ir(source, &mut module, Linkage::Local)?;
+    let (mut ctx, id) = prepare_ir(source, &mut module, Linkage::Local, false)?;
     #[cfg(test)]
     let clif = ctx.func.display().to_string();
     module
@@ -1232,6 +999,16 @@ pub fn compile(source: &Program) -> Result<Compiled, String> {
 /// Emit a host-target relocatable object for the verified scalar entry ABI.
 /// Native linking uses a caller-supplied host. This path owns no JIT module.
 pub fn emit_object(source: &Program) -> Result<Vec<u8>, String> {
+    emit_scalar_object(source, false)
+}
+
+pub(crate) fn emit_unsigned_object(
+    source: &crate::frontend::UnsignedProgram,
+) -> Result<Vec<u8>, String> {
+    emit_scalar_object(source.inner(), true)
+}
+
+fn emit_scalar_object(source: &Program, unsigned: bool) -> Result<Vec<u8>, String> {
     let mut flags = settings::builder();
     flags.set("is_pic", "true").map_err(|e| e.to_string())?;
     let isa = cranelift_native::builder()
@@ -1241,7 +1018,7 @@ pub fn emit_object(source: &Program) -> Result<Vec<u8>, String> {
     let builder = ObjectBuilder::new(isa, "atto_scalar", default_libcall_names())
         .map_err(|e| e.to_string())?;
     let mut module = ObjectModule::new(builder);
-    let (mut ctx, id) = prepare_ir(source, &mut module, Linkage::Export)?;
+    let (mut ctx, id) = prepare_ir(source, &mut module, Linkage::Export, unsigned)?;
     module
         .define_function(id, &mut ctx)
         .map_err(|e| e.to_string())?;
@@ -1297,6 +1074,8 @@ impl Compiled {
             Err("integer divisor zero".into())
         } else if status == 3 {
             Err("negative integer exponent".into())
+        } else if status == 6 {
+            Err("E_STACK".into())
         } else if status == 7 {
             Err("E_REFINEMENT_VIOLATION".into())
         } else if status == 8 {
@@ -1595,12 +1374,12 @@ mod native_named_signed64_differential {
     #[test]
     fn checked_sequence_jit_matches_reference_and_rejects_forged_ast() {
         for expression in [
-            "seq(42)",
-            "seq(1,2,42)",
+            "seq! (42)",
+            "seq! (1,2,42)",
             "(> 1,2,42)",
-            "seq(1, (> 2,42))",
-            "seq(1,Integer.bitAnd(7,3),42)",
-            "seq(1,2)+40",
+            "seq! (1, (> 2,42))",
+            "seq! (1,Integer.bitAnd(7,3),42)",
+            "seq! (1,2)+40",
         ] {
             let source = format!("fnc main():int{{return {expression};}}");
             let parsed = crate::frontend::parse(&source).expect("valid sequence");
@@ -1610,9 +1389,9 @@ mod native_named_signed64_differential {
             assert_eq!(compiled.run(&[]), Ok(42), "{source}");
         }
         for (expression, error) in [
-            ("seq(9223372036854775807+1,42)", "i64 arithmetic overflow"),
+            ("seq! (9223372036854775807+1,42)", "i64 arithmetic overflow"),
             ("(> 9223372036854775807+1,42)", "i64 arithmetic overflow"),
-            ("seq(Integer.rem(8,0),42)", "integer divisor zero"),
+            ("seq! (Integer.rem(8,0),42)", "integer divisor zero"),
             ("(> Integer.mod(8,0),42)", "integer divisor zero"),
         ] {
             let source = format!("fnc main():int{{return {expression};}}");
@@ -1788,7 +1567,7 @@ mod integrated_local_sequence_native_tests {
     #[test]
     fn combined_runtime_local_and_constexpr_seq_emit_checked_native_code() {
         let program = crate::frontend::parse(
-            "fnc main(a:int):int{val live=seq(1,a+1);const answer=seq(1,40+2);return seq(live,answer);}"
+            "fnc main(a:int):int{val live=seq! (1,a+1);const answer=seq! (1,40+2);return seq! (live,answer);}"
         ).expect("integrated source must parse");
         let ir = render_ir(&program).expect("validate CLIF");
         let native = compile(&program).expect("compile real native guest");
@@ -1806,7 +1585,7 @@ mod integrated_local_sequence_native_tests {
     #[test]
     fn unused_runtime_sequence_must_still_trap() {
         let program =
-            crate::frontend::parse("fnc main(a:int):int{val ignored=seq(a+1,42);return 42;}")
+            crate::frontend::parse("fnc main(a:int):int{val ignored=seq! (a+1,42);return 42;}")
                 .expect("checked runtime initializer should parse");
         let native = compile(&program).expect("native checked guest");
         assert_eq!(native.run(&[1]), Ok(42));
@@ -1842,3 +1621,525 @@ mod scoped_helper_frame_tests {
         }
     }
 }
+
+// Native object only. No JIT allocation or guest storage capability.
+pub fn emit_durable_counter_object(source: &str) -> Result<Vec<u8>, String> {
+    let descriptor = crate::frontend::durable_counter_descriptor(source)?;
+    let mut flags = settings::builder();
+    flags.set("is_pic", "true").map_err(|e| e.to_string())?;
+    let isa = cranelift_native::builder()
+        .map_err(|e| e.to_string())?
+        .finish(settings::Flags::new(flags))
+        .map_err(|e| e.to_string())?;
+    let builder = ObjectBuilder::new(isa, "atto_durable_counter", default_libcall_names())
+        .map_err(|e| e.to_string())?;
+    let mut module = ObjectModule::new(builder);
+    let id = module
+        .declare_data("atto_durable_descriptor_v1", Linkage::Export, false, false)
+        .map_err(|e| e.to_string())?;
+    let mut data = DataDescription::new();
+    data.define(descriptor.into_boxed_slice());
+    module.define_data(id, &data).map_err(|e| e.to_string())?;
+    let mut sig = module.make_signature();
+    for _ in 0..3 {
+        sig.params.push(AbiParam::new(types::I64));
+    }
+    sig.returns.push(AbiParam::new(types::I64));
+    let id = module
+        .declare_function("atto_durable_transition_v1", Linkage::Export, &sig)
+        .map_err(|e| e.to_string())?;
+    let mut ctx = module.make_context();
+    ctx.func.signature = sig;
+    let mut fbctx = FunctionBuilderContext::new();
+    let mut b = FunctionBuilder::new(&mut ctx.func, &mut fbctx);
+    let entry = b.create_block();
+    let dispatch = b.create_block();
+    let read = b.create_block();
+    let increment = b.create_block();
+    let bounds = b.create_block();
+    let add = b.create_block();
+    let reject = b.create_block();
+    let read_ok = b.create_block();
+    b.append_block_params_for_function_params(entry);
+    b.switch_to_block(entry);
+    let args = b.block_params(entry).to_vec();
+    let (s, op, d) = (args[0], args[1], args[2]);
+    let low = b.ins().icmp_imm_s(IntCC::SignedLessThan, s, 0);
+    let high = b
+        .ins()
+        .icmp_imm_s(IntCC::SignedGreaterThan, s, 1_000_000_000);
+    let bad = b.ins().bor(low, high);
+    b.ins().brif(bad, reject, &[], dispatch, &[]);
+    b.switch_to_block(dispatch);
+    let is_read = b.ins().icmp_imm_s(IntCC::Equal, op, 2);
+    b.ins().brif(is_read, read, &[], increment, &[]);
+    b.switch_to_block(read);
+    let zero = b.ins().icmp_imm_s(IntCC::Equal, d, 0);
+    b.ins().brif(zero, read_ok, &[], reject, &[]);
+    b.switch_to_block(read_ok);
+    b.ins().return_(&[s]);
+    b.switch_to_block(increment);
+    let wrong = b.ins().icmp_imm_s(IntCC::NotEqual, op, 1);
+    let low = b.ins().icmp_imm_s(IntCC::SignedLessThanOrEqual, d, 0);
+    let high = b
+        .ins()
+        .icmp_imm_s(IntCC::SignedGreaterThan, d, 1_000_000_000);
+    let bad = b.ins().bor(low, high);
+    let bad = b.ins().bor(bad, wrong);
+    b.ins().brif(bad, reject, &[], bounds, &[]);
+    b.switch_to_block(bounds);
+    let max = b.ins().iconst(types::I64, 1_000_000_000);
+    let remaining = b.ins().isub(max, s);
+    let overflow = b.ins().icmp(IntCC::SignedGreaterThan, d, remaining);
+    b.ins().brif(overflow, reject, &[], add, &[]);
+    b.switch_to_block(add);
+    let next = b.ins().iadd(s, d);
+    b.ins().return_(&[next]);
+    b.switch_to_block(reject);
+    let denied = b.ins().iconst(types::I64, -1);
+    b.ins().return_(&[denied]);
+    b.seal_all_blocks();
+    b.finalize(module.target_config());
+    validate_ir(&ctx.func, module.isa())?;
+    module
+        .define_function(id, &mut ctx)
+        .map_err(|e| e.to_string())?;
+    module.finish().emit().map_err(|e| e.to_string())
+}
+
+// Native schema-specialized codecs. Every input byte/value is staged in SSA
+// before the first output write. ABI requires trusted, valid, quiescent
+// caller-owned ranges, including non-null dummy pointers for empty schemas.
+pub fn emit_durable_scalar_object(source: &str) -> Result<Vec<u8>, String> {
+    let (initial, tags) = crate::frontend::durable_scalar_schema(source)?;
+    let mut flags = settings::builder();
+    flags.set("is_pic", "true").map_err(|e| e.to_string())?;
+    let isa = cranelift_native::builder()
+        .map_err(|e| e.to_string())?
+        .finish(settings::Flags::new(flags))
+        .map_err(|e| e.to_string())?;
+    let builder = ObjectBuilder::new(isa, "atto_durable_scalar", default_libcall_names())
+        .map_err(|e| e.to_string())?;
+    let mut module = ObjectModule::new(builder);
+    if module.target_config().pointer_type() != types::I64 {
+        return Err("E_DURABLE_SCALAR_SCHEMA_V1: 64-bit native target required".into());
+    }
+    let size = initial.len() as i64;
+    let count = tags.len() as i64;
+    fn hash(b: &mut FunctionBuilder, bytes: &[Value]) -> Value {
+        let mut h = b.ins().iconst(types::I64, 0xcbf29ce484222325_u64 as i64);
+        let prime = b.ins().iconst(types::I64, 0x100000001b3);
+        for &byte in bytes {
+            let xor = b.ins().bxor(h, byte);
+            h = b.ins().imul(xor, prime);
+        }
+        h
+    }
+    fn byte_at(b: &mut FunctionBuilder, value: Value, i: usize) -> Value {
+        let shift = b.ins().iconst(types::I64, (i * 8) as i64);
+        let shifted = b.ins().ushr(value, shift);
+        b.ins().band_imm_u(shifted, 255)
+    }
+    fn word_at(b: &mut FunctionBuilder, bytes: &[Value]) -> Value {
+        let mut word = b.ins().iconst(types::I64, 0);
+        for (i, &byte) in bytes.iter().enumerate() {
+            let shift = b.ins().iconst(types::I64, (i * 8) as i64);
+            let part = b.ins().ishl(byte, shift);
+            word = b.ins().bor(word, part);
+        }
+        word
+    }
+    fn require(b: &mut FunctionBuilder, ok: Value, reject: Block) {
+        let next = b.create_block();
+        b.ins().brif(ok, next, &[], reject, &[]);
+        b.switch_to_block(next);
+    }
+    fn output_bytes(b: &mut FunctionBuilder, dst: Value, bytes: &[Value]) {
+        for (i, &byte) in bytes.iter().enumerate() {
+            let v = b.ins().ireduce(types::I8, byte);
+            b.ins().store(MemFlagsData::new(), v, dst, i as i32);
+        }
+    }
+    for (name, arity, mode) in [
+        ("atto_scalar_size_v1", 0, 0),
+        ("atto_scalar_fields_v1", 0, 1),
+        ("atto_scalar_initial_v1", 2, 2),
+        ("atto_scalar_encode_v1", 4, 3),
+        ("atto_scalar_decode_v1", 4, 4),
+    ] {
+        let mut sig = module.make_signature();
+        for _ in 0..arity {
+            sig.params.push(AbiParam::new(types::I64));
+        }
+        sig.returns.push(AbiParam::new(types::I64));
+        let id = module
+            .declare_function(name, Linkage::Export, &sig)
+            .map_err(|e| e.to_string())?;
+        let mut ctx = module.make_context();
+        ctx.func.signature = sig;
+        let mut fbctx = FunctionBuilderContext::new();
+        let mut b = FunctionBuilder::new(&mut ctx.func, &mut fbctx);
+        let entry = b.create_block();
+        b.append_block_params_for_function_params(entry);
+        b.switch_to_block(entry);
+        let args = b.block_params(entry).to_vec();
+        if mode < 2 {
+            let v = b
+                .ins()
+                .iconst(types::I64, if mode == 0 { size } else { count });
+            b.ins().return_(&[v]);
+        } else {
+            let reject = b.create_block();
+            let dst = if mode == 2 { args[0] } else { args[2] };
+            let cap = if mode == 2 { args[1] } else { args[3] };
+            let needed = if mode == 4 { count } else { size };
+            let nonnull = b.ins().icmp_imm_s(IntCC::NotEqual, dst, 0);
+            require(&mut b, nonnull, reject);
+            let enough = b
+                .ins()
+                .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, cap, needed);
+            require(&mut b, enough, reject);
+            if mode == 2 {
+                let bytes: Vec<Value> = initial
+                    .iter()
+                    .map(|&x| b.ins().iconst(types::I64, i64::from(x)))
+                    .collect();
+                output_bytes(&mut b, dst, &bytes);
+            } else {
+                let src = args[0];
+                let nonnull = b.ins().icmp_imm_s(IntCC::NotEqual, src, 0);
+                require(&mut b, nonnull, reject);
+                let len =
+                    b.ins()
+                        .icmp_imm_s(IntCC::Equal, args[1], if mode == 3 { count } else { size });
+                require(&mut b, len, reject);
+                if mode == 3 {
+                    let mut bytes: Vec<Value> = initial[..19]
+                        .iter()
+                        .map(|&x| b.ins().iconst(types::I64, i64::from(x)))
+                        .collect();
+                    for (i, &tag) in tags.iter().enumerate() {
+                        let value =
+                            b.ins()
+                                .load(types::I64, MemFlagsData::new(), src, (i * 8) as i32);
+                        bytes.push(b.ins().iconst(types::I64, i64::from(tag)));
+                        if tag == 1 {
+                            for j in 0..8 {
+                                bytes.push(byte_at(&mut b, value, j));
+                            }
+                        } else {
+                            let ok = b.ins().icmp_imm_s(IntCC::UnsignedLessThanOrEqual, value, 1);
+                            require(&mut b, ok, reject);
+                            bytes.push(value);
+                        }
+                    }
+                    let checksum = hash(&mut b, &bytes);
+                    for j in 0..8 {
+                        bytes.push(byte_at(&mut b, checksum, j));
+                    }
+                    output_bytes(&mut b, dst, &bytes);
+                } else {
+                    let mut bytes = Vec::with_capacity(size as usize);
+                    for i in 0..size {
+                        let byte = b.ins().load(types::I8, MemFlagsData::new(), src, i as i32);
+                        bytes.push(b.ins().uextend(types::I64, byte));
+                    }
+                    let end = bytes.len() - 8;
+                    let checksum = hash(&mut b, &bytes[..end]);
+                    let stored = word_at(&mut b, &bytes[end..]);
+                    let ok = b.ins().icmp(IntCC::Equal, stored, checksum);
+                    require(&mut b, ok, reject);
+                    for (i, &x) in initial[..19].iter().enumerate() {
+                        let ok = b.ins().icmp_imm_s(IntCC::Equal, bytes[i], i64::from(x));
+                        require(&mut b, ok, reject);
+                    }
+                    let mut pos = 19;
+                    let mut values = Vec::with_capacity(tags.len());
+                    for &tag in &tags {
+                        let ok = b.ins().icmp_imm_s(IntCC::Equal, bytes[pos], i64::from(tag));
+                        require(&mut b, ok, reject);
+                        pos += 1;
+                        if tag == 1 {
+                            values.push(word_at(&mut b, &bytes[pos..pos + 8]));
+                            pos += 8;
+                        } else {
+                            let value = bytes[pos];
+                            let ok = b.ins().icmp_imm_s(IntCC::UnsignedLessThanOrEqual, value, 1);
+                            require(&mut b, ok, reject);
+                            values.push(value);
+                            pos += 1;
+                        }
+                    }
+                    for (i, value) in values.into_iter().enumerate() {
+                        b.ins()
+                            .store(MemFlagsData::new(), value, dst, (i * 8) as i32);
+                    }
+                }
+            }
+            let v = b.ins().iconst(types::I64, needed);
+            b.ins().return_(&[v]);
+            b.switch_to_block(reject);
+            let v = b.ins().iconst(types::I64, -1);
+            b.ins().return_(&[v]);
+        }
+        b.seal_all_blocks();
+        b.finalize(module.target_config());
+        validate_ir(&ctx.func, module.isa())?;
+        module
+            .define_function(id, &mut ctx)
+            .map_err(|e| e.to_string())?;
+    }
+    module.finish().emit().map_err(|e| e.to_string())
+}
+
+pub(crate) fn placement_command(
+    plan: &crate::frontend::point_placement::Plan,
+    mode: &str,
+    values: &[i64],
+) -> Result<(), String> {
+    use std::io::Write;
+    plan.verify()?;
+    let source = Program {
+        parameters: plan.parameter_names(),
+        locals: vec![],
+        result: Expr::Literal(0),
+        trace_steps: vec![],
+    };
+    if (mode == "run" && values.len() != source.parameters.len())
+        || (mode != "run" && !values.is_empty())
+    {
+        return Err("placement runtime argument count mismatch".into());
+    }
+    match mode {
+        "check" => Ok(()),
+        "ir" => {
+            let mut module = jit_module()?;
+            let (ctx, _) =
+                prepare_ir_inner(&source, &mut module, Linkage::Local, false, Some(plan))?;
+            print!("{}", ctx.func.display());
+            Ok(())
+        }
+        "run" => {
+            let mut module = jit_module()?;
+            let (mut ctx, id) =
+                prepare_ir_inner(&source, &mut module, Linkage::Local, false, Some(plan))?;
+            #[cfg(test)]
+            let clif = ctx.func.display().to_string();
+            module
+                .define_function(id, &mut ctx)
+                .map_err(|e| e.to_string())?;
+            module.clear_context(&mut ctx);
+            module.finalize_definitions().map_err(|e| e.to_string())?;
+            let compiled = Compiled {
+                module,
+                id,
+                arity: source.parameters.len(),
+                #[cfg(test)]
+                clif,
+            };
+            println!("{}", compiled.run(values)?);
+            Ok(())
+        }
+        "emit-object" => {
+            let mut flags = settings::builder();
+            flags.set("is_pic", "true").map_err(|e| e.to_string())?;
+            let isa = cranelift_native::builder()
+                .map_err(|e| e.to_string())?
+                .finish(settings::Flags::new(flags))
+                .map_err(|e| e.to_string())?;
+            let builder = ObjectBuilder::new(isa, "atto_placement", default_libcall_names())
+                .map_err(|e| e.to_string())?;
+            let mut module = ObjectModule::new(builder);
+            let (mut ctx, id) =
+                prepare_ir_inner(&source, &mut module, Linkage::Export, false, Some(plan))?;
+            module
+                .define_function(id, &mut ctx)
+                .map_err(|e| e.to_string())?;
+            let bytes = module.finish().emit().map_err(|e| e.to_string())?;
+            std::io::stdout()
+                .lock()
+                .write_all(&bytes)
+                .map_err(|e| e.to_string())
+        }
+        _ => Err("E_POINTER_PLACEMENT: unsupported invocation mode".into()),
+    }
+}
+
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+mod physical_layout_native_witness {
+    use super::*;
+    use crate::frontend::physical_layout::{plan, tests::mixed};
+    use cranelift_codegen::ir::{StackSlotData, StackSlotKind};
+    use std::{fs, process::Command};
+    #[test]
+    fn nested_mixed_layout_emits_real_native_object() {
+        let (owners, limits) = mixed();
+        let layouts = plan(&owners, limits).unwrap();
+        let layout = &layouts[0];
+        let mut flags = settings::builder();
+        flags.set("is_pic", "true").unwrap();
+        let isa = cranelift_native::builder()
+            .unwrap()
+            .finish(settings::Flags::new(flags))
+            .unwrap();
+        let mut module = ObjectModule::new(
+            ObjectBuilder::new(isa, "atto_layout_witness", default_libcall_names()).unwrap(),
+        );
+        let ptr = module.target_config().pointer_type();
+        assert_eq!(ptr, types::I64);
+        let mut sig = module.make_signature();
+        sig.params.push(AbiParam::new(ptr));
+        sig.returns.push(AbiParam::new(types::I64));
+        let id = module
+            .declare_function("atto_layout_witness", Linkage::Export, &sig)
+            .unwrap();
+        let mut ctx = module.make_context();
+        ctx.func.signature = sig;
+        let mut fbctx = FunctionBuilderContext::new();
+        let mut b = FunctionBuilder::new(&mut ctx.func, &mut fbctx);
+        let entry = b.create_block();
+        b.append_block_params_for_function_params(entry);
+        b.switch_to_block(entry);
+        let output = b.block_params(entry)[0];
+        let slot = b.create_sized_stack_slot(StackSlotData::new(
+            StackSlotKind::ExplicitSlot,
+            u32::try_from(layout.storage.size).unwrap(),
+            u8::try_from(layout.storage.align.trailing_zeros()).unwrap(),
+        ));
+        let fields: [(&[usize], i64); 4] = [
+            (&[0], 3),
+            (&[1, 0], 0x12345678),
+            (&[1, 1], 1),
+            (&[2], 0x4321),
+        ];
+        let mut sum = b.ins().iconst(types::I64, 0);
+        for (field, value) in fields {
+            let (offset, storage) = layout.project(&layouts, field).unwrap();
+            let offset = i32::try_from(offset).unwrap();
+            let ty = match storage.size {
+                1 => types::I8,
+                2 => types::I16,
+                8 => types::I64,
+                _ => panic!("unadmitted storage"),
+            };
+            let v = b.ins().iconst(ty, value);
+            b.ins().stack_store(ptr, v, slot, offset);
+        }
+        // Return actual loaded data, and copy only initialized leaf bytes to
+        // caller storage. No padding is loaded or copied to the observer.
+        for (field, _) in fields {
+            let (offset, storage) = layout.project(&layouts, field).unwrap();
+            let offset = i32::try_from(offset).unwrap();
+            let ty = match storage.size {
+                1 => types::I8,
+                2 => types::I16,
+                8 => types::I64,
+                _ => unreachable!(),
+            };
+            let v = b.ins().stack_load(ptr, ty, slot, offset);
+            b.ins().store(MemFlagsData::new(), v, output, offset);
+            let n = if ty == types::I64 {
+                v
+            } else {
+                b.ins().uextend(types::I64, v)
+            };
+            sum = b.ins().iadd(sum, n);
+        }
+        b.ins().return_(&[sum]);
+        b.seal_all_blocks();
+        b.finalize(module.target_config());
+        validate_ir(&ctx.func, module.isa()).unwrap();
+        let ir = ctx.func.display().to_string();
+        assert!(ir.contains("explicit_slot 32, align = 8"), "{ir}");
+        module.define_function(id, &mut ctx).unwrap();
+        let object = module.finish().emit().unwrap();
+        let dir = std::env::temp_dir().join(format!("atto-physical-layout-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(dir.clone());
+        let obj = dir.join("layout.o");
+        let host = dir.join("observer.c");
+        let exe = dir.join("observer");
+        fs::write(&obj, object).unwrap();
+        fs::write(
+            &host,
+            r#"
+#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+#include <assert.h>
+struct Pair { uint64_t x; uint8_t flag; };
+struct Packet { uint8_t tag; struct Pair pair; uint16_t tail; };
+_Static_assert(sizeof(struct Packet)==32,"size");
+_Static_assert(_Alignof(struct Packet)==8,"align");
+_Static_assert(offsetof(struct Packet,pair)==8,"nested");
+_Static_assert(offsetof(struct Pair,flag)==8,"inner field");
+_Static_assert(offsetof(struct Packet,tail)==24,"tail");
+extern uint64_t atto_layout_witness(uint8_t*);
+int main(void) {
+    _Alignas(8) uint8_t bytes[32];
+    uint8_t want[32];
+    memset(bytes,0xA5,32);memset(want,0xA5,32);
+    uint64_t x=0x12345678;uint16_t tail=0x4321;
+    want[0]=3;memcpy(want+8,&x,8);want[16]=1;memcpy(want+24,&tail,2);
+    for(int i=0;i<100;i++){
+        memset(bytes,0xA5,32);
+        assert(atto_layout_witness(bytes)==x+tail+4);
+        assert(memcmp(bytes,want,32)==0);
+    }
+    return 0;
+}
+"#,
+        )
+        .unwrap();
+        for opt in ["-O0", "-O2"] {
+            let link = Command::new("cc")
+                .args(["-std=c11", "-Wall", "-Wextra", "-Werror", opt])
+                .arg(&host)
+                .arg(&obj)
+                .arg("-o")
+                .arg(&exe)
+                .output()
+                .unwrap();
+            assert!(link.status.success(), "{link:?}");
+            assert!(Command::new(&exe).status().unwrap().success());
+            println!(
+                "MIXED_LAYOUT_NATIVE_WITNESS_PASS size=32 align=8 offsets=0,8,16,24 padding_untouched=true calls=100 observer_opt={opt}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod incoming_scalar_ssa_evidence {
+    use super::{compile, emit_object, render_ir};
+    use crate::frontend::parse;
+
+    #[test]
+    fn scalar_incoming_values_do_not_materialize_binding_slots() {
+        let program = parse("fnc main(a:int,b:int):int{val x=a+1;return x+b;}")
+            .expect("closed copied scalar source");
+        let ir = render_ir(&program).expect("verified CLIF");
+        assert!(!ir.contains("stack_slot"), "{ir}");
+        assert!(!ir.contains("stack_store"), "{ir}");
+        assert!(!ir.contains("stack_load"), "{ir}");
+        let guest = compile(&program).expect("real native JIT");
+        assert_eq!(guest.run(&[20, 21]), Ok(42));
+        assert!(guest.run(&[i64::MAX, 0]).is_err());
+        assert_eq!(guest.run(&[20, 21]), Ok(42));
+        assert!(!emit_object(&program).expect("native AOT object").is_empty());
+    }
+
+    #[test]
+    fn unmarked_scalar_formal_is_not_an_assignable_slot() {
+        assert!(parse("fnc main(a:int):int{a=a+2;return a;}").is_err());
+    }
+}
+
+#[path = "backend/native_readonly.rs"]
+pub(crate) mod native_readonly;

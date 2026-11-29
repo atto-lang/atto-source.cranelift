@@ -3,7 +3,9 @@
 use super::{
     Expr, LoopStep, MAX_DEPTH, Parser, Program, Token, integer_digits, validate_ast_depth,
 };
-type Dim = [i8; 8];
+type Dim = [i16; 8];
+type GuardFacts = (Expr, Vec<(String, Binding)>, Vec<(String, Binding)>);
+type LoopPlan = (Expr, Vec<LoopStep>, Vec<(String, Binding)>);
 const SCALAR: Dim = [0; 8];
 use super::{QuantityScale as Scale, ScaleUInt};
 #[derive(Clone, Copy)]
@@ -199,6 +201,7 @@ struct Refinement {
     scale: Scale,
     lo: i64,
     hi: i64,
+    holes: u8,
     width: Width,
 }
 #[derive(Clone)]
@@ -253,7 +256,7 @@ fn remap(expr: &Expr, slots: &[usize]) -> Result<Expr, String> {
         _ => return Err("E_UNIT_CALL: unsupported helper expression".into()),
     })
 }
-type Cursor<'a> = (usize, Token<'a>);
+type Cursor<'a> = (usize, Token<'a>, bool);
 type MutableTypes = Vec<(String, Refinement)>;
 type Tail<'a> = std::rc::Rc<BranchTail<'a>>;
 struct BranchTail<'a> {
@@ -266,10 +269,13 @@ struct BranchTail<'a> {
 struct Quantities<'a> {
     p: Parser<'a>,
     dimensions: Vec<String>,
+    dimension_vectors: Vec<Dim>,
+    base_dimensions: usize,
     units: Vec<(String, usize, Scale)>,
     refinements: Vec<(String, Refinement)>,
     bindings: Vec<(String, Binding)>,
     strict: bool,
+    plain_helpers: bool,
     guarded: bool,
     locals: Vec<Expr>,
     helpers: Vec<(String, Helper)>,
@@ -301,22 +307,68 @@ impl<'a> Quantities<'a> {
         }
         Err("E_UNIT_SCALE: expected positive i64 factor".into())
     }
+    fn read_declared_dimension(&mut self) -> Result<Dim, String> {
+        let name = self.p.name()?;
+        let index = self
+            .dimensions
+            .iter()
+            .position(|n| n == &name)
+            .ok_or("E_UNIT_NAME: unknown or forward dimension")?;
+        Ok(self.dimension_vectors[index])
+    }
     fn declarations(&mut self) -> Result<(), String> {
         while self.p.take(Token::Word("define"))? {
+            if self.units.len() + self.dimensions.len() >= 128 {
+                return Err("E_UNIT_LIMIT: declarations".into());
+            }
             let dimension = self.p.take(Token::Word("dimension"))?;
             if !dimension {
                 self.p.expect(Token::Word("unit"))?;
             }
             let name = self.declaration_name()?;
             if dimension {
-                if self.dimensions.len() == 8 {
-                    return Err("E_UNIT_LIMIT: dimensions".into());
+                let mut vector = SCALAR;
+                if self.p.take(Token::Punct(b'='))? {
+                    if self.strict {
+                        return Err("E_VERIFY_UNSUPPORTED: compound dimension pilot is not strict-profile admitted".into());
+                    }
+                    vector = self.read_declared_dimension()?;
+                    let mut factors = 1;
+                    loop {
+                        let divide = if self.p.take(Token::Punct(b'/'))? {
+                            true
+                        } else if self.p.take(Token::Punct(b'*'))? {
+                            false
+                        } else {
+                            break;
+                        };
+                        factors += 1;
+                        if factors > 128 {
+                            return Err(
+                                "E_UNIT_LIMIT: compound dimension factor budget exceeded".into()
+                            );
+                        }
+                        let rhs = self.read_declared_dimension()?;
+                        for (i, d) in vector.iter_mut().enumerate() {
+                            *d += if divide { -rhs[i] } else { rhs[i] };
+                            if !(-64..=64).contains(d) {
+                                return Err("E_UNIT_LIMIT: exponent".into());
+                            }
+                        }
+                    }
+                    if vector == SCALAR || self.dimension_vectors.contains(&vector) {
+                        return Err("E_UNIT_DIMENSION: equal or empty vectors require explicit nominal kind admission".into());
+                    }
+                } else {
+                    if self.base_dimensions == vector.len() {
+                        return Err("E_UNIT_LIMIT: dimensions".into());
+                    }
+                    vector[self.base_dimensions] = 1;
+                    self.base_dimensions += 1;
                 }
                 self.dimensions.push(name);
+                self.dimension_vectors.push(vector);
             } else {
-                if self.units.len() == 32 {
-                    return Err("E_UNIT_LIMIT: units".into());
-                }
                 self.p.expect(Token::Punct(b':'))?;
                 let target = self.p.name()?;
                 let index = self
@@ -466,7 +518,7 @@ impl<'a> Quantities<'a> {
                     .iter()
                     .find(|(n, _, _)| n == &name)
                     .ok_or("E_UNIT_NAME: unknown refinement unit")?;
-                dim[*i] = 1;
+                dim = self.dimension_vectors[*i];
                 scale = *s;
             }
             self.p.expect(Token::Punct(b';'))?;
@@ -477,6 +529,7 @@ impl<'a> Quantities<'a> {
                     scale,
                     lo,
                     hi,
+                    holes: 0,
                     width,
                 },
             ));
@@ -493,7 +546,7 @@ impl<'a> Quantities<'a> {
             .iter()
             .find(|(n, _, _)| n == &name)
             .ok_or("E_UNIT_NAME: unknown or unsupported unit")?;
-        value.dim[*index] = 1;
+        value.dim = self.dimension_vectors[*index];
         value.scale = *scale;
         Ok(())
     }
@@ -579,8 +632,7 @@ impl<'a> Quantities<'a> {
                         .iter()
                         .find(|(n, _, _)| n == &name)
                         .ok_or("E_UNIT_NAME: unknown conversion target")?;
-                    let mut dim = SCALAR;
-                    dim[*index] = 1;
+                    let dim = self.dimension_vectors[*index];
                     if value.dim != dim {
                         return Err("E_UNIT_DIMENSION: conversion dimensions differ".into());
                     }
@@ -632,24 +684,24 @@ impl<'a> Quantities<'a> {
             return self.atom(depth + 1);
         }
         if self.p.take(Token::Punct(b'-'))? {
-            if let Token::Number(n) = self.p.current {
-                if integer_digits(n)? == "9223372036854775808" {
-                    let end = self.p.pos;
-                    self.p.next()?;
-                    let compact = self.p.pos == end + 1;
-                    let expr = self.p.node(Expr::Literal(i64::MIN))?;
-                    return self.postfix(
-                        Typed {
-                            expr,
-                            dim: SCALAR,
-                            scale: Scale::ONE,
-                            range: Range::exact(i64::MIN),
-                            width: Width::Literal,
-                        },
-                        compact,
-                        true,
-                    );
-                }
+            if let Token::Number(n) = self.p.current
+                && integer_digits(n)? == "9223372036854775808"
+            {
+                let end = self.p.pos;
+                self.p.next()?;
+                let compact = self.p.pos == end + 1;
+                let expr = self.p.node(Expr::Literal(i64::MIN))?;
+                return self.postfix(
+                    Typed {
+                        expr,
+                        dim: SCALAR,
+                        scale: Scale::ONE,
+                        range: Range::exact(i64::MIN),
+                        width: Width::Literal,
+                    },
+                    compact,
+                    true,
+                );
             }
             let value = self.atom(depth + 1)?;
             if self.strict && value.range.lo == i64::MIN {
@@ -691,89 +743,87 @@ impl<'a> Quantities<'a> {
                 true,
             );
         }
-        if let Token::Word(name) = self.p.current {
-            if let Some((_, b)) = self.bindings.iter().find(|(n, _)| n == name) {
-                let b = *b;
-                self.p.next()?;
-                if let Some((_, names)) = self.arrays.iter().find(|(n, _)| n == name).cloned() {
-                    if !self.p.take(Token::Punct(b'['))? {
-                        return Err(
-                            "E_VERIFY_UNSUPPORTED: array cannot escape or be used as scalar".into(),
-                        );
-                    }
-                    let index = self.expr(0, depth + 1)?;
-                    self.p.expect(Token::Punct(b']'))?;
-                    Self::scalar(&index)?;
-                    let (lo, hi) = (index.range.lo, index.range.hi);
-                    if lo < 0 || hi >= names.len() as i64 {
-                        return Err(
-                            "E_VERIFY_UNPROVEN: index not proved within receiver bounds".into()
-                        );
-                    }
-                    if !matches!(index.expr, Expr::Local(_) | Expr::Literal(_)) {
-                        return Err(
-                            "E_VERIFY_UNSUPPORTED: fixed index requires local or literal".into(),
-                        );
-                    }
-                    let read = |k: i64| {
-                        self.bindings
-                            .iter()
-                            .find(|(n, _)| n == &names[k as usize])
-                            .map(|(_, b)| *b)
-                            .ok_or("E_VERIFY_UNSUPPORTED: array cell outside scope")
-                    };
-                    let last = read(hi)?;
-                    let mut value = Expr::Local(last.slot);
-                    let mut range = last.range;
-                    for k in (lo..hi).rev() {
-                        let cell = read(k)?;
-                        range = range.join(cell.range);
-                        value = Expr::Choose(
-                            Box::new(Expr::Compare(
-                                0,
-                                Box::new(index.expr.clone()),
-                                Box::new(Expr::Literal(k)),
-                            )),
-                            Box::new(Expr::Local(cell.slot)),
-                            Box::new(value),
-                        );
-                    }
-                    validate_ast_depth(&value)?;
-                    return self.postfix(
-                        Typed {
-                            expr: value,
-                            dim: SCALAR,
-                            scale: Scale::ONE,
-                            range,
-                            width: Width::I64,
-                        },
-                        false,
-                        false,
+        if let Token::Word(name) = self.p.current
+            && let Some((_, b)) = self.bindings.iter().find(|(n, _)| n == name)
+        {
+            let b = *b;
+            self.p.next()?;
+            if let Some((_, names)) = self.arrays.iter().find(|(n, _)| n == name).cloned() {
+                if !self.p.take(Token::Punct(b'['))? {
+                    return Err(
+                        "E_VERIFY_UNSUPPORTED: array cannot escape or be used as scalar".into(),
                     );
                 }
-                let expr = self.p.node(Expr::Local(b.slot))?;
+                let index = self.expr(0, depth + 1)?;
+                self.p.expect(Token::Punct(b']'))?;
+                Self::scalar(&index)?;
+                let (lo, hi) = (index.range.lo, index.range.hi);
+                if lo < 0 || hi >= names.len() as i64 {
+                    return Err("E_VERIFY_UNPROVEN: index not proved within receiver bounds".into());
+                }
+                if !matches!(index.expr, Expr::Local(_) | Expr::Literal(_)) {
+                    return Err(
+                        "E_VERIFY_UNSUPPORTED: fixed index requires local or literal".into(),
+                    );
+                }
+                let read = |k: i64| {
+                    self.bindings
+                        .iter()
+                        .find(|(n, _)| n == &names[k as usize])
+                        .map(|(_, b)| *b)
+                        .ok_or("E_VERIFY_UNSUPPORTED: array cell outside scope")
+                };
+                let last = read(hi)?;
+                let mut value = Expr::Local(last.slot);
+                let mut range = last.range;
+                for k in (lo..hi).rev() {
+                    let cell = read(k)?;
+                    range = range.join(cell.range);
+                    value = Expr::Choose(
+                        Box::new(Expr::Compare(
+                            0,
+                            Box::new(index.expr.clone()),
+                            Box::new(Expr::Literal(k)),
+                        )),
+                        Box::new(Expr::Local(cell.slot)),
+                        Box::new(value),
+                    );
+                }
+                validate_ast_depth(&value)?;
                 return self.postfix(
                     Typed {
-                        expr,
-                        dim: b.dim,
-                        scale: b.scale,
-                        range: b.range,
-                        width: b.width,
+                        expr: value,
+                        dim: SCALAR,
+                        scale: Scale::ONE,
+                        range,
+                        width: Width::I64,
                     },
                     false,
                     false,
                 );
             }
+            let expr = self.p.node(Expr::Local(b.slot))?;
+            return self.postfix(
+                Typed {
+                    expr,
+                    dim: b.dim,
+                    scale: b.scale,
+                    range: b.range,
+                    width: b.width,
+                },
+                false,
+                false,
+            );
         }
-        if let Token::Word(name) = self.p.current {
-            if let Some((_, helper)) = self.helpers.iter().find(|(n, _)| n == name) {
-                let helper = helper.clone();
-                self.p.next()?;
-                return self.call(helper, depth + 1);
-            }
+        if let Token::Word(name) = self.p.current
+            && let Some((_, helper)) = self.helpers.iter().find(|(n, _)| n == name)
+        {
+            let helper = helper.clone();
+            self.p.next()?;
+            return self.call(helper, depth + 1);
         }
-        if let Token::Word(_) = self.p.current {
-            if self
+        if let Token::Word(_) = self.p.current
+            && self
                 .p
                 .input
                 .as_bytes()
@@ -781,9 +831,8 @@ impl<'a> Quantities<'a> {
                 .is_some_and(|tail| {
                     tail.iter().copied().find(|c| !c.is_ascii_whitespace()) == Some(b'(')
                 })
-            {
-                return Err("E_REFINEMENT_CALL: unknown or recursive helper".into());
-            }
+        {
+            return Err("E_REFINEMENT_CALL: unknown or recursive helper".into());
         }
         Err(
             "E_UNIT_PROFILE: expected quantity expression, binding or earlier private helper"
@@ -832,7 +881,10 @@ impl<'a> Quantities<'a> {
         if want.scale != value.scale {
             return Err("E_UNIT_SCALE: incompatible boundary".into());
         }
-        if !value.range.contained(want.lo, want.hi) {
+        if !value.range.contained(want.lo, want.hi)
+            || (want.holes & 1 != 0 && value.range.has(0))
+            || (want.holes & 2 != 0 && value.range.has(-1))
+        {
             return Err(format!("{code}: unproved refinement"));
         }
         Ok(())
@@ -923,6 +975,7 @@ impl<'a> Quantities<'a> {
                 scale: Scale::ONE,
                 lo: i64::MIN,
                 hi: i64::MAX,
+                holes: 0,
                 width: Width::I64,
             });
         }
@@ -932,6 +985,7 @@ impl<'a> Quantities<'a> {
                 scale: Scale::ONE,
                 lo: I32_LO,
                 hi: I32_HI,
+                holes: 0,
                 width: Width::I32,
             });
         }
@@ -942,7 +996,13 @@ impl<'a> Quantities<'a> {
             .ok_or_else(|| "E_UNIT_NAME: unknown annotation".into())
     }
     fn binding_name(&self, name: &str) -> Result<(), String> {
-        if !name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+        let valid_start = if self.plain_helpers {
+            super::identifier_start_width(name, 0) != 0
+                && !super::is_java_v1_reserved_parameter_name(name)
+        } else {
+            name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+        };
+        if !valid_start
             || matches!(
                 name,
                 "using"
@@ -1071,6 +1131,9 @@ impl<'a> Quantities<'a> {
                 return Err("E_VERIFY_UNSUPPORTED: mutable binding requires explicit type".into());
             }
             self.binding_name(&name)?;
+            if self.strict && self.p.current == Token::Punct(b';') {
+                return Err("E_MISSING_INITIALIZER: explicit initializer required".into());
+            }
             self.p.expect(Token::Punct(b'='))?;
             if self.strict && self.p.take(Token::Word("Array"))? {
                 if mutable || want.is_some() {
@@ -1175,7 +1238,7 @@ impl<'a> Quantities<'a> {
                 .iter()
                 .find(|(u, _, _)| u == &name)
                 .ok_or("E_UNIT_NAME: contract unit")?;
-            dim[*index] = 1;
+            dim = self.dimension_vectors[*index];
             scale = *s;
         }
         if dim != w.dim {
@@ -1186,25 +1249,77 @@ impl<'a> Quantities<'a> {
         }
         Ok(n)
     }
+    fn contract_annotations(&mut self) -> Result<Vec<(Cursor<'a>, Cursor<'a>, bool)>, String> {
+        let mut spans = Vec::new();
+        while self.p.take(Token::Punct(b'@'))? {
+            if spans.len() >= 16 {
+                return Err("E_REFINEMENT_CONTRACT: contract budget".into());
+            }
+            let req = self.p.take(Token::Word("requires"))?;
+            if !req && !self.p.take(Token::Word("ensures"))? {
+                return Err("E_REFINEMENT_CONTRACT: unsupported annotation".into());
+            }
+            self.p.expect(Token::Punct(b'('))?;
+            let start = self.cursor();
+            let mut count = 0;
+            while self.p.current != Token::Punct(b')') {
+                count += 1;
+                if count > 32
+                    || matches!(
+                        self.p.current,
+                        Token::End | Token::Punct(b'(' | b'{' | b'}' | b';' | b'@')
+                    )
+                {
+                    return Err(
+                        "E_REFINEMENT_CONTRACT: invalid bounded annotation predicate".into(),
+                    );
+                }
+                self.p.next()?;
+            }
+            let end = self.cursor();
+            self.p.next()?;
+            spans.push((start, end, req));
+        }
+        Ok(spans)
+    }
     fn contracts(
         &mut self,
         params: &mut [Refinement],
         result: Refinement,
         main: bool,
+        annotations: &[(Cursor<'a>, Cursor<'a>, bool)],
     ) -> Result<Vec<Contract>, String> {
         let mut out = Vec::new();
         let mut count = 0;
+        let mut spans = annotations.iter();
         loop {
-            let require = self.p.take(Token::Word("requires"))?;
-            if !require && !self.p.take(Token::Word("ensures"))? {
-                break;
-            }
+            let resume = self.cursor();
+            let span = spans.next();
+            let require = if let Some(&(start, _, req)) = span {
+                self.seek(start);
+                req
+            } else {
+                let req = self.p.take(Token::Word("requires"))?;
+                if !req && !self.p.take(Token::Word("ensures"))? {
+                    break;
+                }
+                req
+            };
             count += 1;
             if main || count > 16 {
                 return Err("E_REFINEMENT_CONTRACT: contract limit or exported entry".into());
             }
             let name = self.p.name()?;
-            let op = self.contract_op()?;
+            let op = if require
+                && self.p.current == Token::Punct(b'!')
+                && self.p.input.as_bytes().get(self.p.pos) == Some(&b'=')
+            {
+                self.p.next()?;
+                self.p.expect(Token::Punct(b'='))?;
+                1
+            } else {
+                self.contract_op()?
+            };
             if require {
                 let i = self
                     .bindings
@@ -1214,7 +1329,14 @@ impl<'a> Quantities<'a> {
                 let w = params[i];
                 let n = self.contract_bound(w)?;
                 let (mut lo, mut hi) = (w.lo, w.hi);
+                let mut holes = w.holes;
                 match op {
+                    1 => {
+                        if Range::bit(n) == 0 {
+                            return Err("E_REFINEMENT_CONTRACT: unsupported exclusion".into());
+                        }
+                        holes |= Range::bit(n);
+                    }
                     0 => {
                         lo = lo.max(n);
                         hi = hi.min(n);
@@ -1235,12 +1357,13 @@ impl<'a> Quantities<'a> {
                     5 => lo = lo.max(n),
                     _ => unreachable!(),
                 }
-                if lo > hi {
-                    return Err("E_REFINEMENT_EMPTY: contradictory requires".into());
-                }
-                params[i].lo = lo;
-                params[i].hi = hi;
-                self.bindings[i].1.range = Range { lo, hi, holes: 0 };
+                let range = Range { lo, hi, holes }
+                    .normalize()
+                    .ok_or("E_REFINEMENT_EMPTY: contradictory requires")?;
+                params[i].lo = range.lo;
+                params[i].hi = range.hi;
+                params[i].holes = range.holes;
+                self.bindings[i].1.range = range;
             } else {
                 if name != "result" {
                     return Err("E_REFINEMENT_CONTRACT: ensures must constrain result".into());
@@ -1271,6 +1394,12 @@ impl<'a> Quantities<'a> {
                         bound: Some(n),
                     });
                 }
+            }
+            if let Some(&(_, end, _)) = span {
+                if self.cursor() != end {
+                    return Err("E_REFINEMENT_CONTRACT: trailing annotation tokens".into());
+                }
+                self.seek(resume);
             }
         }
         Ok(out)
@@ -1380,11 +1509,39 @@ impl<'a> Quantities<'a> {
         &mut self,
         incoming: &[(String, Binding)],
         depth: usize,
-    ) -> Result<(Expr, Vec<(String, Binding)>, Vec<(String, Binding)>), String> {
+    ) -> Result<GuardFacts, String> {
         if depth > 16 {
             return Err("E_UNIT_LIMIT: guard depth".into());
         }
         self.bindings = incoming.to_vec();
+        // Typed predicate-only negation. Do not reinterpret integer values as
+        // booleans or route the Unicode token through macro/ownership bangs.
+        if self.p.take(Token::UnicodeNot)? {
+            if !matches!(
+                self.p.current,
+                Token::UnicodeNot | Token::Punct(b'(') | Token::Word("true" | "false")
+            ) {
+                return Err(
+                    "E_VERIFY_UNSUPPORTED: Unicode NOT requires a Boolean predicate".into(),
+                );
+            }
+            let (p, yes, no) = self.predicate(incoming, depth + 1)?;
+            let not = self.p.node(Expr::Choose(
+                Box::new(p),
+                Box::new(Expr::Literal(0)),
+                Box::new(Expr::Literal(1)),
+            ))?;
+            return Ok((not, no, yes));
+        }
+        if matches!(self.p.current, Token::Word("true" | "false")) {
+            let value = i64::from(self.p.current == Token::Word("true"));
+            self.p.next()?;
+            return Ok((
+                self.p.node(Expr::Literal(value))?,
+                incoming.to_vec(),
+                incoming.to_vec(),
+            ));
+        }
         if self.p.take(Token::Punct(b'('))? {
             let p = self.guard_or(incoming, depth + 1)?;
             self.p.expect(Token::Punct(b')'))?;
@@ -1417,30 +1574,29 @@ impl<'a> Quantities<'a> {
         }
         let mut yes = incoming.to_vec();
         let mut no = incoming.to_vec();
-        if let Expr::Local(slot) = &left.expr {
-            if right.range.lo == right.range.hi {
-                if let Some(i) = incoming.iter().position(|(_, b)| b.slot == *slot) {
-                    let r = incoming[i].1.range;
-                    let n = right.range.lo;
-                    let edge = |cmp| {
-                        if cmp == 1 && Range::bit(n) != 0 && r.lo == n && r.hi == n {
-                            let (lo, hi) = if incoming[i].1.width == Width::I32 {
-                                (I32_LO, I32_HI)
-                            } else {
-                                (i64::MIN, i64::MAX)
-                            };
-                            return Range {
-                                lo,
-                                hi,
-                                holes: Range::bit(n),
-                            };
-                        }
-                        r.restrict(cmp, n)
+        if let Expr::Local(slot) = &left.expr
+            && right.range.lo == right.range.hi
+            && let Some(i) = incoming.iter().position(|(_, b)| b.slot == *slot)
+        {
+            let r = incoming[i].1.range;
+            let n = right.range.lo;
+            let edge = |cmp| {
+                if cmp == 1 && Range::bit(n) != 0 && r.lo == n && r.hi == n {
+                    let (lo, hi) = if incoming[i].1.width == Width::I32 {
+                        (I32_LO, I32_HI)
+                    } else {
+                        (i64::MIN, i64::MAX)
                     };
-                    yes[i].1.range = edge(op);
-                    no[i].1.range = edge([1, 0, 5, 4, 3, 2][op as usize]);
+                    return Range {
+                        lo,
+                        hi,
+                        holes: Range::bit(n),
+                    };
                 }
-            }
+                r.restrict(cmp, n)
+            };
+            yes[i].1.range = edge(op);
+            no[i].1.range = edge([1, 0, 5, 4, 3, 2][op as usize]);
         }
         Ok((
             self.p
@@ -1453,7 +1609,7 @@ impl<'a> Quantities<'a> {
         &mut self,
         incoming: &[(String, Binding)],
         depth: usize,
-    ) -> Result<(Expr, Vec<(String, Binding)>, Vec<(String, Binding)>), String> {
+    ) -> Result<GuardFacts, String> {
         let (mut e, mut yes, mut no) = self.predicate(incoming, depth)?;
         let mut count = 0;
         while self.pair(b'&')? {
@@ -1476,7 +1632,7 @@ impl<'a> Quantities<'a> {
         &mut self,
         incoming: &[(String, Binding)],
         depth: usize,
-    ) -> Result<(Expr, Vec<(String, Binding)>, Vec<(String, Binding)>), String> {
+    ) -> Result<GuardFacts, String> {
         let (mut e, mut yes, mut no) = self.guard_and(incoming, depth)?;
         let mut count = 0;
         while self.pair(b'|')? {
@@ -1496,11 +1652,12 @@ impl<'a> Quantities<'a> {
         Ok((e, yes, no))
     }
     fn cursor(&self) -> Cursor<'a> {
-        (self.p.pos, self.p.current)
+        (self.p.pos, self.p.current, self.p.newline_before_current)
     }
     fn seek(&mut self, c: Cursor<'a>) {
         self.p.pos = c.0;
         self.p.current = c.1;
+        self.p.newline_before_current = c.2;
     }
     fn closing(&mut self) -> Result<Cursor<'a>, String> {
         if self.p.current != Token::Punct(b'{') {
@@ -1565,7 +1722,7 @@ impl<'a> Quantities<'a> {
         mutable: &MutableTypes,
         frame_len: usize,
         depth: usize,
-    ) -> Result<(Expr, Vec<LoopStep>, Vec<(String, Binding)>), String> {
+    ) -> Result<LoopPlan, String> {
         if depth > 16 {
             return Err("E_UNIT_LIMIT: loop depth".into());
         }
@@ -1620,9 +1777,49 @@ impl<'a> Quantities<'a> {
         let mut decls = mutable.clone();
         let mut steps = Vec::new();
         let mut len = frame_len;
+        let mut has_break = false;
         while !self.p.take(Token::Punct(b'}'))? {
             if steps.len() >= 64 {
                 return Err("E_UNIT_LIMIT: loop statements".into());
+            }
+            if matches!(self.p.current, Token::Word("if" | "break" | "continue")) {
+                let guarded = self.p.take(Token::Word("if"))?;
+                let incoming = self.bindings.clone();
+                let (test, yes, no) = if guarded {
+                    self.guard_or(&incoming, 0)?
+                } else {
+                    (Expr::Literal(1), incoming.clone(), incoming)
+                };
+                if guarded {
+                    self.p.expect(Token::Punct(b'{'))?;
+                }
+                let breaking = self.p.take(Token::Word("break"))?;
+                if !breaking && !self.p.take(Token::Word("continue"))? {
+                    return Err("E_VERIFY_UNSUPPORTED: loop if requires a direct exit".into());
+                }
+                self.p.expect(Token::Punct(b';'))?;
+                if guarded {
+                    self.p.expect(Token::Punct(b'}'))?;
+                } else if self.p.current != Token::Punct(b'}') {
+                    return Err(
+                        "E_VERIFY_UNSUPPORTED: statement after unconditional loop exit".into(),
+                    );
+                }
+                if breaking {
+                    has_break = true;
+                } else {
+                    for (name, b) in &yes {
+                        if writes.contains(name) {
+                            let w = mutable.iter().find(|(n, _)| n == name).unwrap().1;
+                            if !b.range.contained(w.lo, w.hi) {
+                                return Err("E_REFINEMENT_BINDING: continue backedge".into());
+                            }
+                        }
+                    }
+                }
+                steps.push(LoopStep::Exit(test, breaking));
+                self.bindings = no;
+                continue;
             }
             if self.p.take(Token::Word("while"))? {
                 let (c, inner, exit) = self.loop_plan(&decls, len, depth + 1)?;
@@ -1649,6 +1846,9 @@ impl<'a> Quantities<'a> {
                     );
                 }
                 self.binding_name(&name)?;
+                if self.p.current == Token::Punct(b';') {
+                    return Err("E_MISSING_INITIALIZER: explicit initializer required".into());
+                }
                 self.p.expect(Token::Punct(b'='))?;
                 let value = self.expr(0, 0)?;
                 self.p.expect(Token::Punct(b';'))?;
@@ -1708,7 +1908,7 @@ impl<'a> Quantities<'a> {
                 }
             }
         }
-        Ok((c, steps, no))
+        Ok((c, steps, if has_break { header } else { no }))
     }
     fn sequence(
         &mut self,
@@ -1762,16 +1962,16 @@ impl<'a> Quantities<'a> {
             validate_ast_depth(&value.expr)?;
             return Ok(value);
         }
-        if self.p.current == Token::Punct(b'}') {
-            if let Some(t) = tail {
-                let saved = self.cursor();
-                self.bindings.retain(|(name, _)| t.scope.contains(name));
-                self.seek(t.resume);
-                let value = self.sequence(t.mutable.clone(), depth + 1, t.outer.clone())?;
-                Self::record_tail(&t, self.cursor())?;
-                self.seek(saved);
-                return Ok(value);
-            }
+        if self.p.current == Token::Punct(b'}')
+            && let Some(t) = tail
+        {
+            let saved = self.cursor();
+            self.bindings.retain(|(name, _)| t.scope.contains(name));
+            self.seek(t.resume);
+            let value = self.sequence(t.mutable.clone(), depth + 1, t.outer.clone())?;
+            Self::record_tail(&t, self.cursor())?;
+            self.seek(saved);
+            return Ok(value);
         }
         if self.strict && self.p.take(Token::Word("if"))? {
             let incoming = self.bindings.clone();
@@ -1840,6 +2040,9 @@ impl<'a> Quantities<'a> {
                 },
             });
         }
+        if self.strict && matches!(self.p.current, Token::Word("break" | "continue")) {
+            return Err("E_VERIFY_UNSUPPORTED: loop exit outside strict while".into());
+        }
         self.p.expect(Token::Word("return"))?;
         let value = self.expr(0, 0)?;
         self.p.expect(Token::Punct(b';'))?;
@@ -1891,7 +2094,7 @@ impl<'a> Quantities<'a> {
                     } else {
                         *d - rhs.dim[i]
                     };
-                    if !(-32..=32).contains(&n) {
+                    if !(-64..=64).contains(&n) {
                         return Err("E_UNIT_LIMIT: exponent".into());
                     }
                     *d = n;
@@ -1941,20 +2144,31 @@ impl<'a> Quantities<'a> {
     }
 }
 pub(super) fn parse_mode(p: Parser<'_>, strict: bool) -> Result<Program, String> {
+    parse_mode_inner(p, strict, false)
+}
+pub(super) fn parse_plain_helpers(p: Parser<'_>) -> Result<Program, String> {
+    parse_mode_inner(p, false, true)
+}
+fn parse_mode_inner(p: Parser<'_>, strict: bool, plain_helpers: bool) -> Result<Program, String> {
     let mut q = Quantities {
         p,
         dimensions: Vec::new(),
+        dimension_vectors: Vec::new(),
+        base_dimensions: 0,
         units: Vec::new(),
         refinements: Vec::new(),
         bindings: Vec::new(),
         strict,
+        plain_helpers,
         guarded: false,
         locals: Vec::new(),
         helpers: Vec::new(),
         arrays: Vec::new(),
     };
-    q.declarations()?;
-    q.refinement_declarations()?;
+    if !plain_helpers {
+        q.declarations()?;
+        q.refinement_declarations()?;
+    }
     if strict && q.refinements.is_empty() {
         return Err("E_VERIFY_UNSUPPORTED: strict typed quantity profile required".into());
     }
@@ -1962,6 +2176,7 @@ pub(super) fn parse_mode(p: Parser<'_>, strict: bool) -> Result<Program, String>
         q.bindings.clear();
         q.locals.clear();
         q.arrays.clear();
+        let annotations = q.contract_annotations()?;
         let public = q.p.take(Token::Word("pub"))?;
         q.p.expect(Token::Word("fnc"))?;
         let name = q.p.name()?;
@@ -2017,8 +2232,22 @@ pub(super) fn parse_mode(p: Parser<'_>, strict: bool) -> Result<Program, String>
             return Err("E_UNIT_ERASURE: main requires plain int".into());
         }
         let result = q.annotation(&ty)?;
-        let contracts = q.contracts(&mut params, result, main)?;
-        q.p.expect(Token::Punct(b'{'))?;
+        let contracted =
+            !annotations.is_empty() || matches!(q.p.current, Token::Word("requires" | "ensures"));
+        let contracts = q.contracts(&mut params, result, main, &annotations)?;
+        let end_delimited = if q.p.take(Token::Punct(b'{'))? {
+            false
+        } else if q.pair(b':')? {
+            true
+        } else if q.p.current == Token::Word("begin") {
+            if contracted && !q.p.newline_before_current {
+                return Err("E_SYNTAX: contracted begin must start on a later line".into());
+            }
+            q.p.next()?;
+            true
+        } else {
+            return Err("E_SYNTAX: expected verified callable body opener".into());
+        };
         if !strict && q.p.current == Token::Word("let") {
             return Err("E_REFINEMENT_BODY: mutable binding not admitted".into());
         }
@@ -2028,7 +2257,11 @@ pub(super) fn parse_mode(p: Parser<'_>, strict: bool) -> Result<Program, String>
         }
         Quantities::boundary(result, &value, "E_REFINEMENT_RETURN")?;
         q.prove_contracts(&contracts, &value, &params)?;
-        q.p.expect(Token::Punct(b'}'))?;
+        q.p.expect(if end_delimited {
+            Token::Word("end")
+        } else {
+            Token::Punct(b'}')
+        })?;
         validate_ast_depth(&value.expr)?;
         if main {
             q.p.expect(Token::End)?;
