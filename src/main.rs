@@ -436,7 +436,8 @@ fn run() -> Result<(), String> {
             .map_err(|e| e.to_string());
     }
     let generic_program = functional_pipelines::parse_generic_identity(source)?;
-    if generic_program.is_some() && !matches!(mode.as_str(), "check" | "ir" | "run" | "emit-object") {
+    if generic_program.is_some() && !matches!(mode.as_str(), "check" | "ir" | "run" | "emit-object")
+    {
         return Err("E_GENERIC_MODE_UNSUPPORTED".into());
     }
     if generic_program.is_none()
@@ -479,7 +480,8 @@ fn run() -> Result<(), String> {
         return run_linked_native(&mode, &values, &functions);
     }
     if generic_program.is_none()
-        && let Some(library) = frontend::scalar_library::parse_if_library(source)? {
+        && let Some(library) = frontend::scalar_library::parse_if_library(source)?
+    {
         return match mode.as_str() {
             "check" => Ok(()),
             "ir" => {
@@ -499,18 +501,22 @@ fn run() -> Result<(), String> {
     }
     let parsed = if let Some(program) = generic_program {
         program
-    } else { match frontend::parse(source) {
-        Ok(program) => program,
-        Err(original)
-            if source.contains("|>") || source.contains("<|") || source.contains(": int ->") =>
-        {
-            // The independent pure parser must share the outer admission gates.
-            frontend::validate_source_envelope(source)?;
-            functional_pipelines::parse(source)
-                .map_err(|reason| format!("{reason} (stage-0: {original})"))?
+    } else {
+        match frontend::parse(source) {
+            Ok(program) => program,
+            Err(original)
+                if source.contains("|>")
+                    || source.contains("<|")
+                    || source.contains(": int ->") =>
+            {
+                // The independent pure parser must share the outer admission gates.
+                frontend::validate_source_envelope(source)?;
+                functional_pipelines::parse(source)
+                    .map_err(|reason| format!("{reason} (stage-0: {original})"))?
+            }
+            Err(original) => return Err(original),
         }
-        Err(original) => return Err(original),
-    } };
+    };
     // Parser-only admission: never create a JIT module, write CLIF or execute.
     // A successful check is NOT a native compilation or guest-execution receipt.
     if mode == "check" {
