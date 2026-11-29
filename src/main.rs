@@ -219,7 +219,7 @@ fn run() -> Result<(), String> {
     )?.into_string().map_err(|_| "invalid command mode encoding")?;
     // Host-only declaration facts use the same bounded file admission as the
     // ordinary compiler, without creating executable code.
-    if mode == "--index-facts-v1" {
+    if mode == "--index-facts-v1" || mode == "--index-call-graph-v1" {
         let path = std::path::PathBuf::from(argv.next().ok_or("missing source file")?);
         let unit = argv.next().ok_or("missing logical unit")?
             .into_string().map_err(|_| "invalid logical unit encoding")?;
@@ -233,7 +233,11 @@ fn run() -> Result<(), String> {
             return Err("source exceeds 1 MiB limit".into());
         }
         let source = std::str::from_utf8(&bytes).map_err(|_| "source is not valid UTF-8")?;
-        let facts = index_declarations_v1::emit(source, &unit)?;
+        let facts = if mode == "--index-call-graph-v1" {
+            index_declarations_v1::emit_call_graph(source, &unit)?
+        } else {
+            index_declarations_v1::emit(source, &unit)?
+        };
         return std::io::stdout().lock().write_all(facts.as_bytes())
             .map_err(|e| e.to_string());
     }
