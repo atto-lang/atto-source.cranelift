@@ -13,9 +13,9 @@ use cranelift_module::{DataDescription, Linkage, Module, default_libcall_names};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 
 mod telemetry;
-pub use telemetry::Span;
 pub use crate::frontend::native_readonly::Plan as ReadonlyPlan;
 pub use crate::frontend::point_placement::Plan as PlacementPlan;
+pub use telemetry::Span;
 
 pub struct Compiled {
     pub(crate) module: JITModule, // Own executable allocations until after every native call.
@@ -2000,11 +2000,7 @@ pub fn parse_placement_plan(source: &str) -> Result<PlacementPlan, String> {
 }
 
 /// Explicit CLI-style output adapter for a verified opaque placement plan.
-pub fn placement_command(
-    plan: &PlacementPlan,
-    mode: &str,
-    values: &[i64],
-) -> Result<(), String> {
+pub fn placement_command(plan: &PlacementPlan, mode: &str, values: &[i64]) -> Result<(), String> {
     use std::io::Write;
     plan.verify()?;
     let source = Program {
