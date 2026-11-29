@@ -1075,6 +1075,9 @@ impl<'a> Parser<'a> {
             return Err("E_TASK_RETURN_TYPE: do sync task requires void".into());
         }
         self.expect(Token::Punct(b'{'))?;
+        if matches!(self.current, Token::Word("val" | "let" | "const")) {
+            return self.inline_local_frame(depth, discard, payload);
+        }
         let effects = self.inline_statements(depth + 1)?;
         let value = if self.take(Token::Word("return"))? {
             if self.take(Token::Punct(b';'))? {
@@ -1110,6 +1113,120 @@ impl<'a> Parser<'a> {
             self.node(Expr::Sequence(effects, Box::new(value)))?
         };
         self.node(Expr::InlineTask(Box::new(body)))
+    }
+
+    // Closed synchronous scalar frame: copied SSA captures, no escaping
+    // local storage, scheduler operation or writeback into the caller.
+    fn inline_local_frame(
+        &mut self,
+        depth: usize,
+        discard: bool,
+        payload: Option<bool>,
+    ) -> Result<Expr, String> {
+        let mut captures = Vec::new();
+        let mut bindings = Vec::new();
+        for (index, name) in self.parameters.clone().into_iter().enumerate() {
+            bindings.push((name, None, captures.len()));
+            captures.push(self.node(Expr::Param(index))?);
+        }
+        for (name, constant, slot) in self.bindings.clone() {
+            if constant.is_some() {
+                bindings.push((name, constant, 0));
+            } else {
+                bindings.push((name, None, captures.len()));
+                captures.push(self.node(Expr::Local(slot))?);
+            }
+        }
+        if captures.len() > 8 {
+            return Err("E_TASK_CAPTURE_LIMIT: inline scalar frame admits eight captures".into());
+        }
+        let old_params = std::mem::take(&mut self.parameters);
+        let old_bindings = std::mem::replace(&mut self.bindings, bindings);
+        let parsed = (|| -> Result<(Vec<Expr>, Expr), String> {
+            let mut initializers = Vec::new();
+            let mut mutable_locals = std::collections::BTreeSet::new();
+            loop {
+                let mutable = self.take(Token::Word("let"))?;
+                let fixed = !mutable && (self.take(Token::Word("val"))?
+                    || self.take(Token::Word("const"))?);
+                let write = !mutable && !fixed && self.take(Token::Word("set"))?;
+                if !mutable && !fixed && !write {
+                    break;
+                }
+                let typed = !write && self.take(Token::Word("int"))?;
+                let name = self.name()?;
+                let previous = self.bindings.iter().position(|(known, _, _)| known == &name);
+                if is_java_v1_reserved_parameter_name(&name)
+                    || matches!(name.as_str(), "sync" | "task" | "yield" | "Integer" | "main" | "int" | "seq" | "set")
+                    || self.named_aggregate_locals.contains_key(&name)
+                    || self.named_aggregate_types.contains_key(&name)
+                {
+                    return Err("E_TASK_LOCAL: invalid scalar local".into());
+                }
+                if write && !mutable_locals.contains(&name) {
+                    return Err("E_TASK_LOCAL: set requires a task-local let".into());
+                }
+                if fixed && previous.is_some() {
+                    return Err("E_TASK_LOCAL: duplicate fixed local".into());
+                }
+                if !write && !typed && self.take(Token::Punct(b':'))? {
+                    self.expect(Token::Word("int"))?;
+                }
+                if captures.len() + initializers.len() >= MAX_LOCALS {
+                    return Err("E_TASK_LOCAL: over-budget inline local or write".into());
+                }
+                self.expect(Token::Punct(b'='))?;
+                let init = self.expr(0, depth + 1)?;
+                self.expect(Token::Punct(b';'))?;
+                let slot = captures.len() + initializers.len();
+                initializers.push(init);
+                if mutable {
+                    mutable_locals.insert(name.clone());
+                }
+                if let Some(index) = previous {
+                    // A shadow/rebind reads the previous version until RHS
+                    // evaluation is complete; never changes caller captures.
+                    self.bindings[index] = (name, None, slot);
+                } else {
+                    self.bindings.push((name, None, slot));
+                }
+            }
+            let effects = self.inline_statements(depth + 1)?;
+            let value = if self.take(Token::Word("return"))? {
+                if self.take(Token::Punct(b';'))? {
+                    None
+                } else {
+                    let value = self.expr(0, depth + 1)?;
+                    self.expect(Token::Punct(b';'))?;
+                    Some(value)
+                }
+            } else {
+                None
+            };
+            self.expect(Token::Punct(b'}'))?;
+            if (discard && value.is_some())
+                || (!discard && value.is_none())
+                || (payload == Some(true) && value.is_none())
+                || (payload == Some(false) && value.is_some())
+            {
+                return Err("E_TASK_RETURN_TYPE: inline task payload and return do not agree".into());
+            }
+            let value = match value {
+                Some(value) => value,
+                None => self.node(Expr::Literal(0))?,
+            };
+            let body = if effects.is_empty() {
+                value
+            } else {
+                self.node(Expr::Sequence(effects, Box::new(value)))?
+            };
+            Ok((initializers, body))
+        })();
+        self.parameters = old_params;
+        self.bindings = old_bindings;
+        let (initializers, body) = parsed?;
+        let frame = self.node(Expr::ScopedCall(captures, initializers, Box::new(body)))?;
+        self.node(Expr::InlineTask(Box::new(frame)))
     }
 
     fn inline_statements(&mut self, depth: usize) -> Result<Vec<Expr>, String> {
