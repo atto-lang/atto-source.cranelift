@@ -1,0 +1,42 @@
+; Linearized host continuation fence accounting. Mutex linearization,
+; ticket authenticity and individual identity uniqueness are assumptions.
+(set-logic QF_LIA)
+(declare-const cap Int)
+(declare-const p Int)
+(declare-const x Int)
+(declare-const g Int)
+(declare-const closed Bool)
+(declare-const same Bool)
+(declare-const live Bool)
+(declare-const e Int)
+; register=0 claim=1 cancel=2 release=3 advance=4 close=5.
+(define-fun inv ((p Int) (x Int) (g Int) (c Bool)) Bool
+ (and (>= p 0) (>= x 0) (<= (+ p x) cap) (> g 0) (=> c (= p 0))))
+(define-fun admit () Bool
+ (or (and (= e 0) (not closed) same (< (+ p x) cap))
+     (and (= e 1) (not closed) same live (> p 0))
+     (and (= e 2) same live (> p 0))
+     (and (= e 3) (> x 0))
+     (and (= e 4) (not closed) same (= x 0))
+     (and (= e 5) (not closed))))
+(define-fun np () Int (ite admit (ite (= e 0) (+ p 1) (ite (or (= e 1) (= e 2)) (- p 1) (ite (or (= e 4) (= e 5)) 0 p))) p))
+(define-fun nx () Int (ite admit (ite (= e 1) (+ x 1) (ite (= e 3) (- x 1) x)) x))
+(define-fun ng () Int (ite (and admit (= e 4)) (+ g 1) g))
+(define-fun nc () Bool (or closed (and admit (= e 5))))
+(assert (> cap 0))
+(push) (assert (not (inv 0 0 1 false))) (check-sat) (pop)
+(assert (inv p x g closed))
+(assert (and (<= 0 e) (<= e 5)))
+(push) (assert (not (inv np nx ng nc))) (check-sat) (pop)
+(push) (assert (and (not admit) (or (distinct p np) (distinct x nx) (distinct g ng) (distinct closed nc)))) (check-sat) (pop)
+(push) (assert (and (> x 0) (distinct g ng))) (check-sat) (pop)
+(push) (assert (and (= e 1) (or (not same) (not live)) admit)) (check-sat) (pop)
+(push) (assert (and (= e 1) admit (distinct (+ p x) (+ np nx)))) (check-sat) (pop)
+(push) (assert (and (= e 5) admit (or (distinct np 0) (distinct nx x)))) (check-sat) (pop)
+(push) (assert (and closed (not nc))) (check-sat) (pop)
+(push) (assert (and (= e 0) (= (+ p x) cap) admit)) (check-sat) (pop)
+; Mutant witnesses: ignore executing credit, permit rollover during execution,
+; allow a stale claim.
+(push) (assert (and (not closed) same (< p cap) (= (+ p x) cap) (> x 0))) (check-sat) (pop)
+(push) (assert (and (not closed) same (> x 0) (= e 4))) (check-sat) (pop)
+(push) (assert (and (not closed) (not same) live (> p 0) (= e 1))) (check-sat) (pop)
