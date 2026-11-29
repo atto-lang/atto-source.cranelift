@@ -1226,11 +1226,17 @@ impl<'a> Parser<'a> {
         self.expect(Token::Punct(if brace { b'{' } else { b'(' }))?;
         let mut marked = false;
         let mut leading_capture = false;
-        if kind == "Record" && !brace && self.take(Token::Punct(b':'))? {
+        // A leading colon followed by a comma or the matching closer is
+        // an explicit Record marker in either delimiter. Otherwise it is
+        // the first lexical capture item, not a distinct runtime value.
+        if kind == "Record" && self.take(Token::Punct(b':'))? {
             if self.current == close { marked = true; }
             else if self.take(Token::Punct(b','))? {
                 marked = true;
-                if self.current == close { return Err("E_LITERAL_KIND: empty marker uses (:)".into()); }
+                if self.current == close {
+                    return Err(if brace { "E_LITERAL_KIND: empty marker uses {:}" }
+                               else { "E_LITERAL_KIND: empty marker uses (:)" }.into());
+                }
             } else { leading_capture = true; }
         }
         let mut fields = std::collections::BTreeMap::new();
@@ -1243,7 +1249,7 @@ impl<'a> Parser<'a> {
                 || self.take(Token::Punct(b':'))?);
             let key = if kind == "Tuple" { fields.len().to_string() } else { self.aggregate_name()? };
             if fields.contains_key(&key) { return Err("E_DUPLICATE_FIELD: duplicate field".into()); }
-            let bare = marked && matches!(self.current, Token::Punct(b',' | b')'));
+            let bare = marked && (self.current == Token::Punct(b',') || self.current == close);
             if capture || bare {
                 let value = self.record_const_field(&key)?;
                 fields.insert(key, value);
