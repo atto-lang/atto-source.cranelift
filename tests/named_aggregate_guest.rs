@@ -151,6 +151,15 @@ fn actual_named_aggregate_guests_and_rejections() {
         "const a=40;const b=2;const r=(:,a:a,b=b);return r.a+r.b;",
         "const a=40;const b=2;const r={:a,:b};return r.a+r.b;",
         "const a=42;const r=(:a);return r.a;",
+        "const r={:};return 42;",
+        "const Record r={:};return 42;",
+        "const a=40;const b=2;const r={:,a,b};return r.a+r.b;",
+        "const a=40;const b=2;const r={:,:a,:b};return r.a+r.b;",
+        "const a=40;const b=2;const r={:,a,:b,};return r.a+r.b;",
+        "const a=40;const r={:,a,b:2};return r.a+r.b;",
+        "const a=-7;const r={:,a};return r.a+49;",
+        "const Record<infer R> a={:};const Record<R> b={};return 42;",
+        "const a=42;const Record<infer R> r={:,a};const Record<R> s=(a=42);return s.a;",
         "const r=(:);return 42;",
         "const Record<infer R> r=(:);const Record<R> s=(:);return 42;",
         "const Record<infer R> r=(a:1,b=true);const Record<R> s=(:,b:true,a=42);return s.a;",
@@ -166,6 +175,11 @@ fn actual_named_aggregate_guests_and_rejections() {
         assert!(String::from_utf8_lossy(&ir.stdout).contains("function"));
     }
     for (body,diagnostic) in [
+        ("const r={:,};", "E_LITERAL_KIND"),
+        ("const r={:,42};", "expected identifier"),
+        ("const r={:,missing};", "E_RECORD_CAPTURE"),
+        ("const a=42;const r={:,a,:a};", "E_DUPLICATE_FIELD"),
+        ("const Record<infer R> r={:};const Record<R> s={a:1};", "E_TYPE_MISMATCH"),
         ("const r=(:,);","E_LITERAL_KIND"),
         ("const r=(:,42);","expected identifier"),
         ("const a=42;const r=(:,a,:a);","E_DUPLICATE_FIELD"),
