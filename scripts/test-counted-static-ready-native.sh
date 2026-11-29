@@ -2,6 +2,7 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
+python3 "$root/scripts/verify-scalar-await-model.py"
 compiler="$(realpath "$1")"
 corpus="$(realpath "$2")"
 work="$(mktemp -d)"
