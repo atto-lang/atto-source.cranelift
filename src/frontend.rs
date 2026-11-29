@@ -2320,7 +2320,11 @@ impl<'a> Parser<'a> {
         if !explicit_do && !braced {
             return Err("E_SWITCH_SYNTAX: use do switch or braces".into());
         }
-        let end = if braced { Token::Punct(b'}') } else { Token::Word("end") };
+        let end = if braced {
+            Token::Punct(b'}')
+        } else {
+            Token::Word("end")
+        };
         let slot = self.local_initializers.len();
         self.local_initializers.push(subject);
         let mut seen = std::collections::BTreeSet::new();
@@ -2362,7 +2366,9 @@ impl<'a> Parser<'a> {
         self.take(Token::Punct(b';'))?;
         for (test, value) in arms.into_iter().rev() {
             result = self.node(Expr::Choose(
-                Box::new(test), Box::new(value), Box::new(result),
+                Box::new(test),
+                Box::new(value),
+                Box::new(result),
             ))?;
         }
         validate_ast_depth(&result)?;
@@ -2933,7 +2939,9 @@ impl<'a> Parser<'a> {
             };
             let name = self.name()?;
             if !rebindable.contains(&name) {
-                return Err("E_IMMUTABLE_REBIND: set requires a rebindable scalar parameter".into());
+                return Err(
+                    "E_IMMUTABLE_REBIND: set requires a rebindable scalar parameter".into(),
+                );
             }
             if self.local_initializers.len() >= MAX_LOCALS {
                 return Err("local binding count exceeds 64".into());
@@ -2943,13 +2951,21 @@ impl<'a> Parser<'a> {
             {
                 Expr::Local(*slot)
             } else {
-                Expr::Param(self.parameters.iter().position(|p| p == &name)
-                    .ok_or("E_IMMUTABLE_REBIND: unknown parameter")?)
+                Expr::Param(
+                    self.parameters
+                        .iter()
+                        .position(|p| p == &name)
+                        .ok_or("E_IMMUTABLE_REBIND: unknown parameter")?,
+                )
             };
             let initializer = if let Some(op) = prefix {
                 let lhs = Box::new(self.node(prior)?);
                 let rhs = Box::new(self.node(Expr::Literal(1))?);
-                self.node(if op == b'+' { Expr::Add(lhs, rhs) } else { Expr::Sub(lhs, rhs) })?
+                self.node(if op == b'+' {
+                    Expr::Add(lhs, rhs)
+                } else {
+                    Expr::Sub(lhs, rhs)
+                })?
             } else if let Token::Punct(op @ (b'+' | b'-' | b'*')) = self.current {
                 let following = self.input.as_bytes().get(self.pos).copied();
                 self.next()?;

@@ -495,8 +495,12 @@ fn emit(
             if let Some((slot, lo, hi, words)) = bounded_literal_mask(e)
                 && let Some(&subject) = locals.get(slot)
             {
-                let lower = b.ins().icmp_imm_s(IntCC::SignedGreaterThanOrEqual, subject, lo);
-                let upper = b.ins().icmp_imm_s(IntCC::SignedLessThanOrEqual, subject, hi);
+                let lower = b
+                    .ins()
+                    .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, subject, lo);
+                let upper = b
+                    .ins()
+                    .icmp_imm_s(IntCC::SignedLessThanOrEqual, subject, hi);
                 let range = b.ins().band(lower, upper);
                 let word_bit = b.ins().band_imm_u(subject, 64);
                 let select_low = b.ins().icmp_imm_s(IntCC::Equal, word_bit, 0);
@@ -2216,11 +2220,7 @@ mod bounded_literal_mask_tests {
     }
 
     fn either(left: Expr, right: Expr) -> Expr {
-        Expr::Choose(
-            Box::new(left),
-            Box::new(Expr::Literal(1)),
-            Box::new(right),
-        )
+        Expr::Choose(Box::new(left), Box::new(Expr::Literal(1)), Box::new(right))
     }
 
     fn group(slot: usize, values: &[i64]) -> Expr {
@@ -2244,17 +2244,21 @@ mod bounded_literal_mask_tests {
         }
         assert!(bounded_literal_mask(&either(tree.clone(), equality(3, 2))).is_none());
         assert!(bounded_literal_mask(&either(tree.clone(), equality(2, 64))).is_none());
-        assert!(bounded_literal_mask(&Expr::Choose(
-            Box::new(tree.clone()),
-            Box::new(Expr::Literal(2)),
-            Box::new(equality(2, 2)),
-        ))
-        .is_none());
-        assert!(bounded_literal_mask(&either(
-            tree,
-            Expr::Add(Box::new(Expr::Literal(1)), Box::new(Expr::Literal(0))),
-        ))
-        .is_none());
+        assert!(
+            bounded_literal_mask(&Expr::Choose(
+                Box::new(tree.clone()),
+                Box::new(Expr::Literal(2)),
+                Box::new(equality(2, 2)),
+            ))
+            .is_none()
+        );
+        assert!(
+            bounded_literal_mask(&either(
+                tree,
+                Expr::Add(Box::new(Expr::Literal(1)), Box::new(Expr::Literal(0))),
+            ))
+            .is_none()
+        );
         assert!(bounded_literal_mask(&group(2, &[0, 1, 2, 3, 4, 5, 6])).is_none());
         assert!(bounded_literal_mask(&group(2, &(0..65).collect::<Vec<i64>>())).is_none());
     }
