@@ -1,0 +1,38 @@
+name: Exact Atto virtual compute and DSP scalar guests
+on:
+  pull_request:
+    paths:
+      - tests/fixtures/vrtl-compute.atto
+      - tests/fixtures/vrtl-dsp.atto
+      - .github/workflows/vrtl-compute-dsp.yml
+permissions:
+  contents: read
+jobs:
+  guests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact checkout and Atto source blobs
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object tests/fixtures/vrtl-compute.atto)" = "41d2d2996afd7da02b57ddccb6c80ab5baf4b462"
+          test "$(git hash-object tests/fixtures/vrtl-dsp.atto)" = "f26f66f85073fc9378487671913f7f3675f5146d"
+      - name: Execute native scalar guests
+        run: |
+          set -euo pipefail
+          cargo build --locked --bin orescranelift
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          for fixture in compute dsp; do
+            cp "tests/fixtures/vrtl-$fixture.atto" "$work/main.atto"
+            printf '\npub fnc main(): int { return vrtl_%s_fixture(); }\n' "$fixture" >> "$work/main.atto"
+            test "$(timeout 10s target/debug/orescranelift run "$work/main.atto")" = 42
+            echo "VRTL_GUEST_EXECUTED backend=cranelift fixture=$fixture result=42"
+          done

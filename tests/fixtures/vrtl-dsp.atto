@@ -1,0 +1,39 @@
+// Atto production scalar primitives for a trailing moving-average window.
+// Caller owns the FIFO and supplies the actual oldest sample.
+// Invalid input sentinel is outside both valid result domains.
+pub fnc vrtl_dsp_sample(int x): bool {
+    return x >= -32768 && x <= 32767;
+}
+pub fnc vrtl_dsp_append(int sum, int count, int sample): int {
+    if count < 0 || count >= 65536 || !vrtl_dsp_sample(sample) then return -9223372036854775807; fi
+    if sum < count * -32768 || sum > count * 32767 then return -9223372036854775807; fi
+    return sum + sample;
+}
+pub fnc vrtl_dsp_replace(int sum, int count, int oldest, int sample): int {
+    if count < 1 || count > 65536 || !vrtl_dsp_sample(oldest) || !vrtl_dsp_sample(sample) then
+        return -9223372036854775807;
+    fi
+    if sum < count * -32768 || sum > count * 32767 then return -9223372036854775807; fi
+    val remaining = sum - oldest;
+    if remaining < (count - 1) * -32768 || remaining > (count - 1) * 32767 then
+        return -9223372036854775807;
+    fi
+    return remaining + sample;
+}
+pub fnc vrtl_dsp_average(int sum, int count): int {
+    if count < 1 || count > 65536 then return -9223372036854775807; fi
+    if sum < count * -32768 || sum > count * 32767 then return -9223372036854775807; fi
+    return sum / count;
+}
+pub fnc vrtl_dsp_fixture(): int {
+    if vrtl_dsp_average(vrtl_dsp_append(0, 0, -4), 1) != -4 then return 1; fi
+    if vrtl_dsp_average(vrtl_dsp_append(-4, 1, 1), 2) != -1 then return 2; fi
+    if vrtl_dsp_average(vrtl_dsp_append(-3, 2, 5), 3) != 0 then return 3; fi
+    if vrtl_dsp_average(vrtl_dsp_replace(2, 3, -4, -3), 3) != 1 then return 4; fi
+    if vrtl_dsp_average(vrtl_dsp_replace(3, 3, 1, 9), 3) != 3 then return 5; fi
+    if vrtl_dsp_average(-2147483648, 65536) != -32768 then return 6; fi
+    if vrtl_dsp_average(0, 0) != -9223372036854775807 then return 7; fi
+    if vrtl_dsp_replace(32767, 1, -32768, 0) != -9223372036854775807 then return 8; fi
+    if vrtl_dsp_append(9223372036854775807, 1, 1) != -9223372036854775807 then return 9; fi
+    return 42;
+}
