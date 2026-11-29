@@ -827,6 +827,154 @@ pub fn parse(source: &str) -> Result<Program, String> {
     compile_functions(Parser::new(source, 4)?.parse()?)
 }
 
+/// Closed static identity specialization. No runtime generic dictionary,
+/// type objects, heap storage, or changes to the linked-native ABI.
+pub(crate) fn parse_generic_identity(source: &str) -> Result<Option<Program>, String> {
+    validate_source_envelope(source)?;
+    let tokens = match lex(source) {
+        Ok(tokens) => tokens,
+        Err(_) => return Ok(None),
+    };
+    // Return-first `fnc int <- main` also contains '<' after a word.
+    // Never select the generic lane for an ownership/return arrow.
+    if !tokens
+        .windows(4)
+        .any(|w| w[0] == "fnc" && w[2] == "<" && w[3] != "-")
+    {
+        return Ok(None);
+    }
+    let mut p = Parser {
+        tokens,
+        at: 0,
+        max_arity: 1,
+    };
+    let mut functions = Vec::new();
+    let mut formals = HashMap::<String, (String, String)>::new();
+    loop {
+        let public = p.eat("pub");
+        p.need("fnc")?;
+        let name = p.name()?;
+        if !p.eat("<") {
+            if name != "main" || formals.is_empty() {
+                return Err("E_GENERIC_UNSUPPORTED: terminal main required".into());
+            }
+            p.need("(")?;
+            p.need(")")?;
+            if !p.eat(":") {
+                p.need("->")?;
+            }
+            p.need("int")?;
+            p.need("{")?;
+            p.need("return")?;
+            // Normalize only validated identity calls. The independent
+            // bounded expression parser still checks nesting and arity.
+            let mut normalized = Vec::new();
+            while p.peek() != ";" {
+                let token = p.peek().to_owned();
+                if let Some((ty, value)) = formals.get(&token) {
+                    p.at += 1;
+                    if p.eat("<") {
+                        if p.peek() != "int" {
+                            p.need(ty)?;
+                            p.need("=")?;
+                        }
+                        p.need("int")?;
+                        p.need(">")?;
+                    }
+                    p.need("(")?;
+                    normalized.push(token);
+                    normalized.push("(".to_owned());
+                    if p.tokens.get(p.at + 1).is_some_and(|t| t == ":" || t == "=") {
+                        p.need(value)?;
+                        if !p.eat(":") {
+                            p.need("=")?;
+                        }
+                    }
+                } else if matches!(token.as_str(), "(" | ")" | "+" | "-" | "*")
+                    || token.as_bytes().first().is_some_and(u8::is_ascii_digit)
+                {
+                    normalized.push(token);
+                    p.at += 1;
+                } else {
+                    return Err("E_GENERIC_UNSUPPORTED: closed integer expression required".into());
+                }
+            }
+            p.need(";")?;
+            p.need("}")?;
+            p.need("<eof>")?;
+            normalized.push("<eof>".into());
+            let mut expression = Parser {
+                tokens: normalized,
+                at: 0,
+                max_arity: 1,
+            };
+            let result = expression.expr(0, 0, None)?;
+            if expression.peek() != "<eof>" {
+                return Err("E_GENERIC_UNSUPPORTED: trailing expression tokens".into());
+            }
+            functions.push(Fn {
+                public,
+                name,
+                params: Vec::new(),
+                param_types: Vec::new(),
+                return_type: ScalarType::Int,
+                locals: Vec::new(),
+                result,
+            });
+            return Ok(Some(compile_functions(functions)?));
+        }
+        if public
+            || matches!(name.as_str(), "main" | "init" | "_" | "self" | "arguments")
+            || functions.len() >= 15
+            || formals.contains_key(&name)
+        {
+            return Err("E_GENERIC_UNSUPPORTED: private identity required".into());
+        }
+        let ty = p.name()?;
+        if ty == name || matches!(ty.as_str(), "_" | "self" | "arguments") {
+            return Err("E_GENERIC_BINDER: invalid type binder".into());
+        }
+        p.need(">")?;
+        p.need("(")?;
+        let first = p.name()?;
+        let parameter = if p.eat(":") {
+            p.need(&ty)?;
+            first
+        } else {
+            if first != ty {
+                return Err("E_GENERIC_BINDER: expected type parameter".into());
+            }
+            p.name()?
+        };
+        if parameter == ty
+            || parameter == name
+            || matches!(parameter.as_str(), "_" | "self" | "arguments")
+        {
+            return Err("E_GENERIC_BINDER: invalid value binder".into());
+        }
+        p.need(")")?;
+        if !p.eat(":") {
+            p.need("->")?;
+        }
+        p.need(&ty)?;
+        p.need("{")?;
+        p.need("return")?;
+        p.need(&parameter)?;
+        p.need(";")?;
+        p.need("}")?;
+        formals.insert(name.clone(), (ty, parameter.clone()));
+        functions.push(Fn {
+            public,
+            name,
+            params: vec![parameter.clone()],
+            param_types: vec![ScalarType::Int],
+            return_type: ScalarType::Int,
+            locals: Vec::new(),
+            result: Raw::Name(parameter),
+        });
+    }
+}
+
 /// Compiler-only symbol: the source lexer cannot spell '$'.
 pub(crate) const NAMED_STAGE: &str = "$closed_named_stage";
 /// Admit only a closed scalar expression, and rewrite its lexical self

@@ -389,7 +389,13 @@ fn run() -> Result<(), String> {
             .write_all(&object)
             .map_err(|e| e.to_string());
     }
-    if path.extension().and_then(|ext| ext.to_str()) == Some("atto")
+    let generic_program = functional_pipelines::parse_generic_identity(source)?;
+    if generic_program.is_some() && !matches!(mode.as_str(), "check" | "ir" | "run" | "emit-object")
+    {
+        return Err("E_GENERIC_MODE_UNSUPPORTED".into());
+    }
+    if generic_program.is_none()
+        && path.extension().and_then(|ext| ext.to_str()) == Some("atto")
         && let Some(functions) = functional_pipelines::parse_named_recursive(source)?
     {
         return run_linked_native(&mode, &values, &functions);
@@ -414,7 +420,8 @@ fn run() -> Result<(), String> {
     // Any linked-native validation failure is returned by run_linked_native;
     // it may never fall back to an inliner or a different semantic profile.
     // Keep explicit pipe/inline-arrow syntax on the existing pure pipeline lane.
-    if path.extension().and_then(|ext| ext.to_str()) == Some("atto")
+    if generic_program.is_none()
+        && path.extension().and_then(|ext| ext.to_str()) == Some("atto")
         && let Ok(functions) = functional_pipelines::parse_linked_native(source, &[])
         && (functional_pipelines::requires_tuple_lowering(&functions)
             || (!source.contains("|>")
@@ -426,7 +433,9 @@ fn run() -> Result<(), String> {
         // Tuple patterns require native SSA temporaries, including discards.
         return run_linked_native(&mode, &values, &functions);
     }
-    if let Some(library) = frontend::scalar_library::parse_if_library(source)? {
+    if generic_program.is_none()
+        && let Some(library) = frontend::scalar_library::parse_if_library(source)?
+    {
         return match mode.as_str() {
             "check" => Ok(()),
             "ir" => {
@@ -444,17 +453,23 @@ fn run() -> Result<(), String> {
             _ => Err("E_LIBRARY_NO_ENTRY: named library requires native object linking".into()),
         };
     }
-    let parsed = match frontend::parse(source) {
-        Ok(program) => program,
-        Err(original)
-            if source.contains("|>") || source.contains("<|") || source.contains(": int ->") =>
-        {
-            // The independent pure parser must share the outer admission gates.
-            frontend::validate_source_envelope(source)?;
-            functional_pipelines::parse(source)
-                .map_err(|reason| format!("{reason} (stage-0: {original})"))?
+    let parsed = if let Some(program) = generic_program {
+        program
+    } else {
+        match frontend::parse(source) {
+            Ok(program) => program,
+            Err(original)
+                if source.contains("|>")
+                    || source.contains("<|")
+                    || source.contains(": int ->") =>
+            {
+                // The independent pure parser must share the outer admission gates.
+                frontend::validate_source_envelope(source)?;
+                functional_pipelines::parse(source)
+                    .map_err(|reason| format!("{reason} (stage-0: {original})"))?
+            }
+            Err(original) => return Err(original),
         }
-        Err(original) => return Err(original),
     };
     // Parser-only admission: never create a JIT module, write CLIF or execute.
     // A successful check is NOT a native compilation or guest-execution receipt.
