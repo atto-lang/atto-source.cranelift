@@ -1,11 +1,11 @@
 # AttoIndex declaration facts v1 (pilot)
 
-`orescranelift --index-facts-v1 SOURCE LOGICAL.atto` emits host-side JSONL
+`orescranelift --index-facts-v1 SOURCE LOGICAL_UNIT` emits host-side JSONL
 after the existing closed linked-native parser and whole-program validator
 accept the source. This is a restricted root int/bool scalar graph; it does
 not perform package lookup or invoke alternate source rewriting/lowering.
 A zero-argument int main is required by the linked-native validator. The
-logical unit is canonical UTF-8 workspace-relative .atto (maximum 1024 bytes), without normalization, empty/dot/traversal components, colon, backslash or control characters. JSON escaping preserves the exact key. No source text
+logical unit is a canonical UTF-8 workspace-relative identity, not a physical filename: no required suffix or producer-specific 1024-byte limit. It is not normalized and excludes empty/dot/traversal components, colon, backslash and control characters. Fact stream budgets are separate from identity admission. JSON escaping preserves the exact key. No source text
 scanning reconstructs function or parameter metadata.
 
 The output binds the exact admitted UTF-8 bytes to their SHA-256, preserves
