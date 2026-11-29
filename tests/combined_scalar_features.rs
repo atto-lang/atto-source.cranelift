@@ -113,12 +113,24 @@ fn const_seq_folds_proven_constants_but_preserves_eager_runtime_traps() {
     for (source, args, diagnostic) in [
         (parameter, &["9223372036854775807"][..], "overflow"),
         (named, &["0"][..], "divisor zero"),
-        ("fnc main():int{const x=seq! (Integer.rem(4,0),42);return x;}", &[][..], "divisor zero"),
+        (
+            "fnc main():int{const x=seq! (Integer.rem(4,0),42);return x;}",
+            &[][..],
+            "divisor zero",
+        ),
     ] {
         for mode in ["check", "ir"] {
             let output = execute(mode, source, &[]);
-            assert_eq!(output.status.code(), Some(0), "{source} {mode}: {}", String::from_utf8_lossy(&output.stderr));
-            assert!(output.stderr.is_empty(), "{source} {mode}: unexpected diagnostic");
+            assert_eq!(
+                output.status.code(),
+                Some(0),
+                "{source} {mode}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(
+                output.stderr.is_empty(),
+                "{source} {mode}: unexpected diagnostic"
+            );
             if mode == "ir" {
                 assert!(String::from_utf8_lossy(&output.stdout).contains("function"));
             } else {
@@ -126,9 +138,17 @@ fn const_seq_folds_proven_constants_but_preserves_eager_runtime_traps() {
             }
         }
         let output = execute("run", source, args);
-        assert_eq!(output.status.code(), Some(1), "{source}: discarded operand must trap");
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{source}: discarded operand must trap"
+        );
         assert!(output.stdout.is_empty(), "{source}: no result after failed initializer");
-        assert!(String::from_utf8_lossy(&output.stderr).contains(diagnostic), "{source}: {}", String::from_utf8_lossy(&output.stderr));
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(diagnostic),
+            "{source}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 }
 

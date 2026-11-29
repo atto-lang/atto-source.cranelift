@@ -184,8 +184,12 @@ fn scratch_reservation_handles_collisions_without_reusing_foreign_directories() 
     fs::write(occupied.join("sentinel"), b"untouched").unwrap();
     let children = std::thread::scope(|scope| {
         let root = &root.0;
-        let jobs: Vec<_> = (0..16).map(|_| scope.spawn(move || Scratch::reserve(root, "collision"))).collect();
-        jobs.into_iter().map(|job| job.join().unwrap()).collect::<Vec<_>>()
+        let jobs: Vec<_> = (0..16)
+            .map(|_| scope.spawn(move || Scratch::reserve(root, "collision")))
+            .collect();
+        jobs.into_iter()
+            .map(|job| job.join().unwrap())
+            .collect::<Vec<_>>()
     });
     let unique: std::collections::BTreeSet<_> = children.iter().map(|child| &child.0).collect();
     assert_eq!(unique.len(), 16);
