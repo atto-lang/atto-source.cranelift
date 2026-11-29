@@ -1,0 +1,49 @@
+name: Cranelift scalar switch native object and mask proof
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain*'
+      - '.cargo/**'
+      - 'tests/native_scalar_switch_mask.mjs'
+      - 'verification/formal/scalar-switch-mask-union.smt2'
+      - '.github/workflows/native-scalar-switch-mask.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Exact source and proof
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          git rev-parse HEAD^{tree}
+          test -z "$(git status --porcelain)"
+          git hash-object src/frontend.rs src/backend.rs tests/native_scalar_switch_mask.mjs verification/formal/scalar-switch-mask-union.smt2
+          sudo apt-get update -qq && sudo apt-get install -y z3
+          z3 -smt2 verification/formal/scalar-switch-mask-union.smt2 > "$RUNNER_TEMP/mask.actual"
+          cat "$RUNNER_TEMP/mask.actual"
+          printf '%s\n' unsat unsat unsat unsat sat sat sat > "$RUNNER_TEMP/mask.expected"
+          diff -u "$RUNNER_TEMP/mask.expected" "$RUNNER_TEMP/mask.actual"
+      - name: Compile native objects and execute linked guest
+        run: |
+          set -euo pipefail
+          rustc --version
+          cargo --version
+          cc --version
+          nm --version
+          node --version
+          cargo build --locked --bin orescranelift
+          ATTO_CRANELIFT="$PWD/target/debug/orescranelift" node tests/native_scalar_switch_mask.mjs | tee "$RUNNER_TEMP/mask-guest.log"
+          grep -Fx 'CRANELIFT_SWITCH_NATIVE_PASS probes=145 executions=22 negative=8' "$RUNNER_TEMP/mask-guest.log"
+          git diff --exit-code HEAD
