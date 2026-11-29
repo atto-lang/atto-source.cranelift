@@ -104,20 +104,40 @@ fn const_seq_folds_only_proven_values_and_preserves_runtime_faults() {
         "fnc main():int{const x=seq! (9223372036854775807+1,42);return x;}",
         "E_CONST_OVERFLOW",
     );
-    admitted("fnc main(a:int):int{const x=seq! (a+1,42);return x;}", &["1"], b"42\n");
+    admitted(
+        "fnc main(a:int):int{const x=seq! (a+1,42);return x;}",
+        &["1"],
+        b"42\n",
+    );
     // Local const is eagerly evaluated once, not necessarily constexpr (spec #307).
     for (source, args, diagnostic) in [
-        ("fnc main(a:int):int{const x=seq! (a+1,42);return x;}", vec!["9223372036854775807"], "overflow"),
-        ("fnc main():int{const x=seq! (Integer.rem(4,0),42);return x;}", vec![], "zero"),
+        (
+            "fnc main(a:int):int{const x=seq! (a+1,42);return x;}",
+            vec!["9223372036854775807"],
+            "overflow",
+        ),
+        (
+            "fnc main():int{const x=seq! (Integer.rem(4,0),42);return x;}",
+            vec![],
+            "zero",
+        ),
     ] {
-        for mode in ["check","ir"] {
-            let out=execute(mode,source,&[]);
-            assert!(out.status.success(),"{mode}: {}",String::from_utf8_lossy(&out.stderr));
+        for mode in ["check", "ir"] {
+            let out = execute(mode, source, &[]);
+            assert!(
+                out.status.success(),
+                "{mode}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
         }
-        let out=execute("run",source,&args);
-        assert_eq!(out.status.code(),Some(1),"{source}");
+        let out = execute("run", source, &args);
+        assert_eq!(out.status.code(), Some(1), "{source}");
         assert!(out.stdout.is_empty());
-        assert!(String::from_utf8_lossy(&out.stderr).contains(diagnostic),"{source}: {}",String::from_utf8_lossy(&out.stderr));
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(diagnostic),
+            "{source}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 }
 
