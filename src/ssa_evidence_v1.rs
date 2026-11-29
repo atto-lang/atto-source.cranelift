@@ -211,7 +211,7 @@ mod tests {
     }
     #[test]
     fn conditional_join_uses_actual_predecessor_values() {
-        let source = "fnc main(): int { return if true then 42 else 21 fi; }";
+        let source = "fnc main(): int { if true then return 42; fi return 21; }";
         let out = emit(source,"main.atto").unwrap();
         assert!(out.contains(r#""term":{"op":"branch","cond":"v0","yes":1,"no":2}"#));
         assert!(out.contains(r#""phis":[{"id":"v3","type":"int","inputs":[{"from":1,"id":"v1"},{"from":2,"id":"v2"}]}]"#));
