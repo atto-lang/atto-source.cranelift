@@ -13,9 +13,8 @@ fn identifier(s: &str) -> bool {
 }
 
 fn logical_unit(s: &str) -> bool {
-    s.len() <= 1024
-        && s.ends_with(".atto")
-        && !s.contains(':') && !s.contains('\\')
+    // Logical identity is not a physical filename; bound the fact stream separately.
+    !s.contains(':') && !s.contains('\\')
         && !s.chars().any(char::is_control)
         && s.split('/').all(|p| !p.is_empty() && p != "." && p != "..")
 }
@@ -29,7 +28,7 @@ fn scalar(ty: ScalarType) -> &'static str {
 
 pub(crate) fn emit(source: &str, unit: &str) -> Result<String, String> {
     if !logical_unit(unit) {
-        return Err("invalid logical .atto unit path".into());
+        return Err("invalid logical unit path".into());
     }
     // Closed root parser: no imported units, named stage synthesis or alternate
     // source rewrites. The same linked-native validator checks every body.
@@ -121,8 +120,12 @@ mod tests {
             assert!(result.lines().next().unwrap().contains(&format!("\"unit\":\"{}\"", unit.replace('"', "\\\""))));
         }
         assert!(logical_unit(&format!("{}.atto", "é".repeat(509))));
-        assert!(!logical_unit(&format!("{}.atto", "é".repeat(510))));
-        for unit in ["../main.atto", "/main.atto", "src//main.atto", "src/a:b.atto", "a\\b.atto", "main.ores"] {
+        assert!(logical_unit(&format!("{}.atto", "é".repeat(510))));
+        assert!(logical_unit(&"x".repeat(4096)));
+        assert!(logical_unit("src/日本語/😀 a\"b"));
+        assert!(emit(CHAIN, "main.ores").is_ok());
+        assert!(emit(CHAIN, "src/no_suffix").is_ok());
+        for unit in ["../main.atto", "/main.atto", "src//main.atto", "src/a:b.atto", "a\\b.atto", "", "src/.", "src/..", "src/a\u{0085}b"] {
             assert!(emit(CHAIN, unit).is_err(), "{unit}");
         }
     }
