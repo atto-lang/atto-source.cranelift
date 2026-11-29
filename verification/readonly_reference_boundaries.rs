@@ -57,7 +57,49 @@ fn artifact_absent(path: &Path) -> std::io::Result<bool> {
         Err(e) => Err(e),
     }
 }
+// Native-only allocation evidence; O0/O2 applies to the C harness,
+// not to the already-emitted Forge assembly or Cranelift object.
+const WRAP: &str = "-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=aligned_alloc,--wrap=free";
+fn measure_native(backend: &str, artifact: &Path, dir: &Path, name: &str) {
+    let host = dir.join("measurement.c");
+    let adapter = dir.join("adapter.c");
+    let exe = dir.join("measured-guest");
+    fs::write(&host, include_str!("readonly_allocation_harness.c")).expect("write measurement harness");
+    let source = match backend {
+        "forge" => "#include <stdint.h>\nextern int64_t oresforge_entry(void);\nint atto_readonly_guest(void){return oresforge_entry()==42?42:0;}\n",
+        "cranelift" => "#include <stdint.h>\nextern int32_t oreslang_scalar_entry(int64_t,int64_t,int64_t,int64_t,int64_t*);\nint atto_readonly_guest(void){int64_t o=0;return oreslang_scalar_entry(0,0,0,0,&o)==0&&o==42?42:0;}\n",
+        _ => panic!("native backend required"),
+    };
+    fs::write(&adapter, source).expect("write native ABI adapter");
+    for opt in ["-O0", "-O2"] {
+        checked(Command::new("clang").args(["-std=c11","-Wall","-Wextra","-Werror",opt,"-fno-builtin"])
+            .arg(&host).arg(&adapter).arg(artifact).arg(WRAP).arg("-o").arg(&exe)
+            .output().expect("link measured native guest"), name);
+        let result = Command::new(&exe).arg("42").output().expect("execute measured native guest");
+        assert!(result.status.success(), "{name} {opt}: measurement failed: {}", String::from_utf8_lossy(&result.stdout));
+        assert_eq!(result.stdout, b"READONLY_ALLOC calls=100000 checksum=4200000 alloc=0 free=0\n");
+        assert!(result.stderr.is_empty());
+        println!("{backend}|{name}|{opt}|READONLY_ALLOC calls=100000 checksum=4200000 alloc=0 free=0");
+    }
+}
+fn allocation_control(dir: &Path) {
+    let host = dir.join("measurement.c");
+    fs::write(&host, include_str!("readonly_allocation_harness.c")).expect("write measurement harness");
+    let control = dir.join("allocation-control.c");
+    fs::write(&control, "#include <stdlib.h>\nint atto_readonly_guest(void){void*p=malloc(8);if(!p)abort();free(p);return 42;}\n").expect("write control");
+    let exe = dir.join("allocation-control");
+    for opt in ["-O0","-O2"] {
+        checked(Command::new("clang").args(["-std=c11","-Wall","-Wextra","-Werror",opt,"-fno-builtin"])
+            .arg(&host).arg(&control).arg(WRAP).arg("-o").arg(&exe).output().expect("link control"), "allocation control");
+        let result = Command::new(&exe).arg("42").output().expect("execute control");
+        assert_eq!(result.status.code(), Some(3));
+        assert_eq!(result.stdout, b"READONLY_ALLOC calls=100000 checksum=4200000 alloc=100000 free=100000\n");
+        assert!(result.stderr.is_empty());
+        println!("allocation-control|{opt}|EXPECTED_ALLOCATION");
+    }
+}
 fn run(backend: &str, compiler: &Path, dir: &Path) {
+    if backend != "js" { allocation_control(dir); }
     for (name, source, accepted) in cases() {
         let input = dir.join(format!("{name}.atto"));
         fs::write(&input, source).expect("write source");
@@ -102,6 +144,7 @@ fn run(backend: &str, compiler: &Path, dir: &Path) {
                 let exe = dir.join("guest");
                 checked(Command::new("clang").arg(&out).arg(&host).arg("-o").arg(&exe).output().expect("link guest"), name);
                 checked(Command::new(&exe).output().expect("run guest"), name);
+                measure_native(backend, &out, dir, name);
             }
         }
         println!("{backend}|{name}|{}", if accepted {"GUEST_PASS"} else {"EXPECTED_REJECT"});
