@@ -6,7 +6,6 @@ mod counted_static_ready;
 pub mod critical_gate;
 mod frontend;
 // Internal analysis only; no guest parking lowering.
-pub mod runtime_parking_effects;
 mod functional_pipelines;
 mod isolate;
 pub mod layout;
@@ -17,6 +16,7 @@ mod namespace_provider;
 mod owned_region;
 #[allow(dead_code)]
 mod result_int_parse_v1;
+pub mod runtime_parking_effects;
 // Host-only continuation lease; compiler guest lowering remains gated.
 #[allow(dead_code)]
 mod select_continuation_fence;
@@ -25,6 +25,9 @@ mod owned_bytes_v1;
 mod state_region;
 #[allow(dead_code)]
 mod supervisor_stop;
+// Host-only proxy mailbox tickets; never guest-exposed or a transport ABI.
+pub mod proxy_mailbox_ticket_v1;
+pub mod proxy_receipt_gate_v1;
 pub mod uhl1;
 use std::io::{Read, Write};
 
@@ -211,7 +214,7 @@ fn run() -> Result<(), String> {
     let mut argv = std::env::args_os();
     let _ = argv.next();
     let mode = argv.next().ok_or(
-        "usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object <file.atto|file.ores> [i64 args...] or hotload-capabilities",
+        "usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-contextual-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object <file.atto|file.ores> [i64 args...] or hotload-capabilities",
     )?.into_string().map_err(|_| "invalid command mode encoding")?;
     // Explicit trusted-host adapter. No file discovery, JIT or implicit imports.
     if mode == "emit-namespace-provider-object" {
@@ -283,11 +286,12 @@ fn run() -> Result<(), String> {
             | "emit-object-u64"
             | "emit-object-strict"
             | "emit-attached-struct-object"
+            | "emit-contextual-object"
             | "emit-durable-counter-object"
             | "emit-durable-scalar-object"
             | "emit-counted-static-ready-object"
     ) {
-        return Err("usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object <file.atto|file.ores> [i64 args...] or hotload-capabilities".into());
+        return Err("usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-contextual-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object <file.atto|file.ores> [i64 args...] or hotload-capabilities".into());
     }
     let path = std::path::PathBuf::from(argv.next().ok_or("missing source file")?);
     // The stage-0 JIT ABI takes at most four i64 arguments. Reject surplus
@@ -302,6 +306,7 @@ fn run() -> Result<(), String> {
             | "emit-object-u64"
             | "emit-object-strict"
             | "emit-attached-struct-object"
+            | "emit-contextual-object"
             | "emit-durable-counter-object"
             | "emit-durable-scalar-object"
     ) && !supplied.is_empty()
@@ -331,6 +336,27 @@ fn run() -> Result<(), String> {
         return Err("source exceeds 1 MiB limit".into());
     }
     let source = std::str::from_utf8(&bytes).map_err(|_| "source is not valid UTF-8")?;
+    if frontend::native_readonly::selected(source) {
+        if !values.is_empty() || path.extension().and_then(|x| x.to_str()) != Some("atto") {
+            return Err("E_NATIVE_READONLY: expected .atto and zero runtime arguments".into());
+        }
+        let plan = frontend::native_readonly::parse(source)?;
+        return match mode.as_str() {
+            "check" => Ok(()),
+            "run" => {
+                println!("{}", backend::native_readonly::compile(&plan)?.run(&[])?);
+                Ok(())
+            }
+            "emit-object" => {
+                let object = backend::native_readonly::object(&plan)?;
+                std::io::stdout()
+                    .lock()
+                    .write_all(&object)
+                    .map_err(|e| e.to_string())
+            }
+            _ => Err("E_NATIVE_READONLY: unsupported command mode".into()),
+        };
+    }
     if mode == "emit-counted-static-ready-object" {
         if !values.is_empty() || path.extension().and_then(|x| x.to_str()) != Some("atto") {
             return Err("E_COUNTED_STATIC_READY: expected .atto and no runtime arguments".into());
@@ -345,15 +371,31 @@ fn run() -> Result<(), String> {
     }
     // Strict AOT admission is isolated from ordinary and linked-native dispatch.
     // Never emit bytes until the complete source proof has succeeded.
+    if mode == "emit-contextual-object" {
+        if !values.is_empty() || path.extension().and_then(|x| x.to_str()) != Some("atto") {
+            return Err("E_CONTEXT_PROFILE: expected .atto and no runtime arguments".into());
+        }
+        let program = frontend::attached_scalar_values::parse_contextual(source)?;
+        let object = backend::emit_object(&program)?;
+        return std::io::stdout()
+            .lock()
+            .write_all(&object)
+            .map_err(|e| e.to_string());
+    }
     if mode == "emit-attached-struct-object" {
         if path.extension().and_then(|x| x.to_str()) != Some("atto") {
             return Err("E_STRUCT_PROFILE: expected .atto source".into());
         }
-        let object = backend::compile_attached_struct_object(source)?;
-        return std::io::stdout().lock().write_all(&object).map_err(|e| e.to_string());
+        let program = frontend::attached_scalar_values::parse(source)?;
+        let object = backend::emit_object(&program)?;
+        return std::io::stdout()
+            .lock()
+            .write_all(&object)
+            .map_err(|e| e.to_string());
     }
     if mode == "emit-object-u64" {
-        let object = backend::compile_unsigned_object(source)?;
+        let parsed = frontend::parse_unsigned(source)?;
+        let object = backend::emit_unsigned_object(&parsed)?;
         return std::io::stdout()
             .lock()
             .write_all(&object)
@@ -366,6 +408,14 @@ fn run() -> Result<(), String> {
             .lock()
             .write_all(&object)
             .map_err(|e| e.to_string());
+    }
+    // Complete typed placement grammar, retaining the shared source envelope.
+    if matches!(mode.as_str(), "run" | "ir" | "check" | "emit-object")
+        && ((source.contains("Storage") && source.contains("RawPointer"))
+            || (source.contains("struct") && source.contains("constructor")))
+        && let Ok(plan) = frontend::point_placement::parse(source)
+    {
+        return backend::placement_command(&plan, &mode, &values);
     }
     // Imported and standalone multi-function scalar graphs use separate
     // checked native functions. Legacy single-main and strict pure-pipeline
@@ -384,6 +434,16 @@ fn run() -> Result<(), String> {
             .lock()
             .write_all(&object)
             .map_err(|e| e.to_string());
+    }
+    let generic_program = functional_pipelines::parse_generic_identity(source)?;
+    if generic_program.is_some() && !matches!(mode.as_str(), "check" | "ir" | "run" | "emit-object") {
+        return Err("E_GENERIC_MODE_UNSUPPORTED".into());
+    }
+    if generic_program.is_none()
+        && path.extension().and_then(|ext| ext.to_str()) == Some("atto")
+        && let Some(functions) = functional_pipelines::parse_named_recursive(source)?
+    {
+        return run_linked_native(&mode, &values, &functions);
     }
     let linked_source = has_real_import_header(source);
     if linked_source {
@@ -405,7 +465,8 @@ fn run() -> Result<(), String> {
     // Any linked-native validation failure is returned by run_linked_native;
     // it may never fall back to an inliner or a different semantic profile.
     // Keep explicit pipe/inline-arrow syntax on the existing pure pipeline lane.
-    if path.extension().and_then(|ext| ext.to_str()) == Some("atto")
+    if generic_program.is_none()
+        && path.extension().and_then(|ext| ext.to_str()) == Some("atto")
         && let Ok(functions) = functional_pipelines::parse_linked_native(source, &[])
         && (functional_pipelines::requires_tuple_lowering(&functions)
             || (!source.contains("|>")
@@ -417,7 +478,8 @@ fn run() -> Result<(), String> {
         // Tuple patterns require native SSA temporaries, including discards.
         return run_linked_native(&mode, &values, &functions);
     }
-    if let Some(library) = frontend::scalar_library::parse_if_library(source)? {
+    if generic_program.is_none()
+        && let Some(library) = frontend::scalar_library::parse_if_library(source)? {
         return match mode.as_str() {
             "check" => Ok(()),
             "ir" => {
@@ -435,7 +497,9 @@ fn run() -> Result<(), String> {
             _ => Err("E_LIBRARY_NO_ENTRY: named library requires native object linking".into()),
         };
     }
-    let parsed = match frontend::parse(source) {
+    let parsed = if let Some(program) = generic_program {
+        program
+    } else { match frontend::parse(source) {
         Ok(program) => program,
         Err(original)
             if source.contains("|>") || source.contains("<|") || source.contains(": int ->") =>
@@ -446,7 +510,7 @@ fn run() -> Result<(), String> {
                 .map_err(|reason| format!("{reason} (stage-0: {original})"))?
         }
         Err(original) => return Err(original),
-    };
+    } };
     // Parser-only admission: never create a JIT module, write CLIF or execute.
     // A successful check is NOT a native compilation or guest-execution receipt.
     if mode == "check" {

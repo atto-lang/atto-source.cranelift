@@ -416,6 +416,47 @@ fn emit_scalar_loop(
     *frame = b.block_params(exit).to_vec();
 }
 
+// Only pure OR trees of equalities against a single immutable SSA local
+// are candidates. Preserve all other Choose control flow and effects.
+fn bounded_literal_mask(expr: &Expr) -> Option<(usize, i64, i64, [u64; 2])> {
+    let mut work = vec![expr];
+    let mut slot = None;
+    let mut count = 0usize;
+    let mut lo = i64::MAX;
+    let mut hi = i64::MIN;
+    let mut words = [0u64; 2];
+    while let Some(node) = work.pop() {
+        match node {
+            Expr::Choose(c, y, n) if matches!(y.as_ref(), Expr::Literal(1)) => {
+                if work.len() >= 64 {
+                    return None;
+                }
+                work.push(n);
+                work.push(c);
+            }
+            Expr::Compare(0, lhs, rhs) => {
+                let (Expr::Local(id), Expr::Literal(value)) = (lhs.as_ref(), rhs.as_ref()) else {
+                    return None;
+                };
+                if count == 64 || slot.is_some_and(|prior| prior != *id) {
+                    return None;
+                }
+                slot = Some(*id);
+                count += 1;
+                lo = lo.min(*value);
+                hi = hi.max(*value);
+                let residue = (*value as u64 & 127) as usize;
+                words[residue >> 6] |= 1u64 << (residue & 63);
+            }
+            _ => return None,
+        }
+    }
+    if count < 8 || (hi as u64).wrapping_sub(lo as u64) >= 128 {
+        return None;
+    }
+    Some((slot?, lo, hi, words))
+}
+
 fn emit(
     e: &Expr,
     b: &mut FunctionBuilder,
@@ -452,6 +493,28 @@ fn emit(
             b.ins().uextend(types::I64, cmp)
         }
         Choose(c, y, n) => {
+            if let Some((slot, lo, hi, words)) = bounded_literal_mask(e)
+                && let Some(&subject) = locals.get(slot)
+            {
+                let lower = b
+                    .ins()
+                    .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, subject, lo);
+                let upper = b
+                    .ins()
+                    .icmp_imm_s(IntCC::SignedLessThanOrEqual, subject, hi);
+                let range = b.ins().band(lower, upper);
+                let word_bit = b.ins().band_imm_u(subject, 64);
+                let select_low = b.ins().icmp_imm_s(IntCC::Equal, word_bit, 0);
+                let low = b.ins().iconst(types::I64, words[0] as i64);
+                let high = b.ins().iconst(types::I64, words[1] as i64);
+                let word = b.ins().select(select_low, low, high);
+                let shift = b.ins().band_imm_u(subject, 63);
+                let shifted = b.ins().ushr(word, shift);
+                let bit = b.ins().band_imm_u(shifted, 1);
+                let hit = b.ins().icmp_imm_s(IntCC::Equal, bit, 1);
+                let admitted = b.ins().band(range, hit);
+                return b.ins().uextend(types::I64, admitted);
+            }
             let test = emit(c, b, params, locals, errors);
             let yes = b.create_block();
             let no = b.create_block();
@@ -697,6 +760,18 @@ fn prepare_ir(
     linkage: Linkage,
     unsigned: bool,
 ) -> Result<(cranelift_codegen::Context, cranelift_module::FuncId), String> {
+    prepare_ir_inner(source, module, linkage, unsigned, None)
+}
+fn prepare_ir_inner(
+    source: &Program,
+    module: &mut impl Module,
+    linkage: Linkage,
+    unsigned: bool,
+    placement: Option<&crate::frontend::point_placement::Plan>,
+) -> Result<(cranelift_codegen::Context, cranelift_module::FuncId), String> {
+    if let Some(plan) = placement {
+        plan.verify()?;
+    }
     validate_guest_program(source)?;
     validate_trace_steps(source)?;
     let mut sig = module.make_signature();
@@ -813,7 +888,106 @@ fn prepare_ir(
         let value = emit(initializer, &mut b, &p[..4], &locals, errors);
         locals.push(value);
     }
-    let value = emit(&source.result, &mut b, &p[..4], &locals, errors);
+    let value = if let Some(plan) = placement {
+        use crate::frontend::point_placement::{Operand, Step};
+        use cranelift_codegen::ir::{StackSlotData, StackSlotKind};
+        // Closed source-defined nested signed-integer structs. The layout planner,
+        // not spelling or field count, supplies native sizes, alignment and offsets.
+        if ptr != types::I64 {
+            return Err("E_LAYOUT_TARGET: 64-bit native placement required".into());
+        }
+        let (layout, leaves) = plan.physical_slots()?;
+        let size = u32::try_from(layout.size).map_err(|_| "E_LAYOUT_LIMIT")?;
+        let align = u8::try_from(layout.align.trailing_zeros()).map_err(|_| "E_LAYOUT_LIMIT")?;
+        let slots = leaves
+            .iter()
+            .map(|(offset, storage)| {
+                let offset = i32::try_from(*offset).map_err(|_| "E_LAYOUT_LIMIT")?;
+                let ty = match storage.size {
+                    1 => types::I8,
+                    2 => types::I16,
+                    4 => types::I32,
+                    8 => types::I64,
+                    _ => return Err("E_LAYOUT_TARGET: unsupported field width".into()),
+                };
+                Ok((offset, ty))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        // Check the complete typed argument boundary before any construction
+        // store. Narrow host inputs cannot truncate or partially initialize storage.
+        for (i, size) in plan.parameter_sizes().into_iter().enumerate() {
+            let (lo, hi) = match size {
+                1 => (i64::from(i8::MIN), i64::from(i8::MAX)),
+                2 => (i64::from(i16::MIN), i64::from(i16::MAX)),
+                4 => (i64::from(i32::MIN), i64::from(i32::MAX)),
+                8 => continue,
+                _ => return Err("E_LAYOUT_TARGET".into()),
+            };
+            let below = b.ins().icmp_imm_s(IntCC::SignedLessThan, p[i], lo);
+            let above = b.ins().icmp_imm_s(IntCC::SignedGreaterThan, p[i], hi);
+            let bad = b.ins().bor(below, above);
+            let next = b.create_block();
+            b.ins().brif(bad, failure, &[], next, &[]);
+            b.switch_to_block(next);
+            b.seal_block(next);
+        }
+        let storage =
+            b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, size, align));
+        let mut copies = Vec::new();
+        for step in &plan.steps {
+            match step {
+                Step::Construct(values) => {
+                    for (v, &(offset, ty)) in values.iter().zip(&slots) {
+                        let value = match v {
+                            Operand::Literal(n) => b.ins().iconst(ty, *n),
+                            Operand::Parameter(i) => {
+                                if ty == types::I64 {
+                                    p[*i]
+                                } else {
+                                    b.ins().ireduce(ty, p[*i])
+                                }
+                            }
+                        };
+                        b.ins().stack_store(ptr, value, storage, offset);
+                    }
+                }
+                Step::CopyField(f) => {
+                    let (offset, ty) = slots[usize::from(*f)];
+                    let value = b.ins().stack_load(ptr, ty, storage, offset);
+                    copies.push(if ty == types::I64 {
+                        value
+                    } else {
+                        b.ins().sextend(types::I64, value)
+                    });
+                }
+                Step::Destroy | Step::Free => {
+                    for &(offset, ty) in &slots {
+                        let zero = b.ins().iconst(ty, 0);
+                        b.ins().stack_store(ptr, zero, storage, offset);
+                    }
+                }
+                Step::Bind | Step::Detach => {}
+            }
+        }
+        // Checked runtime arithmetic; known overflowing prefixes are rejected
+        // statically, and runtime failure leaves the output untouched.
+        let mut result = copies[plan.result[0].0];
+        for &(i, subtract) in &plan.result[1..] {
+            let (sum, overflow) = if subtract {
+                b.ins().ssub_overflow(result, copies[i])
+            } else {
+                b.ins().sadd_overflow(result, copies[i])
+            };
+            let next = b.create_block();
+            b.ins().brif(overflow, failure, &[], next, &[]);
+            b.switch_to_block(next);
+            b.seal_block(next);
+            result = sum;
+        }
+        result
+    } else {
+        emit(&source.result, &mut b, &p[..4], &locals, errors)
+    };
     b.ins().store(MemFlagsData::new(), value, p[4], 0);
     return_status(&mut b, 0, cleanup);
     for (block, status) in [
@@ -892,7 +1066,7 @@ pub fn emit_object(source: &Program) -> Result<Vec<u8>, String> {
     emit_scalar_object(source, false)
 }
 
-/// Compile the restricted attached-struct profile through its typed frontend.
+/// Compile a restricted attached-struct profile through the typed frontend.
 pub fn compile_attached_struct_object(source: &str) -> Result<Vec<u8>, String> {
     let program = crate::frontend::attached_scalar_values::parse(source)?;
     emit_object(&program)
@@ -976,6 +1150,8 @@ impl Compiled {
             Err("integer divisor zero".into())
         } else if status == 3 {
             Err("negative integer exponent".into())
+        } else if status == 6 {
+            Err("E_STACK".into())
         } else if status == 7 {
             Err("E_REFINEMENT_VIOLATION".into())
         } else if status == 8 {
@@ -1274,12 +1450,12 @@ mod native_named_signed64_differential {
     #[test]
     fn checked_sequence_jit_matches_reference_and_rejects_forged_ast() {
         for expression in [
-            "seq(42)",
-            "seq(1,2,42)",
+            "seq! (42)",
+            "seq! (1,2,42)",
             "(> 1,2,42)",
-            "seq(1, (> 2,42))",
-            "seq(1,Integer.bitAnd(7,3),42)",
-            "seq(1,2)+40",
+            "seq! (1, (> 2,42))",
+            "seq! (1,Integer.bitAnd(7,3),42)",
+            "seq! (1,2)+40",
         ] {
             let source = format!("fnc main():int{{return {expression};}}");
             let parsed = crate::frontend::parse(&source).expect("valid sequence");
@@ -1289,9 +1465,9 @@ mod native_named_signed64_differential {
             assert_eq!(compiled.run(&[]), Ok(42), "{source}");
         }
         for (expression, error) in [
-            ("seq(9223372036854775807+1,42)", "i64 arithmetic overflow"),
+            ("seq! (9223372036854775807+1,42)", "i64 arithmetic overflow"),
             ("(> 9223372036854775807+1,42)", "i64 arithmetic overflow"),
-            ("seq(Integer.rem(8,0),42)", "integer divisor zero"),
+            ("seq! (Integer.rem(8,0),42)", "integer divisor zero"),
             ("(> Integer.mod(8,0),42)", "integer divisor zero"),
         ] {
             let source = format!("fnc main():int{{return {expression};}}");
@@ -1467,7 +1643,7 @@ mod integrated_local_sequence_native_tests {
     #[test]
     fn combined_runtime_local_and_constexpr_seq_emit_checked_native_code() {
         let program = crate::frontend::parse(
-            "fnc main(a:int):int{val live=seq(1,a+1);const answer=seq(1,40+2);return seq(live,answer);}"
+            "fnc main(a:int):int{val live=seq! (1,a+1);const answer=seq! (1,40+2);return seq! (live,answer);}"
         ).expect("integrated source must parse");
         let ir = render_ir(&program).expect("validate CLIF");
         let native = compile(&program).expect("compile real native guest");
@@ -1485,7 +1661,7 @@ mod integrated_local_sequence_native_tests {
     #[test]
     fn unused_runtime_sequence_must_still_trap() {
         let program =
-            crate::frontend::parse("fnc main(a:int):int{val ignored=seq(a+1,42);return 42;}")
+            crate::frontend::parse("fnc main(a:int):int{val ignored=seq! (a+1,42);return 42;}")
                 .expect("checked runtime initializer should parse");
         let native = compile(&program).expect("native checked guest");
         assert_eq!(native.run(&[1]), Ok(42));
@@ -1790,4 +1966,313 @@ pub fn emit_durable_scalar_object(source: &str) -> Result<Vec<u8>, String> {
             .map_err(|e| e.to_string())?;
     }
     module.finish().emit().map_err(|e| e.to_string())
+}
+
+pub(crate) fn placement_command(
+    plan: &crate::frontend::point_placement::Plan,
+    mode: &str,
+    values: &[i64],
+) -> Result<(), String> {
+    use std::io::Write;
+    plan.verify()?;
+    let source = Program {
+        parameters: plan.parameter_names(),
+        locals: vec![],
+        result: Expr::Literal(0),
+        trace_steps: vec![],
+    };
+    if (mode == "run" && values.len() != source.parameters.len())
+        || (mode != "run" && !values.is_empty())
+    {
+        return Err("placement runtime argument count mismatch".into());
+    }
+    match mode {
+        "check" => Ok(()),
+        "ir" => {
+            let mut module = jit_module()?;
+            let (ctx, _) =
+                prepare_ir_inner(&source, &mut module, Linkage::Local, false, Some(plan))?;
+            print!("{}", ctx.func.display());
+            Ok(())
+        }
+        "run" => {
+            let mut module = jit_module()?;
+            let (mut ctx, id) =
+                prepare_ir_inner(&source, &mut module, Linkage::Local, false, Some(plan))?;
+            #[cfg(test)]
+            let clif = ctx.func.display().to_string();
+            module
+                .define_function(id, &mut ctx)
+                .map_err(|e| e.to_string())?;
+            module.clear_context(&mut ctx);
+            module.finalize_definitions().map_err(|e| e.to_string())?;
+            let compiled = Compiled {
+                module,
+                id,
+                arity: source.parameters.len(),
+                #[cfg(test)]
+                clif,
+            };
+            println!("{}", compiled.run(values)?);
+            Ok(())
+        }
+        "emit-object" => {
+            let mut flags = settings::builder();
+            flags.set("is_pic", "true").map_err(|e| e.to_string())?;
+            let isa = cranelift_native::builder()
+                .map_err(|e| e.to_string())?
+                .finish(settings::Flags::new(flags))
+                .map_err(|e| e.to_string())?;
+            let builder = ObjectBuilder::new(isa, "atto_placement", default_libcall_names())
+                .map_err(|e| e.to_string())?;
+            let mut module = ObjectModule::new(builder);
+            let (mut ctx, id) =
+                prepare_ir_inner(&source, &mut module, Linkage::Export, false, Some(plan))?;
+            module
+                .define_function(id, &mut ctx)
+                .map_err(|e| e.to_string())?;
+            let bytes = module.finish().emit().map_err(|e| e.to_string())?;
+            std::io::stdout()
+                .lock()
+                .write_all(&bytes)
+                .map_err(|e| e.to_string())
+        }
+        _ => Err("E_POINTER_PLACEMENT: unsupported invocation mode".into()),
+    }
+}
+
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+mod physical_layout_native_witness {
+    use super::*;
+    use crate::frontend::physical_layout::{plan, tests::mixed};
+    use cranelift_codegen::ir::{StackSlotData, StackSlotKind};
+    use std::{fs, process::Command};
+    #[test]
+    fn nested_mixed_layout_emits_real_native_object() {
+        let (owners, limits) = mixed();
+        let layouts = plan(&owners, limits).unwrap();
+        let layout = &layouts[0];
+        let mut flags = settings::builder();
+        flags.set("is_pic", "true").unwrap();
+        let isa = cranelift_native::builder()
+            .unwrap()
+            .finish(settings::Flags::new(flags))
+            .unwrap();
+        let mut module = ObjectModule::new(
+            ObjectBuilder::new(isa, "atto_layout_witness", default_libcall_names()).unwrap(),
+        );
+        let ptr = module.target_config().pointer_type();
+        assert_eq!(ptr, types::I64);
+        let mut sig = module.make_signature();
+        sig.params.push(AbiParam::new(ptr));
+        sig.returns.push(AbiParam::new(types::I64));
+        let id = module
+            .declare_function("atto_layout_witness", Linkage::Export, &sig)
+            .unwrap();
+        let mut ctx = module.make_context();
+        ctx.func.signature = sig;
+        let mut fbctx = FunctionBuilderContext::new();
+        let mut b = FunctionBuilder::new(&mut ctx.func, &mut fbctx);
+        let entry = b.create_block();
+        b.append_block_params_for_function_params(entry);
+        b.switch_to_block(entry);
+        let output = b.block_params(entry)[0];
+        let slot = b.create_sized_stack_slot(StackSlotData::new(
+            StackSlotKind::ExplicitSlot,
+            u32::try_from(layout.storage.size).unwrap(),
+            u8::try_from(layout.storage.align.trailing_zeros()).unwrap(),
+        ));
+        let fields: [(&[usize], i64); 4] = [
+            (&[0], 3),
+            (&[1, 0], 0x12345678),
+            (&[1, 1], 1),
+            (&[2], 0x4321),
+        ];
+        let mut sum = b.ins().iconst(types::I64, 0);
+        for (field, value) in fields {
+            let (offset, storage) = layout.project(&layouts, field).unwrap();
+            let offset = i32::try_from(offset).unwrap();
+            let ty = match storage.size {
+                1 => types::I8,
+                2 => types::I16,
+                8 => types::I64,
+                _ => panic!("unadmitted storage"),
+            };
+            let v = b.ins().iconst(ty, value);
+            b.ins().stack_store(ptr, v, slot, offset);
+        }
+        // Return actual loaded data, and copy only initialized leaf bytes to
+        // caller storage. No padding is loaded or copied to the observer.
+        for (field, _) in fields {
+            let (offset, storage) = layout.project(&layouts, field).unwrap();
+            let offset = i32::try_from(offset).unwrap();
+            let ty = match storage.size {
+                1 => types::I8,
+                2 => types::I16,
+                8 => types::I64,
+                _ => unreachable!(),
+            };
+            let v = b.ins().stack_load(ptr, ty, slot, offset);
+            b.ins().store(MemFlagsData::new(), v, output, offset);
+            let n = if ty == types::I64 {
+                v
+            } else {
+                b.ins().uextend(types::I64, v)
+            };
+            sum = b.ins().iadd(sum, n);
+        }
+        b.ins().return_(&[sum]);
+        b.seal_all_blocks();
+        b.finalize(module.target_config());
+        validate_ir(&ctx.func, module.isa()).unwrap();
+        let ir = ctx.func.display().to_string();
+        assert!(ir.contains("explicit_slot 32, align = 8"), "{ir}");
+        module.define_function(id, &mut ctx).unwrap();
+        let object = module.finish().emit().unwrap();
+        let dir = std::env::temp_dir().join(format!("atto-physical-layout-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(dir.clone());
+        let obj = dir.join("layout.o");
+        let host = dir.join("observer.c");
+        let exe = dir.join("observer");
+        fs::write(&obj, object).unwrap();
+        fs::write(
+            &host,
+            r#"
+#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+#include <assert.h>
+struct Pair { uint64_t x; uint8_t flag; };
+struct Packet { uint8_t tag; struct Pair pair; uint16_t tail; };
+_Static_assert(sizeof(struct Packet)==32,"size");
+_Static_assert(_Alignof(struct Packet)==8,"align");
+_Static_assert(offsetof(struct Packet,pair)==8,"nested");
+_Static_assert(offsetof(struct Pair,flag)==8,"inner field");
+_Static_assert(offsetof(struct Packet,tail)==24,"tail");
+extern uint64_t atto_layout_witness(uint8_t*);
+int main(void) {
+    _Alignas(8) uint8_t bytes[32];
+    uint8_t want[32];
+    memset(bytes,0xA5,32);memset(want,0xA5,32);
+    uint64_t x=0x12345678;uint16_t tail=0x4321;
+    want[0]=3;memcpy(want+8,&x,8);want[16]=1;memcpy(want+24,&tail,2);
+    for(int i=0;i<100;i++){
+        memset(bytes,0xA5,32);
+        assert(atto_layout_witness(bytes)==x+tail+4);
+        assert(memcmp(bytes,want,32)==0);
+    }
+    return 0;
+}
+"#,
+        )
+        .unwrap();
+        for opt in ["-O0", "-O2"] {
+            let link = Command::new("cc")
+                .args(["-std=c11", "-Wall", "-Wextra", "-Werror", opt])
+                .arg(&host)
+                .arg(&obj)
+                .arg("-o")
+                .arg(&exe)
+                .output()
+                .unwrap();
+            assert!(link.status.success(), "{link:?}");
+            assert!(Command::new(&exe).status().unwrap().success());
+            println!(
+                "MIXED_LAYOUT_NATIVE_WITNESS_PASS size=32 align=8 offsets=0,8,16,24 padding_untouched=true calls=100 observer_opt={opt}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod incoming_scalar_ssa_evidence {
+    use super::{compile, emit_object, render_ir};
+    use crate::frontend::parse;
+
+    #[test]
+    fn scalar_incoming_values_do_not_materialize_binding_slots() {
+        let program = parse("fnc main(a:int,b:int):int{val x=a+1;return x+b;}")
+            .expect("closed copied scalar source");
+        let ir = render_ir(&program).expect("verified CLIF");
+        assert!(!ir.contains("stack_slot"), "{ir}");
+        assert!(!ir.contains("stack_store"), "{ir}");
+        assert!(!ir.contains("stack_load"), "{ir}");
+        let guest = compile(&program).expect("real native JIT");
+        assert_eq!(guest.run(&[20, 21]), Ok(42));
+        assert!(guest.run(&[i64::MAX, 0]).is_err());
+        assert_eq!(guest.run(&[20, 21]), Ok(42));
+        assert!(!emit_object(&program).expect("native AOT object").is_empty());
+    }
+
+    #[test]
+    fn unmarked_scalar_formal_is_not_an_assignable_slot() {
+        assert!(parse("fnc main(a:int):int{a=a+2;return a;}").is_err());
+    }
+}
+
+#[path = "backend/native_readonly.rs"]
+pub(crate) mod native_readonly;
+
+#[cfg(test)]
+mod bounded_literal_mask_tests {
+    use super::*;
+
+    fn equality(slot: usize, literal: i64) -> Expr {
+        Expr::Compare(
+            0,
+            Box::new(Expr::Local(slot)),
+            Box::new(Expr::Literal(literal)),
+        )
+    }
+
+    fn either(left: Expr, right: Expr) -> Expr {
+        Expr::Choose(Box::new(left), Box::new(Expr::Literal(1)), Box::new(right))
+    }
+
+    fn group(slot: usize, values: &[i64]) -> Expr {
+        let mut tree = equality(slot, values[0]);
+        for &value in &values[1..] {
+            tree = either(tree, equality(slot, value));
+        }
+        tree
+    }
+
+    #[test]
+    fn mask_recognizer_requires_one_pure_scalar_slot_and_boolean_success() {
+        let values = [-64, -63, -32, -1, 0, 1, 31, 63];
+        let tree = group(2, &values);
+        let (slot, lo, hi, words) = bounded_literal_mask(&tree).unwrap();
+        assert_eq!((slot, lo, hi), (2, -64, 63));
+        for v in -192i64..=192 {
+            let r = (v as u64 & 127) as usize;
+            let actual = v >= lo && v <= hi && (words[r >> 6] >> (r & 63)) & 1 != 0;
+            assert_eq!(actual, values.contains(&v));
+        }
+        assert!(bounded_literal_mask(&either(tree.clone(), equality(3, 2))).is_none());
+        assert!(bounded_literal_mask(&either(tree.clone(), equality(2, 64))).is_none());
+        assert!(
+            bounded_literal_mask(&Expr::Choose(
+                Box::new(tree.clone()),
+                Box::new(Expr::Literal(2)),
+                Box::new(equality(2, 2)),
+            ))
+            .is_none()
+        );
+        assert!(
+            bounded_literal_mask(&either(
+                tree,
+                Expr::Add(Box::new(Expr::Literal(1)), Box::new(Expr::Literal(0))),
+            ))
+            .is_none()
+        );
+        assert!(bounded_literal_mask(&group(2, &[0, 1, 2, 3, 4, 5, 6])).is_none());
+        assert!(bounded_literal_mask(&group(2, &(0..65).collect::<Vec<i64>>())).is_none());
+    }
 }

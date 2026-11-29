@@ -122,6 +122,10 @@ fn strict_fixed_array_native_object_values() {
             "val first = Array.of(1,40); val second = Array.of(2,99); return first[1]+second[0];",
         ),
         (
+            "independent-receiver-and-index",
+            "val a = Array.of(1,20); val b = Array.of(2,22,99); val i = 1; return a[i]+b[i];",
+        ),
+        (
             "cell-budget-inclusive",
             "val cells = Array.of(0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,42); return cells[15];",
         ),
@@ -142,6 +146,11 @@ fn strict_fixed_array_rejections_never_emit_native_bytes() {
         (
             "upper-bound",
             "val cells = Array.of(42); return cells[1];",
+            "E_VERIFY_UNPROVEN: index not proved within receiver bounds",
+        ),
+        (
+            "index-valid-only-for-other-receiver",
+            "val a = Array.of(42); val b = Array.of(1,2); val i = 1; return a[i];",
             "E_VERIFY_UNPROVEN: index not proved within receiver bounds",
         ),
         (
@@ -184,8 +193,12 @@ fn scratch_reservation_handles_collisions_without_reusing_foreign_directories() 
     fs::write(occupied.join("sentinel"), b"untouched").unwrap();
     let children = std::thread::scope(|scope| {
         let root = &root.0;
-        let jobs: Vec<_> = (0..16).map(|_| scope.spawn(move || Scratch::reserve(root, "collision"))).collect();
-        jobs.into_iter().map(|job| job.join().unwrap()).collect::<Vec<_>>()
+        let jobs: Vec<_> = (0..16)
+            .map(|_| scope.spawn(move || Scratch::reserve(root, "collision")))
+            .collect();
+        jobs.into_iter()
+            .map(|job| job.join().unwrap())
+            .collect::<Vec<_>>()
     });
     let unique: std::collections::BTreeSet<_> = children.iter().map(|child| &child.0).collect();
     assert_eq!(unique.len(), 16);
