@@ -197,3 +197,35 @@ pub(crate) fn emit(source: &str, unit: &str) -> Result<String, String> {
     if out.len() > 1048576 { return Err("SSA text budget".into()); }
     Ok(out)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const CHAIN: &str = "fnc increment(int input): int { return input + 1; }\nfnc twice(int input): int { return input + input; }\nfnc main(): int { return twice(increment(10)); }\n";
+    #[test]
+    fn nested_call_occurrences_match_shared_js_fixture() {
+        let out = emit(CHAIN,"src/scalar_chain.atto").unwrap();
+        assert!(out.contains(r#""source_sha256":"0f1e58f6498709a43f27e086211ab9cf9290ea8b01ec2c7678326669c1472ea6""#));
+        assert!(out.contains(r#""id":"main/0","params":[],"result":"int","blocks":[{"phis":[],"ops":[{"id":"v0","type":"int","op":"const","value":"10"},{"id":"v1","type":"int","op":"call","callee":"increment/1","args":["v0"]},{"id":"v2","type":"int","op":"call","callee":"twice/1","args":["v1"]}],"term":{"op":"return","value":"v2"}}"#));
+        assert_eq!(out,emit(CHAIN,"src/scalar_chain.atto").unwrap());
+    }
+    #[test]
+    fn conditional_join_uses_actual_predecessor_values() {
+        let source = "fnc main(): int { return if true then 42 else 21 fi; }";
+        let out = emit(source,"main.atto").unwrap();
+        assert!(out.contains(r#""term":{"op":"branch","cond":"v0","yes":1,"no":2}"#));
+        assert!(out.contains(r#""phis":[{"id":"v3","type":"int","inputs":[{"from":1,"id":"v1"},{"from":2,"id":"v2"}]}]"#));
+        assert!(out.contains(r#""term":{"op":"return","value":"v3"}"#));
+    }
+    #[test]
+    fn unsupported_or_invalid_graphs_reject() {
+        for bad in ["fnc main(): int { return missing; }",
+                    "fnc main(): int { return true; }",
+                    "fnc main(): int { return absent(1); }"] {
+            assert!(emit(bad,"main.atto").is_err(),"{bad}");
+        }
+        for bad in ["../main.atto","main.ores","src//main.atto","src/a:b.atto"] {
+            assert!(emit(CHAIN,bad).is_err(),"{bad}");
+        }
+    }
+}
