@@ -89,12 +89,21 @@ fn grouped_spawn_rejects_before_native_value_or_ir() {
         for mode in ["run", "ir"] {
             let output = invoke(mode, &source);
             assert!(!output.status.success(), "{mode}: {expr}");
-            assert!(output.stdout.is_empty(), "{mode}: emitted artifact for {expr}");
+            assert!(
+                output.stdout.is_empty(),
+                "{mode}: emitted artifact for {expr}"
+            );
             let stderr = String::from_utf8_lossy(&output.stderr);
-            assert!(stderr.contains("actor and supervisor capabilities are unsupported"), "{mode}: {expr}: {stderr}");
+            assert!(
+                stderr.contains("actor and supervisor capabilities are unsupported"),
+                "{mode}: {expr}: {stderr}"
+            );
         }
     }
-    let output = invoke("run", "fnc main():int{return 42;} // spawn Worker() with {}\n");
+    let output = invoke(
+        "run",
+        "fnc main():int{return 42;} // spawn Worker() with {}\n",
+    );
     assert!(output.status.success(), "{:?}", output.stderr);
     assert_eq!(output.stdout, b"42\n");
 }

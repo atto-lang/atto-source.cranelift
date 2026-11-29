@@ -7,7 +7,7 @@
 //! after all checked arguments, helpers and local initializers succeed.
 //! This JIT MUST NEVER be described as a hostile-tenant memory sandbox.
 use crate::backend::Compiled;
-use crate::functional_pipelines::{Fn as ScalarFn, Raw, ScalarType};
+use crate::functional_pipelines::{Fn as ScalarFn, NAMED_STAGE, Raw, ScalarType};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::instructions::BlockArg;
 use cranelift_codegen::ir::{AbiParam, Block, FuncRef, InstBuilder, MemFlagsData, Value, types};
@@ -21,6 +21,8 @@ const MAX_CALL_DEPTH: usize = 16;
 const MAX_EXPR_DEPTH: usize = 32;
 const MAX_EXPR_NODES: usize = 4096;
 const MAX_LOCALS: usize = 4;
+const NAMED_DEPTH: &str = "$named_depth";
+const MAX_NAMED_EDGES: i64 = 1024;
 
 // Only the linked typed scalar profile supports these reductions. Ordinary
 // linked declarations take precedence; no array or untyped truthiness lowering.
@@ -46,6 +48,43 @@ fn named_reduction(name: &str, args: &[Raw]) -> Result<Option<Raw>, String> {
     Ok(Some(result))
 }
 
+// Shared checker/emitter slot plan. Keep operands in lexical order.
+fn bind_actuals<'a>(args: &'a [Raw], formals: &[String]) -> Result<Vec<(&'a Raw, usize)>, String> {
+    if args.len() != formals.len() || args.len() > 8 {
+        return Err("E_LINK_CALL_ARITY_OR_ENTRY".into());
+    }
+    let mut occupied = vec![false; formals.len()];
+    let mut named = false;
+    let mut positional = 0;
+    let mut plan = Vec::with_capacity(args.len());
+    for arg in args {
+        let (value, slot) = match arg {
+            Raw::NamedActual(label, value) => {
+                named = true;
+                let slot = formals
+                    .iter()
+                    .position(|f| f == label)
+                    .ok_or("E_LINK_NAMED_UNKNOWN")?;
+                (value.as_ref(), slot)
+            }
+            value => {
+                if named {
+                    return Err("E_LINK_NAMED_ORDER".into());
+                }
+                let slot = positional;
+                positional += 1;
+                (value, slot)
+            }
+        };
+        if occupied[slot] {
+            return Err("E_LINK_NAMED_DUP".into());
+        }
+        occupied[slot] = true;
+        plan.push((value, slot));
+    }
+    Ok(plan)
+}
+
 fn inspect_expression(
     expr: &Raw,
     scope: &HashMap<String, ScalarType>,
@@ -66,6 +105,7 @@ fn inspect_expression(
     let mut child =
         |e: &Raw| inspect_expression(e, scope, functions, program, dependencies, nodes, depth + 1);
     match expr {
+        Raw::NamedActual(_, _) => Err("E_LINK_NAMED_CONTEXT".into()),
         Raw::Tuple(_) => Err("E_LINK_UNSUPPORTED_TUPLE_VALUE".into()),
         Raw::TuplePattern(values, bindings, body) => {
             if values.len() != bindings.len() || values.len() > 8 {
@@ -105,11 +145,17 @@ fn inspect_expression(
             .get(name)
             .copied()
             .ok_or_else(|| "E_LINK_UNBOUND_IDENTIFIER".into()),
-        Raw::Add(a, b) | Raw::Sub(a, b) | Raw::Mul(a, b) => {
+        Raw::Add(a, b) | Raw::Sub(a, b) | Raw::Mul(a, b) | Raw::BitAnd(a, b) => {
             if child(a)? != Int || child(b)? != Int {
                 return Err("E_LINK_INTEGER_OPERANDS".into());
             }
             Ok(Int)
+        }
+        Raw::Lt(a, b) | Raw::Le(a, b) | Raw::Gt(a, b) | Raw::Ge(a, b) => {
+            if child(a)? != Int || child(b)? != Int {
+                return Err("E_LINK_INTEGER_OPERANDS".into());
+            }
+            Ok(Bool)
         }
         Raw::Eq(a, b) | Raw::Ne(a, b) => {
             let lhs = child(a)?;
@@ -148,6 +194,11 @@ fn inspect_expression(
             if matches!(target.as_str(), "And" | "Or" | "Xor") && scope.contains_key(target) {
                 return Err("E_LINK_BOOLEAN_SHADOW".into());
             }
+            if args.iter().any(|a| matches!(a, Raw::NamedActual(_, _)))
+                && (!functions.contains_key(target) || scope.contains_key(target))
+            {
+                return Err("E_LINK_NAMED_TARGET".into());
+            }
             if !functions.contains_key(target)
                 && let Some(expanded) = named_reduction(target, args)?
             {
@@ -168,8 +219,8 @@ fn inspect_expression(
             if target == "main" || args.len() != callee.params.len() {
                 return Err("E_LINK_CALL_ARITY_OR_ENTRY".into());
             }
-            for (arg, ty) in args.iter().zip(&callee.param_types) {
-                if child(arg)? != *ty {
+            for (arg, slot) in bind_actuals(args, &callee.params)? {
+                if child(arg)? != callee.param_types[slot] {
                     return Err("E_LINK_ARGUMENT_TYPE".into());
                 }
             }
@@ -204,19 +255,80 @@ fn cycle_visit(
     Ok(())
 }
 
+// Recheck the hidden graph independently of the source parser. This exception
+// to ordinary cycle denial is available only for one exact closed unary
+// graph, never for user-named recursive functions or imported cycles.
+fn validate_named_graph(program: &[ScalarFn]) -> Result<bool, String> {
+    if !program.iter().any(|f| f.name == NAMED_STAGE) {
+        return Ok(false);
+    }
+    if program.len() != 2 {
+        return Err("E_NAMED_STAGE_GRAPH".into());
+    }
+    let main = &program[0];
+    let helper = &program[1];
+    if main.name != "main"
+        || !main.public
+        || helper.name != NAMED_STAGE
+        || helper.public
+        || !main.params.is_empty()
+        || !main.param_types.is_empty()
+        || !main.locals.is_empty()
+        || !helper.locals.is_empty()
+        || helper.params.len() != 1
+        || helper.param_types.as_slice() != [ScalarType::Int]
+        || main.return_type != ScalarType::Int
+        || helper.return_type != ScalarType::Int
+        || helper.params[0].starts_with('$')
+        || !matches!(&main.result,Raw::Call(n,args) if n==NAMED_STAGE && matches!(args.as_slice(),[Raw::Literal(_)]))
+    {
+        return Err("E_NAMED_STAGE_GRAPH".into());
+    }
+    fn closed(e: &Raw, param: &str, depth: usize, nodes: &mut usize, match_allowed: bool) -> bool {
+        *nodes += 1;
+        if depth > MAX_EXPR_DEPTH || *nodes > 256 {
+            return false;
+        }
+        match e {
+            Raw::Literal(_) => true,
+            Raw::Name(n) => n == param,
+            Raw::Add(a, b) | Raw::Sub(a, b) | Raw::Mul(a, b) => {
+                closed(a, param, depth + 1, nodes, false)
+                    && closed(b, param, depth + 1, nodes, false)
+            }
+            Raw::Call(n, args) => {
+                n == NAMED_STAGE
+                    && args.len() == 1
+                    && closed(&args[0], param, depth + 1, nodes, false)
+            }
+            Raw::If(c, y, n) if match_allowed => {
+                matches!(c.as_ref(),Raw::Eq(a,b) if matches!(a.as_ref(),Raw::Name(s) if s==param)&&matches!(b.as_ref(),Raw::Literal(_)))
+                    && closed(y, param, depth + 1, nodes, false)
+                    && closed(n, param, depth + 1, nodes, true)
+            }
+            _ => false,
+        }
+    }
+    if !closed(&helper.result, &helper.params[0], 0, &mut 0, true) {
+        return Err("E_NAMED_STAGE_GRAPH".into());
+    }
+    Ok(true)
+}
+
 /// Complete graph validation precedes IR emission, including *dormant*
 /// helpers; rejected sources never allocate executable code or print CLIF.
 pub fn validate(program: &[ScalarFn]) -> Result<(), String> {
     if program.is_empty() || program.len() > MAX_FUNCTIONS {
         return Err("E_LINK_FUNCTION_BUDGET".into());
     }
+    let named = validate_named_graph(program)?;
     let mut names = HashMap::new();
     for (i, func) in program.iter().enumerate() {
         if names.insert(func.name.clone(), i).is_some() {
             return Err("E_LINK_DUP_FUNCTION".into());
         }
         if func.params.len() != func.param_types.len()
-            || func.params.len() > 4
+            || func.params.len() > crate::functional_pipelines::LINKED_MAX_ARITY
             || func.locals.len() > MAX_LOCALS
         {
             return Err("E_LINK_FUNCTION_ARITY_OR_LOCAL_BUDGET".into());
@@ -265,6 +377,9 @@ pub fn validate(program: &[ScalarFn]) -> Result<(), String> {
         if actual != func.return_type {
             return Err("E_LINK_RETURN_TYPE".into());
         }
+        if named && func.name == NAMED_STAGE {
+            dependencies.retain(|n| n != NAMED_STAGE);
+        }
         edges.push(dependencies);
     }
     let mut states = vec![0; program.len()];
@@ -292,7 +407,7 @@ fn emit_expr(
     expr: &Raw,
     builder: &mut FunctionBuilder,
     scope: &HashMap<String, Value>,
-    refs: &HashMap<String, FuncRef>,
+    refs: &HashMap<String, (FuncRef, Vec<String>)>,
     failure: Block,
     depth: usize,
 ) -> Result<Value, String> {
@@ -300,6 +415,7 @@ fn emit_expr(
         return Err("E_LINK_EXPR_DEPTH".into());
     }
     match expr {
+        Raw::NamedActual(_, _) => Err("E_LINK_NAMED_CONTEXT".into()),
         Raw::Tuple(_) => Err("E_LINK_UNSUPPORTED_TUPLE_VALUE".into()),
         Raw::TuplePattern(values, bindings, body) => {
             // Evaluate each input once, in source order, before binding any
@@ -323,6 +439,24 @@ fn emit_expr(
         Raw::Not(inner) => {
             let v = emit_expr(inner, builder, scope, refs, failure, depth + 1)?;
             let flag = builder.ins().icmp_imm_s(IntCC::Equal, v, 0);
+            Ok(builder.ins().uextend(types::I64, flag))
+        }
+        Raw::BitAnd(a, b) => {
+            let lhs = emit_expr(a, builder, scope, refs, failure, depth + 1)?;
+            let rhs = emit_expr(b, builder, scope, refs, failure, depth + 1)?;
+            Ok(builder.ins().band(lhs, rhs))
+        }
+        Raw::Lt(a, b) | Raw::Le(a, b) | Raw::Gt(a, b) | Raw::Ge(a, b) => {
+            let lhs = emit_expr(a, builder, scope, refs, failure, depth + 1)?;
+            let rhs = emit_expr(b, builder, scope, refs, failure, depth + 1)?;
+            let cc = match expr {
+                Raw::Lt(_, _) => IntCC::SignedLessThan,
+                Raw::Le(_, _) => IntCC::SignedLessThanOrEqual,
+                Raw::Gt(_, _) => IntCC::SignedGreaterThan,
+                Raw::Ge(_, _) => IntCC::SignedGreaterThanOrEqual,
+                _ => unreachable!(),
+            };
+            let flag = builder.ins().icmp(cc, lhs, rhs);
             Ok(builder.ins().uextend(types::I64, flag))
         }
         Raw::Eq(a, b) | Raw::Ne(a, b) | Raw::Xor(a, b) => {
@@ -404,10 +538,13 @@ fn emit_expr(
             {
                 return emit_expr(&expanded, builder, scope, refs, failure, depth);
             }
-            let func_ref = *refs.get(name).ok_or("E_LINK_UNBOUND_CALLEE")?;
-            let mut values = Vec::with_capacity(arguments.len());
-            for argument in arguments {
-                values.push(emit_expr(
+            let (func_ref, formals) = refs.get(name).ok_or("E_LINK_UNBOUND_CALLEE")?;
+            let func_ref = *func_ref;
+            let mut slots = vec![None; arguments.len()];
+            // Evaluate in lexical order; SSA values survive nested calls and
+            // only the final call operand list is placed in formal order.
+            for (argument, slot) in bind_actuals(arguments, formals)? {
+                slots[slot] = Some(emit_expr(
                     argument,
                     builder,
                     scope,
@@ -416,9 +553,39 @@ fn emit_expr(
                     depth + 1,
                 )?);
             }
+            let mut values = slots
+                .into_iter()
+                .collect::<Option<Vec<_>>>()
+                .ok_or("E_LINK_NAMED_INCOMPLETE")?;
             // The helper has an independent native function body, not an
             // expanded/inlined syntax tree. A parameter may be read repeatedly
             // without re-evaluating any argument.
+            if name == NAMED_STAGE {
+                // Arguments are evaluated first, exactly once. Only the
+                // compiler-created helper can hold the private depth slot.
+                let next = if let Some(current) = scope.get(NAMED_DEPTH).copied() {
+                    let limit = builder.ins().icmp_imm_s(
+                        IntCC::UnsignedGreaterThanOrEqual,
+                        current,
+                        MAX_NAMED_EDGES,
+                    );
+                    let status = builder.ins().iconst(types::I32, 6);
+                    let continuation = builder.create_block();
+                    builder.ins().brif(
+                        limit,
+                        failure,
+                        &[BlockArg::Value(status)],
+                        continuation,
+                        &[],
+                    );
+                    builder.switch_to_block(continuation);
+                    builder.seal_block(continuation);
+                    builder.ins().iadd_imm_s(current, 1)
+                } else {
+                    builder.ins().iconst(types::I64, 0)
+                };
+                values.push(next);
+            }
             let invocation = builder.ins().call(func_ref, &values);
             let results = builder.inst_results(invocation);
             if results.len() != 2 {
@@ -479,7 +646,7 @@ fn prepare(program: &[ScalarFn]) -> Result<Prepared, String> {
             if is_entry {
                 None
             } else {
-                Some(function.params.len())
+                Some(function.params.len() + if function.name == NAMED_STAGE { 1 } else { 0 })
             },
         );
         let symbol = if is_entry {
@@ -503,12 +670,12 @@ fn prepare(program: &[ScalarFn]) -> Result<Prepared, String> {
         let mut ctx = module.make_context();
         ctx.func.signature = signatures[&function.name].clone();
         // Imports are declared before any body is emitted, supporting
-        // call-graph forward references while disallowing recursive cycles.
+        // call-graph forward references and the separately validated named self edge.
         let mut refs = HashMap::new();
         for target in program.iter().filter(|f| f.name != "main") {
             let func_id = ids[&target.name];
             let func_ref = module.declare_func_in_func(func_id, &mut ctx.func);
-            refs.insert(target.name.clone(), func_ref);
+            refs.insert(target.name.clone(), (func_ref, target.params.clone()));
         }
 
         let mut fbctx = FunctionBuilderContext::new();
@@ -523,6 +690,9 @@ fn prepare(program: &[ScalarFn]) -> Result<Prepared, String> {
         let mut scope = HashMap::new();
         for (position, name) in function.params.iter().enumerate() {
             scope.insert(name.clone(), params[position]);
+        }
+        if function.name == NAMED_STAGE {
+            scope.insert(NAMED_DEPTH.into(), params[function.params.len()]);
         }
         // Native parameters and val initializers are SSA values; every
         // initializer executes exactly once in the original lexical order.
@@ -602,6 +772,43 @@ mod tests {
     fn two_unit(source: &str, helper: &str) -> Vec<ScalarFn> {
         parse_linked_native(source, &[("twice".into(), "twice".into(), helper.into())])
             .expect("parse declared helper graph")
+    }
+
+    #[test]
+    fn named_actuals_run_through_real_linked_native_code() {
+        let prefix = "fnc f(int a,int b):int{return a*10+b;} ";
+        for (call, expected) in [
+            ("f(b:2,a:4)", 42),
+            ("f(b=2,a=4)", 42),
+            ("f(b:2,a=4)", 42),
+            ("f(b=2,a:4)", 42),
+            ("f(4,b=2)", 42),
+            ("f(b=4,a=2)", 24),
+            ("f(b=2,a=f(b:3,a=1)-9)", 42),
+        ] {
+            let source = format!("{prefix}pub fnc main():int{{return {call};}}");
+            let program = parse_linked_native(&source, &[]).unwrap();
+            validate(&program).unwrap();
+            assert_eq!(compile(&program).unwrap().run(&[]), Ok(expected), "{call}");
+            assert!(render_ir(&program).unwrap().contains("call "));
+        }
+    }
+
+    #[test]
+    fn named_actuals_reject_invalid_slots_before_codegen() {
+        let prefix = "fnc f(int a,int b):int{return a*10+b;} ";
+        for (call, diagnostic) in [
+            ("f(a=4,a:2)", "E_LINK_NAMED_DUP"),
+            ("f(4,a=2)", "E_LINK_NAMED_DUP"),
+            ("f(z=4,b:2)", "E_LINK_NAMED_UNKNOWN"),
+            ("f(a=4,2)", "E_LINK_NAMED_ORDER"),
+            ("f(b=true,a=4)", "E_LINK_ARGUMENT_TYPE"),
+            ("f(a:=4,b=2)", "E_LINK_PAIR_UNSUPPORTED"),
+        ] {
+            let source = format!("{prefix}pub fnc main():int{{return {call};}}");
+            let outcome = parse_linked_native(&source, &[]).and_then(|p| validate(&p));
+            assert_eq!(outcome.unwrap_err(), diagnostic, "{call}");
+        }
     }
 
     #[test]
