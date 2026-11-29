@@ -1,15 +1,23 @@
-#[path = "../src/proxy_receipt_gate_v1.rs"]
-mod proxy_receipt_gate_v1;
 #[path = "../src/proxy_mailbox_ticket_v1.rs"]
 mod proxy_mailbox_ticket_v1;
-use proxy_receipt_gate_v1::ReceiptIdentityV1 as Id;
+#[path = "../src/proxy_receipt_gate_v1.rs"]
+mod proxy_receipt_gate_v1;
 use proxy_mailbox_ticket_v1::{Admission, HostProxyMailboxTicketsV1 as Mailbox, TicketState};
+use proxy_receipt_gate_v1::ReceiptIdentityV1 as Id;
 use std::sync::Arc;
 
 fn route(message_id: u64, incarnation: u64) -> Id {
-    Id { protocol_major: 1, tenant: 11, caller_incarnation: 12,
-        target_actor: 13, target_incarnation: incarnation,
-        association_generation: 17, placement_epoch: 15, message_id, attempt: 1 }
+    Id {
+        protocol_major: 1,
+        tenant: 11,
+        caller_incarnation: 12,
+        target_actor: 13,
+        target_incarnation: incarnation,
+        association_generation: 17,
+        placement_epoch: 15,
+        message_id,
+        attempt: 1,
+    }
 }
 fn ticket(m: &Mailbox, r: Id, value: i64) -> proxy_mailbox_ticket_v1::HostTicket {
     match m.admit(r, value) {
@@ -34,7 +42,16 @@ fn exact_mail_not_other_actor_completion_and_backpressure() {
     assert!(!a.commit(&other_turn, 99));
     assert!(!b.commit(&first, 99));
     assert!(a.snapshot(&other).is_none());
-    assert!(matches!(a.admit(Id { tenant: 0, ..route(105, 14) }, 1), Admission::Invalid));
+    assert!(matches!(
+        a.admit(
+            Id {
+                tenant: 0,
+                ..route(105, 14)
+            },
+            1
+        ),
+        Admission::Invalid
+    ));
     assert!(matches!(a.admit(route(105, 99), 1), Admission::Stale));
     assert!(a.commit(&first, 111));
     let second = a.dispatch().unwrap();
@@ -60,7 +77,10 @@ fn four_concurrent_producers_cannot_corrupt_128_unique_results() {
             sent
         }));
     }
-    let all = producers.into_iter().flat_map(|h| h.join().unwrap()).collect::<Vec<_>>();
+    let all = producers
+        .into_iter()
+        .flat_map(|h| h.join().unwrap())
+        .collect::<Vec<_>>();
     assert_eq!(all.len(), 128);
     for _ in 0..128 {
         let delivery = mail.dispatch().expect("mail missing");
@@ -81,7 +101,10 @@ fn panic_abandons_pending_and_restart_fences_incarnation() {
     let abandoned = ticket(&m, route(202, 14), 20);
     assert!(m.panic(&turn));
     assert_eq!(m.snapshot(&failed).unwrap().state, TicketState::Failed);
-    assert_eq!(m.snapshot(&abandoned).unwrap().state, TicketState::Abandoned);
+    assert_eq!(
+        m.snapshot(&abandoned).unwrap().state,
+        TicketState::Abandoned
+    );
     assert!(!m.commit(&turn, 999));
     assert!(matches!(m.admit(route(203, 14), 1), Admission::Closed));
     assert!(m.dispatch().is_none());
@@ -110,7 +133,16 @@ fn close_denies_new_receipts_but_drain_can_commit() {
 #[test]
 fn empty_mailbox_rejects_wrong_tenant_without_spending_credit() {
     let m = Mailbox::new(11, 13, 14, 1).unwrap();
-    assert!(matches!(m.admit(Id { tenant: 88, ..route(501, 14) }, 7), Admission::Stale));
+    assert!(matches!(
+        m.admit(
+            Id {
+                tenant: 88,
+                ..route(501, 14)
+            },
+            7
+        ),
+        Admission::Stale
+    ));
     assert!(m.dispatch().is_none());
     let t = ticket(&m, route(501, 14), 7);
     let turn = m.dispatch().unwrap();
@@ -127,11 +159,23 @@ fn concurrent_terminal_races_fence_foreign_tenant() {
         let turn = m.dispatch().unwrap();
         let start = std::sync::Barrier::new(4);
         let (committed, panicked, foreign) = std::thread::scope(|scope| {
-            let c = scope.spawn(|| { start.wait(); m.commit(&turn, 42) });
-            let p = scope.spawn(|| { start.wait(); m.panic(&turn) });
+            let c = scope.spawn(|| {
+                start.wait();
+                m.commit(&turn, 42)
+            });
+            let p = scope.spawn(|| {
+                start.wait();
+                m.panic(&turn)
+            });
             let a = scope.spawn(|| {
                 start.wait();
-                m.admit(Id { tenant: 88, ..route(6000 + i, 14) }, 99)
+                m.admit(
+                    Id {
+                        tenant: 88,
+                        ..route(6000 + i, 14)
+                    },
+                    99,
+                )
             });
             start.wait();
             (c.join().unwrap(), p.join().unwrap(), a.join().unwrap())
@@ -139,7 +183,14 @@ fn concurrent_terminal_races_fence_foreign_tenant() {
         assert_ne!(committed, panicked);
         assert!(matches!(foreign, Admission::Stale));
         let snapshot = m.snapshot(&first).unwrap();
-        assert_eq!(snapshot.state, if committed { TicketState::Processed } else { TicketState::Failed });
+        assert_eq!(
+            snapshot.state,
+            if committed {
+                TicketState::Processed
+            } else {
+                TicketState::Failed
+            }
+        );
         assert_eq!(snapshot.result, if committed { Some(42) } else { None });
         assert!(!m.commit(&turn, 99));
         assert!(!m.panic(&turn));
@@ -193,18 +244,23 @@ fn exhaustive_mailbox_lifecycle_refinement() {
             match action {
                 0 => {
                     let result = m.admit(route(step + 1, 14), tickets.len() as i64 + 1);
-                    if closed { assert!(matches!(result, Admission::Closed)); }
-                    else if queue.len() == 2 { assert!(matches!(result, Admission::Full)); }
-                    else {
-                        let Admission::Admitted(t) = result else { panic!("admission denied"); };
+                    if closed {
+                        assert!(matches!(result, Admission::Closed));
+                    } else if queue.len() == 2 {
+                        assert!(matches!(result, Admission::Full));
+                    } else {
+                        let Admission::Admitted(t) = result else {
+                            panic!("admission denied");
+                        };
                         queue.push_back(tickets.len());
                         tickets.push((t, TicketState::Admitted));
                     }
                 }
                 1 => {
                     let result = m.dispatch();
-                    if current.is_some() || fenced || queue.is_empty() { assert!(result.is_none()); }
-                    else {
+                    if current.is_some() || fenced || queue.is_empty() {
+                        assert!(result.is_none());
+                    } else {
                         let id = queue.pop_front().unwrap();
                         let d = result.unwrap();
                         assert_eq!(d.value(), id as i64 + 1);
@@ -214,22 +270,40 @@ fn exhaustive_mailbox_lifecycle_refinement() {
                     }
                 }
                 2..=4 => {
-                    let item = if action == 3 { deliveries.first() } else { deliveries.last() };
+                    let item = if action == 3 {
+                        deliveries.first()
+                    } else {
+                        deliveries.last()
+                    };
                     if let Some((id, d)) = item {
                         let expected = current == Some(*id) && !fenced;
-                        let actual = if action == 4 { m.panic(d) } else { m.commit(d, *id as i64 + 100) };
+                        let actual = if action == 4 {
+                            m.panic(d)
+                        } else {
+                            m.commit(d, *id as i64 + 100)
+                        };
                         assert_eq!(actual, expected);
                         if expected {
                             current = None;
-                            tickets[*id].1 = if action == 4 { TicketState::Failed } else { TicketState::Processed };
+                            tickets[*id].1 = if action == 4 {
+                                TicketState::Failed
+                            } else {
+                                TicketState::Processed
+                            };
                             if action == 4 {
-                                closed = true; fenced = true;
-                                for pending in queue.drain(..) { tickets[pending].1 = TicketState::Abandoned; }
+                                closed = true;
+                                fenced = true;
+                                for pending in queue.drain(..) {
+                                    tickets[pending].1 = TicketState::Abandoned;
+                                }
                             }
                         }
                     }
                 }
-                5 => { m.close(); closed = true; }
+                5 => {
+                    m.close();
+                    closed = true;
+                }
                 6 => {
                     assert!(!m.commit(&fd, 999));
                     assert!(!m.panic(&fd));
@@ -238,14 +312,30 @@ fn exhaustive_mailbox_lifecycle_refinement() {
                 }
                 7 => {
                     assert!(matches!(m.admit(route(step + 1, 99), 99), Admission::Stale));
-                    assert!(matches!(m.admit(Id { tenant: 0, ..route(step + 1, 14) }, 99), Admission::Invalid));
+                    assert!(matches!(
+                        m.admit(
+                            Id {
+                                tenant: 0,
+                                ..route(step + 1, 14)
+                            },
+                            99
+                        ),
+                        Admission::Invalid
+                    ));
                 }
                 _ => unreachable!(),
             }
             for (id, (t, state)) in tickets.iter().enumerate() {
                 let s = m.snapshot(t).unwrap();
                 assert_eq!(s.state, *state);
-                assert_eq!(s.result, if *state == TicketState::Processed { Some(id as i64 + 100) } else { None });
+                assert_eq!(
+                    s.result,
+                    if *state == TicketState::Processed {
+                        Some(id as i64 + 100)
+                    } else {
+                        None
+                    }
+                );
             }
             assert!(m.conservation() && foreign.conservation());
             transitions += 1;
@@ -257,8 +347,10 @@ fn exhaustive_mailbox_lifecycle_refinement() {
 
 #[test]
 fn mailbox_result_and_verified_receipt_stages_remain_distinct() {
-    use proxy_receipt_gate_v1::{ProxyReceiptGateV1, ReceiptEventV1 as Ev,
-        ReceiptStageV1 as Stage, ReceiptOutcomeV1 as Outcome};
+    use proxy_receipt_gate_v1::{
+        ProxyReceiptGateV1, ReceiptEventV1 as Ev, ReceiptOutcomeV1 as Outcome,
+        ReceiptStageV1 as Stage,
+    };
     let id = route(8000, 14);
     let mail = Mailbox::new(11, 13, 14, 1).unwrap();
     let mut gate = ProxyReceiptGateV1::new(id);

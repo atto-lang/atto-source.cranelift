@@ -308,8 +308,12 @@ impl<'a> Quantities<'a> {
         Err("E_UNIT_SCALE: expected positive i64 factor".into())
     }
     fn read_declared_dimension(&mut self) -> Result<Dim, String> {
-        let name=self.p.name()?;
-        let index=self.dimensions.iter().position(|n|n==&name).ok_or("E_UNIT_NAME: unknown or forward dimension")?;
+        let name = self.p.name()?;
+        let index = self
+            .dimensions
+            .iter()
+            .position(|n| n == &name)
+            .ok_or("E_UNIT_NAME: unknown or forward dimension")?;
         Ok(self.dimension_vectors[index])
     }
     fn declarations(&mut self) -> Result<(), String> {
@@ -325,27 +329,42 @@ impl<'a> Quantities<'a> {
             if dimension {
                 let mut vector = SCALAR;
                 if self.p.take(Token::Punct(b'='))? {
-                    if self.strict { return Err("E_VERIFY_UNSUPPORTED: compound dimension pilot is not strict-profile admitted".into()); }
+                    if self.strict {
+                        return Err("E_VERIFY_UNSUPPORTED: compound dimension pilot is not strict-profile admitted".into());
+                    }
                     vector = self.read_declared_dimension()?;
                     let mut factors = 1;
                     loop {
-                        let divide = if self.p.take(Token::Punct(b'/'))? { true }
-                            else if self.p.take(Token::Punct(b'*'))? { false } else { break };
+                        let divide = if self.p.take(Token::Punct(b'/'))? {
+                            true
+                        } else if self.p.take(Token::Punct(b'*'))? {
+                            false
+                        } else {
+                            break;
+                        };
                         factors += 1;
-                        if factors > 128 { return Err("E_UNIT_LIMIT: compound dimension factor budget exceeded".into()); }
+                        if factors > 128 {
+                            return Err(
+                                "E_UNIT_LIMIT: compound dimension factor budget exceeded".into()
+                            );
+                        }
                         let rhs = self.read_declared_dimension()?;
-                        for (i,d) in vector.iter_mut().enumerate() {
-                            *d += if divide {-rhs[i]} else {rhs[i]};
-                            if !(-64..=64).contains(d) {return Err("E_UNIT_LIMIT: exponent".into());}
+                        for (i, d) in vector.iter_mut().enumerate() {
+                            *d += if divide { -rhs[i] } else { rhs[i] };
+                            if !(-64..=64).contains(d) {
+                                return Err("E_UNIT_LIMIT: exponent".into());
+                            }
                         }
                     }
                     if vector == SCALAR || self.dimension_vectors.contains(&vector) {
                         return Err("E_UNIT_DIMENSION: equal or empty vectors require explicit nominal kind admission".into());
                     }
                 } else {
-                    if self.base_dimensions == vector.len() {return Err("E_UNIT_LIMIT: dimensions".into());}
-                    vector[self.base_dimensions]=1;
-                    self.base_dimensions+=1;
+                    if self.base_dimensions == vector.len() {
+                        return Err("E_UNIT_LIMIT: dimensions".into());
+                    }
+                    vector[self.base_dimensions] = 1;
+                    self.base_dimensions += 1;
                 }
                 self.dimensions.push(name);
                 self.dimension_vectors.push(vector);
@@ -983,7 +1002,8 @@ impl<'a> Quantities<'a> {
         } else {
             name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
         };
-        if !valid_start || matches!(
+        if !valid_start
+            || matches!(
                 name,
                 "using"
                     | "dimension"
@@ -1497,20 +1517,30 @@ impl<'a> Quantities<'a> {
         // Typed predicate-only negation. Do not reinterpret integer values as
         // booleans or route the Unicode token through macro/ownership bangs.
         if self.p.take(Token::UnicodeNot)? {
-            if !matches!(self.p.current, Token::UnicodeNot | Token::Punct(b'(')
-                | Token::Word("true" | "false")) {
-                return Err("E_VERIFY_UNSUPPORTED: Unicode NOT requires a Boolean predicate".into());
+            if !matches!(
+                self.p.current,
+                Token::UnicodeNot | Token::Punct(b'(') | Token::Word("true" | "false")
+            ) {
+                return Err(
+                    "E_VERIFY_UNSUPPORTED: Unicode NOT requires a Boolean predicate".into(),
+                );
             }
             let (p, yes, no) = self.predicate(incoming, depth + 1)?;
             let not = self.p.node(Expr::Choose(
-                Box::new(p), Box::new(Expr::Literal(0)), Box::new(Expr::Literal(1)),
+                Box::new(p),
+                Box::new(Expr::Literal(0)),
+                Box::new(Expr::Literal(1)),
             ))?;
             return Ok((not, no, yes));
         }
         if matches!(self.p.current, Token::Word("true" | "false")) {
             let value = i64::from(self.p.current == Token::Word("true"));
             self.p.next()?;
-            return Ok((self.p.node(Expr::Literal(value))?, incoming.to_vec(), incoming.to_vec()));
+            return Ok((
+                self.p.node(Expr::Literal(value))?,
+                incoming.to_vec(),
+                incoming.to_vec(),
+            ));
         }
         if self.p.take(Token::Punct(b'('))? {
             let p = self.guard_or(incoming, depth + 1)?;
