@@ -5,7 +5,7 @@ after the existing closed linked-native parser and whole-program validator
 accept the source. This is a restricted root int/bool scalar graph; it does
 not perform package lookup or invoke alternate source rewriting/lowering.
 A zero-argument int main is required by the linked-native validator. The
-logical unit is canonical ASCII workspace-relative .atto. No source text
+logical unit is canonical UTF-8 workspace-relative .atto (maximum 1024 bytes), without normalization, empty/dot/traversal components, colon, backslash or control characters. JSON escaping preserves the exact key. No source text
 scanning reconstructs function or parameter metadata.
 
 The output binds the exact admitted UTF-8 bytes to their SHA-256, preserves
