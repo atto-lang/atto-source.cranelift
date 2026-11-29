@@ -48,7 +48,12 @@ pub(crate) fn emit(source: &str, unit: &str) -> Result<String, String> {
         source.lines().count()).map_err(|e| e.to_string())?;
     let mut identities = BTreeSet::new();
     for f in &functions {
-        if !identifier(&f.name) || f.params.iter().any(|p| !identifier(p)) {
+        // The checked graph should already satisfy these invariants.
+        // Independently defend the sidecar boundary against zip truncation
+        // or duplicate lexical keys if that graph contract ever regresses.
+        if f.params.len() != f.param_types.len() || f.params.len() > 1024 ||
+            f.params.iter().collect::<BTreeSet<_>>().len() != f.params.len() ||
+            !identifier(&f.name) || f.params.iter().any(|p| !identifier(p)) {
             return Err("unsupported scalar declaration identity".into());
         }
         let id = format!("{}/{}", f.name, f.params.len());
