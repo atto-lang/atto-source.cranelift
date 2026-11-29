@@ -103,31 +103,71 @@ fn local_const_and_val_execute_native_values() {
 
 #[test]
 fn runtime_const_and_type_first_bindings_are_eager() {
-    for (source,args,expected) in [
-        ("fnc main(a:int):int{const x=a+1;return x;}", &["41"][..], b"42\n".as_slice()),
-        ("fnc main(a:int):int{int x=a+1;return x;}", &["41"][..], b"42\n".as_slice()),
-        ("fnc main(a:int):int{val y=a+1;const x=y+1;return x;}", &["40"][..], b"42\n".as_slice()),
-        ("fnc main(a:int):int{const x: int=a;return x;}", &["42"][..], b"42\n".as_slice()),
-        ("fnc main():int{const mut int x=1;return x;}", &[][..], b"1\n".as_slice()),
-        ("fnc main():int{const x=Integer.pow(2,3);return x;}", &[][..], b"8\n".as_slice()),
-        ("fnc main(a:int):int{const int x=a;return x;}", &["42"][..], b"42\n".as_slice()),
-        ("fnc main(a:int):int{int x=a;return x;}", &["42"][..], b"42\n".as_slice()),
+    for (source, args, expected) in [
+        (
+            "fnc main(a:int):int{const x=a+1;return x;}",
+            &["41"][..],
+            b"42\n".as_slice(),
+        ),
+        (
+            "fnc main(a:int):int{int x=a+1;return x;}",
+            &["41"][..],
+            b"42\n".as_slice(),
+        ),
+        (
+            "fnc main(a:int):int{val y=a+1;const x=y+1;return x;}",
+            &["40"][..],
+            b"42\n".as_slice(),
+        ),
+        (
+            "fnc main(a:int):int{const x: int=a;return x;}",
+            &["42"][..],
+            b"42\n".as_slice(),
+        ),
+        (
+            "fnc main():int{const mut int x=1;return x;}",
+            &[][..],
+            b"1\n".as_slice(),
+        ),
+        (
+            "fnc main():int{const x=Integer.pow(2,3);return x;}",
+            &[][..],
+            b"8\n".as_slice(),
+        ),
+        (
+            "fnc main(a:int):int{const int x=a;return x;}",
+            &["42"][..],
+            b"42\n".as_slice(),
+        ),
+        (
+            "fnc main(a:int):int{int x=a;return x;}",
+            &["42"][..],
+            b"42\n".as_slice(),
+        ),
     ] {
-        for mode in ["check","ir"] {
-            let out=guest(mode,source,&[]);
-            assert!(out.status.success(),"{mode}: {source}: {}",String::from_utf8_lossy(&out.stderr));
+        for mode in ["check", "ir"] {
+            let out = guest(mode, source, &[]);
+            assert!(
+                out.status.success(),
+                "{mode}: {source}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
         }
-        let out=guest("run",source,args);
-        assert!(out.status.success(),"{source}: {}",String::from_utf8_lossy(&out.stderr));
-        assert_eq!(out.stdout,expected);
+        let out = guest("run", source, args);
+        assert!(
+            out.status.success(),
+            "{source}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(out.stdout, expected);
     }
     for source in [
         "fnc main(a:int):int{const x=a+1;return 42;}",
         "fnc main(a:int):int{int x=a+1;return 42;}",
         "fnc main(a:int):int{const mut int x=a+1;return 42;}",
     ] {
-        let out=guest("run",source,&["9223372036854775807"]);
-        assert_eq!(out.status.code(),Some(1),"{source}");
+        let out = guest("run", source, &["9223372036854775807"]);
+        assert_eq!(out.status.code(), Some(1), "{source}");
         assert!(out.stdout.is_empty());
         assert!(String::from_utf8_lossy(&out.stderr).contains("overflow"));
     }
