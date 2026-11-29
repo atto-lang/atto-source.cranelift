@@ -1098,6 +1098,11 @@ pub fn emit_readonly_plan(plan: &ReadonlyPlan) -> Result<Vec<u8>, String> {
     native_readonly::object(plan)
 }
 
+/// Return verified readonly CLIF and resource receipt through the AOT path.
+pub fn readonly_plan_ir(plan: &ReadonlyPlan) -> Result<String, String> {
+    native_readonly::verified_ir(plan)
+}
+
 /// Compile verified unsigned source to a host-target object.
 pub fn compile_unsigned_object(source: &str) -> Result<Vec<u8>, String> {
     let parsed = crate::frontend::parse_unsigned(source)?;
