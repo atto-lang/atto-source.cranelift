@@ -415,6 +415,47 @@ fn emit_scalar_loop(
     *frame = b.block_params(exit).to_vec();
 }
 
+// Only pure OR trees of equalities against a single immutable SSA local
+// are candidates. Preserve all other Choose control flow and effects.
+fn bounded_literal_mask(expr: &Expr) -> Option<(usize, i64, i64, [u64; 2])> {
+    let mut work = vec![expr];
+    let mut slot = None;
+    let mut count = 0usize;
+    let mut lo = i64::MAX;
+    let mut hi = i64::MIN;
+    let mut words = [0u64; 2];
+    while let Some(node) = work.pop() {
+        match node {
+            Expr::Choose(c, y, n) if matches!(y.as_ref(), Expr::Literal(1)) => {
+                if work.len() >= 64 {
+                    return None;
+                }
+                work.push(n);
+                work.push(c);
+            }
+            Expr::Compare(0, lhs, rhs) => {
+                let (Expr::Local(id), Expr::Literal(value)) = (lhs.as_ref(), rhs.as_ref()) else {
+                    return None;
+                };
+                if count == 64 || slot.is_some_and(|prior| prior != *id) {
+                    return None;
+                }
+                slot = Some(*id);
+                count += 1;
+                lo = lo.min(*value);
+                hi = hi.max(*value);
+                let residue = (*value as u64 & 127) as usize;
+                words[residue >> 6] |= 1u64 << (residue & 63);
+            }
+            _ => return None,
+        }
+    }
+    if count < 8 || (hi as u64).wrapping_sub(lo as u64) >= 128 {
+        return None;
+    }
+    Some((slot?, lo, hi, words))
+}
+
 fn emit(
     e: &Expr,
     b: &mut FunctionBuilder,
@@ -451,6 +492,28 @@ fn emit(
             b.ins().uextend(types::I64, cmp)
         }
         Choose(c, y, n) => {
+            if let Some((slot, lo, hi, words)) = bounded_literal_mask(e)
+                && let Some(&subject) = locals.get(slot)
+            {
+                let lower = b
+                    .ins()
+                    .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, subject, lo);
+                let upper = b
+                    .ins()
+                    .icmp_imm_s(IntCC::SignedLessThanOrEqual, subject, hi);
+                let range = b.ins().band(lower, upper);
+                let word_bit = b.ins().band_imm_u(subject, 64);
+                let select_low = b.ins().icmp_imm_s(IntCC::Equal, word_bit, 0);
+                let low = b.ins().iconst(types::I64, words[0] as i64);
+                let high = b.ins().iconst(types::I64, words[1] as i64);
+                let word = b.ins().select(select_low, low, high);
+                let shift = b.ins().band_imm_u(subject, 63);
+                let shifted = b.ins().ushr(word, shift);
+                let bit = b.ins().band_imm_u(shifted, 1);
+                let hit = b.ins().icmp_imm_s(IntCC::Equal, bit, 1);
+                let admitted = b.ins().band(range, hit);
+                return b.ins().uextend(types::I64, admitted);
+            }
             let test = emit(c, b, params, locals, errors);
             let yes = b.create_block();
             let no = b.create_block();
@@ -2143,3 +2206,60 @@ mod incoming_scalar_ssa_evidence {
 
 #[path = "backend/native_readonly.rs"]
 pub(crate) mod native_readonly;
+
+#[cfg(test)]
+mod bounded_literal_mask_tests {
+    use super::*;
+
+    fn equality(slot: usize, literal: i64) -> Expr {
+        Expr::Compare(
+            0,
+            Box::new(Expr::Local(slot)),
+            Box::new(Expr::Literal(literal)),
+        )
+    }
+
+    fn either(left: Expr, right: Expr) -> Expr {
+        Expr::Choose(Box::new(left), Box::new(Expr::Literal(1)), Box::new(right))
+    }
+
+    fn group(slot: usize, values: &[i64]) -> Expr {
+        let mut tree = equality(slot, values[0]);
+        for &value in &values[1..] {
+            tree = either(tree, equality(slot, value));
+        }
+        tree
+    }
+
+    #[test]
+    fn mask_recognizer_requires_one_pure_scalar_slot_and_boolean_success() {
+        let values = [-64, -63, -32, -1, 0, 1, 31, 63];
+        let tree = group(2, &values);
+        let (slot, lo, hi, words) = bounded_literal_mask(&tree).unwrap();
+        assert_eq!((slot, lo, hi), (2, -64, 63));
+        for v in -192i64..=192 {
+            let r = (v as u64 & 127) as usize;
+            let actual = v >= lo && v <= hi && (words[r >> 6] >> (r & 63)) & 1 != 0;
+            assert_eq!(actual, values.contains(&v));
+        }
+        assert!(bounded_literal_mask(&either(tree.clone(), equality(3, 2))).is_none());
+        assert!(bounded_literal_mask(&either(tree.clone(), equality(2, 64))).is_none());
+        assert!(
+            bounded_literal_mask(&Expr::Choose(
+                Box::new(tree.clone()),
+                Box::new(Expr::Literal(2)),
+                Box::new(equality(2, 2)),
+            ))
+            .is_none()
+        );
+        assert!(
+            bounded_literal_mask(&either(
+                tree,
+                Expr::Add(Box::new(Expr::Literal(1)), Box::new(Expr::Literal(0))),
+            ))
+            .is_none()
+        );
+        assert!(bounded_literal_mask(&group(2, &[0, 1, 2, 3, 4, 5, 6])).is_none());
+        assert!(bounded_literal_mask(&group(2, &(0..65).collect::<Vec<i64>>())).is_none());
+    }
+}
