@@ -2092,21 +2092,89 @@ impl<'a> Parser<'a> {
     }
 
     fn approval_predicate(&mut self, selectors: &[i64]) -> Result<Expr, String> {
+        self.literal_membership(selectors, 0)
+    }
+
+    fn literal_membership(&mut self, selectors: &[i64], slot: usize) -> Result<Expr, String> {
         if selectors.len() <= 1 {
             let (op, value) = if selectors.is_empty() {
                 (1, 0)
             } else {
                 (0, selectors[0])
             };
-            let local = self.node(Expr::Local(0))?;
+            let local = self.node(Expr::Local(slot))?;
             let literal = self.node(Expr::Literal(value))?;
             return self.node(Expr::Compare(op, Box::new(local), Box::new(literal)));
         }
         let mid = selectors.len() / 2;
-        let lhs = self.approval_predicate(&selectors[..mid])?;
-        let rhs = self.approval_predicate(&selectors[mid..])?;
+        let lhs = self.literal_membership(&selectors[..mid], slot)?;
+        let rhs = self.literal_membership(&selectors[mid..], slot)?;
         let yes = self.node(Expr::Literal(1))?;
         self.node(Expr::Choose(Box::new(lhs), Box::new(yes), Box::new(rhs)))
+    }
+
+    // Bounded root-tail scalar switch. No branch-local declarations, predicate
+    // cases, writeback or fallthrough in this initial native profile.
+    fn scalar_switch_tail(&mut self) -> Result<Expr, String> {
+        let explicit_do = self.take(Token::Word("do"))?;
+        self.expect(Token::Word("switch"))?;
+        if self.local_initializers.len() >= MAX_LOCALS {
+            return Err("E_SWITCH_LIMIT: subject slot budget".into());
+        }
+        let subject = self.expr(0, 0)?;
+        validate_ast_depth(&subject)?;
+        self.expect(Token::Word("over"))?;
+        let braced = self.take(Token::Punct(b'{'))?;
+        if !explicit_do && !braced {
+            return Err("E_SWITCH_SYNTAX: use do switch or braces".into());
+        }
+        let end = if braced { Token::Punct(b'}') } else { Token::Word("end") };
+        let slot = self.local_initializers.len();
+        self.local_initializers.push(subject);
+        let mut seen = std::collections::BTreeSet::new();
+        let mut arms = Vec::new();
+        while self.take(Token::Word("case"))? {
+            if arms.len() >= 64 {
+                return Err("E_SWITCH_LIMIT: arm budget".into());
+            }
+            let mut labels = Vec::new();
+            loop {
+                if labels.len() >= 64 || seen.len() >= 256 {
+                    return Err("E_SWITCH_LIMIT: label budget".into());
+                }
+                let literal = self.conditional_selector()?;
+                if !seen.insert(literal) {
+                    return Err("E_SWITCH_DUPLICATE: duplicate integer label".into());
+                }
+                labels.push(literal);
+                if !self.take(Token::Punct(b','))? {
+                    break;
+                }
+            }
+            self.expect(Token::Punct(b':'))?;
+            self.expect(Token::Word("return"))?;
+            let result = self.expr(0, 0)?;
+            self.expect(Token::Punct(b';'))?;
+            let test = self.literal_membership(&labels, slot)?;
+            arms.push((test, result));
+        }
+        if arms.is_empty() {
+            return Err("E_SWITCH_SYNTAX: at least one integer case required".into());
+        }
+        self.expect(Token::Word("default"))?;
+        self.expect(Token::Punct(b':'))?;
+        self.expect(Token::Word("return"))?;
+        let mut result = self.expr(0, 0)?;
+        self.expect(Token::Punct(b';'))?;
+        self.expect(end)?;
+        self.take(Token::Punct(b';'))?;
+        for (test, value) in arms.into_iter().rev() {
+            result = self.node(Expr::Choose(
+                Box::new(test), Box::new(value), Box::new(result),
+            ))?;
+        }
+        validate_ast_depth(&result)?;
+        Ok(result)
     }
 
     fn conditional_tail(&mut self) -> Result<Expr, String> {
@@ -2715,8 +2783,16 @@ impl<'a> Parser<'a> {
             self.scalar_body(&mut trace_steps, &mut Vec::new())?
                 .ok_or("scalar main requires a return")?
         } else {
-            let inline_effects = self.inline_statements(0)?;
-            let value = if matches!(self.current, Token::ConditionalReturn(_))
+            let scalar_switch = self.current == Token::Word("switch")
+                || (self.current == Token::Word("do") && self.next_significant_word_is("switch"));
+            let inline_effects = if scalar_switch {
+                Vec::new()
+            } else {
+                self.inline_statements(0)?
+            };
+            let value = if scalar_switch {
+                self.scalar_switch_tail()?
+            } else if matches!(self.current, Token::ConditionalReturn(_))
                 || (self.current == Token::Word("return")
                     && (self.next_significant_word_is("true")
                         || self.next_significant_word_is("false")))
