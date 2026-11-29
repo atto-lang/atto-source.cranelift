@@ -84,6 +84,15 @@ int32_t oreslang_scalar_entry(int64_t a,int64_t b,int64_t c,int64_t d,int64_t *o
         ("const a=42;const r=(:a);return r.a;", "42"),
         ("const a=42;const Record r={:a};return r.a;", "42"),
         ("const a=42;const Record<infer R> r=(:,a);const Record<R> s=(a=42);return s.a;", "42"),
+        ("const r={:};return 42;", "42"),
+        ("const Record r={:};return 42;", "42"),
+        ("const a=40;const b=2;const r={:,a,b};return r.a+r.b;", "42"),
+        ("const a=40;const b=2;const r={:,:a,:b};return r.a+r.b;", "42"),
+        ("const a=40;const b=2;const r={:,a,:b,};return r.a+r.b;", "42"),
+        ("const a=40;const r={:,a,b:2};return r.a+r.b;", "42"),
+        ("const a=-7;const r={:,a};return r.a+49;", "42"),
+        ("const Record<infer R> a={:};const Record<R> b={};return 42;", "42"),
+        ("const a=42;const Record<infer R> r={:,a};const Record<R> s=(a=42);return s.a;", "42"),
         ("const r=(:);return 42;", "42"),
         ("const Record<infer R> r=(a=1,b=true);const Record<R> s=(b=false,a=11);const Tuple<infer T> t=(true,2);const Tuple<T> t2=(false,14);const struct<infer S> x={a:3};const struct<S> x2={a:23};return s.a+t2[1]+x2.a;", "48"),
     ] {
@@ -117,6 +126,11 @@ int32_t oreslang_scalar_entry(int64_t a,int64_t b,int64_t c,int64_t d,int64_t *o
     assert!(bad.stdout.is_empty());
     assert!(String::from_utf8_lossy(&bad.stderr).contains("E_TYPE_MISMATCH"));
     for (body, diagnostic) in [
+        ("const r={:,};", "E_LITERAL_KIND"),
+        ("const r={:,42};", "expected identifier"),
+        ("const r={:,missing};", "E_RECORD_CAPTURE"),
+        ("const a=42;const r={:,a,:a};", "E_DUPLICATE_FIELD"),
+        ("const Record<infer R> r={:};const Record<R> s={a:1};", "E_TYPE_MISMATCH"),
         ("val a=42;const r=(:,a);", "E_RECORD_CAPTURE"),
         ("const a=42;const r={:a,a:1};", "E_DUPLICATE_FIELD"),
         ("const r=(:,missing);", "E_RECORD_CAPTURE"),
