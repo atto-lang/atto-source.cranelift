@@ -299,3 +299,111 @@ pub(crate) fn parse(source:&str)->R<Program>{
     p.attached_struct_target=true;p.attached_scalar_values=true;
     Reader{p,owners:BTreeMap::new(),values:BTreeMap::new(),locals:vec![],tokens:0,nodes:0,members:0}.finish()
 }
+
+// Explicit closed contextual profile. Reuse the typed scalar expression
+ // reader, snapshot slots and validated ScopedCall AOT IR. No nominal object.
+ fn contextual_name(r:&mut Reader<'_>)->R<String>{
+    let n=r.name()?;
+    demand(!matches!(n.as_str(),"self"|"super"|"main"|"new"|"make"|"class"|"as"|"pub"|"static"|"fnc"|"end"|"const"|"set"|"int"|"bool"),"E_CONTEXT_PROFILE","reserved contextual name")?;
+    Ok(n)
+ }
+ fn contextual_args(r:&mut Reader<'_>,formals:&[Field],named_ok:bool,env:&Slots)->R<Vec<Expr>>{
+    r.ep(b'(')?;
+    let mut slots=vec![None;formals.len()];
+    let mut count=0usize;
+    let mut style=None;
+    if !r.p(b')')?{
+        loop{
+            demand(count<formals.len(),"E_CONTEXT_PROFILE","argument arity")?;
+            let named=matches!(r.p.current,Token::Word(_)) && r.p.next_significant_offset().is_some_and(|at| {
+                let bytes=r.p.input.as_bytes();
+                bytes.get(at)==Some(&b'=') && bytes.get(at+1)!=Some(&b'=')
+            });
+            demand(!named||named_ok,"E_CONTEXT_PROFILE","ordinary named arguments unsupported")?;
+            demand(style.is_none_or(|s|s==named),"E_CONTEXT_PROFILE","mixed argument style")?;
+            style=Some(named);
+            let i=if named{
+                let key=contextual_name(r)?;r.ep(b'=')?;
+                formals.iter().position(|f|f.name==key).ok_or("E_CONTEXT_PROFILE: unknown context key")?
+            }else{count};
+            demand(slots[i].is_none(),"E_CONTEXT_PROFILE","duplicate context key")?;
+            let value=r.expression(Some(env),1,0)?;
+            demand(Some(value.ty)==scalar(&formals[i].ty),"E_CONTEXT_PROFILE","argument type")?;
+            // This is an explicit terminal-call lane: capturing here cannot
+            // move an effect across a sibling or conditional expression.
+            slots[i]=Some(r.snapshot(value)?.expr);count+=1;
+            if !r.p(b',')?{break}
+        }
+        r.ep(b')')?;
+    }
+    demand(count==formals.len(),"E_CONTEXT_PROFILE","argument arity")?;
+    slots.into_iter().map(|v|v.ok_or_else(||"E_CONTEXT_PROFILE: missing context".into())).collect()
+ }
+ pub(crate) fn parse_contextual(source:&str)->R<Program>{
+    demand(source.len()<=65536,"E_SOURCE_LIMIT","contextual source bytes")?;
+    reject_source_unicode_controls(source)?;
+    let mut p=Parser::new(source)?;
+    p.attached_struct_target=true;p.attached_scalar_values=true;
+    let mut r=Reader{p,owners:BTreeMap::new(),values:BTreeMap::new(),locals:vec![],tokens:0,nodes:0,members:0};
+    r.ew("define")?;r.ew("class")?;let owner=contextual_name(&mut r)?;
+    r.ew("as")?;r.ew("pub")?;r.ew("static")?;r.ew("fnc")?;
+    let member=contextual_name(&mut r)?;
+    r.ep(b':')?;r.ep(b':')?;
+    let context=r.formals()?;let ordinary=r.formals()?;
+    demand(!context.is_empty()&&context.len()+ordinary.len()<=8,"E_CONTEXT_PROFILE","scalar frame arity")?;
+    let mut env=Slots::new();
+    for (i,f) in context.iter().chain(&ordinary).enumerate(){
+        let ty=scalar(&f.ty).ok_or("E_CONTEXT_PROFILE: scalar formal")?;
+        demand(f.name!=owner&&!matches!(f.name.as_str(),"self"|"super"|"main"),"E_CONTEXT_PROFILE","formal identity")?;
+        demand(env.insert(format!("$arg.{}",f.name),local(ty,i)).is_none(),"E_CONTEXT_PROFILE","duplicate formal")?;
+    }
+    if !r.w("->")?{r.ep(b':')?}r.ew("int")?;r.ep(b'{')?;r.ew("return")?;
+    let body=r.expression(Some(&env),1,0)?;
+    demand(body.ty==Ty::Int,"E_CONTEXT_PROFILE","member return type")?;
+    r.ep(b';')?;r.ep(b'}')?;r.ew("end")?;
+    r.w("pub")?;r.ew("fnc")?;r.ew("main")?;r.ep(b'(')?;r.ep(b')')?;
+    if !r.w("->")?{r.ep(b':')?}r.ew("int")?;r.ep(b'{')?;
+    let mut aliases=BTreeMap::<String,Vec<Expr>>::new();
+    let mut scalar_env=Slots::new();
+    loop {
+        if r.w("let")? {
+            let name=contextual_name(&mut r)?;
+            let key=format!("$arg.{name}");
+            demand(name!=owner&&!aliases.contains_key(&name)&&!scalar_env.contains_key(&key),"E_CONTEXT_PROFILE","duplicate scalar binding")?;
+            r.ep(b'=')?;
+            let v=r.expression(Some(&scalar_env),1,0)?;
+            r.ep(b';')?;
+            let v=r.snapshot(v)?;
+            scalar_env.insert(key,v);
+            continue;
+        }
+        if r.w("set")? {
+            let name=contextual_name(&mut r)?;
+            let key=format!("$arg.{name}");
+            let ty=scalar_env.get(&key).ok_or("E_CONTEXT_PROFILE: unknown mutable scalar")?.ty;
+            r.ep(b'=')?;
+            let v=r.expression(Some(&scalar_env),1,0)?;
+            demand(v.ty==ty,"E_CONTEXT_PROFILE","scalar rebind type")?;
+            r.ep(b';')?;
+            let v=r.snapshot(v)?;
+            scalar_env.insert(key,v);
+            continue;
+        }
+        if !r.w("const")? {break}
+        let name=contextual_name(&mut r)?;
+        demand(name!=owner&&!aliases.contains_key(&name)&&!scalar_env.contains_key(&format!("$arg.{name}"))&&aliases.len()<64,"E_CONTEXT_PROFILE","binding name or budget")?;
+        r.ep(b'=')?;let receiver=contextual_name(&mut r)?;
+        let captured=if receiver==owner{
+            r.ep(b':')?;r.ep(b':')?;contextual_args(&mut r,&context,true,&scalar_env)?
+        }else{aliases.get(&receiver).cloned().ok_or("E_CONTEXT_PROFILE: unknown binding")?};
+        r.ep(b';')?;aliases.insert(name,captured);
+    }
+    r.ew("return")?;let receiver=contextual_name(&mut r)?;
+    let mut args=if receiver==owner{
+        r.ep(b':')?;r.ep(b':')?;contextual_args(&mut r,&context,true,&scalar_env)?
+    }else{aliases.get(&receiver).cloned().ok_or("E_CONTEXT_PROFILE: unbound receiver")?};
+    r.ep(b'.')?;demand(contextual_name(&mut r)?==member,"E_CONTEXT_PROFILE","member identity")?;
+    args.extend(contextual_args(&mut r,&ordinary,false,&scalar_env)?);
+    r.ep(b';')?;r.ep(b'}')?;r.expect(Token::End)?;
+    Ok(Program{parameters:vec![],locals:r.locals,result:Expr::ScopedCall(args,vec![],Box::new(body.expr)),trace_steps:vec![]})
+ }

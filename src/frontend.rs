@@ -472,7 +472,7 @@ impl<'a> Parser<'a> {
 
     /// True when the next significant byte (after whitespace and line
     /// comments) opens a block. Used for contextual `task`/`nb` blocks.
-    fn next_significant_is(&self, expected: u8) -> bool {
+    fn next_significant_offset(&self) -> Option<usize> {
         let b = self.input.as_bytes();
         let mut at = self.pos;
         loop {
@@ -493,12 +493,15 @@ impl<'a> Parser<'a> {
             if b.get(at..at.saturating_add(2)) == Some(&b"/*"[..]) {
                 at = match skip_block_comment(b, at) {
                     Ok(end) => end,
-                    Err(_) => return false,
+                    Err(_) => return None,
                 };
                 continue;
             }
-            return b.get(at) == Some(&expected);
+            return b.get(at).map(|_| at);
         }
+    }
+    fn next_significant_is(&self, expected: u8) -> bool {
+        self.next_significant_offset().is_some_and(|at| self.input.as_bytes()[at] == expected)
     }
     fn next_opens_block(&self) -> bool {
         self.next_significant_is(b'{')
