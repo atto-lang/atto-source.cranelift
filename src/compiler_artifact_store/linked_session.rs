@@ -1,0 +1,215 @@
+//! Trusted-host linked scalar native object generation. Uses the existing
+//! descriptor-relative authenticated store and independently pinned authority.
+//! Full current source validation precedes every lookup. Only compiler-emitted
+//! objects under a trusted signer are admitted; no guest cache authority.
+use super::{ArtifactStore,authority::Authority,receipt};
+use crate::{compiler_cache_key as key,sha256::hex_digest,linked_native::aot_objects::{self,Abi,ObjectBuild},functional_pipelines::{Fn as ScalarFn,Raw,ScalarType}};
+use std::{collections::BTreeMap,path::Path};
+
+const LIMIT:usize=4*1024*1024;
+const KEY_LIMIT:usize=256*1024;
+const OBJECT_LIMIT:usize=1024*1024;
+const MAGIC:&[u8]=b"atto.linked.aot.generation.v1\0";
+type Entries=BTreeMap<Vec<u8>,Vec<u8>>;
+fn error(s:&str)->String{format!("E_LINK_CACHE: {s}")}
+fn count(out:&mut Vec<u8>,n:usize){out.extend_from_slice(&(n as u32).to_be_bytes());}
+fn field(out:&mut Vec<u8>,s:&[u8]){count(out,s.len());out.extend_from_slice(s);}
+fn text(out:&mut Vec<u8>,s:&str){field(out,s.as_bytes());}
+fn ty(out:&mut Vec<u8>,t:ScalarType){out.push(match t{ScalarType::Int=>0,ScalarType::Bool=>1});}
+fn strings(out:&mut Vec<u8>,items:&[String]){count(out,items.len());for s in items{text(out,s);}}
+fn types(out:&mut Vec<u8>,items:&[ScalarType]){count(out,items.len());for &t in items{ty(out,t);}}
+fn raws(out:&mut Vec<u8>,items:&[Raw]){count(out,items.len());for e in items{raw(out,e);}}
+fn raw(out:&mut Vec<u8>,e:&Raw){
+    // Exhaustive explicit tags; adding a variant requires updating this
+    // match and bumping the format if its meaning changes.
+    match e{
+        Raw::Literal(v)=>{out.push(0);out.extend_from_slice(&v.to_be_bytes());}
+        Raw::Bool(v)=>{out.push(1);out.push(u8::from(*v));}
+        Raw::Not(v)=>{out.push(2);raw(out,v);}
+        Raw::Eq(a,b)=>binary(out,3,a,b),
+        Raw::Ne(a,b)=>binary(out,4,a,b),
+        Raw::BitAnd(a,b)=>binary(out,5,a,b),
+        Raw::Lt(a,b)=>binary(out,6,a,b),
+        Raw::Le(a,b)=>binary(out,7,a,b),
+        Raw::Gt(a,b)=>binary(out,8,a,b),
+        Raw::Ge(a,b)=>binary(out,9,a,b),
+        Raw::And(a,b)=>binary(out,10,a,b),
+        Raw::Or(a,b)=>binary(out,11,a,b),
+        Raw::Xor(a,b)=>binary(out,12,a,b),
+        Raw::If(c,a,b)=>{out.push(13);raw(out,c);raw(out,a);raw(out,b);}
+        Raw::Name(n)=>{out.push(14);text(out,n);}
+        Raw::Add(a,b)=>binary(out,15,a,b),
+        Raw::Sub(a,b)=>binary(out,16,a,b),
+        Raw::Mul(a,b)=>binary(out,17,a,b),
+        Raw::Call(n,a)=>{out.push(18);text(out,n);raws(out,a);}
+        Raw::NamedActual(n,a)=>{out.push(19);text(out,n);raw(out,a);}
+        Raw::Tuple(a)=>{out.push(20);raws(out,a);}
+        Raw::TuplePattern(a,n,b)=>{out.push(21);raws(out,a);count(out,n.len());for label in n{
+            match label{None=>out.push(0),Some(label)=>{out.push(1);text(out,label);}}
+        }raw(out,b);}
+    }
+}
+fn binary(out:&mut Vec<u8>,tag:u8,a:&Raw,b:&Raw){out.push(tag);raw(out,a);raw(out,b);}
+fn partition(f:&ScalarFn,abi:&[Abi])->Result<Vec<u8>,String>{
+    // Called only after the bounded whole-program validator. No user-supplied
+    // serialized AST or debug representation becomes a cache key.
+    let mut out=b"atto.linked.partition.v1\0".to_vec();
+    out.push(u8::from(f.public));text(&mut out,&f.name);
+    strings(&mut out,&f.params);types(&mut out,&f.param_types);ty(&mut out,f.return_type);
+    count(&mut out,f.locals.len());for (n,e) in &f.locals{text(&mut out,n);raw(&mut out,e);}
+    raw(&mut out,&f.result);
+    count(&mut out,abi.len());for (n,p,t,r) in abi{text(&mut out,n);strings(&mut out,p);types(&mut out,t);ty(&mut out,*r);}
+    if out.len()>KEY_LIMIT{return Err(error("partition key budget"));}
+    Ok(out)
+}
+fn take<'a>(data:&mut &'a[u8],n:usize)->Result<&'a[u8],String>{
+    if n>data.len(){return Err(error("truncated generation"));}
+    let (a,b)=data.split_at(n);*data=b;Ok(a)
+}
+fn read_count(data:&mut &[u8])->Result<usize,String>{
+    Ok(u32::from_be_bytes(take(data,4)?.try_into().unwrap()) as usize)
+}
+fn read_field<'a>(data:&mut &'a[u8],limit:usize)->Result<&'a[u8],String>{
+    let n=read_count(data)?;if n==0||n>limit{return Err(error("field budget"));}take(data,n)
+}
+fn decode(mut data:&[u8])->Result<Entries,String>{
+    if data.len()>LIMIT||take(&mut data,MAGIC.len())?!=MAGIC{return Err(error("generation format"));}
+    let n=read_count(&mut data)?;if n>16{return Err(error("entry budget"));}
+    let mut entries=BTreeMap::new();
+    for _ in 0..n{
+        let k=read_field(&mut data,KEY_LIMIT)?.to_vec();
+        let v=read_field(&mut data,OBJECT_LIMIT)?.to_vec();
+        if entries.last_key_value().is_some_and(|(prior,_)|prior>=&k){return Err(error("noncanonical or duplicate key"));}
+        entries.insert(k,v);
+    }
+    if !data.is_empty(){return Err(error("trailing generation bytes"));}
+    Ok(entries)
+}
+fn encode(entries:&Entries)->Option<Vec<u8>>{
+    if entries.len()>16{return None;}
+    let mut out=MAGIC.to_vec();count(&mut out,entries.len());
+    for (k,v) in entries{
+        if k.is_empty()||k.len()>KEY_LIMIT||v.is_empty()||v.len()>OBJECT_LIMIT||
+            out.len().saturating_add(8).saturating_add(k.len()).saturating_add(v.len())>LIMIT{return None;}
+        field(&mut out,k);field(&mut out,v);
+    }
+    Some(out)
+}
+
+pub struct PersistentLinkedSession{
+    store:ArtifactStore,authority:Authority,scope:String,cache_key:[u8;32],
+}
+impl PersistentLinkedSession{
+    /// The host independently attests the immutable compiler installation
+    /// and full toolchain/host ISA closure. The unit is a caller-approved
+    /// standalone source unit, not a general package resolver identity.
+    pub fn open(cache:&Path,authority:&Path,scope:&str,unit:&str,compiler:&str,toolchain:&str)->Result<Self,String>{
+        let store=ArtifactStore::open(cache).map_err(|e|e.to_string())?;
+        let authority=Authority::open(authority).map_err(|e|e.to_string())?;
+        authority.distinct_from(&store).map_err(|e|e.to_string())?;
+        let encoded=key::encode(&key::Input{
+            stage:"linked-native-object-generation-v1",owner:scope,unit_kind:"source-unit",unit,compiler,toolchain,
+            target:&hex_digest(b"linux-x86_64"),configuration:&hex_digest(b"closed-linked-scalar-pic-v1"),
+            sources:&hex_digest(b"generation-by-exact-partition-v1"),bindings:&hex_digest(b"checked-direct-local-abi"),
+            generated:None,dependencies:&[],
+        }).map_err(str::to_owned)?;
+        let mut cache_key=[0;32];
+        for (i,b) in cache_key.iter_mut().enumerate(){*b=u8::from_str_radix(&encoded[2*i..2*i+2],16).map_err(|e|e.to_string())?;}
+        Ok(Self{store,authority,scope:scope.into(),cache_key})
+    }
+    pub fn build(&self,source:&str,current_pin:&[u8;32],master:[u8;32],cold:bool)->Result<ObjectBuild,String>{
+        let (program,bindings)=aot_objects::plan(source)?;
+        let lease=self.authority.lease(&self.scope,current_pin,master).map_err(|e|e.to_string())?;
+        let secret=lease.secret();
+        let old=if cold{None}else{self.store.load(&self.cache_key,&secret).map_err(|e|e.to_string())?};
+        let prior=match &old{Some(bytes)=>decode(bytes)?,None=>BTreeMap::new()};
+        let mut next=Entries::new();let mut objects=Vec::new();let (mut compiled,mut reused)=(0,0);
+        for (f,abi) in program.iter().zip(&bindings){
+            let k=partition(f,abi)?;
+            let bytes=if let Some(bytes)=prior.get(&k){reused+=1;bytes.clone()}
+                else{compiled+=1;aot_objects::emit(&program,f,abi)?};
+            if next.insert(k,bytes.clone()).is_some(){return Err(error("duplicate current partition"));}
+            objects.push(bytes);
+        }
+        // One authenticated payload after all object emission succeeds.
+        // The caller links the returned whole generation. Concurrent stale
+        // writers can cause safe misses, not a mixed generation; revision
+        // monotonicity and linker transaction are not yet implemented.
+        let retained=if let Some(bytes)=encode(&next){
+            if old.as_deref()!=Some(bytes.as_slice()){
+                let envelope=receipt::seal(&self.cache_key,&bytes,&secret).map_err(str::to_owned)?;
+                self.store.publish(&self.cache_key,&envelope,&secret).map_err(|e|e.to_string())?;
+            }
+            true
+        }else{false};
+        Ok(ObjectBuild{objects,compiled,reused,retained})
+    }
+}
+#[cfg(test)]
+mod tests{
+    use super::*;
+    use crate::{compiler_cache_ledger,sha256::sha256};
+    use std::{fs,process::Command,os::unix::fs::{DirBuilderExt,MetadataExt},sync::atomic::{AtomicUsize,Ordering}};
+    static NEXT:AtomicUsize=AtomicUsize::new(0);
+    const SCOPE:&str="workspace:linked";
+    const MASTER:[u8;32]=[7;32];
+    const A:&str="fnc f(int x): int {return x+39;} fnc g():int{return f(1)+1;} pub fnc main():int{return g()+1;}";
+    const REVERSED:&str="pub fnc main():int{return g()+1;} fnc g():int{return f(1)+1;} fnc f(int x): int {return x+39;}";
+    struct Temp(std::path::PathBuf);
+    impl Drop for Temp{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+    fn temp()->Temp{
+        let p=std::env::temp_dir().join(format!("atto-clif-persist-{}-{}",std::process::id(),NEXT.fetch_add(1,Ordering::Relaxed)));
+        fs::DirBuilder::new().mode(0o700).create(&p).unwrap();Temp(p)
+    }
+    fn pin()->[u8;32]{sha256(&compiler_cache_ledger::record(SCOPE,1,MASTER).unwrap())}
+    fn open(root:&Path)->PersistentLinkedSession{
+        PersistentLinkedSession::open(&root.join("cache"),&root.join("authority"),SCOPE,"main.atto",&"a".repeat(64),&"b".repeat(64)).unwrap()
+    }
+    fn initialize(root:&Path){
+        for n in ["cache","authority"]{fs::DirBuilder::new().mode(0o700).create(root.join(n)).unwrap();}
+        Authority::open(&root.join("authority")).unwrap().provision(SCOPE,1,MASTER,&pin()).unwrap();
+    }
+    fn run(r:&ObjectBuild,expected:i64){
+        let t=temp();let host=t.0.join("host.c");let bin=t.0.join("guest");
+        fs::write(&host,format!("#include <stdint.h>\nextern int32_t atto_link_entry(int64_t,int64_t,int64_t,int64_t,int64_t*);\nint main(void) {{int64_t v=-1; return atto_link_entry(0,0,0,0,&v)==0 && v=={expected} ? 0 : 1;}}\n")).unwrap();
+        let mut cc=Command::new("cc");cc.arg(host);
+        for(i,b)in r.objects.iter().enumerate(){let p=t.0.join(format!("{i}.o"));fs::write(&p,b).unwrap();cc.arg(p);}
+        assert!(cc.arg("-o").arg(&bin).status().unwrap().success());assert!(Command::new(bin).status().unwrap().success());
+    }
+    #[test]
+    fn authenticated_restart_and_edit(){
+        if let Some(root)=std::env::var_os("ATTO_CLIF_LINKED_RESTART"){
+            let s=open(Path::new(&root));let r=s.build(REVERSED,&pin(),MASTER,false).unwrap();
+            assert_eq!((r.compiled,r.reused,r.retained),(0,3,true));run(&r,42);println!("CLIF_PERSIST_CHILD=3/3|guest=42");return;
+        }
+        let t=temp();initialize(&t.0);let s=open(&t.0);
+        let a=s.build(A,&pin(),MASTER,false).unwrap();assert_eq!((a.compiled,a.reused,a.retained),(3,0,true));run(&a,42);
+        let slot=t.0.join("cache").join(super::super::slot(&s.cache_key));
+        let before=fs::read(&slot).unwrap();let inode=fs::metadata(&slot).unwrap().ino();
+        let child=Command::new(std::env::current_exe().unwrap()).args(["--exact","compiler_artifact_store::linked_session::tests::authenticated_restart_and_edit","--nocapture"])
+            .env("ATTO_CLIF_LINKED_RESTART",&t.0).output().unwrap();
+        assert!(child.status.success(),"{}",String::from_utf8_lossy(&child.stdout));
+        assert!(String::from_utf8_lossy(&child.stdout).contains("CLIF_PERSIST_CHILD=3/3|guest=42"));
+        assert_eq!(fs::read(&slot).unwrap(),before);assert_eq!(fs::metadata(&slot).unwrap().ino(),inode);
+        assert!(s.build(&A.replace("f(1)","missing(1)"),&pin(),MASTER,false).is_err());
+        assert_eq!(fs::read(&slot).unwrap(),before);
+        let edit=REVERSED.replace("x+39","x+40");let b=s.build(&edit,&pin(),MASTER,false).unwrap();
+        assert_eq!((b.compiled,b.reused),(1,2));run(&b,43);
+        assert_eq!(b.objects,s.build(&edit,&pin(),MASTER,true).unwrap().objects);
+        assert!(s.build(&edit,&[0;32],MASTER,false).is_err());
+        println!("CLIF_PERSIST_LINKED|restart=3/3|edit=1/2|guest=42/43");
+    }
+    #[test]
+    fn generation_bounds_and_canonical_keys(){
+        let e=Entries::from([(vec![1],vec![2]),(vec![3],vec![4])]);
+        let bytes=encode(&e).unwrap();assert_eq!(decode(&bytes).unwrap(),e);
+        for n in 0..bytes.len(){assert!(decode(&bytes[..n]).is_err());}
+        let mut extra=bytes.clone();extra.push(0);assert!(decode(&extra).is_err());
+        let mut duplicate=MAGIC.to_vec();count(&mut duplicate,2);
+        for _ in 0..2{field(&mut duplicate,&[1]);field(&mut duplicate,&[2]);}
+        assert!(decode(&duplicate).is_err());
+        let (a,abi)=aot_objects::plan(A).unwrap();let (b,bb)=aot_objects::plan(REVERSED).unwrap();
+        let ka:Vec<_>=a.iter().zip(&abi).map(|(f,b)|partition(f,b).unwrap()).collect();
+        let kb:Vec<_>=b.iter().zip(&bb).map(|(f,b)|partition(f,b).unwrap()).collect();assert_eq!(ka,kb);
+    }
+}
