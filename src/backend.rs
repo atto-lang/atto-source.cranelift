@@ -13,6 +13,9 @@ use cranelift_module::{DataDescription, Linkage, Module, default_libcall_names};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 
 mod telemetry;
+pub use crate::frontend::native_readonly::Plan as ReadonlyPlan;
+pub use crate::frontend::point_placement::Plan as PlacementPlan;
+pub use telemetry::Span;
 
 pub struct Compiled {
     pub(crate) module: JITModule, // Own executable allocations until after every native call.
@@ -1065,6 +1068,42 @@ pub fn emit_object(source: &Program) -> Result<Vec<u8>, String> {
     emit_scalar_object(source, false)
 }
 
+/// Compile a restricted attached-struct profile through the typed frontend.
+pub fn compile_attached_struct_object(source: &str) -> Result<Vec<u8>, String> {
+    let program = crate::frontend::attached_scalar_values::parse(source)?;
+    emit_object(&program)
+}
+
+/// Compile the verified contextual construction profile, without JIT fallback.
+pub fn compile_contextual_object(source: &str) -> Result<Vec<u8>, String> {
+    let program = crate::frontend::attached_scalar_values::parse_contextual(source)?;
+    emit_object(&program)
+}
+
+/// Parse the explicitly selected closed read-only reference profile.
+pub fn parse_readonly_plan(source: &str) -> Result<ReadonlyPlan, String> {
+    if !crate::frontend::native_readonly::selected(source) {
+        return Err("E_NATIVE_READONLY: explicit ownership profile required".into());
+    }
+    crate::frontend::native_readonly::parse(source)
+}
+
+/// Trusted-host JIT only; this does not sandbox untrusted guests.
+pub fn compile_readonly_plan(plan: &ReadonlyPlan) -> Result<Compiled, String> {
+    native_readonly::compile(plan)
+}
+
+/// Emit a verified read-only object without allocating executable JIT memory.
+pub fn emit_readonly_plan(plan: &ReadonlyPlan) -> Result<Vec<u8>, String> {
+    native_readonly::object(plan)
+}
+
+/// Compile verified unsigned source to a host-target object.
+pub fn compile_unsigned_object(source: &str) -> Result<Vec<u8>, String> {
+    let parsed = crate::frontend::parse_unsigned(source)?;
+    emit_unsigned_object(&parsed)
+}
+
 pub(crate) fn emit_unsigned_object(
     source: &crate::frontend::UnsignedProgram,
 ) -> Result<Vec<u8>, String> {
@@ -1089,7 +1128,7 @@ fn emit_scalar_object(source: &Program, unsigned: bool) -> Result<Vec<u8>, Strin
 }
 
 impl Compiled {
-    pub fn run_traced(&self, args: &[i64]) -> (Result<i64, String>, Vec<telemetry::Span>) {
+    pub fn run_traced(&self, args: &[i64]) -> (Result<i64, String>, Vec<Span>) {
         telemetry::record(|| self.run(args))
     }
 
@@ -1955,11 +1994,13 @@ pub fn emit_durable_scalar_object(source: &str) -> Result<Vec<u8>, String> {
     module.finish().emit().map_err(|e| e.to_string())
 }
 
-pub(crate) fn placement_command(
-    plan: &crate::frontend::point_placement::Plan,
-    mode: &str,
-    values: &[i64],
-) -> Result<(), String> {
+/// Explicit trusted-host placement adapter; no implicit cache or guest authority.
+pub fn parse_placement_plan(source: &str) -> Result<PlacementPlan, String> {
+    crate::frontend::point_placement::parse(source)
+}
+
+/// Explicit CLI-style output adapter for a verified opaque placement plan.
+pub fn placement_command(plan: &PlacementPlan, mode: &str, values: &[i64]) -> Result<(), String> {
     use std::io::Write;
     plan.verify()?;
     let source = Program {

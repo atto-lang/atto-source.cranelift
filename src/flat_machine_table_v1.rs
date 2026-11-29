@@ -23,7 +23,9 @@ pub struct Table {
 fn valid_name(s: &str) -> bool {
     let mut bytes = s.bytes();
     s.len() <= 1024
-        && bytes.next().is_some_and(|c| c.is_ascii_alphabetic() || c == b'_')
+        && bytes
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == b'_')
         && bytes.all(|c| c.is_ascii_alphanumeric() || c == b'_')
 }
 
@@ -57,27 +59,57 @@ impl Table {
         let mut seen = vec![false; nodes.len()];
         let mut pending = vec![initial];
         while let Some(id) = pending.pop() {
-            if seen[id] { continue; }
+            if seen[id] {
+                continue;
+            }
             seen[id] = true;
             pending.extend(nodes[id].edges.iter().map(|(_, target)| *target));
         }
-        if seen.iter().any(|v| !v) { return Err(InvalidTable); }
+        if seen.iter().any(|v| !v) {
+            return Err(InvalidTable);
+        }
         let events: Vec<String> = events.into_iter().collect();
-        let slots: BTreeMap<&str, usize> =
-            events.iter().enumerate().map(|(i, e)| (e.as_str(), i)).collect();
-        let rows = nodes.iter().map(|node| node.edges.iter()
-            .map(|(event, target)| (slots[event.as_str()], *target)).collect()).collect();
-        Ok(Self { initial, names, events, rows })
+        let slots: BTreeMap<&str, usize> = events
+            .iter()
+            .enumerate()
+            .map(|(i, e)| (e.as_str(), i))
+            .collect();
+        let rows = nodes
+            .iter()
+            .map(|node| {
+                node.edges
+                    .iter()
+                    .map(|(event, target)| (slots[event.as_str()], *target))
+                    .collect()
+            })
+            .collect();
+        Ok(Self {
+            initial,
+            names,
+            events,
+            rows,
+        })
     }
 
-    pub fn initial(&self) -> usize { self.initial }
-    pub fn names(&self) -> &[String] { &self.names }
-    pub fn events(&self) -> &[String] { &self.events }
+    pub fn initial(&self) -> usize {
+        self.initial
+    }
+    pub fn names(&self) -> &[String] {
+        &self.names
+    }
+    pub fn events(&self) -> &[String] {
+        &self.events
+    }
 
     /// Err is an invalid index, Ok(None) a valid event with no outgoing edge.
     pub fn successor(&self, node: usize, event: usize) -> Result<Option<usize>, InvalidTable> {
-        if event >= self.events.len() { return Err(InvalidTable); }
+        if event >= self.events.len() {
+            return Err(InvalidTable);
+        }
         let row = self.rows.get(node).ok_or(InvalidTable)?;
-        Ok(row.iter().find(|(slot, _)| *slot == event).map(|(_, target)| *target))
+        Ok(row
+            .iter()
+            .find(|(slot, _)| *slot == event)
+            .map(|(_, target)| *target))
     }
 }

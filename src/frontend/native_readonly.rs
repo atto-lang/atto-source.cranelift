@@ -41,7 +41,7 @@ pub(crate) struct Helper {
     pub(crate) body: Body,
 }
 #[derive(Debug)]
-pub(crate) struct Plan {
+pub struct Plan {
     fields: Vec<i64>,
     helpers: Vec<Helper>,
     root: Body,

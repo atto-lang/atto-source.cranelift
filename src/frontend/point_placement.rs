@@ -140,12 +140,12 @@ pub(crate) enum Step {
     Free,
 }
 #[derive(Clone, Debug)]
-pub(crate) struct Plan {
+pub struct Plan {
     owners: Vec<Decl>,
     root: usize,
     parameters: Vec<(String, Kind)>,
-    pub steps: Vec<Step>,
-    pub result: Vec<(usize, bool)>, // (copy index, subtract from preceding result)
+    pub(crate) steps: Vec<Step>,
+    pub(crate) result: Vec<(usize, bool)>, // (copy index, subtract from preceding result)
 }
 fn err() -> String {
     "E_POINTER_PLACEMENT: invalid closed typed nested struct placement profile".into()
