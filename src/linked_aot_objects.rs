@@ -11,8 +11,7 @@ const MAX_OBJECT:usize=1024*1024;
 type Abi=(String,Vec<String>,Vec<ScalarType>,ScalarType);
 
 struct Generation {
-    abi:Vec<Abi>,
-    objects:BTreeMap<String,(ScalarFn,Vec<u8>)>,
+    objects:BTreeMap<String,(ScalarFn,Vec<Abi>,Vec<u8>)>,
 }
 #[derive(Default)]
 pub struct LinkedObjectSession {prior:Option<Generation>}
@@ -25,7 +24,7 @@ fn symbol(name:&str)->String{
     for b in name.bytes(){let _=write!(out,"{b:02x}");}
     out
 }
-fn emit(program:&[ScalarFn],function:&ScalarFn)->Result<Vec<u8>,String>{
+fn emit(program:&[ScalarFn],function:&ScalarFn,dependencies:&[Abi])->Result<Vec<u8>,String>{
     let mut flags=settings::builder();
     flags.set("is_pic","true").map_err(|e|e.to_string())?;
     let isa=cranelift_native::builder().map_err(|e|e.to_string())?
@@ -37,7 +36,9 @@ fn emit(program:&[ScalarFn],function:&ScalarFn)->Result<Vec<u8>,String>{
     let mut signatures=HashMap::new();
     // Canonical declaration order fixes per-module FuncIds and import refs.
     // Other definitions are imports, not copied or inlined into this object.
-    for target in program{
+    let selected:Vec<_>=program.iter().filter(|target|
+        target.name==function.name||dependencies.iter().any(|abi|abi.0==target.name)).collect();
+    for target in &selected{
         let sig=signature(&module,if target.name=="main"{None}else{
             Some(target.params.len()+usize::from(target.name==NAMED_STAGE))
         });
@@ -59,25 +60,33 @@ impl LinkedObjectSession{
     // cache. Assume immutable host ISA/toolchain for this session's lifetime.
     pub fn build(&mut self,source:&str,cold:bool)->Result<ObjectBuild,String>{
         let mut program=crate::functional_pipelines::parse_linked_native(source,&[])?;
-        validate(&program)?;
         if program.iter().any(|f|f.name.len()>128){return Err("E_LINK_AOT_NAME_BUDGET".into());}
         program.sort_by(|a,b|a.name.cmp(&b.name));
-        let abi:Vec<Abi>=program.iter().map(|f|(f.name.clone(),f.params.clone(),f.param_types.clone(),f.return_type)).collect();
-        let prior=self.prior.as_ref().filter(|p|!cold&&p.abi==abi);
+        // Derive edges after canonical ordering from the full current typed
+        // checker. Intrinsic-to-declaration resolution changes are reflected
+        // in this inventory even if the caller syntax has not changed.
+        let edges=validate_direct_calls(&program)?;
+        let prior=self.prior.as_ref().filter(|_|!cold);
         let mut objects=Vec::new();let mut next=BTreeMap::new();
         let (mut compiled,mut reused,mut total)=(0,0,0usize);
-        for f in &program{
-            let bytes=if let Some((old,bytes))=prior.and_then(|p|p.objects.get(&f.name)).filter(|(old,_)|old==f){
-                let _=old;reused+=1;bytes.clone()
-            }else{compiled+=1;emit(&program,f)?};
+        for (f,edges) in program.iter().zip(&edges){
+            // Include formal names, not merely machine arity: named actual
+            // binding can change while the machine signature stays equal.
+            let abi:Vec<Abi>=program.iter().filter(|target|
+                target.name==f.name||edges.contains(&target.name))
+                .map(|target|(target.name.clone(),target.params.clone(),target.param_types.clone(),target.return_type)).collect();
+            let bytes=if let Some((_,_,bytes))=prior.and_then(|p|p.objects.get(&f.name))
+                .filter(|(old,old_abi,_)|old==f&&old_abi==&abi){
+                reused+=1;bytes.clone()
+            }else{compiled+=1;emit(&program,f,&abi)?};
             total=total.saturating_add(bytes.len());
-            next.insert(f.name.clone(),(f.clone(),bytes.clone()));
+            next.insert(f.name.clone(),(f.clone(),abi,bytes.clone()));
             objects.push(bytes);
         }
         let retained=total<=MAX_RETAINED;
         // Only after every object emits successfully. This is an object
         // generation, NOT publication of a successfully linked executable.
-        self.prior=if retained{Some(Generation{abi,objects:next})}else{None};
+        self.prior=if retained{Some(Generation{objects:next})}else{None};
         Ok(ObjectBuild{objects,compiled,reused,retained})
     }
 }
@@ -127,5 +136,30 @@ mod tests{
         let a=s.build(src,false).unwrap();run(&a,-99,1);
         let b=s.build(src,false).unwrap();assert_eq!(b.reused,2);run(&b,-99,1);
         println!("CLIF_LINKED_AOT_FAILURE|status=1|output=unchanged");
+    }
+
+    #[test]
+    fn selective_abi_insertion_removal_and_signature_changes(){
+        let source=DECLS.join(" ");let mut session=LinkedObjectSession::default();
+        session.build(&source,false).unwrap();
+        let add=format!("fnc unused(int n): int {{ return n; }} {source}");
+        let a=session.build(&add,false).unwrap();assert_eq!((a.compiled,a.reused),(1,3));run(&a,42,0);
+        let change=add.replace("unused(int n)","unused(int n, int m)");
+        let b=session.build(&change,false).unwrap();assert_eq!((b.compiled,b.reused),(1,3));run(&b,42,0);
+        let c=session.build(&source,false).unwrap();assert_eq!((c.compiled,c.reused),(0,3));run(&c,42,0);
+        let abi=source.replace("f(int x)","f(int x, int y)").replace("f(1)","f(1, 2)");
+        let d=session.build(&abi,false).unwrap();assert_eq!((d.compiled,d.reused),(2,1));run(&d,42,0);
+        assert_eq!(d.objects,session.build(&abi,true).unwrap().objects);
+        println!("CLIF_SELECTIVE_ABI|add=1/3|change=1/3|remove=0/3|referenced=2/1");
+    }
+    #[test]
+    fn named_binding_changes_invalidate_unchanged_caller(){
+        let source="fnc f(int x, int y): int { return x - y; } pub fnc main(): int { return f(x = 44, y = 2); }";
+        let mut session=LinkedObjectSession::default();let a=session.build(source,false).unwrap();run(&a,42,0);
+        let changed=source.replace("f(int x, int y)","f(int y, int x)");
+        let b=session.build(&changed,false).unwrap();assert_eq!((b.compiled,b.reused),(2,0));run(&b,42,0);
+        assert_eq!(b.objects,session.build(&changed,true).unwrap().objects);
+        let invalid=changed.replace("int x)","int z)").replace("return x - y","return z - y");
+        assert!(session.build(&invalid,false).is_err());assert_eq!(session.build(&changed,false).unwrap().reused,2);
     }
 }
