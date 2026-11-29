@@ -76,13 +76,83 @@ int main(int argc, char **argv) {
     assert(out == expected + (input_dependent ? input : 0));
   }
   counting = 0;
-  assert(allocations==0 && frees==0);
+  if (allocations != 0 || frees != 0) return 77;
   return 0;
 }
 "#).unwrap();
+    let wrap_flags = [
+        "-std=c11", "-Wall", "-Wextra", "-Werror",
+        "-Wl,--wrap=malloc", "-Wl,--wrap=calloc", "-Wl,--wrap=realloc",
+        "-Wl,--wrap=aligned_alloc", "-Wl,--wrap=free",
+    ];
+    // One independent synthetic control per wrapped API, plus a clean
+    // positive control. Allocation controls deliberately do not free:
+    // otherwise a working free wrapper could conceal a broken allocator
+    // wrapper. These short-lived control processes are not guest evidence.
+    let allocating = dir.join("allocating.c");
+    let allocating_exe = dir.join("allocating");
+    fs::write(
+        &allocating,
+        r#"
+#include <stdint.h>
+#include <stdlib.h>
+int32_t oreslang_scalar_entry(int64_t a,int64_t b,int64_t c,int64_t d,int64_t *out) {
+    (void)a; (void)b; (void)c; (void)d;
+#if CONTROL == 1
+    if (!malloc(8)) return 1;
+#elif CONTROL == 2
+    if (!calloc(2, 4)) return 1;
+#elif CONTROL == 3
+    if (!realloc(NULL, 8)) return 1;
+#elif CONTROL == 4
+    if (!aligned_alloc(16, 16)) return 1;
+#elif CONTROL == 5
+    free(NULL);
+#endif
+    *out = 42;
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+    for opt in ["-O0", "-O2"] {
+        for (mode, expected_status) in [(0, 0), (1, 77), (2, 77), (3, 77), (4, 77), (5, 77)] {
+            let control = Command::new("cc")
+                .args(wrap_flags)
+                .args([opt, "-fno-builtin"])
+                .arg(format!("-DCONTROL={mode}"))
+                .arg(&c)
+                .arg(&calibration_obj)
+                .arg(&allocating)
+                .arg("-o")
+                .arg(&allocating_exe)
+                .output()
+                .unwrap();
+            assert!(
+                control.status.success(),
+                "{opt} control {mode}: {}",
+                String::from_utf8_lossy(&control.stderr)
+            );
+            assert_eq!(
+                Command::new(&allocating_exe)
+                    .args(["42", "0"])
+                    .status()
+                    .unwrap()
+                    .code(),
+                Some(expected_status),
+                "{opt} allocation observer control {mode}"
+            );
+        }
+    }
     // Constant-only projection plus parameter-dependent controls, all
     // compiled to native object code and executed without a JIT.
     for (body, expected, input_dependent) in [
+        ("const a=40;const b=2;const r={:a,:b};return r.a+r.b;", "42", false),
+        ("const a=40;const b=2;const r=(:,a,b);return r.a+r.b;", "42", false),
+        ("const a=42;const r=(:a);return r.a;", "42", false),
+        ("const a=42;const Record r={:a};return r.a;", "42", false),
+        ("const a=42;const Record<infer R> r=(:,a);const Record<R> s=(a=42);return s.a;", "42", false),
+        ("const r=(:);return 42;", "42", false),
         ("const Record r=(a=10);const Tuple t=(true,12);const struct s={a:20};return r.a+t[1]+s.a;", "42", false),
         ("const Record<infer R> r=(a=-1);const Record<R> s=(a=43);return r.a+s.a;", "42", false),
         ("const Record<infer R> r=(a=1,b=true);const Record<R> s=(b=false,a=11);const Tuple<infer T> t=(true,2);const Tuple<T> t2=(false,14);const struct<infer S> x={a:3};const struct<S> x2={a:23};return s.a+t2[1]+x2.a;", "48", false),
@@ -115,12 +185,14 @@ int main(int argc, char **argv) {
         let symbols=Command::new("nm").arg("-u").arg(&obj).output().unwrap();
         assert!(symbols.status.success());
         assert!(symbols.stdout.is_empty(), "unexpected external symbol: {}",String::from_utf8_lossy(&symbols.stdout));
-        let link=Command::new("cc").args(["-std=c11","-Wall","-Wextra","-Werror","-Wl,--wrap=malloc","-Wl,--wrap=calloc","-Wl,--wrap=realloc","-Wl,--wrap=aligned_alloc","-Wl,--wrap=free"]).arg(&c).arg(&calibration_obj).arg(&obj).arg("-o").arg(&exe).output().unwrap();
+        let link=Command::new("cc").args(wrap_flags).arg(&c).arg(&calibration_obj).arg(&obj).arg("-o").arg(&exe).output().unwrap();
         assert!(link.status.success(), "{}",String::from_utf8_lossy(&link.stderr));
         assert!(Command::new(&exe).arg(expected)
             .arg(if input_dependent { "1" } else { "0" }).status().unwrap().success());
     }
     for (source, diagnostic) in [
+        ("pub fnc main():int { val a=42;const r=(:,a); return 0; }", "E_RECORD_CAPTURE"),
+        ("pub fnc main():int { const a=42;const r={:a,a:1}; return 0; }", "E_DUPLICATE_FIELD"),
         ("pub fnc main():int { const Record<infer R> r=(a=1); const Record<R> s=(a=true); return 0; }", "E_TYPE_MISMATCH"),
         ("pub fnc main():int { const r=(:,a:1,a=2); return 0; }", "E_DUPLICATE_FIELD"),
         ("pub fnc main(int input):int { const r=(:,input); return 0; }", "E_RECORD_CAPTURE"),
