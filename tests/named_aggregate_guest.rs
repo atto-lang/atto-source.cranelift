@@ -221,11 +221,73 @@ fn actual_named_aggregate_guests_and_rejections() {
         "const t=();const t=();return 0;",
         "const t=();return t;",
     ] {
-        let bad = run("ir", body);
-        assert!(!bad.status.success(), "{body}: {:?}", bad);
-        assert!(bad.stdout.is_empty(), "{body}");
+        let bad=run("ir",body);
+        assert!(!bad.status.success(),"{body}: {:?}",bad);
+        assert!(bad.stdout.is_empty(),"{body}");
     }
-    let unsupported = run("ir", "return Tuple.of(1,2)[0];");
+    // Lexical capture and explicit markers: real JIT and IR targets.
+    for body in [
+        "const r=(:,a:40,b:2);return r.a+r.b;",
+        "const r=(a:40,b:2);return r.a+r.b;",
+        "const r=(a=40,b=2);return r.a+r.b;",
+        "const a=42;const Record r={:a};return r.a;",
+        "const r=(:,a=40,b=2);return r.a+r.b;",
+        "const r=(:,a:40,b=2,);return r.a+r.b;",
+        "const a=40;const b=2;const r=(:,a,b);return r.a+r.b;",
+        "const a=40;const b=2;const r=(:, :a,:b);return r.a+r.b;",
+        "const a=40;const b=2;const r=(:,a:a,b=b);return r.a+r.b;",
+        "const a=40;const b=2;const r={:a,:b};return r.a+r.b;",
+        "const a=42;const r=(:a);return r.a;",
+        "const r={:};return 42;",
+        "const Record r={:};return 42;",
+        "const a=40;const b=2;const r={:,a,b};return r.a+r.b;",
+        "const a=40;const b=2;const r={:,:a,:b};return r.a+r.b;",
+        "const a=40;const b=2;const r={:,a,:b,};return r.a+r.b;",
+        "const a=40;const r={:,a,b:2};return r.a+r.b;",
+        "const a=-7;const r={:,a};return r.a+49;",
+        "const Record<infer R> a={:};const Record<R> b={};return 42;",
+        "const a=42;const Record<infer R> r={:,a};const Record<R> s=(a=42);return s.a;",
+        "const r=(:);return 42;",
+        "const Record<infer R> r=(:);const Record<R> s=(:);return 42;",
+        "const Record<infer R> r=(a:1,b=true);const Record<R> s=(:,b:true,a=42);return s.a;",
+        "const a=42;const r=(a);return r;",
+        "const a=42;const r=(a::<int>);return r;",
+        "const a=42;const r=(:,/* field */a);return r.a;",
+    ] {
+        let guest=run("run",body);
+        assert!(guest.status.success(),"{body}: {:?}",guest);
+        assert_eq!(guest.stdout,b"42\n");
+        let ir=run("ir",body);
+        assert!(ir.status.success(),"{body}: {:?}",ir);
+        assert!(String::from_utf8_lossy(&ir.stdout).contains("function"));
+    }
+    for (body,diagnostic) in [
+        ("const r={:,};", "E_LITERAL_KIND"),
+        ("const r={:,42};", "expected identifier"),
+        ("const r={:,missing};", "E_RECORD_CAPTURE"),
+        ("const a=42;const r={:,a,:a};", "E_DUPLICATE_FIELD"),
+        ("const Record<infer R> r={:};const Record<R> s={a:1};", "E_TYPE_MISMATCH"),
+        ("const r=(:,);","E_LITERAL_KIND"),
+        ("const r=(:,42);","expected identifier"),
+        ("const a=42;const r=(:,a,:a);","E_DUPLICATE_FIELD"),
+        ("const r=(:,a:1,a=2);","E_DUPLICATE_FIELD"),
+        ("const r=(:,missing);","E_RECORD_CAPTURE"),
+        ("val a=42;const r=(:,a);","E_RECORD_CAPTURE"),
+        ("const a=42;const r={:a,a:1};","E_DUPLICATE_FIELD"),
+        ("const a=42;const r=(:,a: :a);","E_TYPE_INFER_AMBIGUOUS"),
+        ("const r=(:,a);const a=42;","E_RECORD_CAPTURE"),
+        ("const r=(:,a:1,2);","expected identifier"),
+        ("const r=(:,\"first name\"=1);","expected identifier"),
+        ("const r=(:,a: :a);","E_TYPE_INFER_AMBIGUOUS"),
+        ("const a=42;const Record<infer a> r=(:,a);","E_DUPLICATE_TYPE"),
+        ("const Record<infer R> r=(:,a:1);const R=42;","duplicate local identifier"),
+    ] {
+        let bad=run("ir",&format!("{body} return 0;"));
+        assert!(!bad.status.success(),"{body}");
+        assert!(bad.stdout.is_empty(),"{body}");
+        assert!(String::from_utf8_lossy(&bad.stderr).contains(diagnostic),"{body}: {:?}",bad);
+    }
+    let unsupported=run("ir","return Tuple.of(1,2)[0];");
     assert!(!unsupported.status.success());
     assert!(unsupported.stdout.is_empty());
 }
