@@ -33,5 +33,8 @@ jobs:
       - name: Execute shared readonly guests and denials
         run: |
           set -euo pipefail
-          python3 verification/readonly_reference_boundaries.py cranelift target/release/orescranelift
+          rustc +1.99.1 --edition=2021 -D warnings --test verification/readonly_reference_boundaries.rs -o "$RUNNER_TEMP/readonly-tests"
+          "$RUNNER_TEMP/readonly-tests"
+          rustc +1.99.1 --edition=2021 -D warnings verification/readonly_reference_boundaries.rs -o "$RUNNER_TEMP/readonly-runner"
+          "$RUNNER_TEMP/readonly-runner" cranelift target/release/orescranelift
           git diff --exit-code HEAD --
