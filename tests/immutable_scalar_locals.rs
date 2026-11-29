@@ -288,12 +288,27 @@ fn explicit_scalar_parameter_rebind_preserves_prior_versions() {
     }
     accepts("fnc main(rebind:int):int{return rebind;}", &["42"], "42\n");
     for (source, diagnostic) in [
-        ("fnc main(int n):int{set n=42;return n;}", "E_IMMUTABLE_REBIND"),
-        ("fnc main(rebind int n):int{n=42;return n;}", "E_EXPLICIT_REBIND"),
-        ("fnc main(rebind int n):int{set missing=42;return n;}", "E_IMMUTABLE_REBIND"),
+        (
+            "fnc main(int n):int{set n=42;return n;}",
+            "E_IMMUTABLE_REBIND",
+        ),
+        (
+            "fnc main(rebind int n):int{n=42;return n;}",
+            "E_EXPLICIT_REBIND",
+        ),
+        (
+            "fnc main(rebind int n):int{set missing=42;return n;}",
+            "E_IMMUTABLE_REBIND",
+        ),
         ("fnc main(rebind rebind int n):int{return n;}", "E_SYNTAX"),
-        ("fnc main(rebind int n):int{set n=42;set n=missing;return n;}", "unbound"),
-        ("fnc main(rebind int n):int{set n=41;return sync task<int>{val x=n;set n=42;return x;};}", "E_TASK_LOCAL"),
+        (
+            "fnc main(rebind int n):int{set n=42;set n=missing;return n;}",
+            "unbound",
+        ),
+        (
+            "fnc main(rebind int n):int{set n=41;return sync task<int>{val x=n;set n=42;return x;};}",
+            "E_TASK_LOCAL",
+        ),
     ] {
         refuses(source, &["40"], diagnostic);
     }
