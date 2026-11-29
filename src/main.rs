@@ -340,15 +340,15 @@ fn run() -> Result<(), String> {
         if !values.is_empty() || path.extension().and_then(|x| x.to_str()) != Some("atto") {
             return Err("E_NATIVE_READONLY: expected .atto and zero runtime arguments".into());
         }
-        let plan = frontend::native_readonly::parse(source)?;
+        let plan = backend::parse_readonly_plan(source)?;
         return match mode.as_str() {
             "check" => Ok(()),
             "run" => {
-                println!("{}", backend::native_readonly::compile(&plan)?.run(&[])?);
+                println!("{}", backend::compile_readonly_plan(&plan)?.run(&[])?);
                 Ok(())
             }
             "emit-object" => {
-                let object = backend::native_readonly::object(&plan)?;
+                let object = backend::emit_readonly_plan(&plan)?;
                 std::io::stdout()
                     .lock()
                     .write_all(&object)
@@ -375,8 +375,7 @@ fn run() -> Result<(), String> {
         if !values.is_empty() || path.extension().and_then(|x| x.to_str()) != Some("atto") {
             return Err("E_CONTEXT_PROFILE: expected .atto and no runtime arguments".into());
         }
-        let program = frontend::attached_scalar_values::parse_contextual(source)?;
-        let object = backend::emit_object(&program)?;
+        let object = backend::compile_contextual_object(source)?;
         return std::io::stdout()
             .lock()
             .write_all(&object)
@@ -386,16 +385,14 @@ fn run() -> Result<(), String> {
         if path.extension().and_then(|x| x.to_str()) != Some("atto") {
             return Err("E_STRUCT_PROFILE: expected .atto source".into());
         }
-        let program = frontend::attached_scalar_values::parse(source)?;
-        let object = backend::emit_object(&program)?;
+        let object = backend::compile_attached_struct_object(source)?;
         return std::io::stdout()
             .lock()
             .write_all(&object)
             .map_err(|e| e.to_string());
     }
     if mode == "emit-object-u64" {
-        let parsed = frontend::parse_unsigned(source)?;
-        let object = backend::emit_unsigned_object(&parsed)?;
+        let object = backend::compile_unsigned_object(source)?;
         return std::io::stdout()
             .lock()
             .write_all(&object)
@@ -413,7 +410,7 @@ fn run() -> Result<(), String> {
     if matches!(mode.as_str(), "run" | "ir" | "check" | "emit-object")
         && ((source.contains("Storage") && source.contains("RawPointer"))
             || (source.contains("struct") && source.contains("constructor")))
-        && let Ok(plan) = frontend::point_placement::parse(source)
+        && let Ok(plan) = backend::parse_placement_plan(source)
     {
         return backend::placement_command(&plan, &mode, &values);
     }
