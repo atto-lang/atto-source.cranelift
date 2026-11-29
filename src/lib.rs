@@ -20,3 +20,6 @@ pub use compiler_artifact_store::{
     authority::Authority,
     session::{Build, NativeSession},
 };
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub mod incremental_native;
