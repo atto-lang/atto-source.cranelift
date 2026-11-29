@@ -300,7 +300,7 @@ pub(crate) fn parse(source:&str)->R<Program>{
     Reader{p,owners:BTreeMap::new(),values:BTreeMap::new(),locals:vec![],tokens:0,nodes:0,members:0}.finish()
 }
 
- // Explicit closed contextual profile. Reuse the typed scalar expression
+// Explicit closed contextual profile. Reuse the typed scalar expression
  // reader, snapshot slots and validated ScopedCall AOT IR. No nominal object.
  fn contextual_name(r:&mut Reader<'_>)->R<String>{
     let n=r.name()?;
