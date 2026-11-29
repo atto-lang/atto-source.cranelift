@@ -368,6 +368,10 @@ fn run() -> Result<(), String> {
         let plan = backend::parse_readonly_plan(source)?;
         return match mode.as_str() {
             "check" => Ok(()),
+            "ir" => {
+                print!("{}", backend::readonly_plan_ir(&plan)?);
+                Ok(())
+            }
             "run" => {
                 println!("{}", backend::compile_readonly_plan(&plan)?.run(&[])?);
                 Ok(())
