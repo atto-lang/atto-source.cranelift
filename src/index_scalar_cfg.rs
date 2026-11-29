@@ -84,15 +84,20 @@ impl Builder<'_> {
                 if a.ty != Bool { return Err("SSA not type".into()); }
                 self.operands(Bool, "BoolNot", &[a])
             }
-            Raw::Add(a,b) | Raw::Sub(a,b) | Raw::Mul(a,b) | Raw::Lt(a,b) | Raw::Eq(a,b) => {
+            Raw::Add(a,b) | Raw::Sub(a,b) | Raw::Mul(a,b) | Raw::Lt(a,b) | Raw::Le(a,b) | Raw::Gt(a,b) | Raw::Ge(a,b) | Raw::Eq(a,b) | Raw::Ne(a,b) | Raw::Xor(a,b) => {
                 let a = self.lower(a, depth + 1)?;
                 let b = self.lower(b, depth + 1)?;
                 let (op, result) = match e {
                     Raw::Add(..) => ("CheckedAdd", Int), Raw::Sub(..) => ("CheckedSubtract", Int),
                     Raw::Mul(..) => ("CheckedMultiply", Int), Raw::Lt(..) => ("LessThanI64", Bool),
-                    Raw::Eq(..) => (if a.ty == Int {"EqualI64"} else {"EqualBool"}, Bool), _ => unreachable!(),
+                    Raw::Eq(..) => (if a.ty == Int {"EqualI64"} else {"EqualBool"}, Bool),
+                    Raw::Ne(..) => (if a.ty == Int {"NotEqualI64"} else {"NotEqualBool"}, Bool),
+                    Raw::Le(..) => ("LessThanOrEqualI64", Bool), Raw::Gt(..) => ("GreaterThanI64", Bool),
+                    Raw::Ge(..) => ("GreaterThanOrEqualI64", Bool), Raw::Xor(..) => ("XorBool", Bool),
+                    _ => unreachable!(),
                 };
-                if a.ty != b.ty || (!matches!(op,"EqualI64"|"EqualBool") && a.ty != Int) {
+                if a.ty != b.ty || (op == "XorBool" && a.ty != Bool) ||
+                    (!matches!(op,"EqualI64"|"EqualBool"|"NotEqualI64"|"NotEqualBool"|"XorBool") && a.ty != Int) {
                     return Err("SSA binary type".into());
                 }
                 self.operands(result, op, &[a,b])
