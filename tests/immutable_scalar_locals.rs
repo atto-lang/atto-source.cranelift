@@ -313,3 +313,47 @@ fn explicit_scalar_parameter_rebind_preserves_prior_versions() {
         refuses(source, &["40"], diagnostic);
     }
 }
+
+#[test]
+fn set_parameter_and_checked_compound_versions() {
+    for source in [
+        "fnc main(set int n):int{set n=n+2;return n;}",
+        "fnc main(set n:int):int{set n=n+2;return n;}",
+        "fnc main(set int n):int{set n++;set ++n;return n;}",
+        "fnc main(rebind int n):int{set n+=4;set n--;set --n;return n;}",
+        "fnc main(set int n):int{val old=n;set n=2;return old+n;}",
+        "fnc main(set int n):int{set n=n+1;return sync task<int>{val x=n+1;return x;};}",
+    ] {
+        accepts(source, &["40"], "42\n");
+    }
+    refuses(
+        "fnc main(set int n):int{set n++;return n;}",
+        &["9223372036854775807"],
+        "overflow",
+    );
+    refuses(
+        "fnc main(set int n):int{set n--;return n;}",
+        &["-9223372036854775808"],
+        "overflow",
+    );
+    for (source, diagnostic) in [
+        (
+            "fnc main(int n):int{set n++;return n;}",
+            "E_IMMUTABLE_REBIND",
+        ),
+        (
+            "fnc main(set int n):int{n=42;return n;}",
+            "E_EXPLICIT_REBIND",
+        ),
+        (
+            "fnc main(set int n):int{set missing=42;return n;}",
+            "E_IMMUTABLE_REBIND",
+        ),
+        ("fnc main(set int n):int{set n+ =2;return n;}", "E_SYNTAX"),
+        ("fnc main(set set int n):int{return n;}", "E_SYNTAX"),
+        ("fnc main(set rebind int n):int{return n;}", "E_SYNTAX"),
+        ("fnc main(set int n):int{set ++n++;return n;}", ""),
+    ] {
+        refuses(source, &["40"], diagnostic);
+    }
+}
