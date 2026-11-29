@@ -10,7 +10,10 @@ fn invoke(mode: &str, src: &str) -> Output {
     let path = dir.join("main.atto");
     std::fs::write(&path, src).expect("write fixture");
     let result = Command::new(env!("CARGO_BIN_EXE_orescranelift"))
-        .arg(mode).arg(&path).output().expect("execute compiler");
+        .arg(mode)
+        .arg(&path)
+        .output()
+        .expect("execute compiler");
     std::fs::remove_dir_all(&dir).expect("remove fixture dir");
     result
 }
@@ -18,17 +21,32 @@ fn invoke(mode: &str, src: &str) -> Output {
 #[test]
 fn unsupported_nominal_serializers_cannot_publish_clif_or_guest_results() {
     for (kind, source) in [
-        ("class", "define class User as pub to_json(): string { return \"x\"; } end pub fnc main(): int { return 0; }"),
-        ("struct", "define struct User implements Serializable as value: int; end pub fnc main(): int { return 0; }"),
-        ("interface", "define interface JsonSerializable as to_json(): string; end pub fnc main(): int { return 0; }"),
-        ("trait", "define trait JsonDeserializable as from_json(string data): string; end pub fnc main(): int { return 0; }"),
+        (
+            "class",
+            "define class User as pub to_json(): string { return \"x\"; } end pub fnc main(): int { return 0; }",
+        ),
+        (
+            "struct",
+            "define struct User implements Serializable as value: int; end pub fnc main(): int { return 0; }",
+        ),
+        (
+            "interface",
+            "define interface JsonSerializable as to_json(): string; end pub fnc main(): int { return 0; }",
+        ),
+        (
+            "trait",
+            "define trait JsonDeserializable as from_json(string data): string; end pub fnc main(): int { return 0; }",
+        ),
     ] {
         for mode in ["run", "ir"] {
             let r = invoke(mode, source);
             assert_eq!(r.status.code(), Some(1), "{mode}/{kind}");
             assert!(r.stdout.is_empty(), "{mode}/{kind}: published output");
             let diag = String::from_utf8_lossy(&r.stderr);
-            assert!(diag.contains(&format!("DECL_KIND_UNSUPPORTED: {kind}")), "{mode}/{kind}: {diag}");
+            assert!(
+                diag.contains(&format!("DECL_KIND_UNSUPPORTED: {kind}")),
+                "{mode}/{kind}: {diag}"
+            );
         }
     }
 }

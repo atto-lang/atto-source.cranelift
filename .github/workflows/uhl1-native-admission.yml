@@ -2,6 +2,8 @@ name: Cranelift UHL-1 capability denial (native CLI)
 on:
   pull_request:
     paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
       - 'src/uhl1.rs'
       - 'src/main.rs'
       - 'tests/uhl1_cli.rs'
@@ -37,7 +39,7 @@ jobs:
           rustc --version
           cargo --version
           cargo test --locked --all-targets -- --nocapture 2>&1 | tee "$RUNNER_TEMP/uhl1-cranelift.log"
-          cargo run --locked --quiet -- hotload-capabilities \
+          cargo run --locked --quiet --bin orescranelift -- hotload-capabilities \
             | tee "$RUNNER_TEMP/uhl1-cranelift-caps.json"
           grep -Fq '"productionActorHotLoad":false' "$RUNNER_TEMP/uhl1-cranelift-caps.json"
           grep -Fq '"features":0' "$RUNNER_TEMP/uhl1-cranelift-caps.json"

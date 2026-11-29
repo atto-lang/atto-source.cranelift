@@ -51,7 +51,10 @@ fn rust_only_offline_receipt_tests_are_required() {
         "cargo run --manifest-path tools/rollout-evidence/Cargo.toml --offline --locked -- --cases"
     ));
     assert!(WORKFLOW.contains("cargo test --locked --all-targets"));
-    assert!(WORKFLOW.contains("cargo run --locked --quiet -- run"));
+    assert!(WORKFLOW.contains("cargo run --locked --quiet --bin orescranelift -- run"));
+    assert!(WORKFLOW.contains("cargo run --locked --quiet --bin orescranelift -- ir"));
+    assert!(!WORKFLOW.contains("cargo run --locked --quiet -- run"));
+    assert!(!WORKFLOW.contains("cargo run --locked --quiet -- ir"));
     assert!(WORKFLOW.contains("test ! -s /tmp/atto-rejected-stdout"));
     assert!(WORKFLOW.contains("grep -q 'unbound or unsupported identifier'"));
     assert!(!WORKFLOW.contains("curl | bash"));
