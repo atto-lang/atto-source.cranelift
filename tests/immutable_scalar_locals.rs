@@ -186,15 +186,39 @@ fn ordinary_const_runtime_and_scalar_aliases_execute() {
         "const mut int a=x+2;",
         "const mut a as int=x+2;",
     ] {
-        accepts(&format!("fnc main(x:int):int{{{statement}return a;}}"), &["40"], "42\n");
+        accepts(
+            &format!("fnc main(x:int):int{{{statement}return a;}}"),
+            &["40"],
+            "42\n",
+        );
     }
-    accepts("fnc main(x:int):int{val a=x;const b=a;return b;}", &["42"], "42\n");
+    accepts(
+        "fnc main(x:int):int{val a=x;const b=a;return b;}",
+        &["42"],
+        "42\n",
+    );
     for statement in ["const a as int=x+1;", "int a=x+1;"] {
-        refuses(&format!("fnc main(x:int):int{{{statement}return 42;}}"), &["9223372036854775807"], "overflow");
+        refuses(
+            &format!("fnc main(x:int):int{{{statement}return 42;}}"),
+            &["9223372036854775807"],
+            "overflow",
+        );
     }
-    refuses("fnc main():int{const mut int a=1;a=42;return a;}", &[], "E_IMMUTABLE_REBIND");
-    refuses("fnc main():int{val mut int a=42;return a;}", &[], "E_MUT_BACKEND_UNSUPPORTED");
-    refuses("fnc main():int{const int a=1;const a as int=42;return a;}", &[], "duplicate");
+    refuses(
+        "fnc main():int{const mut int a=1;a=42;return a;}",
+        &[],
+        "E_IMMUTABLE_REBIND",
+    );
+    refuses(
+        "fnc main():int{val mut int a=42;return a;}",
+        &[],
+        "E_MUT_BACKEND_UNSUPPORTED",
+    );
+    refuses(
+        "fnc main():int{const int a=1;const a as int=42;return a;}",
+        &[],
+        "duplicate",
+    );
 }
 
 #[test]
@@ -204,13 +228,23 @@ fn typed_binding_arrow_native_guest() {
         "let int a=0;let int b=21;set a<-b;return a+b;",
         "let int a<-42;return a;",
         "let int a=0;set a<-42;return a;",
-    ] { accepts(&format!("fnc main():int{{{body}}}"), &[], "42\n"); }
+        "let int a<-21+21;return a;",
+        "let int a=21;let int a<-a;return a+a;",
+    ] {
+        accepts(&format!("fnc main():int{{{body}}}"), &[], "42\n");
+    }
     for body in [
-        "const int a<-42;return a;", "int a<-42;return a;",
-        "val int a<-42;return a;", "let int a=0;set! a<-42;return a;",
-        "let int a=0;a<-42;return a;", "let int a=0;set missing<-42;return a;",
-        "let int a=42;set a<-a;return a;", "let int a<-true;return a;",
-        "let int a< -42;return a;", "let int a<-21+21;return a;",
-        "let int a<-b;return a;", "let int a=21;let int a<-a;return a;",
-    ] { refuses(&format!("fnc main():int{{{body}}}"), &[], ""); }
+        "const int a<-42;return a;",
+        "int a<-42;return a;",
+        "val int a<-42;return a;",
+        "let int a=0;set! a<-42;return a;",
+        "let int a=0;a<-42;return a;",
+        "let int a=0;set missing<-42;return a;",
+        "let int a=42;set a<-a;return a;",
+        "let int a<-true;return a;",
+        "let int a< -42;return a;",
+        "let int a<-b;return a;",
+    ] {
+        refuses(&format!("fnc main():int{{{body}}}"), &[], "");
+    }
 }

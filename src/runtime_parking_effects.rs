@@ -84,13 +84,17 @@ mod tests {
     #[test]
     fn runtime_parking_propagates_through_recursive_callers_without_annotation() {
         let empty = ParkingEffects::default();
-        let park = ParkingEffects { runtime_park: true, ..empty };
+        let park = ParkingEffects {
+            runtime_park: true,
+            ..empty
+        };
         let rows = infer_parking(&[
             node(empty, vec![Some(1)]),
             node(empty, vec![Some(0), Some(2)]),
             node(park, vec![]),
             node(empty, vec![]),
-        ]).unwrap();
+        ])
+        .unwrap();
         for row in &rows[..3] {
             assert!(row.requires_resumable_frame());
             assert!(!row.requires_suspend_annotation());
@@ -102,11 +106,24 @@ mod tests {
     fn explicit_and_unresolved_are_not_laundered() {
         let empty = ParkingEffects::default();
         let rows = infer_parking(&[
-            node(ParkingEffects { explicit_suspend: true, ..empty }, vec![]),
-            node(ParkingEffects { runtime_park: true, ..empty }, vec![Some(0)]),
+            node(
+                ParkingEffects {
+                    explicit_suspend: true,
+                    ..empty
+                },
+                vec![],
+            ),
+            node(
+                ParkingEffects {
+                    runtime_park: true,
+                    ..empty
+                },
+                vec![Some(0)],
+            ),
             node(empty, vec![None]),
             node(empty, vec![Some(2)]),
-        ]).unwrap();
+        ])
+        .unwrap();
         assert!(rows[1].explicit_suspend && rows[1].runtime_park);
         assert!(rows[1].requires_suspend_annotation());
         assert!(rows[3].unresolved);
@@ -132,46 +149,64 @@ mod tests {
         let mut seed = 1127u64;
         for _ in 0..256 {
             let n = 1 + next(&mut seed) % 48;
-            let nodes: Vec<_> = (0..n).map(|_| {
-                let bits = next(&mut seed) % 16;
-                let direct = ParkingEffects {
-                    explicit_suspend: bits == 1,
-                    runtime_park: bits == 2,
-                    unresolved: bits == 3,
-                };
-                let calls = (0..next(&mut seed) % 8).map(|_| {
-                    let target = next(&mut seed) % (n + 3);
-                    if target < n { Some(target) } else { None }
-                }).collect();
-                node(direct, calls)
-            }).collect();
+            let nodes: Vec<_> = (0..n)
+                .map(|_| {
+                    let bits = next(&mut seed) % 16;
+                    let direct = ParkingEffects {
+                        explicit_suspend: bits == 1,
+                        runtime_park: bits == 2,
+                        unresolved: bits == 3,
+                    };
+                    let calls = (0..next(&mut seed) % 8)
+                        .map(|_| {
+                            let target = next(&mut seed) % (n + 3);
+                            if target < n { Some(target) } else { None }
+                        })
+                        .collect();
+                    node(direct, calls)
+                })
+                .collect();
             let actual = infer_parking(&nodes).unwrap();
             for (root, effect) in actual.iter().enumerate() {
                 let mut expected = ParkingEffects::default();
                 let mut seen = vec![false; n];
                 let mut pending = vec![root];
                 while let Some(i) = pending.pop() {
-                    if seen[i] { continue; }
+                    if seen[i] {
+                        continue;
+                    }
                     seen[i] = true;
                     expected.explicit_suspend |= nodes[i].direct.explicit_suspend;
                     expected.runtime_park |= nodes[i].direct.runtime_park;
                     expected.unresolved |= nodes[i].direct.unresolved;
                     for target in &nodes[i].calls {
-                        if let Some(t) = target { pending.push(*t); }
-                        else { expected.unresolved = true; }
+                        if let Some(t) = target {
+                            pending.push(*t);
+                        } else {
+                            expected.unresolved = true;
+                        }
                     }
                 }
                 assert_eq!(*effect, expected);
-                assert_eq!(effect.requires_suspend_annotation(), expected.explicit_suspend);
+                assert_eq!(
+                    effect.requires_suspend_annotation(),
+                    expected.explicit_suspend
+                );
             }
         }
         let empty = ParkingEffects::default();
-        let park = ParkingEffects { runtime_park: true, ..empty };
-        let cycle: Vec<_> = (0..1024).map(|i| node(
-            if i == 1023 { park } else { empty },
-            vec![Some((i + 1) % 1024); 16],
-        )).collect();
+        let park = ParkingEffects {
+            runtime_park: true,
+            ..empty
+        };
+        let cycle: Vec<_> = (0..1024)
+            .map(|i| {
+                node(
+                    if i == 1023 { park } else { empty },
+                    vec![Some((i + 1) % 1024); 16],
+                )
+            })
+            .collect();
         assert!(infer_parking(&cycle).unwrap().iter().all(|r| *r == park));
     }
-
 }

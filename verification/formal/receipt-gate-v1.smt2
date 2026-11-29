@@ -1,0 +1,45 @@
+; Abstract trusted receipt gate. Events: admit=0,start=1,process=2,inbox=3,
+; result=4,reject=5,fail=6,unknown=7. Outcomes: pending=0,rejected=1,
+; failed=2,indeterminate=3. Transport authenticity is an external assumption.
+(set-logic QF_LIA)
+(declare-const p Int)
+(declare-const o Int)
+(declare-const i Bool)
+(declare-const d Bool)
+(declare-const e Int)
+(declare-const same Bool)
+(declare-const valid Bool)
+(define-fun inv ((p Int) (o Int) (i Bool) (d Bool)) Bool
+  (and (<= 0 p) (<= p 3) (<= 0 o) (<= o 3)
+       (=> i (>= p 1)) (=> d (= p 3))
+       (=> (= o 1) (= p 0))
+       (=> (= o 2) (and (>= p 1) (< p 3)))
+       (=> (= o 3) (< p 3))))
+(define-fun rule () Bool
+  (or (= e 0) (and (= e 1) (>= p 1))
+      (and (= e 2) (>= p 2)) (and (= e 3) (>= p 1))
+      (and (= e 4) (= p 3)) (and (= e 5) (= p 0))
+      (and (= e 6) (>= p 1) (< p 3)) (and (= e 7) (< p 3))))
+(define-fun accept () Bool (and valid same (= o 0) rule))
+(define-fun np () Int (ite accept (ite (and (= e 0) (< p 1)) 1 (ite (and (= e 1) (< p 2)) 2 (ite (= e 2) 3 p))) p))
+(define-fun no () Int (ite accept (ite (= e 5) 1 (ite (= e 6) 2 (ite (= e 7) 3 o))) o))
+(define-fun ni () Bool (or i (and accept (= e 3))))
+(define-fun nd () Bool (or d (and accept (= e 4))))
+; Base case.
+(push) (assert (not (inv 0 0 false false))) (check-sat) (pop)
+(assert (inv p o i d))
+(assert (and (<= 0 e) (<= e 7)))
+; Inductive step, monotonicity, stuttering, authority and terminal absorption.
+(push) (assert (not (inv np no ni nd))) (check-sat) (pop)
+(push) (assert (or (< np p) (and i (not ni)) (and d (not nd)))) (check-sat) (pop)
+(push) (assert (and (not accept) (or (distinct np p) (distinct no o) (distinct ni i) (distinct nd d)))) (check-sat) (pop)
+(push) (assert (and accept (or (not same) (not valid)))) (check-sat) (pop)
+(push) (assert (and (distinct o 0) (or accept (distinct no o) (distinct np p)))) (check-sat) (pop)
+(push) (assert (and (= e 2) (< p 2) accept)) (check-sat) (pop)
+(push) (assert (and (= e 4) (distinct p 3) accept)) (check-sat) (pop)
+; Mutation counterexamples: each modified acceptance/update admits a bad step.
+(push) (assert (and valid (not same) (= o 0) rule)) (check-sat) (pop)
+(push) (assert (and valid same (distinct o 0) rule)) (check-sat) (pop)
+(push) (assert (and accept (= e 0) (> p 1))) (check-sat) (pop)
+(push) (assert (and valid same (= o 0) (= e 2) (< p 2))) (check-sat) (pop)
+(push) (assert (and valid same (= o 0) (= e 4) (distinct p 3))) (check-sat) (pop)
