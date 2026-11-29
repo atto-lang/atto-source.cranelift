@@ -107,6 +107,7 @@ mod tests {
         assert!(text.contains(r#""name":"flag","type":"bool","mutable":false,"role":"param","param_index":0"#));
         assert!(text.contains(r#""name":"number","type":"int","mutable":false,"role":"param","param_index":1"#));
         for bad in [
+            "fnc duplicate(int x, int x): int { return x; } fnc main(): int { return 0; }",
             "fnc hidden(): int { return missing; } fnc main(): int { return 0; }",
             "fnc main(): int { return true; }",
             "fnc f(int x): int { return x; } fnc f(int x): int { return x; } fnc main(): int { return 0; }",
