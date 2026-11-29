@@ -13,12 +13,11 @@ fn identifier(s: &str) -> bool {
 }
 
 fn logical_unit(s: &str) -> bool {
-    (6..=512).contains(&s.len())
+    s.len() <= 1024
         && s.ends_with(".atto")
-        && s.split('/').all(|p| {
-            !p.is_empty() && p != "." && p != ".."
-                && p.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
-        })
+        && !s.contains(':') && !s.contains('\\')
+        && !s.chars().any(char::is_control)
+        && s.split('/').all(|p| !p.is_empty() && p != "." && p != "..")
 }
 
 fn scalar(ty: ScalarType) -> &'static str {
@@ -41,6 +40,9 @@ pub(crate) fn emit(source: &str, unit: &str) -> Result<String, String> {
     linked_native::validate(&functions)?;
     let mut out = String::new();
     let digest = orescranelift::sha256::hex_digest(source.as_bytes());
+    // Path admission excludes backslash and all JSON control characters.
+    // Escape the remaining JSON delimiter without changing Unicode identity.
+    let unit = unit.replace('"', "\\\"");
     writeln!(out,
         r#"{{"kind":"unit","schema":"atto-index-facts-v1","unit":"{unit}","source_sha256":"{digest}","compiler":"atto-source.cranelift","compiler_version":"cranelift-declarations-v1","compiler_git_sha":null,"outcome":"accepted","diagnostic":null,"precision":"none","lines":{}}}"#,
         source.lines().count()).map_err(|e| e.to_string())?;
@@ -53,7 +55,7 @@ pub(crate) fn emit(source: &str, unit: &str) -> Result<String, String> {
         if !identities.insert(id.clone()) {
             return Err("duplicate declaration identity".into());
         }
-        // All interpolated strings are ASCII identifiers, path components,
+        // All following interpolated strings are ASCII identifiers,
         // fixed scalar names, numeric counts, or a lowercase hexadecimal digest.
         writeln!(out,
             r#"{{"kind":"function","id":"{id}","qname":"{}","arity":{},"owner":"top","ret":"{}","suspends":false,"line":0,"col":0,"end_line":0,"coverage":"partial","gaps":["body-not-exported","spans-not-exported"],"rejected":null}}"#,
@@ -108,6 +110,12 @@ mod tests {
         ] {
             assert!(emit(bad, "main.atto").is_err(), "{bad}");
         }
+        for unit in ["src/é.atto", "src/模块.atto", "src/a b.atto", "src/a\"b.atto"] {
+            let result = emit(CHAIN, unit).unwrap();
+            assert!(result.lines().next().unwrap().contains(&format!("\"unit\":\"{}\"", unit.replace('"', "\\\""))));
+        }
+        assert!(logical_unit(&format!("{}.atto", "é".repeat(509))));
+        assert!(!logical_unit(&format!("{}.atto", "é".repeat(510))));
         for unit in ["../main.atto", "/main.atto", "src//main.atto", "src/a:b.atto", "a\\b.atto", "main.ores"] {
             assert!(emit(CHAIN, unit).is_err(), "{unit}");
         }
