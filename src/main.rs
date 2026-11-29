@@ -10,6 +10,7 @@ mod functional_pipelines;
 mod isolate;
 pub mod layout;
 mod linked_native;
+mod index_declarations_v1;
 mod module_link;
 mod namespace_provider;
 #[allow(dead_code)]
@@ -216,6 +217,26 @@ fn run() -> Result<(), String> {
     let mode = argv.next().ok_or(
         "usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-contextual-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object <file.atto|file.ores> [i64 args...] or hotload-capabilities",
     )?.into_string().map_err(|_| "invalid command mode encoding")?;
+    // Host-only declaration facts use the same bounded file admission as the
+    // ordinary compiler, without creating executable code.
+    if mode == "--index-facts-v1" {
+        let path = std::path::PathBuf::from(argv.next().ok_or("missing source file")?);
+        let unit = argv.next().ok_or("missing logical unit")?
+            .into_string().map_err(|_| "invalid logical unit encoding")?;
+        if argv.next().is_some() {
+            return Err("unexpected index arguments".into());
+        }
+        let mut bytes = Vec::new();
+        open_source_file(&path)?.take(1024 * 1024 + 1)
+            .read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        if bytes.len() > 1024 * 1024 {
+            return Err("source exceeds 1 MiB limit".into());
+        }
+        let source = std::str::from_utf8(&bytes).map_err(|_| "source is not valid UTF-8")?;
+        let facts = index_declarations_v1::emit(source, &unit)?;
+        return std::io::stdout().lock().write_all(facts.as_bytes())
+            .map_err(|e| e.to_string());
+    }
     // Explicit trusted-host adapter. No file discovery, JIT or implicit imports.
     if mode == "emit-namespace-provider-object" {
         let namespace = argv
