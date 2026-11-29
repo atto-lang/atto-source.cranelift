@@ -80,6 +80,17 @@ jobs:
           cargo run --locked --quiet --bin orescranelift -- ir "$SOURCE" > /tmp/atto-cranelift.clif
           test -s /tmp/atto-cranelift.clif
           grep -q 'function' /tmp/atto-cranelift.clif
+      - name: Execute shared virtual-device scalar admission fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git hash-object tests/fixtures/vrtl_admission.atto)" = "87cbbdcabc55fb25ffda29c54519769fd7f0a339"
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          cp tests/fixtures/vrtl_admission.atto "$work/main.atto"
+          printf '\npub fnc main(): int { return vrtl_fixture(); }\n' >> "$work/main.atto"
+          test "$(cargo run --locked --quiet --bin orescranelift -- run "$work/main.atto")" = "42"
+          echo "VRTL_GUEST_EXECUTED backend=cranelift result=42"
       - name: Ensure unsupported source never produces a guest value
         shell: bash
         run: |
