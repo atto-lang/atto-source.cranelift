@@ -649,7 +649,7 @@ fn prepare_function(
         // Imports are declared before any body is emitted, supporting
         // call-graph forward references and the separately validated named self edge.
         let mut refs = HashMap::new();
-        for target in program.iter().filter(|f| f.name != "main") {
+        for target in program.iter().filter(|f| f.name != "main" && ids.contains_key(&f.name)) {
             let func_id = ids[&target.name];
             let func_ref = module.declare_func_in_func(func_id, &mut ctx.func);
             refs.insert(target.name.clone(), (func_ref, target.params.clone()));
