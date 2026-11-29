@@ -76,8 +76,8 @@ jobs:
         run: |
           set -euo pipefail
           SOURCE=tests/fixtures/clients-scalar-v1/01-precedence.ores
-          test "$(cargo run --locked --quiet -- run "$SOURCE")" = "14"
-          cargo run --locked --quiet -- ir "$SOURCE" > /tmp/atto-cranelift.clif
+          test "$(cargo run --locked --quiet --bin orescranelift -- run "$SOURCE")" = "14"
+          cargo run --locked --quiet --bin orescranelift -- ir "$SOURCE" > /tmp/atto-cranelift.clif
           test -s /tmp/atto-cranelift.clif
           grep -q 'function' /tmp/atto-cranelift.clif
       - name: Ensure unsupported source never produces a guest value
@@ -85,7 +85,7 @@ jobs:
         run: |
           set -euo pipefail
           set +e
-          cargo run --locked --quiet -- run tests/fixtures/clients-scalar-v1/07-unknown-reject.ores > /tmp/atto-rejected-stdout 2> /tmp/atto-rejected-stderr
+          cargo run --locked --quiet --bin orescranelift -- run tests/fixtures/clients-scalar-v1/07-unknown-reject.ores > /tmp/atto-rejected-stdout 2> /tmp/atto-rejected-stderr
           result=$?
           set -e
           test "$result" = 1

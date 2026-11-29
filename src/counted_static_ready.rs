@@ -215,7 +215,9 @@ impl Parser {
             return Ok("channel");
         }
         if self.eat("Future") {
-            if !self.eat("<") { return Ok("inferFuture"); }
+            if !self.eat("<") {
+                return Ok("inferFuture");
+            }
             if self.eat("Array") {
                 self.need("<")?;
                 self.need("int")?;
@@ -492,8 +494,8 @@ impl Parser {
         }
         Ok(out)
     }
-    // An explicit scalar await consumes only a live scalar Future or a
-    // closed default projection. It never drives a pending counted plan.
+    // Consume only a live scalar Future or a closed default projection.
+    // An outstanding counted plan retains exclusive admission.
     fn scalar_await(&mut self) -> R<Expr> {
         if self.pending.is_some() {
             return Err(err("await outstanding batch first"));
@@ -515,9 +517,14 @@ impl Parser {
         }
     }
     fn default_scalar(&mut self) -> R<Expr> {
-        if self.eat("<") { self.need("int")?; self.need(">")?; }
+        if self.eat("<") {
+            self.need("int")?;
+            self.need(">")?;
+        }
         let over = self.eat("over");
-        if !over { self.need("{")?; }
+        if !over {
+            self.need("{")?;
+        }
         self.need("default")?;
         self.need(":")?;
         self.need("->")?;
@@ -574,13 +581,20 @@ impl Parser {
                     look += 3;
                 }
                 if self.tokens.get(look).is_some_and(|s| s == "(") {
-                    if t == "future" { return Err(err("expected scalar Future")); }
+                    if t == "future" {
+                        return Err(err("expected scalar Future"));
+                    }
                     let p = self.plan()?;
                     self.pending = Some(n.clone());
                     Slot::Pending(p)
                 } else {
-                    if t == "pending" { return Err(err("expected counted Future")); }
-                    Slot::Future { value: self.default_scalar()?, retired: false }
+                    if t == "pending" {
+                        return Err(err("expected counted Future"));
+                    }
+                    Slot::Future {
+                        value: self.default_scalar()?,
+                        retired: false,
+                    }
                 }
             }
             "array" => {
@@ -606,8 +620,8 @@ impl Parser {
                 Slot::Array(self.drive(p)?)
             }
             "int" => {
-                // Admit a standalone awaited scalar initializer only. Other
-                // expression positions retain their existing effect fences.
+                // Only a standalone await initializer is admitted. The
+                // surrounding binding still requires a terminating semicolon.
                 let v = if self.eat("await") {
                     self.scalar_await()?
                 } else {
