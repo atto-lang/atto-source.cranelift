@@ -22,11 +22,30 @@ fn aggregate_objects_are_memory_independent_and_execute() {
         .args(["-std=c11","-Wall","-Wextra","-Werror","-pedantic"])
         .arg(&guard_source).arg("-o").arg(&guard).output().unwrap();
     assert!(build_guard.status.success(), "{}", String::from_utf8_lossy(&build_guard.stderr));
+    // Calibrate the linker interception, not just the wrapper bodies.
+    // A separate translation unit has unresolved ordinary allocation calls.
+    let calibration_src=dir.join("calibration.c");
+    let calibration_obj=dir.join("calibration.o");
+    fs::write(&calibration_src, r#"
+#include <stdlib.h>
+#include <assert.h>
+void atto_calibrate_allocations(void) {
+  void *p = malloc(16); assert(p);
+  p = realloc(p,32); assert(p); free(p);
+  p = calloc(2,8); assert(p); free(p);
+  p = aligned_alloc(16,32); assert(p); free(p);
+}
+"#).unwrap();
+    let calibration=Command::new("cc")
+        .args(["-std=c11","-Wall","-Wextra","-Werror","-fno-builtin","-c"])
+        .arg(&calibration_src).arg("-o").arg(&calibration_obj).output().unwrap();
+    assert!(calibration.status.success(), "{}", String::from_utf8_lossy(&calibration.stderr));
     fs::write(&c, r#"
 #include <stdint.h>
 #include <stdlib.h>
 #include <assert.h>
 extern int32_t oreslang_scalar_entry(int64_t,int64_t,int64_t,int64_t,int64_t*);
+extern void atto_calibrate_allocations(void);
 static unsigned allocations, frees;
 static int counting;
 void *__real_malloc(size_t);
@@ -43,10 +62,7 @@ int main(int argc, char **argv) {
   assert(argc == 2);
   int64_t expected = strtoll(argv[1], 0, 10);
   counting = 1;
-  void *p = __wrap_malloc(16); assert(p);
-  p = __wrap_realloc(p,32); assert(p); __wrap_free(p);
-  p = __wrap_calloc(2,8); assert(p); __wrap_free(p);
-  p = __wrap_aligned_alloc(16,32); assert(p); __wrap_free(p);
+  atto_calibrate_allocations();
   counting = 0;
   assert(allocations==4 && frees==3);
   allocations = frees = 0;
@@ -85,7 +101,7 @@ int main(int argc, char **argv) {
         let symbols=Command::new("nm").arg("-u").arg(&obj).output().unwrap();
         assert!(symbols.status.success());
         assert!(symbols.stdout.is_empty(), "unexpected external symbol: {}",String::from_utf8_lossy(&symbols.stdout));
-        let link=Command::new("cc").args(["-std=c11","-Wall","-Wextra","-Werror","-Wl,--wrap=malloc","-Wl,--wrap=calloc","-Wl,--wrap=realloc","-Wl,--wrap=aligned_alloc","-Wl,--wrap=free"]).arg(&c).arg(&obj).arg("-o").arg(&exe).output().unwrap();
+        let link=Command::new("cc").args(["-std=c11","-Wall","-Wextra","-Werror","-Wl,--wrap=malloc","-Wl,--wrap=calloc","-Wl,--wrap=realloc","-Wl,--wrap=aligned_alloc","-Wl,--wrap=free"]).arg(&c).arg(&calibration_obj).arg(&obj).arg("-o").arg(&exe).output().unwrap();
         assert!(link.status.success(), "{}",String::from_utf8_lossy(&link.stderr));
         assert!(Command::new(&exe).arg(expected).status().unwrap().success());
     }
