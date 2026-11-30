@@ -191,4 +191,15 @@ mod vrtl_lifecycle_tests {
             run(&format!("matrix-state-{state}"), &body);
         }
     }
+    #[test]
+    fn nested_else_fallthrough_and_rejection() {
+        run("nested-else", "if true then if false then return 1; fi else if true then return 2; fi fi return 42;");
+        for body in ["if true then if false then return 1; fi fi",
+                     "if !1 then return 1; fi return 42;",
+                     "if true then return 1; else return 2; fi return 42;"] {
+            let source = format!("pub fnc main(): int {{ {body} }}");
+            assert!(LinkedObjectSession::default().build(&source, true).is_err(), "{body}");
+        }
+    }
+
 }
