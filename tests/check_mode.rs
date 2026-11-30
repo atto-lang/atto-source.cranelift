@@ -108,24 +108,41 @@ fn check_rejects_runtime_arguments_and_missing_sources_before_guest() {
 
 #[test]
 fn index_facts_cli_checked_chain_and_ordinary_ir_stability() {
-    let source = Source::new("fnc increment(int input): int { return input + 1; }\nfnc twice(int input): int { return input + input; }\nfnc main(): int { return twice(increment(10)); }\n");
+    let source = Source::new(
+        "fnc increment(int input): int { return input + 1; }\nfnc twice(int input): int { return input + input; }\nfnc main(): int { return twice(increment(10)); }\n",
+    );
     let invoke = |mode: &str, logical: Option<&str>| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_orescranelift"));
         cmd.arg(mode).arg(&source.0);
-        if let Some(unit) = logical { cmd.arg(unit); }
+        if let Some(unit) = logical {
+            cmd.arg(unit);
+        }
         cmd.output().unwrap()
     };
     let before = invoke("ir", None);
-    assert!(before.status.success(), "{}", String::from_utf8_lossy(&before.stderr));
+    assert!(
+        before.status.success(),
+        "{}",
+        String::from_utf8_lossy(&before.stderr)
+    );
     assert!(!before.stdout.is_empty());
     let facts = invoke("--index-facts-v1", Some("src/scalar_chain.atto"));
-    assert!(facts.status.success(), "{}", String::from_utf8_lossy(&facts.stderr));
+    assert!(
+        facts.status.success(),
+        "{}",
+        String::from_utf8_lossy(&facts.stderr)
+    );
     assert!(facts.stderr.is_empty());
     let jsonl = std::str::from_utf8(&facts.stdout).unwrap();
     assert_eq!(jsonl.lines().count(), 6);
-    assert!(jsonl.contains(r#""source_sha256":"0f1e58f6498709a43f27e086211ab9cf9290ea8b01ec2c7678326669c1472ea6""#));
+    assert!(jsonl.contains(
+        r#""source_sha256":"0f1e58f6498709a43f27e086211ab9cf9290ea8b01ec2c7678326669c1472ea6""#
+    ));
     assert_eq!(jsonl.matches(r#""coverage":"partial""#).count(), 3);
-    assert_eq!(facts.stdout, invoke("--index-facts-v1", Some("src/scalar_chain.atto")).stdout);
+    assert_eq!(
+        facts.stdout,
+        invoke("--index-facts-v1", Some("src/scalar_chain.atto")).stdout
+    );
     let after = invoke("ir", None);
     assert!(after.status.success());
     assert_eq!(before.stdout, after.stdout);
@@ -137,7 +154,11 @@ fn index_facts_cli_checked_chain_and_ordinary_ir_stability() {
     assert!(missing.stdout.is_empty());
     let invalid = Source::new("fnc main(): int { return missing; }");
     let output = Command::new(env!("CARGO_BIN_EXE_orescranelift"))
-        .arg("--index-facts-v1").arg(&invalid.0).arg("main.atto").output().unwrap();
+        .arg("--index-facts-v1")
+        .arg(&invalid.0)
+        .arg("main.atto")
+        .output()
+        .unwrap();
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
 }
