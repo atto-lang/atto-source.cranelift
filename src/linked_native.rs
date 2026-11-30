@@ -813,14 +813,17 @@ mod tests {
             }
             source.push_str("pub fnc main():int{return f0(0)+f1(0)+f2(0);}");
             let program = parse_linked_native(&source, &[]).expect("closed scalar declarations");
-            let expected = (0..3).try_fold(0i64, |sum, node| {
-                value(edges, node, 0).map(|v| sum + v)
-            });
+            let expected =
+                (0..3).try_fold(0i64, |sum, node| value(edges, node, 0).map(|v| sum + v));
             let actual = validate(&program);
             match expected {
                 Some(want) => {
                     actual.expect("acyclic graph");
-                    assert_eq!(compile(&program).unwrap().run(&[]), Ok(want), "edges={edges}");
+                    assert_eq!(
+                        compile(&program).unwrap().run(&[]),
+                        Ok(want),
+                        "edges={edges}"
+                    );
                     accepted += 1;
                 }
                 None => {

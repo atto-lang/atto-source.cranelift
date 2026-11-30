@@ -29,7 +29,9 @@ fn expr_depth(e: &Expr, earlier: &[usize]) -> Result<usize, String> {
             Ok(expr_depth(left, earlier)?.max(expr_depth(right, earlier)?))
         }
         Expr::Call(i, args) => {
-            let mut depth = *earlier.get(*i).ok_or("E_NATIVE_READONLY: invalid call rank")?;
+            let mut depth = *earlier
+                .get(*i)
+                .ok_or("E_NATIVE_READONLY: invalid call rank")?;
             // Arguments execute before the callee frame becomes live.
             for arg in args {
                 if let Arg::Int(e) = arg {
@@ -297,13 +299,18 @@ mod tests {
         let shallow = S.replace("forward(p) + get(p)", "get(p) + get(p)");
         let (_, facts) = object_with_receipt(&parse(&shallow).unwrap()).unwrap();
         assert_eq!(facts.guest_call_depth, 2);
-        let wider = S.replace("pub let int value", "pub let int other = 0; pub let int value");
+        let wider = S.replace(
+            "pub let int value",
+            "pub let int other = 0; pub let int value",
+        );
         let (_, facts) = object_with_receipt(&parse(&wider).unwrap()).unwrap();
         assert_eq!(facts.root_payload_bytes, 24);
-        let nested = S.replace(
-            "pub fnc main()",
-            "fnc scalar(Parcel p, int n): int { return n; } pub fnc main()",
-        ).replace("forward(p) + get(p)", "scalar(p, forward(p)) + get(p)");
+        let nested = S
+            .replace(
+                "pub fnc main()",
+                "fnc scalar(Parcel p, int n): int { return n; } pub fnc main()",
+            )
+            .replace("forward(p) + get(p)", "scalar(p, forward(p)) + get(p)");
         let (_, facts) = object_with_receipt(&parse(&nested).unwrap()).unwrap();
         assert_eq!(facts.guest_call_depth, 3);
     }
@@ -314,9 +321,20 @@ mod tests {
         assert!(receipt(S).contains("ATTO_READONLY_RESOURCE_V1 root_objects=1 root_payload_bytes=16 guest_call_depth=3 heap_ops=0"));
         let leaf = S.replace("forward(p) + get(p)", "get(p) + get(p)");
         assert!(receipt(&leaf).contains("ATTO_READONLY_RESOURCE_V1 root_objects=1 root_payload_bytes=16 guest_call_depth=2 heap_ops=0"));
-        let wide = S.replace("pub let int value = 21;", "pub let int value = 21; pub let int extra = 0;");
+        let wide = S.replace(
+            "pub let int value = 21;",
+            "pub let int value = 21; pub let int extra = 0;",
+        );
         assert!(receipt(&wide).contains("ATTO_READONLY_RESOURCE_V1 root_objects=1 root_payload_bytes=24 guest_call_depth=3 heap_ops=0"));
-        let nested = S.replace("pub fnc main", "fnc combine(Parcel p, int x): int { return p.value + x; } pub fnc main").replace("return forward(p) + get(p);", "return combine(p, forward(p));");
+        let nested = S
+            .replace(
+                "pub fnc main",
+                "fnc combine(Parcel p, int x): int { return p.value + x; } pub fnc main",
+            )
+            .replace(
+                "return forward(p) + get(p);",
+                "return combine(p, forward(p));",
+            );
         assert!(receipt(&nested).contains("ATTO_READONLY_RESOURCE_V1 root_objects=1 root_payload_bytes=16 guest_call_depth=3 heap_ops=0"));
         let (bytes, facts, ir) = object_with_evidence(&parse(S).unwrap()).unwrap();
         assert!(!bytes.is_empty());
