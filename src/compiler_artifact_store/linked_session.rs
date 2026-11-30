@@ -97,7 +97,7 @@ fn encode(entries:&Entries)->Option<Vec<u8>>{
 }
 
 pub struct PersistentLinkedSession{
-    store:ArtifactStore,authority:Authority,scope:String,cache_key:[u8;32],
+    store:ArtifactStore,authority:Authority,scope:String,cache_key:[u8;32],linked_key:[u8;32],
 }
 impl PersistentLinkedSession{
     /// The host independently attests the immutable compiler installation
@@ -107,21 +107,43 @@ impl PersistentLinkedSession{
         let store=ArtifactStore::open(cache).map_err(|e|e.to_string())?;
         let authority=Authority::open(authority).map_err(|e|e.to_string())?;
         authority.distinct_from(&store).map_err(|e|e.to_string())?;
+        let make_key=|stage:&str|->Result<[u8;32],String>{
         let encoded=key::encode(&key::Input{
-            stage:"linked-native-object-generation-v1",owner:scope,unit_kind:"source-unit",unit,compiler,toolchain,
+            stage,owner:scope,unit_kind:"source-unit",unit,compiler,toolchain,
             target:&hex_digest(b"linux-x86_64"),configuration:&hex_digest(b"closed-linked-scalar-pic-v1"),
             sources:&hex_digest(b"generation-by-exact-partition-v1"),bindings:&hex_digest(b"checked-direct-local-abi"),
             generated:None,dependencies:&[],
         }).map_err(str::to_owned)?;
         let mut cache_key=[0;32];
         for (i,b) in cache_key.iter_mut().enumerate(){*b=u8::from_str_radix(&encoded[2*i..2*i+2],16).map_err(|e|e.to_string())?;}
-        Ok(Self{store,authority,scope:scope.into(),cache_key})
+        Ok(cache_key)
+        };
+        let cache_key=make_key("linked-native-object-generation-v1")?;
+        let linked_key=make_key("linked-native-link-qualified-generation-v1")?;
+        Ok(Self{store,authority,scope:scope.into(),cache_key,linked_key})
     }
     pub fn build(&self,source:&str,current_pin:&[u8;32],master:[u8;32],cold:bool)->Result<ObjectBuild,String>{
+        self.build_inner(source,current_pin,master,cold,&self.cache_key,|_|Ok(()))
+            .map(|(generation,())|generation)
+    }
+    /// The trusted host linker must consume the whole current object set
+    /// and return the bounded bytes of an actually linked executable, or
+    /// return an error. Caller attests the full immutable installation.
+    /// No executable is persisted; separate cache stage from object-only.
+    pub fn build_executable(&self,source:&str,current_pin:&[u8;32],master:[u8;32],cold:bool,
+        link:impl FnOnce(&[Vec<u8>])->Result<Vec<u8>,String>)->Result<(ObjectBuild,Vec<u8>),String>{
+        self.build_inner(source,current_pin,master,cold,&self.linked_key,|objects|{
+            let executable=link(objects)?;
+            if executable.is_empty()||executable.len()>16*1024*1024{return Err(error("executable budget"));}
+            Ok(executable)
+        })
+    }
+    fn build_inner<T>(&self,source:&str,current_pin:&[u8;32],master:[u8;32],cold:bool,
+        cache_key:&[u8;32],finish:impl FnOnce(&[Vec<u8>])->Result<T,String>)->Result<(ObjectBuild,T),String>{
         let (program,bindings)=aot_objects::plan(source)?;
         let lease=self.authority.lease(&self.scope,current_pin,master).map_err(|e|e.to_string())?;
         let secret=lease.secret();
-        let old=if cold{None}else{self.store.load(&self.cache_key,&secret).map_err(|e|e.to_string())?};
+        let old=if cold{None}else{self.store.load(cache_key,&secret).map_err(|e|e.to_string())?};
         let prior=match &old{Some(bytes)=>decode(bytes)?,None=>BTreeMap::new()};
         let mut next=Entries::new();let mut objects=Vec::new();let (mut compiled,mut reused)=(0,0);
         for (f,abi) in program.iter().zip(&bindings){
@@ -131,18 +153,19 @@ impl PersistentLinkedSession{
             if next.insert(k,bytes.clone()).is_some(){return Err(error("duplicate current partition"));}
             objects.push(bytes);
         }
-        // One authenticated payload after all object emission succeeds.
-        // The caller links the returned whole generation. Concurrent stale
-        // writers can cause safe misses, not a mixed generation; revision
-        // monotonicity and linker transaction are not yet implemented.
+        // In the link-qualified stage, execute the trusted linker before
+        // publication, including on cache hits. Authority lease stays live.
+        // Stale concurrent source writers can still cause safe cache misses;
+        // no monotonic revision or crash-consistency claim.
+        let artifact=finish(&objects)?;
         let retained=if let Some(bytes)=encode(&next){
             if old.as_deref()!=Some(bytes.as_slice()){
-                let envelope=receipt::seal(&self.cache_key,&bytes,&secret).map_err(str::to_owned)?;
-                self.store.publish(&self.cache_key,&envelope,&secret).map_err(|e|e.to_string())?;
+                let envelope=receipt::seal(cache_key,&bytes,&secret).map_err(str::to_owned)?;
+                self.store.publish(cache_key,&envelope,&secret).map_err(|e|e.to_string())?;
             }
             true
         }else{false};
-        Ok(ObjectBuild{objects,compiled,reused,retained})
+        Ok((ObjectBuild{objects,compiled,reused,retained},artifact))
     }
 }
 #[cfg(test)]
@@ -211,5 +234,42 @@ mod tests{
         let (a,abi)=aot_objects::plan(A).unwrap();let (b,bb)=aot_objects::plan(REVERSED).unwrap();
         let ka:Vec<_>=a.iter().zip(&abi).map(|(f,b)|partition(f,b).unwrap()).collect();
         let kb:Vec<_>=b.iter().zip(&bb).map(|(f,b)|partition(f,b).unwrap()).collect();assert_eq!(ka,kb);
+    }
+
+    fn link(objects:&[Vec<u8>],omit_entry:bool)->Result<Vec<u8>,String>{
+        let t=temp();let host=t.0.join("host.c");let bin=t.0.join("guest");
+        fs::write(&host,"#include <stdint.h>\nextern int32_t atto_link_entry(int64_t,int64_t,int64_t,int64_t,int64_t*);\nint main(void){int64_t v=-1;return atto_link_entry(0,0,0,0,&v)==0?(int)v:255;}\n").unwrap();
+        let mut cc=Command::new("cc");cc.arg(host);
+        let count=objects.len()-usize::from(omit_entry);
+        for(i,b)in objects.iter().take(count).enumerate(){let p=t.0.join(format!("{i}.o"));fs::write(&p,b).unwrap();cc.arg(p);}
+        if !cc.arg("-o").arg(&bin).status().unwrap().success(){return Err(error("actual linker failed"));}
+        fs::read(bin).map_err(|e|e.to_string())
+    }
+    fn execute(bytes:&[u8],expected:i32){
+        use std::os::unix::fs::PermissionsExt;
+        let t=temp();let bin=t.0.join("guest");
+        fs::write(&bin,bytes).unwrap();fs::set_permissions(&bin,fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(Command::new(bin).status().unwrap().code(),Some(expected));
+    }
+    #[test]
+    fn link_qualified_publication_and_native_failure(){
+        let t=temp();initialize(&t.0);let s=open(&t.0);
+        assert_ne!(s.cache_key,s.linked_key);
+        let slot=t.0.join("cache").join(super::super::slot(&s.linked_key));
+        assert!(s.build_executable(A,&pin(),MASTER,false,|o|link(o,true)).err().unwrap().contains("actual linker failed"));
+        assert!(!slot.exists());
+        let (a,exe)=s.build_executable(A,&pin(),MASTER,false,|o|link(o,false)).unwrap();
+        assert_eq!((a.compiled,a.reused,a.retained),(3,0,true));execute(&exe,42);
+        let before=fs::read(&slot).unwrap();let inode=fs::metadata(&slot).unwrap().ino();
+        let edit=REVERSED.replace("x+39","x+40");
+        assert!(s.build_executable(&edit,&pin(),MASTER,false,|o|link(o,true)).is_err());
+        assert!(s.build_executable(&edit,&pin(),MASTER,false,|_|Ok(Vec::new())).is_err());
+        assert_eq!(fs::read(&slot).unwrap(),before);assert_eq!(fs::metadata(&slot).unwrap().ino(),inode);
+        let (b,exe)=s.build_executable(REVERSED,&pin(),MASTER,false,|o|link(o,false)).unwrap();
+        assert_eq!((b.compiled,b.reused),(0,3));execute(&exe,42);
+        assert_eq!(fs::read(&slot).unwrap(),before);assert_eq!(fs::metadata(&slot).unwrap().ino(),inode);
+        let (c,exe)=s.build_executable(&edit,&pin(),MASTER,false,|o|link(o,false)).unwrap();
+        assert_eq!((c.compiled,c.reused),(1,2));execute(&exe,43);
+        println!("CLIF_LINK_TRANSACTION|failed_initial=absent|failed_edit=preserved|guest=42/43");
     }
 }
