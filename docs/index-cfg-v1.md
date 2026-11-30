@@ -16,3 +16,7 @@ Native compiler emission uses signed-overflow instructions for the checked
 arithmetic labels. The adapter and native regression tests are authored
 but NOT_EXECUTED (local Rust/Cargo unavailable). No actual Cranelift
 compiler, guest, arithmetic trap equivalence or G8 certification claim.
+
+## Checked arithmetic guest correlation (candidate)
+
+New `tests/index_cfg_checked_arithmetic_aot.rs` uses the same six public scalar source forms as JS #404. Add/subtract/multiply and intermediate-overflow CFG operations are correlated to actual native objects linked at -O0/-O2 with the existing checked scalar status ABI. Division is explicitly denied by this CFG projection while the ordinary AOT lane must still execute its positive and zero-divisor controls. No check elision, no proof admission and no cross-backend parity claim until exact-head execution. Run `cargo test --locked --test index_cfg_checked_arithmetic_aot -- --nocapture` on an admitted native runner.
