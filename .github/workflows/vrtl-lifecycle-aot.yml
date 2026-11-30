@@ -1,0 +1,30 @@
+name: Cranelift linked AOT lifecycle guest
+on:
+  pull_request:
+    paths:
+      - 'tests/vrtl-lifecycle/**'
+      - 'src/linked_aot_objects.rs'
+      - '.github/workflows/vrtl-lifecycle-aot.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact compiler and fixture
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          test "$(git hash-object tests/vrtl-lifecycle/lifecycle.atto)" = "b2e900250142f1d2b0a05d503427c1da5e1d5aec"
+          git rev-parse HEAD HEAD^{tree}
+          rustc --version
+          cc --version
+      - name: Compile, link and execute lifecycle AOT objects
+        run: cargo test --locked --bin orescranelift vrtl_lifecycle_tests -- --nocapture
