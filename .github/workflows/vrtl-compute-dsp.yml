@@ -23,7 +23,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           test "$(git hash-object tests/fixtures/vrtl-compute.atto)" = "41d2d2996afd7da02b57ddccb6c80ab5baf4b462"
-          test "$(git hash-object tests/fixtures/vrtl-dsp.atto)" = "f26f66f85073fc9378487671913f7f3675f5146d"
+          test "$(git hash-object tests/fixtures/vrtl-dsp.atto)" = "db4f9b451b28dfe5bfb3383febd05d37999dc0db"
       - name: Execute native scalar guests
         run: |
           set -euo pipefail
