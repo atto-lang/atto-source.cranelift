@@ -27,4 +27,12 @@ jobs:
           test "$(git hash-object tests/vrtl-policy/dsp.atto)" = "db4f9b451b28dfe5bfb3383febd05d37999dc0db"
           test "$(git hash-object tests/vrtl-policy/compute.atto)" = "41d2d2996afd7da02b57ddccb6c80ab5baf4b462"
       - name: Compile link and execute actual AOT guests
-        run: cargo test --locked --bin orescranelift vrtl_policy_tests -- --nocapture
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          cargo test --locked --bin orescranelift vrtl_policy_tests -- --nocapture --test-threads=1 2>&1 | tee "$log"
+          test "$(grep -Ec '^test result: ok\. 4 passed; 0 failed; 0 ignored; 0 measured; [0-9]+ filtered out;' "$log")" = 1
+          for fixture in restart clock dsp compute; do
+            test "$(grep -Ec "VRTL_CRANELIFT_POLICY name=${fixture} result=42 objects=[1-9][0-9]* stack_kib=256$" "$log")" = 1
+          done
