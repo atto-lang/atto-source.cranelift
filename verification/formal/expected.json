@@ -22,6 +22,21 @@
       "sat"
     ]
   },
+  "checked-scalar-rewrite-v1.smt2": {
+    "blob": "6e9c98de593388051ed31075fde68da8494956c3",
+    "unsat": 3,
+    "sat": 5,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
   "closed-result-order-v1.smt2": {
     "blob": "aed8bc125f2b6bc76e79ac6cdd773ef2efe79877",
     "unsat": 7,

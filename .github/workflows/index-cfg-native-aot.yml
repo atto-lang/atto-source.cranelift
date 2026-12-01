@@ -5,6 +5,7 @@ on:
       - 'src/**'
       - 'tests/index_cfg_checked_arithmetic_aot.rs'
       - 'verification/formal/checked-scalar-outcomes-v1.smt2'
+      - 'verification/formal/checked-scalar-rewrite-v1.smt2'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - '.github/workflows/index-cfg-native-aot.yml'
@@ -32,8 +33,6 @@ jobs:
           cargo test --locked --test index_cfg_checked_arithmetic_aot -- --nocapture | tee "$RUNNER_TEMP/cfg-aot.log"
           grep -F 'CFG_AOT_SCALAR cases=6 native_executions=12' "$RUNNER_TEMP/cfg-aot.log"
           grep -F 'CFG_AOT_BOUNDARY_MATRIX cases=324 guest_calls=648 success=240 overflow=75 zero=9' "$RUNNER_TEMP/cfg-aot.log"
-          cargo test --locked --bin orescranelift linked_native::aot_objects::tests::gradual_combined_cfg_and_linked_aot -- --nocapture | tee "$RUNNER_TEMP/combined-aot.log"
-          grep -Fx 'GRADUAL_COMBINED_CFG_AOT_PASS fixtures=4 native_executions=8' "$RUNNER_TEMP/combined-aot.log"
           cargo test --locked --lib linked_native::aot_objects::tests::gradual_combined_cfg_and_linked_aot -- --nocapture | tee "$RUNNER_TEMP/combined-lib-aot.log"
           grep -Fx 'GRADUAL_COMBINED_CFG_AOT_PASS fixtures=4 native_executions=8' "$RUNNER_TEMP/combined-lib-aot.log"
           for pin in 7a5e699f38ea0d8b0d29636d203ae9390d818063fc590c8ce3adcb4a702b8570 2a3750957741f172e60a9318691a379850b061d39d92fb5a044350625a662e8f daf102366f2bf8241498ee05ccf819c4cb6cda446996df0871321619fddd55d0; do
@@ -50,3 +49,7 @@ jobs:
           cat "$RUNNER_TEMP/checked-scalar-proof.log"
           printf '%s\n' unsat unsat sat sat unsat sat unsat unsat unsat unsat sat > "$RUNNER_TEMP/checked-scalar-expected.log"
           diff -u "$RUNNER_TEMP/checked-scalar-expected.log" "$RUNNER_TEMP/checked-scalar-proof.log"
+          timeout 30s z3 verification/formal/checked-scalar-rewrite-v1.smt2 > "$RUNNER_TEMP/checked-rewrite-proof.log"
+          cat "$RUNNER_TEMP/checked-rewrite-proof.log"
+          printf '%s\n' unsat unsat sat sat unsat sat sat sat > "$RUNNER_TEMP/checked-rewrite-expected.log"
+          diff -u "$RUNNER_TEMP/checked-rewrite-expected.log" "$RUNNER_TEMP/checked-rewrite-proof.log"
