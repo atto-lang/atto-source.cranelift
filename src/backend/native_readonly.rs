@@ -249,6 +249,12 @@ pub(crate) fn compile(plan: &Plan) -> Result<Compiled, String> {
 pub(crate) fn object_with_receipt(
     plan: &Plan,
 ) -> Result<(Vec<u8>, ReadonlyResourceReceipt), String> {
+    let (bytes, receipt, _) = object_with_evidence(plan)?;
+    Ok((bytes, receipt))
+}
+
+// One verified AOT emission supplies the object, typed receipt, and CLIF.
+fn object_with_evidence(plan: &Plan) -> Result<(Vec<u8>, ReadonlyResourceReceipt, String), String> {
     let receipt = resource_receipt(plan)?;
     let mut flags = settings::builder();
     flags.set("is_pic", "true").map_err(|e| e.to_string())?;
@@ -259,9 +265,14 @@ pub(crate) fn object_with_receipt(
     let builder = ObjectBuilder::new(isa, "atto_readonly", default_libcall_names())
         .map_err(|e| e.to_string())?;
     let mut module = ObjectModule::new(builder);
-    lower(plan, &mut module, Linkage::Export)?;
+    let (_, mut ir) = lower(plan, &mut module, Linkage::Export)?;
     let bytes = module.finish().emit().map_err(|e| e.to_string())?;
-    Ok((bytes, receipt))
+    ir.push_str(&format!("\n; ATTO_READONLY_RESOURCE_V1 root_objects={} root_payload_bytes={} guest_call_depth={} heap_ops={}\n",
+        receipt.root_objects, receipt.root_payload_bytes, receipt.guest_call_depth, receipt.heap_ops));
+    Ok((bytes, receipt, ir))
+}
+pub(crate) fn verified_ir(plan: &Plan) -> Result<String, String> {
+    object_with_evidence(plan).map(|(_, _, ir)| ir)
 }
 #[cfg(test)]
 mod tests {
@@ -301,6 +312,32 @@ mod tests {
     }
 
     #[test]
+    fn readonly_resource_receipt_from_verified_aot_lowering() {
+        let receipt = |source: &str| verified_ir(&parse(source).unwrap()).unwrap();
+        assert!(receipt(S).contains("ATTO_READONLY_RESOURCE_V1 root_objects=1 root_payload_bytes=16 guest_call_depth=3 heap_ops=0"));
+        let leaf = S.replace("forward(p) + get(p)", "get(p) + get(p)");
+        assert!(receipt(&leaf).contains("ATTO_READONLY_RESOURCE_V1 root_objects=1 root_payload_bytes=16 guest_call_depth=2 heap_ops=0"));
+        let wide = S.replace(
+            "pub let int value = 21;",
+            "pub let int value = 21; pub let int extra = 0;",
+        );
+        assert!(receipt(&wide).contains("ATTO_READONLY_RESOURCE_V1 root_objects=1 root_payload_bytes=24 guest_call_depth=3 heap_ops=0"));
+        let nested = S
+            .replace(
+                "pub fnc main",
+                "fnc combine(Parcel p, int x): int { return p.value + x; } pub fnc main",
+            )
+            .replace(
+                "return forward(p) + get(p);",
+                "return combine(p, forward(p));",
+            );
+        assert!(receipt(&nested).contains("ATTO_READONLY_RESOURCE_V1 root_objects=1 root_payload_bytes=16 guest_call_depth=3 heap_ops=0"));
+        let (bytes, facts, ir) = object_with_evidence(&parse(S).unwrap()).unwrap();
+        assert!(!bytes.is_empty());
+        assert_eq!(facts.root_payload_bytes, 16);
+        assert!(ir.contains("explicit_slot"));
+    }
+    #[test]
     fn readonly_class_native_jit_and_object() {
         let plan = parse(S).unwrap();
         let compiled = compile(&plan).unwrap();
@@ -308,11 +345,7 @@ mod tests {
         assert_eq!(compiled.clif.matches("explicit_slot").count(), 1);
         assert!(compiled.clif.contains("load.i64"));
         assert!(compiled.clif.contains("stack_addr"));
-        assert!(
-            !crate::backend::emit_readonly_plan(&plan)
-                .unwrap()
-                .is_empty()
-        );
+        assert!(!crate::backend::emit_readonly_plan(&plan).unwrap().is_empty());
         let overflow = S.replace("value = 21", "value = 9223372036854775807");
         assert!(
             compile(&parse(&overflow).unwrap())
@@ -348,11 +381,7 @@ mod mixed_tests {
         assert_eq!(c.run(&[]).unwrap(), 42);
         assert_eq!(c.clif.matches("explicit_slot").count(), 1);
         assert!(c.clif.contains("load.i64"));
-        assert!(
-            !crate::backend::emit_readonly_plan(&parse(S).unwrap())
-                .unwrap()
-                .is_empty()
-        );
+        assert!(!crate::backend::emit_readonly_plan(&parse(S).unwrap()).unwrap().is_empty());
         let over = S.replace("value = 20", "value = 9223372036854775807");
         assert!(compile(&parse(&over).unwrap()).unwrap().run(&[]).is_err());
         assert_eq!(c.run(&[]).unwrap(), 42);

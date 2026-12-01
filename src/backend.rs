@@ -1099,6 +1099,11 @@ pub fn emit_readonly_plan(plan: &ReadonlyPlan) -> Result<Vec<u8>, String> {
     emit_readonly_plan_with_receipt(plan).map(|(object, _)| object)
 }
 
+/// Return verified readonly CLIF and typed resource receipt through the AOT path.
+pub fn readonly_plan_ir(plan: &ReadonlyPlan) -> Result<String, String> {
+    native_readonly::verified_ir(plan)
+}
+
 /// Emit a native object and its logical resource receipt together.
 /// The receipt excludes machine frame sizes, spills and allocator observations.
 pub fn emit_readonly_plan_with_receipt(
