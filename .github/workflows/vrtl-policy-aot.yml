@@ -25,6 +25,7 @@ jobs:
           test "$(git hash-object tests/vrtl-policy/restart.atto)" = "78c5a8202cbd360bbd18959bf86bcc47a47097f3"
           test "$(git hash-object tests/vrtl-policy/clock.atto)" = "283459214b3d0dfcf4ebfed7972693de96736bd5"
           test "$(git hash-object tests/vrtl-policy/dsp.atto)" = "db4f9b451b28dfe5bfb3383febd05d37999dc0db"
+          test "$(git hash-object tests/vrtl-policy/dsp-canonical.atto)" = "82383c52ee509a95df805c33d498d3dc2f4b6a7c"
           test "$(git hash-object tests/vrtl-policy/compute.atto)" = "41d2d2996afd7da02b57ddccb6c80ab5baf4b462"
       - name: Compile link and execute actual AOT guests
         run: |
@@ -32,8 +33,8 @@ jobs:
           log="$(mktemp)"
           trap 'rm -f "$log"' EXIT
           cargo test --locked --bin orescranelift vrtl_policy_tests -- --nocapture --test-threads=1 2>&1 | tee "$log"
-          test "$(grep -Ec '^test result: ok\. 4 passed; 0 failed; 0 ignored; 0 measured; [0-9]+ filtered out;' "$log")" = 1
-          for fixture in restart clock dsp compute; do
+          test "$(grep -Ec '^test result: ok\. 5 passed; 0 failed; 0 ignored; 0 measured; [0-9]+ filtered out;' "$log")" = 1
+          for fixture in restart clock dsp-canonical dsp compute; do
             test "$(grep -Ec "VRTL_CRANELIFT_POLICY name=${fixture} result=42 objects=[1-9][0-9]* stack_kib=256$" "$log")" = 1
           done
       - name: Replay independent DSP arithmetic lemmas (not guest proof)

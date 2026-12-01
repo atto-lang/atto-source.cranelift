@@ -237,6 +237,10 @@ mod vrtl_policy_tests {
         run("clock", include_str!("../tests/vrtl-policy/clock.atto"), "return virtual_clock_fixture();");
     }
     #[test]
+    fn dsp_canonical_fixture() {
+        run("dsp-canonical", include_str!("../tests/vrtl-policy/dsp-canonical.atto"), "return vrtl_dsp_fixture();");
+    }
+    #[test]
     fn dsp_fixture() {
         run("dsp", include_str!("../tests/vrtl-policy/dsp.atto"), "return vrtl_dsp_fixture();");
     }
