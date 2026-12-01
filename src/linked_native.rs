@@ -530,7 +530,9 @@ fn emit_expr(
             let zero = builder.ins().icmp_imm_s(IntCC::Equal, rhs, 0);
             let status = builder.ins().iconst(types::I32, 2);
             let nonzero = builder.create_block();
-            builder.ins().brif(zero, failure, &[BlockArg::Value(status)], nonzero, &[]);
+            builder
+                .ins()
+                .brif(zero, failure, &[BlockArg::Value(status)], nonzero, &[]);
             builder.switch_to_block(nonzero);
             builder.seal_block(nonzero);
             let minimum = builder.ins().icmp_imm_s(IntCC::Equal, lhs, i64::MIN);
@@ -627,7 +629,10 @@ fn emit_expr(
     }
 }
 
-fn signature(module: &impl Module, helper_params: Option<usize>) -> cranelift_codegen::ir::Signature {
+fn signature(
+    module: &impl Module,
+    helper_params: Option<usize>,
+) -> cranelift_codegen::ir::Signature {
     let mut signature = module.make_signature();
     if let Some(n) = helper_params {
         for _ in 0..n {
@@ -656,65 +661,70 @@ struct Prepared {
 }
 
 fn prepare_function(
-    module: &mut impl Module, program: &[ScalarFn], function: &ScalarFn,
-    ids: &HashMap<String,FuncId>,
-    signatures: &HashMap<String,cranelift_codegen::ir::Signature>,
-) -> Result<cranelift_codegen::Context,String> {
-        let is_entry = function.name == "main";
-        let mut ctx = module.make_context();
-        ctx.func.signature = signatures[&function.name].clone();
-        // Imports are declared before any body is emitted, supporting
-        // call-graph forward references and the separately validated named self edge.
-        let mut refs = HashMap::new();
-        for target in program.iter().filter(|f| f.name != "main" && ids.contains_key(&f.name)) {
-            let func_id = ids[&target.name];
-            let func_ref = module.declare_func_in_func(func_id, &mut ctx.func);
-            refs.insert(target.name.clone(), (func_ref, target.params.clone()));
-        }
+    module: &mut impl Module,
+    program: &[ScalarFn],
+    function: &ScalarFn,
+    ids: &HashMap<String, FuncId>,
+    signatures: &HashMap<String, cranelift_codegen::ir::Signature>,
+) -> Result<cranelift_codegen::Context, String> {
+    let is_entry = function.name == "main";
+    let mut ctx = module.make_context();
+    ctx.func.signature = signatures[&function.name].clone();
+    // Imports are declared before any body is emitted, supporting
+    // call-graph forward references and the separately validated named self edge.
+    let mut refs = HashMap::new();
+    for target in program
+        .iter()
+        .filter(|f| f.name != "main" && ids.contains_key(&f.name))
+    {
+        let func_id = ids[&target.name];
+        let func_ref = module.declare_func_in_func(func_id, &mut ctx.func);
+        refs.insert(target.name.clone(), (func_ref, target.params.clone()));
+    }
 
-        let mut fbctx = FunctionBuilderContext::new();
-        let mut b = FunctionBuilder::new(&mut ctx.func, &mut fbctx);
-        let start = b.create_block();
-        let failed = b.create_block();
-        b.append_block_params_for_function_params(start);
-        b.append_block_param(failed, types::I32);
-        b.switch_to_block(start);
-        b.seal_block(start);
-        let params = b.block_params(start).to_vec();
-        let mut scope = HashMap::new();
-        for (position, name) in function.params.iter().enumerate() {
-            scope.insert(name.clone(), params[position]);
-        }
-        if function.name == NAMED_STAGE {
-            scope.insert(NAMED_DEPTH.into(), params[function.params.len()]);
-        }
-        // Native parameters and val initializers are SSA values; every
-        // initializer executes exactly once in the original lexical order.
-        for (name, initializer) in &function.locals {
-            let value = emit_expr(initializer, &mut b, &scope, &refs, failed, 0)?;
-            scope.insert(name.clone(), value);
-        }
-        let value = emit_expr(&function.result, &mut b, &scope, &refs, failed, 0)?;
-        let success = b.ins().iconst(types::I32, 0);
-        if is_entry {
-            b.ins().store(MemFlagsData::new(), value, params[4], 0);
-            b.ins().return_(&[success]);
-        } else {
-            b.ins().return_(&[value, success]);
-        }
+    let mut fbctx = FunctionBuilderContext::new();
+    let mut b = FunctionBuilder::new(&mut ctx.func, &mut fbctx);
+    let start = b.create_block();
+    let failed = b.create_block();
+    b.append_block_params_for_function_params(start);
+    b.append_block_param(failed, types::I32);
+    b.switch_to_block(start);
+    b.seal_block(start);
+    let params = b.block_params(start).to_vec();
+    let mut scope = HashMap::new();
+    for (position, name) in function.params.iter().enumerate() {
+        scope.insert(name.clone(), params[position]);
+    }
+    if function.name == NAMED_STAGE {
+        scope.insert(NAMED_DEPTH.into(), params[function.params.len()]);
+    }
+    // Native parameters and val initializers are SSA values; every
+    // initializer executes exactly once in the original lexical order.
+    for (name, initializer) in &function.locals {
+        let value = emit_expr(initializer, &mut b, &scope, &refs, failed, 0)?;
+        scope.insert(name.clone(), value);
+    }
+    let value = emit_expr(&function.result, &mut b, &scope, &refs, failed, 0)?;
+    let success = b.ins().iconst(types::I32, 0);
+    if is_entry {
+        b.ins().store(MemFlagsData::new(), value, params[4], 0);
+        b.ins().return_(&[success]);
+    } else {
+        b.ins().return_(&[value, success]);
+    }
 
-        b.switch_to_block(failed);
-        let status = b.block_params(failed)[0];
-        if is_entry {
-            b.ins().return_(&[status]);
-        } else {
-            let placeholder = b.ins().iconst(types::I64, 0);
-            b.ins().return_(&[placeholder, status]);
-        }
-        b.seal_all_blocks();
-        b.finalize(module.target_config());
-        cranelift_codegen::verify_function(&ctx.func, module.isa())
-            .map_err(|e| format!("E_LINK_CLIF_VERIFY {e}"))?;
+    b.switch_to_block(failed);
+    let status = b.block_params(failed)[0];
+    if is_entry {
+        b.ins().return_(&[status]);
+    } else {
+        let placeholder = b.ins().iconst(types::I64, 0);
+        b.ins().return_(&[placeholder, status]);
+    }
+    b.seal_all_blocks();
+    b.finalize(module.target_config());
+    cranelift_codegen::verify_function(&ctx.func, module.isa())
+        .map_err(|e| format!("E_LINK_CLIF_VERIFY {e}"))?;
     Ok(ctx)
 }
 
@@ -750,8 +760,8 @@ fn prepare(program: &[ScalarFn]) -> Result<Prepared, String> {
     let mut clif = String::new();
 
     for function in program {
-        let id=ids[&function.name];
-        let ctx=prepare_function(&mut module,program,function,&ids,&signatures)?;
+        let id = ids[&function.name];
+        let ctx = prepare_function(&mut module, program, function, &ids, &signatures)?;
         clif.push_str(&format!("; linked function {}\n", function.name));
         clif.push_str(&ctx.func.display().to_string());
         clif.push('\n');
@@ -765,10 +775,10 @@ fn prepare(program: &[ScalarFn]) -> Result<Prepared, String> {
     })
 }
 
-#[cfg(all(target_os="linux",target_arch="x86_64"))]
-#[path="linked_aot_objects.rs"]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[path = "linked_aot_objects.rs"]
 pub(crate) mod aot_objects;
-#[cfg(all(target_os="linux",target_arch="x86_64"))]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub use aot_objects::LinkedObjectSession;
 
 /// IR-only inspection: never define or finalize executable JIT allocations.
@@ -845,14 +855,17 @@ mod tests {
             }
             source.push_str("pub fnc main():int{return f0(0)+f1(0)+f2(0);}");
             let program = parse_linked_native(&source, &[]).expect("closed scalar declarations");
-            let expected = (0..3).try_fold(0i64, |sum, node| {
-                value(edges, node, 0).map(|v| sum + v)
-            });
+            let expected =
+                (0..3).try_fold(0i64, |sum, node| value(edges, node, 0).map(|v| sum + v));
             let actual = validate(&program);
             match expected {
                 Some(want) => {
                     actual.expect("acyclic graph");
-                    assert_eq!(compile(&program).unwrap().run(&[]), Ok(want), "edges={edges}");
+                    assert_eq!(
+                        compile(&program).unwrap().run(&[]),
+                        Ok(want),
+                        "edges={edges}"
+                    );
                     accepted += 1;
                 }
                 None => {

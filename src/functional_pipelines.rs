@@ -606,7 +606,10 @@ impl Parser {
         Ok(Self::fold_guards(guards, result))
     }
     fn guards(
-        &mut self, depth: usize, count: &mut usize, groups: &mut usize,
+        &mut self,
+        depth: usize,
+        count: &mut usize,
+        groups: &mut usize,
     ) -> Result<Vec<(Raw, GuardReturn)>, String> {
         let mut guards = Vec::new();
         while self.eat("if") {
