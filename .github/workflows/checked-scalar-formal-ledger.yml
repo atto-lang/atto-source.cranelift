@@ -1,0 +1,40 @@
+name: Exact current-main Cranelift formal model ledger
+on:
+  pull_request:
+    paths:
+      - 'verification/formal/**'
+      - 'scripts/verify-formal-models.py'
+      - '.github/workflows/checked-scalar-formal-ledger.yml'
+permissions:
+  contents: read
+jobs:
+  formal-ledger:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact source and new proof identity
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object verification/formal/checked-scalar-rewrite-v1.smt2)" = 6e9c98de593388051ed31075fde68da8494956c3
+          python3 -m json.tool verification/formal/expected.json >/dev/null
+      - name: Install Z3
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y z3
+          z3 --version
+      - name: Replay every exact-pinned formal model
+        run: python3 scripts/verify-formal-models.py
+      - name: Recheck source identity and cleanliness
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git diff --exit-code
+          git diff --cached --exit-code
