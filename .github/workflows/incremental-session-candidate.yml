@@ -10,6 +10,14 @@ on:
       - 'src/compiler_artifact_store.rs'
       - 'src/compiler_artifact_store/authority.rs'
       - 'src/compiler_artifact_store/session.rs'
+      - 'src/compiler_artifact_store/linked_session.rs'
+      - 'src/linked_native.rs'
+      - 'src/linked_aot_objects.rs'
+      - 'src/functional_pipelines.rs'
+      - 'src/functional_pipelines_core.rs'
+      - 'src/linked_native_core.rs'
+      - 'src/linked_native_host.rs'
+      - 'src/linked_native_jit.rs'
       - 'src/compiler_cache_key_policy.rs'
       - 'src/compiler_cache_ledger.rs'
       - '.github/workflows/incremental-session-candidate.yml'
@@ -48,6 +56,8 @@ jobs:
           run_nonempty --lib compiler_cache_key::tests::
           run_nonempty --lib compiler_artifact_receipt::tests::
           run_nonempty --lib compiler_artifact_store::tests::
+          run_nonempty --lib compiler_artifact_store::linked_session::tests::
+          run_nonempty --lib linked_native::aot_objects::tests::
           run_nonempty --lib compiler_cache_key_policy::tests::
           run_nonempty --lib compiler_cache_ledger::tests::
           cargo clippy --locked --all-targets -- -D warnings
