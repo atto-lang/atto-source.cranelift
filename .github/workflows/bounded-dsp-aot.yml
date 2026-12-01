@@ -1,0 +1,39 @@
+name: Bounded canonical DSP linked native AOT
+on:
+  pull_request:
+    paths:
+      - 'src/functional_pipelines_core.rs'
+      - 'src/linked_native_core.rs'
+      - 'src/linked_aot_objects.rs'
+      - 'tests/vrtl-bounded-dsp/**'
+      - '.github/workflows/bounded-dsp-aot.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Execute exact canonical DSP and budget controls
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git hash-object tests/vrtl-bounded-dsp/dsp-canonical.atto)" = 82383c52ee509a95df805c33d498d3dc2f4b6a7c
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/target"
+          cargo test --locked --lib bounded_dsp_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/dsp.log"
+          grep -Eq '^test result: ok\. 2 passed; 0 failed;' "$RUNNER_TEMP/dsp.log"
+          grep -F 'BOUNDED_DSP_NATIVE_PASS fixture_checks=12 matrix_cases=81 native_executions=20' "$RUNNER_TEMP/dsp.log"
+          grep -F 'BOUNDED_DSP_LIMIT_PASS rejections=4' "$RUNNER_TEMP/dsp.log"
+          cargo test --locked --lib
+          cargo test --locked --bin orescranelift
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
+          test -z "$(git status --porcelain --untracked-files=all)"

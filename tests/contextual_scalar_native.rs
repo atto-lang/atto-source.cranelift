@@ -28,6 +28,35 @@ fn contextual_aot_object_executes_without_runtime_factory() {
             .output()
             .unwrap()
     };
+    #[cfg(target_os = "linux")]
+    {
+        fs::write(&host, include_str!("fixtures/contextual_aot_observer.c")).unwrap();
+        let control = dir.join("control.c");
+        fs::write(&control, include_str!("fixtures/contextual_aot_control.c")).unwrap();
+        for opt in ["-O0", "-O2"] {
+            for hook in 0..=5 {
+                let link = Command::new("cc")
+                    .args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-fno-builtin", opt])
+                    .args(["-DSTATUS=0", "-DEXPECTED=42", "-DCALLS=1"])
+                    .arg(format!("-DCONTROL_HOOK={hook}"))
+                    .arg("-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=aligned_alloc,--wrap=free")
+                    .arg(&host)
+                    .arg(&control)
+                    .arg("-o")
+                    .arg(&exe)
+                    .output()
+                    .unwrap();
+                assert!(link.status.success(), "{link:?}");
+                let result = Command::new(&exe).output().unwrap();
+                assert_eq!(
+                    result.status.code(),
+                    Some(if hook == 0 { 0 } else { 77 }),
+                    "{opt} hook={hook}: {result:?}"
+                );
+            }
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
     fs::write(&host,r#"
 #include <stdint.h>
 #include <assert.h>
@@ -103,12 +132,20 @@ int main(void){for(int i=0;i<100;i++){int64_t out=17;int32_t status=oreslang_sca
             !symbols.lines().any(|l| l.contains("malloc")
                 || l.contains("calloc")
                 || l.contains("realloc")
+                || l.contains("aligned_alloc")
+                || l.contains("free")
                 || l.contains("GC_")
                 || l.contains("atto_alloc")),
             "{symbols}"
         );
         for opt in ["-O0", "-O2"] {
-            let link = Command::new("cc")
+            let mut command = Command::new("cc");
+            #[cfg(target_os = "linux")]
+            command.args([
+                "-fno-builtin",
+                "-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=aligned_alloc,--wrap=free",
+            ]);
+            let link = command
                 .args(["-std=c11", "-Wall", "-Wextra", "-Werror", opt])
                 .arg(format!("-DSTATUS={status}"))
                 .arg(format!("-DEXPECTED={expected}"))
@@ -119,7 +156,13 @@ int main(void){for(int i=0;i<100;i++){int64_t out=17;int32_t status=oreslang_sca
                 .output()
                 .unwrap();
             assert!(link.status.success(), "{:?}", link);
-            assert!(Command::new(&exe).status().unwrap().success());
+            let result = Command::new(&exe).output().unwrap();
+            assert!(result.status.success(), "{s} {opt}: {result:?}");
+            #[cfg(target_os = "linux")]
+            assert_eq!(
+                String::from_utf8(result.stdout).unwrap(),
+                format!("CONTEXTUAL_AOT_OBSERVED calls=100000 status={status}\n")
+            );
         }
     }
     for s in [
