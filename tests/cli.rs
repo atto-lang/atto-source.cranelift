@@ -2426,3 +2426,20 @@ fn checked_division_jit_cli_values_and_traps() {
     fixture("fnc main():int{return 84/2/2;}", &[], true, "21\n");
     fixture("fnc main():int{return seq(1/0,42);}", &[], false, "");
 }
+
+ 
+// Static effect safety regression, not a claim of marked-callable support.
+// Reject before native execution, including unreachable expression forms.
+#[test]
+fn unmarked_explicit_await_never_executes_as_scalar_identity() {
+    fixture("fnc main():int{return 40+2;}", &[], true, "42\n");
+    for source in [
+        "fnc main():int{return await 42;}",
+        "fnc main():int{return 42 |> await;}",
+        "fnc main():int{if false {return await 41;} return 42;}",
+        "fnc main():int{return (await (40+2));}",
+    ] {
+        fixture(source, &[], false, "");
+    }
+    fixture("fnc main():int{return 42;} // await 41", &[], true, "42\n");
+}
