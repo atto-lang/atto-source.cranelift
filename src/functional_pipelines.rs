@@ -88,7 +88,6 @@ pub(crate) fn requires_named_boolean_lowering(functions: &[Fn]) -> bool {
     })
 }
 
-
 struct Lower<'a> {
     functions: &'a HashMap<String, Fn>,
     budget: usize,
@@ -376,7 +375,6 @@ pub(crate) fn parse_generic_identity(source: &str) -> Result<Option<Program>, St
     }
 }
 
-
 /// Admit only a closed scalar expression, and rewrite its lexical self
 /// identity before the ordinary native call-graph checker sees the body.
 fn close_named(
@@ -564,7 +562,6 @@ pub(crate) fn parse_named_recursive(source: &str) -> Result<Option<Vec<Fn>>, Str
         },
     ]))
 }
-
 
 fn compile_functions(functions: Vec<Fn>) -> Result<Program, String> {
     if functions.len() > 16 {
