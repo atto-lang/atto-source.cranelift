@@ -19,7 +19,7 @@ pub(crate) enum ScalarType {
     Bool,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) enum Raw {
     Literal(i64),
     Bool(bool),
@@ -117,6 +117,7 @@ pub(crate) fn requires_named_boolean_lowering(functions: &[Fn]) -> bool {
     })
 }
 
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Fn {
     pub(crate) public: bool,
     pub(crate) name: String,

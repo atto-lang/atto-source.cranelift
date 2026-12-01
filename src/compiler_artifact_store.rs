@@ -98,6 +98,7 @@ impl LockedRoot {
 }
 pub(crate) mod authority;
 pub(crate) mod session;
+pub(crate) mod linked_session;
 pub struct ArtifactStore {
     root: LockedRoot,
 }

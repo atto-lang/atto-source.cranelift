@@ -7,11 +7,11 @@ pub mod critical_gate;
 mod frontend;
 // Internal analysis only; no guest parking lowering.
 mod functional_pipelines;
+mod index_declarations_v1;
+mod index_scalar_cfg;
 mod isolate;
 pub mod layout;
 mod linked_native;
-mod index_declarations_v1;
-mod index_scalar_cfg;
 mod module_link;
 mod namespace_provider;
 #[allow(dead_code)]
@@ -222,14 +222,19 @@ fn run() -> Result<(), String> {
     // ordinary compiler, without creating executable code.
     if mode == "--index-facts-v1" || mode == "--index-call-graph-v1" || mode == "--index-cfg-v1" {
         let path = std::path::PathBuf::from(argv.next().ok_or("missing source file")?);
-        let unit = argv.next().ok_or("missing logical unit")?
-            .into_string().map_err(|_| "invalid logical unit encoding")?;
+        let unit = argv
+            .next()
+            .ok_or("missing logical unit")?
+            .into_string()
+            .map_err(|_| "invalid logical unit encoding")?;
         if argv.next().is_some() {
             return Err("unexpected index arguments".into());
         }
         let mut bytes = Vec::new();
-        open_source_file(&path)?.take(1024 * 1024 + 1)
-            .read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        open_source_file(&path)?
+            .take(1024 * 1024 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| e.to_string())?;
         if bytes.len() > 1024 * 1024 {
             return Err("source exceeds 1 MiB limit".into());
         }
@@ -241,7 +246,9 @@ fn run() -> Result<(), String> {
         } else {
             index_declarations_v1::emit(source, &unit)?
         };
-        return std::io::stdout().lock().write_all(facts.as_bytes())
+        return std::io::stdout()
+            .lock()
+            .write_all(facts.as_bytes())
             .map_err(|e| e.to_string());
     }
     // Explicit trusted-host adapter. No file discovery, JIT or implicit imports.
@@ -371,6 +378,10 @@ fn run() -> Result<(), String> {
         let plan = backend::parse_readonly_plan(source)?;
         return match mode.as_str() {
             "check" => Ok(()),
+            "ir" => {
+                print!("{}", backend::readonly_plan_ir(&plan)?);
+                Ok(())
+            }
             "run" => {
                 println!("{}", backend::compile_readonly_plan(&plan)?.run(&[])?);
                 Ok(())
