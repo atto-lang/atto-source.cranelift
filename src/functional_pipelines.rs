@@ -201,6 +201,96 @@ fn lex(text: &str) -> Result<Vec<String>, String> {
     Ok(tokens)
 }
 pub(crate) const LINKED_MAX_ARITY: usize = 8;
+// Temporary control-flow tree. The source parser admits only returns and
+// restricted scalar conditional statements, not mutable state or effects.
+enum ReturnFlow {
+    Return(Raw),
+    If {
+        condition: Raw,
+        yes: Box<ReturnFlow>,
+        no: Option<Box<ReturnFlow>>,
+        after: Option<Box<ReturnFlow>>,
+    },
+}
+impl ReturnFlow {
+    fn falls(&self) -> bool {
+        match self {
+            Self::Return(_) => false,
+            Self::If { yes, no, after, .. } => {
+                (yes.falls() || no.as_ref().is_none_or(|branch| branch.falls()))
+                    && after.as_ref().is_none_or(|suffix| suffix.falls())
+            }
+        }
+    }
+}
+// Count expression nodes before cloning a continuation. Keep the same
+// bounded expansion envelope even when nested paths duplicate a suffix.
+fn raw_nodes(value: &Raw) -> usize {
+    match value {
+        Raw::Literal(_) | Raw::Bool(_) | Raw::Name(_) => 1,
+        Raw::Not(v) | Raw::NamedActual(_, v) => 1 + raw_nodes(v),
+        Raw::Add(a, b)
+        | Raw::Sub(a, b)
+        | Raw::Mul(a, b)
+        | Raw::Eq(a, b)
+        | Raw::Ne(a, b)
+        | Raw::BitAnd(a, b)
+        | Raw::Lt(a, b)
+        | Raw::Le(a, b)
+        | Raw::Gt(a, b)
+        | Raw::Ge(a, b)
+        | Raw::And(a, b)
+        | Raw::Or(a, b)
+        | Raw::Xor(a, b) => 1 + raw_nodes(a) + raw_nodes(b),
+        Raw::If(c, y, n) => 1 + raw_nodes(c) + raw_nodes(y) + raw_nodes(n),
+        Raw::Call(_, args) | Raw::Tuple(args) => 1 + args.iter().map(raw_nodes).sum::<usize>(),
+        Raw::TuplePattern(args, _, body) => {
+            1 + raw_nodes(body) + args.iter().map(raw_nodes).sum::<usize>()
+        }
+    }
+}
+fn spend_flow_budget(budget: &mut usize, n: usize) -> Result<(), String> {
+    *budget = budget.checked_sub(n).ok_or("E_PIPE_EXPANSION_LIMIT")?;
+    Ok(())
+}
+fn lower_return_flow<'a>(
+    flow: Option<&'a ReturnFlow>,
+    mut continuation: Vec<&'a ReturnFlow>,
+    budget: &mut usize,
+    depth: usize,
+) -> Result<Raw, String> {
+    if depth > MAX_DEPTH {
+        return Err("E_PIPE_DEPTH".into());
+    }
+    let flow = match flow {
+        Some(flow) => flow,
+        None => continuation.pop().ok_or("E_PIPE_PARSE expected return")?,
+    };
+    match flow {
+        ReturnFlow::Return(value) => {
+            spend_flow_budget(budget, raw_nodes(value))?;
+            Ok(value.clone())
+        }
+        ReturnFlow::If {
+            condition,
+            yes,
+            no,
+            after,
+        } => {
+            spend_flow_budget(budget, 1 + raw_nodes(condition))?;
+            if let Some(suffix) = after.as_deref() {
+                continuation.push(suffix);
+            }
+            let y = lower_return_flow(Some(yes), continuation.clone(), budget, depth + 1)?;
+            let n = lower_return_flow(no.as_deref(), continuation, budget, depth + 1)?;
+            Ok(Raw::If(
+                Box::new(condition.clone()),
+                Box::new(y),
+                Box::new(n),
+            ))
+        }
+    }
+}
 struct Parser {
     tokens: Vec<String>,
     at: usize,
@@ -583,33 +673,54 @@ impl Parser {
             }
             locals.push((n, value));
         }
-        // Restricted guarded-return sequence; every function still has a
-        // final return. Fold guards into typed conditional expressions.
-        let mut guards = Vec::new();
-        while self.eat("if") {
-            if guards.len() >= 16 {
-                return Err("E_LINK_GUARD_LIMIT".into());
-            }
-            let condition = self.expr(0, 0, None)?;
-            if self.eat(";") {
-                self.need("do")?;
-            } else {
-                self.need("then")?;
-            }
+        let mut guards = 0;
+        let flow = self.return_flow(&mut guards, 0)?;
+        if flow.falls() {
+            return Err("E_PIPE_PARSE expected return".into());
+        }
+        self.need("}")?;
+        let mut budget = MAX_EXPANSION;
+        lower_return_flow(Some(&flow), Vec::new(), &mut budget, 0)
+    }
+    fn return_flow(&mut self, guards: &mut usize, depth: usize) -> Result<ReturnFlow, String> {
+        if depth > MAX_DEPTH {
+            return Err("E_PIPE_DEPTH".into());
+        }
+        if !self.eat("if") {
             self.need("return")?;
             let value = self.expr(0, 0, None)?;
             self.need(";")?;
-            self.need("fi")?;
-            guards.push((condition, value));
+            return Ok(ReturnFlow::Return(value));
         }
-        self.need("return")?;
-        let mut result = self.expr(0, 0, None)?;
-        self.need(";")?;
-        self.need("}")?;
-        for (condition, value) in guards.into_iter().rev() {
-            result = Raw::If(Box::new(condition), Box::new(value), Box::new(result));
+        *guards += 1;
+        if *guards > 16 {
+            return Err("E_LINK_GUARD_LIMIT".into());
         }
-        Ok(result)
+        let condition = self.expr(0, 0, None)?;
+        if self.eat(";") {
+            self.need("do")?;
+        } else {
+            self.need("then")?;
+        }
+        let yes = Box::new(self.return_flow(guards, depth + 1)?);
+        let no = if self.eat("else") {
+            Some(Box::new(self.return_flow(guards, depth + 1)?))
+        } else {
+            None
+        };
+        self.need("fi")?;
+        let falls = yes.falls() || no.as_ref().is_none_or(|branch| branch.falls());
+        let after = if falls && !matches!(self.peek(), "}" | "fi" | "else" | "<eof>") {
+            Some(Box::new(self.return_flow(guards, depth + 1)?))
+        } else {
+            None
+        };
+        Ok(ReturnFlow::If {
+            condition,
+            yes,
+            no,
+            after,
+        })
     }
     fn scalar_type(&mut self) -> Result<ScalarType, String> {
         if self.eat("int") {
