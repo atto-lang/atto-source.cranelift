@@ -92,6 +92,7 @@ fn raw(out: &mut Vec<u8>, e: &Raw) {
         Raw::Add(a, b) => binary(out, 15, a, b),
         Raw::Sub(a, b) => binary(out, 16, a, b),
         Raw::Mul(a, b) => binary(out, 17, a, b),
+        Raw::Div(a, b) => binary(out, 22, a, b),
         Raw::Call(n, a) => {
             out.push(18);
             text(out, n);
@@ -121,7 +122,6 @@ fn raw(out: &mut Vec<u8>, e: &Raw) {
             }
             raw(out, b);
         }
-        Raw::Div(a, b) => binary(out, 22, a, b),
     }
 }
 fn binary(out: &mut Vec<u8>, tag: u8, a: &Raw, b: &Raw) {
@@ -513,29 +513,6 @@ mod tests {
         println!("CLIF_PERSIST_LINKED|restart=3/3|edit=1/2|guest=42/43");
     }
     #[test]
-    fn partition_raw_division_has_distinct_append_only_tag() {
-        let literal = |v: i64| Box::new(Raw::Literal(v));
-        let serialize = |e: &Raw| {
-            let mut out = Vec::new();
-            raw(&mut out, e);
-            out
-        };
-        let div = Raw::Div(literal(84), literal(2));
-        let mul = Raw::Mul(literal(84), literal(2));
-        let reversed = Raw::Div(literal(2), literal(84));
-        let d = serialize(&div);
-        let m = serialize(&mul);
-        assert_eq!(d[0], 22);
-        assert_eq!(m[0], 17);
-        assert_eq!(&d[1..], &m[1..]);
-        assert_ne!(d, serialize(&reversed));
-        let mut expected = vec![22, 0];
-        expected.extend_from_slice(&84_i64.to_be_bytes());
-        expected.push(0);
-        expected.extend_from_slice(&2_i64.to_be_bytes());
-        assert_eq!(d, expected);
-    }
-    #[test]
     fn generation_bounds_and_canonical_keys() {
         let e = Entries::from([(vec![1], vec![2]), (vec![3], vec![4])]);
         let bytes = encode(&e).unwrap();
@@ -594,6 +571,27 @@ mod tests {
         fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).unwrap();
         assert_eq!(Command::new(bin).status().unwrap().code(), Some(expected));
     }
+    #[test]
+    fn partition_raw_division_has_distinct_append_only_tag() {
+        let literal = |v: i64| Box::new(Raw::Literal(v));
+        let serialize = |e: &Raw| {
+            let mut out = Vec::new();
+            raw(&mut out, e);
+            out
+        };
+        let d = serialize(&Raw::Div(literal(84), literal(2)));
+        let m = serialize(&Raw::Mul(literal(84), literal(2)));
+        assert_eq!(d[0], 22);
+        assert_eq!(m[0], 17);
+        assert_eq!(&d[1..], &m[1..]);
+        assert_ne!(d, serialize(&Raw::Div(literal(2), literal(84))));
+        let mut expected = vec![22, 0];
+        expected.extend_from_slice(&84_i64.to_be_bytes());
+        expected.push(0);
+        expected.extend_from_slice(&2_i64.to_be_bytes());
+        assert_eq!(d, expected);
+    }
+
     #[test]
     fn link_qualified_publication_and_native_failure() {
         let t = temp();
