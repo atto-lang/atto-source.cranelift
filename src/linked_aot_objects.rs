@@ -239,6 +239,44 @@ mod tests{
         println!("CLIF_CHECKED_MEMORY|failed_link=preserved|hit_validated=pass|guest=42/43");
     }
     #[test]
+    fn conditional_int_set_native_and_rejections() {
+        let mut session = LinkedObjectSession::default();
+        for (source, expected, status) in [
+            ("pub fnc main(): int { let int x = 40; if true then set x = x + 2; fi return x; }", 42, 0),
+            ("pub fnc main(): int { let int x = 42; if false then set x = 0; fi return x; }", 42, 0),
+            ("pub fnc main(): int { let int x = 40; if true then set x = x + 2; else set x = 9223372036854775807 + 1; fi return x; }", 42, 0),
+            ("pub fnc main(): int { let int x = 40; if false then set x = 9223372036854775807 + 1; else set x = x + 2; fi return x; }", 42, 0),
+            ("pub fnc main(): int { let int x = 40; if true then set x = 9223372036854775807 + 1; fi return 42; }", -99, 1),
+            ("pub fnc main(): int { let int x = 40; if false then set x = 42; else set x = 9223372036854775807 + 1; fi return 42; }", -99, 1),
+            ("pub fnc main(): int { let int x = 40; if x eq 40 then set x = x + 1; fi if x eq 41 then set x = x + 1; fi return x; }", 42, 0),
+            ("fnc f(int n): int { let int x = 40; if n eq 1 then set x = x + 2; else set x = x + 1; fi return x; } pub fnc main(): int { return f(1); }", 42, 0),
+            ("pub fnc main(): int { let int x = 42; if (9223372036854775807 + 1) eq 0 then set x = 0; fi return x; }", -99, 1),
+        ] {
+            let cold = session.build(source, true).unwrap_or_else(|e| panic!("{source}: {e}"));
+            assert!(cold.objects.iter().all(|o| o.starts_with(b"\x7fELF")));
+            run(&cold, expected, status);
+            let warm = session.build(source, false).unwrap();
+            assert_eq!(warm.compiled, 0);
+            assert_eq!(warm.objects, cold.objects);
+            run(&warm, expected, status);
+        }
+        for source in [
+            "pub fnc main(): int { const int x = 1; if true then set x = 42; fi return x; }",
+            "pub fnc main(): int { if true then set x = 42; fi return 42; }",
+            "pub fnc main(): int { let int x = 1; if true then set x = true; fi return x; }",
+            "pub fnc main(): int { let int x = 1; if true then set x = 42; else set x = false; fi return x; }",
+            "pub fnc main(): int { let int x = 1; if 1 then set x = 42; fi return x; }",
+            "pub fnc main(): int { let int x = 1; let int y = 2; if true then set x = 42; else set y = 42; fi return x; }",
+            "pub fnc main(): int { let int x = 1; if true then set x = 40; set x = 42; fi return x; }",
+            "pub fnc main(): int { let int x = 1; if true then set x = 42; else return 42; fi return x; }",
+            "pub fnc main(): int { let int x = 1; if true then set x = 42; fi }",
+        ] {
+            assert!(session.build(source, true).is_err(), "unexpected admission: {source}");
+        }
+        println!("CONDITIONAL_INT_SET_PASS native_executions=18 rejections=9");
+    }
+
+    #[test]
     fn linear_int_set_native_and_rejections() {
         let mut session = LinkedObjectSession::default();
         for (source, expected, status) in [
