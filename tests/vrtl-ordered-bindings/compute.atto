@@ -1,0 +1,36 @@
+// Atto production scalar kernels. Rust remains an independent oracle.
+// Invalid scalar input returns -65536 for saturation, -9223372036854775807 for dot.
+pub fnc vrtl_i16(int x): bool {
+    return x >= -32768 && x <= 32767;
+}
+pub fnc vrtl_sat_add(int a, int b): int {
+    if !vrtl_i16(a) || !vrtl_i16(b) then return -65536; fi
+    val sum = a + b;
+    if sum < -32768 then return -32768; fi
+    if sum > 32767 then return 32767; fi
+    return sum;
+}
+// count is the number already accumulated (0..65535).
+// The prefix sum must fit the exact per-term bounds.
+// No multiplication or addition of unvalidated caller-controlled integers.
+pub fnc vrtl_dot_step(int sum, int count, int a, int b): int {
+    if count < 0 || count >= 65536 || !vrtl_i16(a) || !vrtl_i16(b) then
+        return -9223372036854775807;
+    fi
+    if sum < count * -1073709056 || sum > count * 1073741824 then
+        return -9223372036854775807;
+    fi
+    return sum + a * b;
+}
+pub fnc vrtl_compute_fixture(): int {
+    if vrtl_sat_add(32767, 1) != 32767 then return 1; fi
+    if vrtl_sat_add(-32768, -1) != -32768 then return 2; fi
+    if vrtl_sat_add(-32768, 32767) != -1 then return 3; fi
+    if vrtl_sat_add(9223372036854775807, 1) != -65536 then return 4; fi
+    if vrtl_dot_step(0, 0, -32768, -32768) != 1073741824 then return 5; fi
+    if vrtl_dot_step(70367670435840, 65535, -32768, -32768) != 70368744177664 then return 6; fi
+    if vrtl_dot_step(1, 0, 0, 0) != -9223372036854775807 then return 7; fi
+    if vrtl_dot_step(0, 65536, 0, 0) != -9223372036854775807 then return 8; fi
+    if vrtl_dot_step(0, 0, -32768, 32767) != -1073709056 then return 9; fi
+    return 42;
+}
