@@ -532,6 +532,31 @@ mod tests {
         let mut session = LinkedObjectSession::default();
         for (source, expected, status) in [
             (
+                "pub fnc main(): int { let int x = 40; let int x = x + 2; ^ x; }",
+                42,
+                0,
+            ),
+            (
+                "pub fnc main(): int { const int x = 1; let int x = x + 2; set x = 42; return x; }",
+                42,
+                0,
+            ),
+            (
+                "fnc f(int x): int { let int x = x + 2; ^ x; } pub fnc main(): int { ^ f(40); }",
+                42,
+                0,
+            ),
+            (
+                "pub fnc main(): int { let int x = 9223372036854775807; let int x = x + 1; ^ 42; }",
+                -99,
+                1,
+            ),
+            (
+                "pub fnc main(): int { let int x = 40; if true then ^ x + 2; fi ^ 0; }",
+                42,
+                0,
+            ),
+            (
                 "pub fnc main(): int { let int x = 40; set x = x + 2; return x; }",
                 42,
                 0,
@@ -610,7 +635,7 @@ mod tests {
                 "E_PIPE_PARSE",
             ),
             (
-                "pub fnc main(): int { let int x = 1; let int x = 42; return x; }",
+                "pub fnc main(): int { const int x = 1; const int x = 42; return x; }",
                 "E_LINK_DUP_LOCAL",
             ),
         ] {
@@ -620,7 +645,7 @@ mod tests {
                 .expect("unexpected admission");
             assert!(e.contains(diagnostic), "{source}: {e}");
         }
-        println!("LINEAR_INT_SET_PASS native_executions=12 rejections=10");
+        println!("LINEAR_INT_SET_PASS native_executions=22 rejections=10");
     }
 
     #[test]

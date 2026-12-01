@@ -158,6 +158,19 @@
     "unsat": 3,
     "sat": 2
   },
+  "linked-int-shadow-v1.smt2": {
+    "blob": "0d6b1e44b85ac976f7b117154187f69d8d20e3b5",
+    "unsat": 4,
+    "sat": 2,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat"
+    ]
+  },
   "mailbox-lifecycle-v1.smt2": {
     "blob": "ac1d323eae625024ba36403b15f337c68754d4fb",
     "unsat": 9,
