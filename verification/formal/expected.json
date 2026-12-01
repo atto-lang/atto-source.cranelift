@@ -4,15 +4,77 @@
     "unsat": 6,
     "sat": 5
   },
+  "checked-scalar-outcomes-v1.smt2": {
+    "blob": "475b066ddda79319124b462190e8070242de232e",
+    "unsat": 7,
+    "sat": 4,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "unsat",
+      "sat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat"
+    ]
+  },
+  "checked-scalar-rewrite-v1.smt2": {
+    "blob": "6e9c98de593388051ed31075fde68da8494956c3",
+    "unsat": 3,
+    "sat": 5,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
   "closed-result-order-v1.smt2": {
     "blob": "aed8bc125f2b6bc76e79ac6cdd773ef2efe79877",
     "unsat": 7,
     "sat": 4
   },
+  "conditional-int-set-v1.smt2": {
+    "blob": "1f2b009b4e7effbb58d20f531f7fa624830c6fec",
+    "unsat": 6,
+    "sat": 2,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat"
+    ]
+  },
   "continuation-fence-v1.smt2": {
     "blob": "3920576ff7d12bbbf55991000995aedc1c8368b8",
     "unsat": 9,
     "sat": 3
+  },
+  "linked-aot-checked-memory.smt2": {
+    "blob": "b2d8eb53f026d55c5942084a87a2549e9ec338ea",
+    "unsat": 5,
+    "sat": 2,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat"
+    ]
   },
   "linked-aot-link-publication.smt2": {
     "blob": "db80feffb2a43644b6b7b8dd7495c19c9b347937",
@@ -63,20 +125,5 @@
     "blob": "3eb1125ca67aea06d86aa89c70a360776c049797",
     "unsat": 8,
     "sat": 4
-  },
-  "checked-scalar-rewrite-v1.smt2": {
-    "blob": "6e9c98de593388051ed31075fde68da8494956c3",
-    "unsat": 3,
-    "sat": 5,
-    "outcomes": [
-      "unsat",
-      "unsat",
-      "sat",
-      "sat",
-      "unsat",
-      "sat",
-      "sat",
-      "sat"
-    ]
   }
 }

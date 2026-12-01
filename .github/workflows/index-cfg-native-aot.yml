@@ -1,0 +1,55 @@
+name: Checked scalar CFG native AOT exact head
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'tests/index_cfg_checked_arithmetic_aot.rs'
+      - 'verification/formal/checked-scalar-outcomes-v1.smt2'
+      - 'verification/formal/checked-scalar-rewrite-v1.smt2'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/index-cfg-native-aot.yml'
+permissions:
+  contents: read
+jobs:
+  native-cfg:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Verify exact revision and execute native objects
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='%H %T'
+          rustc --version
+          cc --version
+          cargo test --locked --bin orescranelift index_scalar_cfg::tests -- --nocapture
+          cargo test --locked --test index_cfg_checked_arithmetic_aot -- --nocapture | tee "$RUNNER_TEMP/cfg-aot.log"
+          grep -F 'CFG_AOT_SCALAR cases=6 native_executions=12' "$RUNNER_TEMP/cfg-aot.log"
+          grep -F 'CFG_AOT_BOUNDARY_MATRIX cases=324 guest_calls=648 success=240 overflow=75 zero=9' "$RUNNER_TEMP/cfg-aot.log"
+          cargo test --locked --lib linked_native::aot_objects::tests::gradual_combined_cfg_and_linked_aot -- --nocapture | tee "$RUNNER_TEMP/combined-lib-aot.log"
+          grep -Fx 'GRADUAL_COMBINED_CFG_AOT_PASS fixtures=4 native_executions=8' "$RUNNER_TEMP/combined-lib-aot.log"
+          for pin in 7a5e699f38ea0d8b0d29636d203ae9390d818063fc590c8ce3adcb4a702b8570 2a3750957741f172e60a9318691a379850b061d39d92fb5a044350625a662e8f daf102366f2bf8241498ee05ccf819c4cb6cda446996df0871321619fddd55d0; do
+            grep -F "source_sha256=$pin status=0 output=42" "$RUNNER_TEMP/combined-lib-aot.log"
+          done
+      - name: Prove checked scalar reference obligations
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y z3
+          z3 --version
+          timeout 30s z3 verification/formal/checked-scalar-outcomes-v1.smt2 > "$RUNNER_TEMP/checked-scalar-proof.log"
+          cat "$RUNNER_TEMP/checked-scalar-proof.log"
+          printf '%s\n' unsat unsat sat sat unsat sat unsat unsat unsat unsat sat > "$RUNNER_TEMP/checked-scalar-expected.log"
+          diff -u "$RUNNER_TEMP/checked-scalar-expected.log" "$RUNNER_TEMP/checked-scalar-proof.log"
+          timeout 30s z3 verification/formal/checked-scalar-rewrite-v1.smt2 > "$RUNNER_TEMP/checked-rewrite-proof.log"
+          cat "$RUNNER_TEMP/checked-rewrite-proof.log"
+          printf '%s\n' unsat unsat sat sat unsat sat sat sat > "$RUNNER_TEMP/checked-rewrite-expected.log"
+          diff -u "$RUNNER_TEMP/checked-rewrite-expected.log" "$RUNNER_TEMP/checked-rewrite-proof.log"
