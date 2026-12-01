@@ -29,9 +29,10 @@ jobs:
           test -z "$(git status --porcelain --untracked-files=all)"
           log="$(mktemp)"
           trap 'rm -f "$log"' EXIT
-          cargo test --locked --bin orescranelift ordered_int_bindings -- --nocapture --test-threads=1 | tee "$log"
+          cargo test --locked --lib ordered_int_bindings -- --nocapture --test-threads=1 | tee "$log"
           grep -F 'ORDERED_INT_BINDINGS_COMPUTE_PASS checks=9 native_executions=2 objects=5' "$log"
           grep -F 'ORDERED_INT_BINDINGS_CHECKED_PASS native_executions=4 rejections=7' "$log"
+          cargo test --locked --lib
           cargo test --locked --bin orescranelift
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
