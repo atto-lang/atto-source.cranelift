@@ -36,7 +36,7 @@ jobs:
           cargo test --locked --lib linked_native::aot_objects::tests::gradual_combined_cfg_and_linked_aot -- --nocapture | tee "$RUNNER_TEMP/combined-lib-aot.log"
           grep -Fx 'GRADUAL_COMBINED_CFG_AOT_PASS fixtures=4 native_executions=8' "$RUNNER_TEMP/combined-lib-aot.log"
           for pin in 7a5e699f38ea0d8b0d29636d203ae9390d818063fc590c8ce3adcb4a702b8570 2a3750957741f172e60a9318691a379850b061d39d92fb5a044350625a662e8f daf102366f2bf8241498ee05ccf819c4cb6cda446996df0871321619fddd55d0; do
-            grep -F "source_sha256=$pin status=0 output=42" "$RUNNER_TEMP/combined-aot.log"
+            grep -F "source_sha256=$pin status=0 output=42" "$RUNNER_TEMP/combined-lib-aot.log"
           done
       - name: Prove checked scalar reference obligations
         shell: bash
