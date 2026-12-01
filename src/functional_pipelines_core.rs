@@ -2,7 +2,10 @@
 use crate::frontend::{skip_block_comment, validate_source_envelope};
 
 const MAX_SOURCE: usize = 16 * 1024;
-const MAX_TOKENS: usize = 512;
+const MAX_FUNCTION_TOKENS: usize = 512;
+const MAX_UNIT_TOKENS: usize = 4096;
+const MAX_RETURN_GUARDS: usize = 16;
+const MAX_SET_JOINS: usize = 16;
 const MAX_DEPTH: usize = 32;
 const MAX_EXPANSION: usize = 2048;
 
@@ -83,7 +86,7 @@ fn lex(text: &str) -> Result<Vec<String>, String> {
             }
             _ => {}
         }
-        if tokens.len() >= MAX_TOKENS {
+        if tokens.len() >= MAX_UNIT_TOKENS {
             return Err("E_PIPE_TOKEN_LIMIT".into());
         }
         let start = i;
@@ -118,6 +121,23 @@ fn lex(text: &str) -> Result<Vec<String>, String> {
             return Err("E_PIPE_TAGGED_SUM_UNSUPPORTED: typed Option/Result/trap is unsupported by the Cranelift scalar backend".into());
         }
         tokens.push(token.to_owned());
+    }
+    // Reserved fnc tokens identify declaration boundaries in valid source.
+    // Check every segment before recursive parsing; malformed segments still
+    // fail the grammar, and the aggregate lexer cap always applies.
+    let mut start = 0;
+    for i in 0..tokens.len() {
+        let boundary = (tokens[i] == "pub" && tokens.get(i + 1).is_some_and(|t| t == "fnc"))
+            || (tokens[i] == "fnc" && (i == 0 || tokens[i - 1] != "pub"));
+        if boundary {
+            if i - start > MAX_FUNCTION_TOKENS {
+                return Err("E_PIPE_TOKEN_LIMIT".into());
+            }
+            start = i;
+        }
+    }
+    if tokens.len() - start > MAX_FUNCTION_TOKENS {
+        return Err("E_PIPE_TOKEN_LIMIT".into());
     }
     tokens.push("<eof>".into());
     Ok(tokens)
@@ -613,7 +633,7 @@ impl Parser {
             }
             locals.push((n, value));
         }
-        let mut guards = 0;
+        let mut guards = (0, 0);
         let visible: Vec<(String, bool)> = params.iter().cloned().chain(locals.iter().map(|(name, _)| name.clone())).map(|name| (name, false)).collect();
         let flow = self.return_flow(&mut guards, 0, Some((&visible, 4 - locals.len())))?;
         if flow.falls() {
@@ -623,7 +643,7 @@ impl Parser {
         let mut budget = MAX_EXPANSION;
         lower_return_flow(Some(&flow), Vec::new(), &mut budget, 0)
     }
-    fn return_flow(&mut self, guards: &mut usize, depth: usize, scope: Option<(&[(String, bool)], usize)>) -> Result<ReturnFlow, String> {
+    fn return_flow(&mut self, guards: &mut (usize, usize), depth: usize, scope: Option<(&[(String, bool)], usize)>) -> Result<ReturnFlow, String> {
         if depth > MAX_DEPTH {
             return Err("E_PIPE_DEPTH".into());
         }
@@ -633,10 +653,13 @@ impl Parser {
             if matches!(self.peek(), "val" | "let" | "const" | "int") {
                 if remaining == 0 { return Err("E_PIPE_LOCAL_LIMIT".into()); }
                 let mutable = self.eat("let");
-                // Preserve short-circuit token consumption: let already
-                // consumed its introducer; const consumes only const;
-                // val alone has no explicit int token.
-                if mutable || self.eat("const") || !self.eat("val") {
+                if mutable {
+                    self.need("int")?;
+                } else if self.eat("const") {
+                    // This restricted binding IR infers only int; its typed
+                    // checker rejects any non-int initializer.
+                    self.eat("int");
+                } else if !self.eat("val") {
                     self.need("int")?;
                 }
                 let name = self.name()?;
@@ -672,10 +695,6 @@ impl Parser {
             self.need(";")?;
             return Ok(ReturnFlow::Return(value));
         }
-        *guards += 1;
-        if *guards > 16 {
-            return Err("E_LINK_GUARD_LIMIT".into());
-        }
         let condition = self.expr(0, 0, None)?;
         if self.eat(";") {
             self.need("do")?;
@@ -686,6 +705,10 @@ impl Parser {
         // The existing typed, lazy Raw::If produces the joined value.
         // No arm-local declarations, multi-target or mixed return/set flow.
         if self.peek() == "set" && let Some((visible, _)) = scope {
+            guards.1 += 1;
+            if guards.1 > MAX_SET_JOINS {
+                return Err("E_LINK_SET_JOIN_LIMIT".into());
+            }
             self.need("set")?;
             let name = self.name()?;
             match visible.iter().rev().find(|(n, _)| n == &name) {
@@ -713,6 +736,10 @@ impl Parser {
             let tail = self.return_flow(guards, depth + 1, scope)?;
             let init = Raw::If(Box::new(condition), Box::new(yes), Box::new(no));
             return Ok(ReturnFlow::Bind { name, init, tail: Box::new(tail) });
+        }
+        guards.0 += 1;
+        if guards.0 > MAX_RETURN_GUARDS {
+            return Err("E_LINK_GUARD_LIMIT".into());
         }
         let yes = Box::new(self.return_flow(guards, depth + 1, None)?);
         let no = if self.eat("else") {
