@@ -39,6 +39,7 @@ pub(crate) enum Raw {
     Add(Box<Raw>, Box<Raw>),
     Sub(Box<Raw>, Box<Raw>),
     Mul(Box<Raw>, Box<Raw>),
+    Div(Box<Raw>, Box<Raw>),
     Call(String, Vec<Raw>),
     // Call-operand metadata; never admitted as an ordinary expression.
     NamedActual(String, Box<Raw>),
@@ -54,6 +55,7 @@ impl Raw {
             Self::Add(a, b)
             | Self::Sub(a, b)
             | Self::Mul(a, b)
+            | Self::Div(a, b)
             | Self::Eq(a, b)
             | Self::Ne(a, b)
             | Self::BitAnd(a, b)
@@ -90,6 +92,7 @@ fn has_named_boolean_call(expr: &Raw) -> bool {
         Raw::Add(a, b)
         | Raw::Sub(a, b)
         | Raw::Mul(a, b)
+        | Raw::Div(a, b)
         | Raw::Eq(a, b)
         | Raw::Ne(a, b)
         | Raw::BitAnd(a, b)
@@ -186,7 +189,7 @@ fn lex(text: &str) -> Result<Vec<String>, String> {
             || bytes[i..].starts_with(b">=")
         {
             i += 2;
-        } else if b"(){}:,;+-*=!|^&<>".contains(&bytes[i]) {
+        } else if b"(){}:,;+-*/=!|^&<>".contains(&bytes[i]) {
             i += 1;
         } else {
             return Err("E_PIPE_LEX_UNSUPPORTED".into());
@@ -424,7 +427,7 @@ impl Parser {
         loop {
             let op = self.peek().to_owned();
             let bp = match op.as_str() {
-                "*" => 20,
+                "*" | "/" => 20,
                 "+" | "-" => 14,
                 "<" | "<=" | ">" | ">=" => 13,
                 "eq" | "neq" | "==" | "!=" => 12,
@@ -449,6 +452,10 @@ impl Parser {
                     Box::new(self.expr(bp + 1, depth + 1, pipe.as_deref())?),
                 ),
                 "*" => Raw::Mul(
+                    Box::new(lhs),
+                    Box::new(self.expr(bp + 1, depth + 1, pipe.as_deref())?),
+                ),
+                "/" => Raw::Div(
                     Box::new(lhs),
                     Box::new(self.expr(bp + 1, depth + 1, pipe.as_deref())?),
                 ),
@@ -780,6 +787,9 @@ impl Lower<'_> {
                 Box::new(self.lowered(a, env, used, order, depth + 1)?),
                 Box::new(self.lowered(b, env, used, order, depth + 1)?),
             ),
+            // Keep division on the separately typed linked lane; do not extend
+            // legacy substitution/pipeline admission in this patch.
+            Raw::Div(_, _) => return Err("E_PIPE_DIV_REQUIRES_LINKED_NATIVE".into()),
             Raw::Call(name, args) => {
                 let mut params = Vec::new();
                 for arg in args {
