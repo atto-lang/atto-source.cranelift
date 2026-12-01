@@ -47,6 +47,7 @@ fn raw(out:&mut Vec<u8>,e:&Raw){
         Raw::TuplePattern(a,n,b)=>{out.push(21);raws(out,a);count(out,n.len());for label in n{
             match label{None=>out.push(0),Some(label)=>{out.push(1);text(out,label);}}
         }raw(out,b);}
+        Raw::Div(a,b)=>binary(out,22,a,b),
     }
 }
 fn binary(out:&mut Vec<u8>,tag:u8,a:&Raw,b:&Raw){out.push(tag);raw(out,a);raw(out,b);}
@@ -221,6 +222,25 @@ mod tests{
         assert_eq!(b.objects,s.build(&edit,&pin(),MASTER,true).unwrap().objects);
         assert!(s.build(&edit,&[0;32],MASTER,false).is_err());
         println!("CLIF_PERSIST_LINKED|restart=3/3|edit=1/2|guest=42/43");
+    }
+    #[test]
+    fn partition_raw_division_has_distinct_append_only_tag(){
+        let literal=|v:i64| Box::new(Raw::Literal(v));
+        let serialize=|e:&Raw|{let mut out=Vec::new();raw(&mut out,e);out};
+        let div=Raw::Div(literal(84),literal(2));
+        let mul=Raw::Mul(literal(84),literal(2));
+        let reversed=Raw::Div(literal(2),literal(84));
+        let d=serialize(&div);
+        let m=serialize(&mul);
+        assert_eq!(d[0],22);
+        assert_eq!(m[0],17);
+        assert_eq!(&d[1..],&m[1..]);
+        assert_ne!(d,serialize(&reversed));
+        let mut expected=vec![22,0];
+        expected.extend_from_slice(&84_i64.to_be_bytes());
+        expected.push(0);
+        expected.extend_from_slice(&2_i64.to_be_bytes());
+        assert_eq!(d,expected);
     }
     #[test]
     fn generation_bounds_and_canonical_keys(){
