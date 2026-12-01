@@ -621,7 +621,7 @@ impl Parser {
             return Err("E_PIPE_DEPTH".into());
         }
         // Only the function-level suffix admits typed integer declarations
-        // and linear explicit set. Nested branches still accept returns only.
+        // and explicit set. Conditional single-target joins are handled below.
         if let Some((visible, remaining)) = scope {
             if matches!(self.peek(), "val" | "let" | "const" | "int") {
                 if remaining == 0 { return Err("E_PIPE_LOCAL_LIMIT".into()); }
@@ -673,6 +673,38 @@ impl Parser {
             self.need("do")?;
         } else {
             self.need("then")?;
+        }
+        // One assignment to a pre-existing mutable integer per arm.
+        // The existing typed, lazy Raw::If produces the joined value.
+        // No arm-local declarations, multi-target or mixed return/set flow.
+        if self.peek() == "set" && let Some((visible, _)) = scope {
+            self.need("set")?;
+            let name = self.name()?;
+            match visible.iter().rev().find(|(n, _)| n == &name) {
+                Some((_, true)) => {}
+                Some(_) => return Err("E_IMMUTABLE".into()),
+                None => return Err("E_UNBOUND".into()),
+            }
+            self.need("=")?;
+            let yes = self.expr(0, 0, None)?;
+            self.need(";")?;
+            let no = if self.eat("else") {
+                self.need("set")?;
+                let other = self.name()?;
+                if other != name {
+                    return Err("E_LINK_SET_JOIN_TARGET".into());
+                }
+                self.need("=")?;
+                let rhs = self.expr(0, 0, None)?;
+                self.need(";")?;
+                rhs
+            } else {
+                Raw::Name(name.clone())
+            };
+            self.need("fi")?;
+            let tail = self.return_flow(guards, depth + 1, scope)?;
+            let init = Raw::If(Box::new(condition), Box::new(yes), Box::new(no));
+            return Ok(ReturnFlow::Bind { name, init, tail: Box::new(tail) });
         }
         let yes = Box::new(self.return_flow(guards, depth + 1, None)?);
         let no = if self.eat("else") {
