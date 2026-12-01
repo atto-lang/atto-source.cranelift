@@ -4,20 +4,169 @@
     "unsat": 6,
     "sat": 5
   },
+  "checked-scalar-outcomes-v1.smt2": {
+    "blob": "475b066ddda79319124b462190e8070242de232e",
+    "unsat": 7,
+    "sat": 4,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "unsat",
+      "sat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat"
+    ]
+  },
+  "checked-scalar-rewrite-v1.smt2": {
+    "blob": "6e9c98de593388051ed31075fde68da8494956c3",
+    "unsat": 3,
+    "sat": 5,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
   "closed-result-order-v1.smt2": {
     "blob": "aed8bc125f2b6bc76e79ac6cdd773ef2efe79877",
     "unsat": 7,
     "sat": 4
+  },
+  "conditional-int-set-v1.smt2": {
+    "blob": "1f2b009b4e7effbb58d20f531f7fa624830c6fec",
+    "unsat": 6,
+    "sat": 2,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat"
+    ]
   },
   "continuation-fence-v1.smt2": {
     "blob": "3920576ff7d12bbbf55991000995aedc1c8368b8",
     "unsat": 9,
     "sat": 3
   },
+  "dsp-greedy-quotient-v1.smt2": {
+    "blob": "942ad4e229d2c0cbd827b9b6060bda75f880b360",
+    "unsat": 4,
+    "sat": 2,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat"
+    ]
+  },
+  "dsp-product-comparison-v1.smt2": {
+    "blob": "678a308d5d7e6f9fd8892e09ef9dba3a750b3aad",
+    "unsat": 4,
+    "sat": 2,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat"
+    ]
+  },
+  "dsp-rolling-bounds-v1.smt2": {
+    "blob": "8a8884b6bc73621d711434463faec9ffc422abd7",
+    "unsat": 5,
+    "sat": 2,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat"
+    ]
+  },
+  "dsp-signed-bits-v1.smt2": {
+    "blob": "ed654e30386c31f45295578ff618f1cb6917f8a5",
+    "unsat": 6,
+    "sat": 2,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat"
+    ]
+  },
+  "incremental-object-session.smt2": {
+    "blob": "2abd9ba58ad70316ae927a1ad25ea85e65684e91",
+    "unsat": 4,
+    "sat": 1,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat"
+    ]
+  },
+  "linked-aot-checked-memory.smt2": {
+    "blob": "b2d8eb53f026d55c5942084a87a2549e9ec338ea",
+    "unsat": 5,
+    "sat": 2,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat"
+    ]
+  },
+  "linked-aot-link-publication.smt2": {
+    "blob": "db80feffb2a43644b6b7b8dd7495c19c9b347937",
+    "unsat": 5,
+    "sat": 2
+  },
+  "linked-aot-object-reuse.smt2": {
+    "blob": "949864381a08df3f3e1ba9ab16147cc998d0923f",
+    "unsat": 4,
+    "sat": 1
+  },
+  "linked-aot-selective-abi.smt2": {
+    "blob": "986d0a7296797f05b74e09d7f99f8af673e2afcb",
+    "unsat": 3,
+    "sat": 2
+  },
   "mailbox-lifecycle-v1.smt2": {
     "blob": "ac1d323eae625024ba36403b15f337c68754d4fb",
     "unsat": 9,
     "sat": 3
+  },
+  "persistent-linked-aot-generation.smt2": {
+    "blob": "c9c0e5bec8fb5af00281816074c08d0f0bc64b27",
+    "unsat": 7,
+    "sat": 2
   },
   "placement-generation-v1.smt2": {
     "blob": "dac2b1fb0fa4d12cb91dd5fc22203683fa7e6207",
@@ -38,6 +187,18 @@
     "blob": "ef41194a6d22f1796068265f2085636f1645cdd7",
     "unsat": 9,
     "sat": 5
+  },
+  "semantic-native-object-reuse.smt2": {
+    "blob": "ab4b2c58e8f14470080b137793ca522e21b4a6e3",
+    "unsat": 4,
+    "sat": 1,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat"
+    ]
   },
   "ssa-slot-transfer-v1.smt2": {
     "blob": "3eb1125ca67aea06d86aa89c70a360776c049797",

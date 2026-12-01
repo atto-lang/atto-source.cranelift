@@ -202,7 +202,7 @@ pub enum LoopStep {
     Exit(Expr, bool),
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Program {
     pub parameters: Vec<String>,
     pub locals: Vec<Expr>,
@@ -210,7 +210,7 @@ pub struct Program {
     pub trace_steps: Vec<TraceStep>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum TraceStep {
     Begin(String),
     End,

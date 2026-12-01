@@ -1,0 +1,25 @@
+// Portable scalar virtual-device admission fixture. No physical I/O.
+// The caller supplies trusted identity and current queue state.
+pub fnc vrtl_admit(int expected, int current, int offset, int length, int region, int used, int capacity, bool granted): bool {
+  if expected < 1 || current != expected || !granted then
+    return false;
+  fi
+  if offset < 0 || length <= 0 || region < 0 || offset > region then
+    return false;
+  fi
+  if length > region - offset then
+    return false;
+  fi
+  return capacity > 0 && used >= 0 && used < capacity;
+}
+pub fnc vrtl_fixture(): int {
+  if !vrtl_admit(1, 1, 4, 4, 8, 0, 1, true) then return 1; fi
+  if vrtl_admit(1, 2, 4, 4, 8, 0, 1, true) then return 2; fi
+  if vrtl_admit(1, 1, 4, 4, 8, 0, 1, false) then return 3; fi
+  if vrtl_admit(1, 1, 4, 5, 8, 0, 1, true) then return 4; fi
+  if vrtl_admit(1, 1, 9223372036854775807, 1, 9223372036854775807, 0, 1, true) then return 5; fi
+  if vrtl_admit(1, 1, 4, 4, 8, 1, 1, true) then return 6; fi
+  if vrtl_admit(1, 1, -1, 1, 8, 0, 1, true) then return 7; fi
+  if vrtl_admit(0, 0, 0, 1, 8, 0, 1, true) then return 8; fi
+  return 42;
+}
