@@ -32,6 +32,20 @@
     "unsat": 9,
     "sat": 3
   },
+  "linked-aot-checked-memory.smt2": {
+    "blob": "b2d8eb53f026d55c5942084a87a2549e9ec338ea",
+    "unsat": 5,
+    "sat": 2,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat"
+    ]
+  },
   "linked-aot-link-publication.smt2": {
     "blob": "db80feffb2a43644b6b7b8dd7495c19c9b347937",
     "unsat": 5,
