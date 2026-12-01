@@ -24,9 +24,17 @@ def main():
             raise SystemExit(f"model blob mismatch: {name}: {digest}")
         if not isinstance(row["unsat"], int) or not isinstance(row["sat"], int) or min(row["unsat"], row["sat"]) < 1:
             raise SystemExit(f"missing proof or nonvacuity controls: {name}")
-        want = ["unsat"] * row["unsat"] + ["sat"] * row["sat"]
+        outcomes = row.get("outcomes")
+        if outcomes is None:
+            outcomes = ["unsat"] * row["unsat"] + ["sat"] * row["sat"]
+        if (not isinstance(outcomes, list)
+                or len(outcomes) != row["unsat"] + row["sat"]
+                or outcomes.count("unsat") != row["unsat"]
+                or outcomes.count("sat") != row["sat"]
+                or any(value not in ("unsat", "sat") for value in outcomes)):
+            raise SystemExit(f"invalid ordered outcomes ledger: {name}")
         result = subprocess.run(["z3", "-smt2", str(path)], text=True, capture_output=True, timeout=60, check=False)
-        if result.returncode or result.stderr.strip() or result.stdout.splitlines() != want:
+        if result.returncode or result.stderr.strip() or result.stdout.splitlines() != outcomes:
             raise SystemExit(f"formal failure: {name}: {result.returncode}: {result.stdout!r} {result.stderr!r}")
         total_unsat += row["unsat"]
         total_sat += row["sat"]
