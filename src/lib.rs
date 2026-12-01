@@ -23,8 +23,10 @@ pub use compiler_artifact_store::{
 
 // Host-only linked scalar compiler, not enabled by the default CLI cache.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[path = "functional_pipelines_core.rs"]
 mod functional_pipelines;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[path = "linked_native_host.rs"]
 mod linked_native;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub use compiler_artifact_store::linked_session::PersistentLinkedSession;
