@@ -1,0 +1,30 @@
+name: Exact Atto scalar policies linked Cranelift AOT
+on:
+  pull_request:
+    paths:
+      - 'tests/vrtl-policy/**'
+      - 'src/linked_aot_objects.rs'
+      - '.github/workflows/vrtl-policy-aot.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact checkout and source fixtures
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          test "$(git hash-object tests/vrtl-policy/restart.atto)" = "78c5a8202cbd360bbd18959bf86bcc47a47097f3"
+          test "$(git hash-object tests/vrtl-policy/clock.atto)" = "283459214b3d0dfcf4ebfed7972693de96736bd5"
+          test "$(git hash-object tests/vrtl-policy/dsp.atto)" = "db4f9b451b28dfe5bfb3383febd05d37999dc0db"
+          test "$(git hash-object tests/vrtl-policy/compute.atto)" = "41d2d2996afd7da02b57ddccb6c80ab5baf4b462"
+      - name: Compile link and execute actual AOT guests
+        run: cargo test --locked --bin orescranelift vrtl_policy_tests -- --nocapture

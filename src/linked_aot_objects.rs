@@ -162,3 +162,86 @@ mod tests{
         assert!(session.build(&invalid,false).is_err());assert_eq!(session.build(&changed,false).unwrap().reused,2);
     }
 }
+
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+mod vrtl_policy_tests {
+    use super::*;
+    use std::os::unix::fs::DirBuilderExt;
+    use std::{
+        fs,
+        process::Command,
+        sync::atomic::{AtomicU64, Ordering},
+    };
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    struct Scratch(std::path::PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    fn run(name: &str, fixture: &str, body: &str) {
+        let source = format!("{fixture}\npub fnc main(): int {{\n{body}\n}}\n");
+        let mut session = LinkedObjectSession::default();
+        let build = session
+            .build(&source, true)
+            .unwrap_or_else(|e| panic!("{name}: exact policy source rejected: {e}"));
+        assert!(build.compiled > 0);
+        assert_eq!(build.reused, 0);
+        let repeat = session
+            .build(&source, true)
+            .expect("repeat AOT compilation");
+        assert_eq!(build.objects, repeat.objects);
+        let path = std::env::temp_dir().join(format!(
+            "atto-vrtl-clif-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+        let scratch = Scratch(path);
+        let host = scratch.0.join("host.c");
+        let bin = scratch.0.join("guest");
+        fs::write(&host, "#include <stdint.h>\n#include <stdio.h>\nextern int32_t atto_link_entry(int64_t,int64_t,int64_t,int64_t,int64_t*);\nint main(void){int64_t out=-99;int32_t s=atto_link_entry(0,0,0,0,&out);if(s!=0||out!=42)return 1;puts(\"42\");return 0;}\n").unwrap();
+        let mut cc = Command::new("cc");
+        cc.arg(&host);
+        for (i, bytes) in build.objects.iter().enumerate() {
+            assert!(bytes.starts_with(b"\x7fELF"), "native object required");
+            let obj = scratch.0.join(format!("{i}.o"));
+            fs::write(&obj, bytes).unwrap();
+            cc.arg(obj);
+        }
+        assert!(
+            cc.arg("-o").arg(&bin).status().unwrap().success(),
+            "{name}: link failed"
+        );
+        let out = Command::new("bash")
+            .args(["-c", "ulimit -s 256; exec timeout 10s \"$1\"", "_"])
+            .arg(&bin)
+            .output()
+            .expect("execute linked native guest");
+        assert!(
+            out.status.success(),
+            "{name}: native exit {:?}, stderr {:?}",
+            out.status,
+            out.stderr
+        );
+        assert_eq!(out.stdout, b"42\n");
+        assert!(out.stderr.is_empty());
+        println!("VRTL_CRANELIFT_POLICY name={name} result=42 objects={} stack_kib=256", build.objects.len());
+    }
+    #[test]
+    fn restart_fixture() {
+        run("restart", include_str!("../tests/vrtl-policy/restart.atto"), "return restart_budget_fixture();");
+    }
+    #[test]
+    fn clock_fixture() {
+        run("clock", include_str!("../tests/vrtl-policy/clock.atto"), "return virtual_clock_fixture();");
+    }
+    #[test]
+    fn dsp_fixture() {
+        run("dsp", include_str!("../tests/vrtl-policy/dsp.atto"), "return vrtl_dsp_fixture();");
+    }
+    #[test]
+    fn compute_fixture() {
+        run("compute", include_str!("../tests/vrtl-policy/compute.atto"), "return vrtl_compute_fixture();");
+    }
+}
