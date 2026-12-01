@@ -228,6 +228,7 @@ struct Parser {
     tokens: Vec<String>,
     at: usize,
     max_arity: usize,
+    source_tuple_or_named: bool,
 }
 impl Parser {
     fn new(src: &str, max_arity: usize) -> Result<Self, String> {
@@ -235,6 +236,7 @@ impl Parser {
             tokens: lex(src)?,
             at: 0,
             max_arity,
+            source_tuple_or_named: false,
         })
     }
     fn peek(&self) -> &str {
@@ -362,7 +364,10 @@ impl Parser {
                 };
                 let value = self.expr(0, depth + 1, None)?;
                 args.push(match label {
-                    Some(name) => Raw::NamedActual(name, Box::new(value)),
+                    Some(name) => {
+                        self.source_tuple_or_named = true;
+                        Raw::NamedActual(name, Box::new(value))
+                    }
                     None => value,
                 });
                 if args.len() > self.max_arity {
@@ -382,10 +387,12 @@ impl Parser {
         }
         let mut lhs = if self.eat("(") {
             if self.eat(")") {
+                self.source_tuple_or_named = true;
                 Raw::Tuple(Vec::new())
             } else {
                 let inner = self.expr(0, depth + 1, None)?;
                 if self.eat(",") {
+                    self.source_tuple_or_named = true;
                     let mut items = vec![inner];
                     while self.peek() != ")" {
                         if items.len() >= 8 {
@@ -704,7 +711,10 @@ impl Parser {
             Err("E_LINK_SCALAR_TYPE".into())
         }
     }
-    fn parse(mut self) -> Result<Vec<Fn>, String> {
+    fn parse(self) -> Result<Vec<Fn>, String> {
+        self.parse_with_source_route().map(|(functions, _)| functions)
+    }
+    fn parse_with_source_route(mut self) -> Result<(Vec<Fn>, bool), String> {
         let mut fns = Vec::new();
         while self.peek() != "<eof>" {
             let public = self.eat("pub");
@@ -772,8 +782,16 @@ impl Parser {
                 return Err("E_PIPE_FUNCTION_LIMIT".into());
             }
         }
-        Ok(fns)
+        Ok((fns, self.source_tuple_or_named))
     }
+}
+
+/// CLI dispatch must distinguish actual source tuple/named syntax from
+/// compiler-generated binding nodes that reuse the tuple lowering IR.
+/// Ordinary single-main scalar source retains the primary frontend.
+pub(crate) fn parse_cli_linked_native(source: &str) -> Result<(Vec<Fn>, bool), String> {
+    validate_source_envelope(source)?;
+    Parser::new(source, LINKED_MAX_ARITY)?.parse_with_source_route()
 }
 
 /// Compiler-only symbol: the source lexer cannot spell '$'.
