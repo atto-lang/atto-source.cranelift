@@ -99,7 +99,7 @@ fn linked_division_preserves_checked_status_and_lazy_control_flow() {
         } else {
             assert_eq!(out.status.code(), Some(1), "{expr}: {out:?}");
             assert!(out.stdout.is_empty());
-            assert!(String::from_utf8_lossy(&out.stderr).contains(expected), "{out:?}");
+            assert!(String::from_utf8_lossy(&out.stderr).contains(*expected), "{out:?}");
         }
     }
     // A dead divide-by-zero arm must never execute, nor fail source admission.
