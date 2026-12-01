@@ -201,6 +201,10 @@ fn lex(text: &str) -> Result<Vec<String>, String> {
     Ok(tokens)
 }
 pub(crate) const LINKED_MAX_ARITY: usize = 8;
+enum GuardReturn {
+    Value(Raw),
+    Nested(Vec<(Raw, GuardReturn)>),
+}
 struct Parser {
     tokens: Vec<String>,
     at: usize,
@@ -583,11 +587,24 @@ impl Parser {
             }
             locals.push((n, value));
         }
-        // Restricted guarded-return sequence; every function still has a
-        // final return. Fold guards into typed conditional expressions.
+        // A bounded tree of guarded returns, followed by a mandatory return.
+        // Nested groups may fall through to the surrounding continuation.
+        let mut count = 0;
+        let mut groups = 0;
+        let guards = self.guards(0, &mut count, &mut groups)?;
+        self.need("return")?;
+        let result = self.expr(0, 0, None)?;
+        self.need(";")?;
+        self.need("}")?;
+        Ok(Self::fold_guards(guards, result))
+    }
+    fn guards(
+        &mut self, depth: usize, count: &mut usize, groups: &mut usize,
+    ) -> Result<Vec<(Raw, GuardReturn)>, String> {
         let mut guards = Vec::new();
         while self.eat("if") {
-            if guards.len() >= 16 {
+            *count += 1;
+            if *count > 16 || depth > 2 {
                 return Err("E_LINK_GUARD_LIMIT".into());
             }
             let condition = self.expr(0, 0, None)?;
@@ -596,20 +613,33 @@ impl Parser {
             } else {
                 self.need("then")?;
             }
-            self.need("return")?;
-            let value = self.expr(0, 0, None)?;
-            self.need(";")?;
+            let body = if self.eat("return") {
+                let value = self.expr(0, 0, None)?;
+                self.need(";")?;
+                GuardReturn::Value(value)
+            } else {
+                // At most two nested groups: continuation duplication is
+                // bounded independently of the existing 512-token source cap.
+                *groups += 1;
+                if *groups > 2 || self.peek() != "if" {
+                    return Err("E_LINK_GUARD_LIMIT".into());
+                }
+                GuardReturn::Nested(self.guards(depth + 1, count, groups)?)
+            };
             self.need("fi")?;
-            guards.push((condition, value));
+            guards.push((condition, body));
         }
-        self.need("return")?;
-        let mut result = self.expr(0, 0, None)?;
-        self.need(";")?;
-        self.need("}")?;
-        for (condition, value) in guards.into_iter().rev() {
-            result = Raw::If(Box::new(condition), Box::new(value), Box::new(result));
+        Ok(guards)
+    }
+    fn fold_guards(guards: Vec<(Raw, GuardReturn)>, mut result: Raw) -> Raw {
+        for (condition, body) in guards.into_iter().rev() {
+            let yes = match body {
+                GuardReturn::Value(value) => value,
+                GuardReturn::Nested(inner) => Self::fold_guards(inner, result.clone()),
+            };
+            result = Raw::If(Box::new(condition), Box::new(yes), Box::new(result));
         }
-        Ok(result)
+        result
     }
     fn scalar_type(&mut self) -> Result<ScalarType, String> {
         if self.eat("int") {
