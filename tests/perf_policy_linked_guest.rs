@@ -69,3 +69,47 @@ fn canonical_policy_vectors_execute_as_linked_guests() {
     assert_eq!(seen.len(), 53);
     assert!(failures.is_empty(), "{} of 53 cases failed:\n{}", failures.len(), failures.join("\n"));
 }
+
+
+#[test]
+fn linked_division_preserves_checked_status_and_lazy_control_flow() {
+    let dir = std::env::temp_dir().join(format!("atto-linked-div-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    struct Cleanup(std::path::PathBuf);
+    impl Drop for Cleanup { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
+    let _cleanup = Cleanup(dir.clone());
+    let path = dir.join("main.atto");
+    let helper = "pub fnc quotient(int a, int b): int { return a / b; }";
+    let cases = [
+        ("quotient(-7, 3)", "-2"),
+        ("quotient(7, -3)", "-2"),
+        ("quotient(-7, -3)", "2"),
+        ("quotient((-9223372036854775807 - 1), 1)", "-9223372036854775808"),
+        ("quotient(7, 2) * 2", "6"),
+        ("quotient(7, 0)", "integer divisor zero"),
+        ("quotient((-9223372036854775807 - 1), -1)", "i64 arithmetic overflow"),
+    ];
+    for (i, (expr, expected)) in cases.iter().enumerate() {
+        fs::write(&path, format!("{helper} pub fnc main(): int {{ return {expr}; }}")).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_orescranelift")).arg("run").arg(&path).output().unwrap();
+        if i < 5 {
+            assert!(out.status.success(), "{expr}: {out:?}");
+            assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), *expected);
+            assert!(out.stderr.is_empty());
+        } else {
+            assert_eq!(out.status.code(), Some(1), "{expr}: {out:?}");
+            assert!(out.stdout.is_empty());
+            assert!(String::from_utf8_lossy(&out.stderr).contains(expected), "{out:?}");
+        }
+    }
+    // A dead divide-by-zero arm must never execute, nor fail source admission.
+    fs::write(&path, format!("{helper} pub fnc main(): int {{ if false then return quotient(1, 0); fi return 42; }}")).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_orescranelift")).arg("run").arg(&path).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "42");
+    fs::write(&path, "pub fnc bad(bool a, int b): int { return a / b; } pub fnc main(): int { return bad(true, 1); }").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_orescranelift")).arg("run").arg(&path).output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("E_LINK_INTEGER_OPERANDS"), "{out:?}");
+}
