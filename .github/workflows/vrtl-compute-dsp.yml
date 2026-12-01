@@ -2,37 +2,65 @@ name: Exact Atto virtual compute and DSP scalar guests
 on:
   pull_request:
     paths:
-      - tests/fixtures/vrtl-compute.atto
-      - tests/fixtures/vrtl-dsp.atto
-      - .github/workflows/vrtl-compute-dsp.yml
+      - 'src/**'
+      - 'tests/fixtures/vrtl-compute.atto'
+      - 'tests/fixtures/vrtl-dsp.atto'
+      - 'tests/fixtures/vrtl-dsp-const-set.atto'
+      - '.github/workflows/vrtl-compute-dsp.yml'
 permissions:
   contents: read
 jobs:
   guests:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - fixture: compute
+            path: tests/fixtures/vrtl-compute.atto
+            blob: 41d2d2996afd7da02b57ddccb6c80ab5baf4b462
+          - fixture: dsp
+            path: tests/fixtures/vrtl-dsp-const-set.atto
+            blob: 82383c52ee509a95df805c33d498d3dc2f4b6a7c
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-      - name: Verify exact checkout and Atto source blobs
+      - name: Verify exact source identities
         env:
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          FIXTURE: ${{ matrix.path }}
+          BLOB: ${{ matrix.blob }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
-          test "$(git hash-object tests/fixtures/vrtl-compute.atto)" = "41d2d2996afd7da02b57ddccb6c80ab5baf4b462"
-          test "$(git hash-object tests/fixtures/vrtl-dsp.atto)" = "db4f9b451b28dfe5bfb3383febd05d37999dc0db"
-      - name: Execute native scalar guests
+          git log -1 --format='%H %T'
+          test "$(git hash-object "$FIXTURE")" = "$BLOB"
+          test "$(git hash-object tests/fixtures/vrtl-dsp.atto)" = db4f9b451b28dfe5bfb3383febd05d37999dc0db
+      - name: Execute native scalar guest independently
+        env:
+          FIXTURE: ${{ matrix.path }}
+          NAME: ${{ matrix.fixture }}
         run: |
           set -euo pipefail
           cargo build --locked --bin orescranelift
           work="$(mktemp -d)"
           trap 'rm -rf "$work"' EXIT
-          for fixture in compute dsp; do
-            cp "tests/fixtures/vrtl-$fixture.atto" "$work/main.atto"
-            printf '\npub fnc main(): int { return vrtl_%s_fixture(); }\n' "$fixture" >> "$work/main.atto"
-            test "$(timeout 10s target/debug/orescranelift run "$work/main.atto")" = 42
-            echo "VRTL_GUEST_EXECUTED backend=cranelift fixture=$fixture result=42"
-          done
+          cp "$FIXTURE" "$work/main.atto"
+          printf '\npub fnc main(): int { return vrtl_%s_fixture(); }\n' "$NAME" >> "$work/main.atto"
+          timeout 10s target/debug/orescranelift run "$work/main.atto" > "$work/out" 2> "$work/err" || { cat "$work/err" >&2; exit 1; }
+          printf '42\n' > "$work/expected"
+          cmp "$work/expected" "$work/out"
+          test ! -s "$work/err"
+          echo "VRTL_GUEST_EXECUTED backend=cranelift fixture=$NAME result=42"
+      - name: Confirm source identity unchanged
+        if: always()
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='%H %T'
+          git diff --exit-code HEAD
