@@ -136,7 +136,7 @@ fn inspect_expression(
             .get(name)
             .copied()
             .ok_or_else(|| "E_LINK_UNBOUND_IDENTIFIER".into()),
-        Raw::Add(a, b) | Raw::Sub(a, b) | Raw::Mul(a, b) | Raw::BitAnd(a, b) => {
+        Raw::Add(a, b) | Raw::Sub(a, b) | Raw::Mul(a, b) | Raw::Div(a, b) | Raw::BitAnd(a, b) => {
             if child(a)? != Int || child(b)? != Int {
                 return Err("E_LINK_INTEGER_OPERANDS".into());
             }
@@ -508,6 +508,24 @@ fn emit_expr(
             .get(name)
             .copied()
             .ok_or_else(|| "E_LINK_UNBOUND_IDENTIFIER".into()),
+        Raw::Div(a, b) => {
+            // Evaluate operands once in source order; exclude both trapping cases.
+            let lhs = emit_expr(a, builder, scope, refs, failure, depth + 1)?;
+            let rhs = emit_expr(b, builder, scope, refs, failure, depth + 1)?;
+            let zero = builder.ins().icmp_imm_s(IntCC::Equal, rhs, 0);
+            let status = builder.ins().iconst(types::I32, 2);
+            let nonzero = builder.create_block();
+            builder
+                .ins()
+                .brif(zero, failure, &[BlockArg::Value(status)], nonzero, &[]);
+            builder.switch_to_block(nonzero);
+            builder.seal_block(nonzero);
+            let minimum = builder.ins().icmp_imm_s(IntCC::Equal, lhs, i64::MIN);
+            let minus_one = builder.ins().icmp_imm_s(IntCC::Equal, rhs, -1);
+            let overflow = builder.ins().band(minimum, minus_one);
+            fail_on_overflow(builder, overflow, failure);
+            Ok(builder.ins().sdiv(lhs, rhs))
+        }
         Raw::Add(a, b) | Raw::Sub(a, b) | Raw::Mul(a, b) => {
             let lhs = emit_expr(a, builder, scope, refs, failure, depth + 1)?;
             let rhs = emit_expr(b, builder, scope, refs, failure, depth + 1)?;

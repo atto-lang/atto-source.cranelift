@@ -25,6 +25,7 @@ impl Raw {
             Self::Add(a, b)
             | Self::Sub(a, b)
             | Self::Mul(a, b)
+            | Self::Div(a, b)
             | Self::Eq(a, b)
             | Self::Ne(a, b)
             | Self::BitAnd(a, b)
@@ -61,6 +62,7 @@ fn has_named_boolean_call(expr: &Raw) -> bool {
         Raw::Add(a, b)
         | Raw::Sub(a, b)
         | Raw::Mul(a, b)
+        | Raw::Div(a, b)
         | Raw::Eq(a, b)
         | Raw::Ne(a, b)
         | Raw::BitAnd(a, b)
@@ -147,6 +149,7 @@ impl Lower<'_> {
                 Box::new(self.lowered(a, env, used, order, depth + 1)?),
                 Box::new(self.lowered(b, env, used, order, depth + 1)?),
             ),
+            Raw::Div(_, _) => return Err("E_PIPE_DIV_REQUIRES_LINKED_NATIVE".into()),
             Raw::Call(name, args) => {
                 let mut params = Vec::new();
                 for arg in args {
