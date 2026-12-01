@@ -1,0 +1,34 @@
+// Portable, scalar lifecycle transition candidate for simulation ABI v0.
+// States: 1 stopped, 2 running, 3 retired. Events: 1 start, 2 stop, 3 destroy.
+// Return 0 for rejection; the caller must leave the original state unchanged.
+// Host owns identity, allocation, queues and rights. This is not an actor,
+// authentication mechanism, resource cleanup implementation or execution receipt.
+pub fnc lifecycle_transition(int state, int event): int {
+  if state eq 1 then
+    if event eq 1 then return 2; fi
+    if event eq 3 then return 3; fi
+  fi
+  if state eq 2 then
+    if event eq 2 then return 3; fi
+    if event eq 3 then return 3; fi
+  fi
+  return 0;
+}
+
+// AOT fixture entry: success is 42, every other result identifies a failed case.
+pub fnc lifecycle_fixture(): int {
+  if !(lifecycle_transition(1, 1) eq 2) then return 1; fi
+  if !(lifecycle_transition(1, 2) eq 0) then return 2; fi
+  if !(lifecycle_transition(1, 3) eq 3) then return 3; fi
+  if !(lifecycle_transition(2, 1) eq 0) then return 4; fi
+  if !(lifecycle_transition(2, 2) eq 3) then return 5; fi
+  if !(lifecycle_transition(2, 3) eq 3) then return 6; fi
+  if !(lifecycle_transition(3, 1) eq 0) then return 7; fi
+  if !(lifecycle_transition(3, 2) eq 0) then return 8; fi
+  if !(lifecycle_transition(3, 3) eq 0) then return 9; fi
+  if !(lifecycle_transition(0, 1) eq 0) then return 10; fi
+  if !(lifecycle_transition(2, 0) eq 0) then return 11; fi
+  if !(lifecycle_transition(-1, 3) eq 0) then return 12; fi
+  if !(lifecycle_transition(1, -1) eq 0) then return 13; fi
+  return 42;
+}
