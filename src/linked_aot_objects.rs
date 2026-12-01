@@ -2,125 +2,219 @@
 //! checker and CLIF verifier remain mandatory. Object bytes are never JIT
 //! loaded here. A caller must link the complete returned generation.
 use super::*;
-use cranelift_codegen::settings::{self,Configurable};
+use cranelift_codegen::settings::{self, Configurable};
 use cranelift_module::{Linkage, default_libcall_names};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use std::collections::BTreeMap;
 
-const MAX_RETAINED:usize=8*1024*1024;
-const MAX_OBJECT:usize=1024*1024;
-pub(crate) type Abi=(String,Vec<String>,Vec<ScalarType>,ScalarType);
+const MAX_RETAINED: usize = 8 * 1024 * 1024;
+const MAX_OBJECT: usize = 1024 * 1024;
+pub(crate) type Abi = (String, Vec<String>, Vec<ScalarType>, ScalarType);
 
 struct Generation {
-    objects:BTreeMap<String,(ScalarFn,Vec<Abi>,Vec<u8>)>,
+    objects: BTreeMap<String, (ScalarFn, Vec<Abi>, Vec<u8>)>,
 }
 #[derive(Default)]
-pub struct LinkedObjectSession {prior:Option<Generation>}
-pub struct ObjectBuild {pub objects:Vec<Vec<u8>>,pub compiled:usize,pub reused:usize,pub retained:bool}
+pub struct LinkedObjectSession {
+    prior: Option<Generation>,
+}
+pub struct ObjectBuild {
+    pub objects: Vec<Vec<u8>>,
+    pub compiled: usize,
+    pub reused: usize,
+    pub retained: bool,
+}
 
-fn symbol(name:&str)->String{
-    if name=="main"{return "atto_link_entry".into();}
+fn symbol(name: &str) -> String {
+    if name == "main" {
+        return "atto_link_entry".into();
+    }
     use std::fmt::Write;
-    let mut out=String::from("atto_link_decl_");
-    for b in name.bytes(){let _=write!(out,"{b:02x}");}
+    let mut out = String::from("atto_link_decl_");
+    for b in name.bytes() {
+        let _ = write!(out, "{b:02x}");
+    }
     out
 }
-pub(crate) fn emit(program:&[ScalarFn],function:&ScalarFn,dependencies:&[Abi])->Result<Vec<u8>,String>{
-    let mut flags=settings::builder();
-    flags.set("is_pic","true").map_err(|e|e.to_string())?;
-    let isa=cranelift_native::builder().map_err(|e|e.to_string())?
-        .finish(settings::Flags::new(flags)).map_err(|e|e.to_string())?;
-    let builder=ObjectBuilder::new(isa,"atto_link_partition",default_libcall_names())
-        .map_err(|e|e.to_string())?;
-    let mut module=ObjectModule::new(builder);
-    let mut ids=HashMap::new();
-    let mut signatures=HashMap::new();
+pub(crate) fn emit(
+    program: &[ScalarFn],
+    function: &ScalarFn,
+    dependencies: &[Abi],
+) -> Result<Vec<u8>, String> {
+    let mut flags = settings::builder();
+    flags.set("is_pic", "true").map_err(|e| e.to_string())?;
+    let isa = cranelift_native::builder()
+        .map_err(|e| e.to_string())?
+        .finish(settings::Flags::new(flags))
+        .map_err(|e| e.to_string())?;
+    let builder = ObjectBuilder::new(isa, "atto_link_partition", default_libcall_names())
+        .map_err(|e| e.to_string())?;
+    let mut module = ObjectModule::new(builder);
+    let mut ids = HashMap::new();
+    let mut signatures = HashMap::new();
     // Canonical declaration order fixes per-module FuncIds and import refs.
     // Other definitions are imports, not copied or inlined into this object.
-    let selected:Vec<_>=program.iter().filter(|target|
-        target.name==function.name||dependencies.iter().any(|abi|abi.0==target.name)).collect();
-    for target in &selected{
-        let sig=signature(&module,if target.name=="main"{None}else{
-            Some(target.params.len()+usize::from(target.name==NAMED_STAGE))
-        });
-        let linkage=if target.name==function.name{Linkage::Export}else{Linkage::Import};
-        let id=module.declare_function(&symbol(&target.name),linkage,&sig)
-            .map_err(|e|format!("E_LINK_AOT_DECLARE {e}"))?;
-        ids.insert(target.name.clone(),id);
-        signatures.insert(target.name.clone(),sig);
+    let selected: Vec<_> = program
+        .iter()
+        .filter(|target| {
+            target.name == function.name || dependencies.iter().any(|abi| abi.0 == target.name)
+        })
+        .collect();
+    for target in &selected {
+        let sig = signature(
+            &module,
+            if target.name == "main" {
+                None
+            } else {
+                Some(target.params.len() + usize::from(target.name == NAMED_STAGE))
+            },
+        );
+        let linkage = if target.name == function.name {
+            Linkage::Export
+        } else {
+            Linkage::Import
+        };
+        let id = module
+            .declare_function(&symbol(&target.name), linkage, &sig)
+            .map_err(|e| format!("E_LINK_AOT_DECLARE {e}"))?;
+        ids.insert(target.name.clone(), id);
+        signatures.insert(target.name.clone(), sig);
     }
-    let mut ctx=prepare_function(&mut module,program,function,&ids,&signatures)?;
-    module.define_function(ids[&function.name],&mut ctx)
-        .map_err(|e|format!("E_LINK_AOT_DEFINE {e}"))?;
-    let bytes=module.finish().emit().map_err(|e|e.to_string())?;
-    if bytes.is_empty()||bytes.len()>MAX_OBJECT{return Err("E_LINK_AOT_OBJECT_BUDGET".into());}
+    let mut ctx = prepare_function(&mut module, program, function, &ids, &signatures)?;
+    module
+        .define_function(ids[&function.name], &mut ctx)
+        .map_err(|e| format!("E_LINK_AOT_DEFINE {e}"))?;
+    let bytes = module.finish().emit().map_err(|e| e.to_string())?;
+    if bytes.is_empty() || bytes.len() > MAX_OBJECT {
+        return Err("E_LINK_AOT_OBJECT_BUDGET".into());
+    }
     Ok(bytes)
 }
-pub(crate) fn plan(source:&str)->Result<(Vec<ScalarFn>,Vec<Vec<Abi>>),String>{
-    let mut program=crate::functional_pipelines::parse_linked_native(source,&[])?;
-    if program.iter().any(|f|f.name.len()>128){return Err("E_LINK_AOT_NAME_BUDGET".into());}
-    program.sort_by(|a,b|a.name.cmp(&b.name));
-    let edges=validate_direct_calls(&program)?;
-    let bindings=program.iter().zip(&edges).map(|(f,edges)|program.iter()
-        .filter(|target|target.name==f.name||edges.contains(&target.name))
-        .map(|target|(target.name.clone(),target.params.clone(),target.param_types.clone(),target.return_type)).collect()).collect();
-    Ok((program,bindings))
+pub(crate) fn plan(source: &str) -> Result<(Vec<ScalarFn>, Vec<Vec<Abi>>), String> {
+    let mut program = crate::functional_pipelines::parse_linked_native(source, &[])?;
+    if program.iter().any(|f| f.name.len() > 128) {
+        return Err("E_LINK_AOT_NAME_BUDGET".into());
+    }
+    program.sort_by(|a, b| a.name.cmp(&b.name));
+    let edges = validate_direct_calls(&program)?;
+    let bindings = program
+        .iter()
+        .zip(&edges)
+        .map(|(f, edges)| {
+            program
+                .iter()
+                .filter(|target| target.name == f.name || edges.contains(&target.name))
+                .map(|target| {
+                    (
+                        target.name.clone(),
+                        target.params.clone(),
+                        target.param_types.clone(),
+                        target.return_type,
+                    )
+                })
+                .collect()
+        })
+        .collect();
+    Ok((program, bindings))
 }
-impl LinkedObjectSession{
+impl LinkedObjectSession {
     // Closed local declarations only. No external import authority or disk
     // cache. Assume immutable host ISA/toolchain for this session's lifetime.
-    pub fn build(&mut self,source:&str,cold:bool)->Result<ObjectBuild,String>{
-        self.build_checked(source,cold,|_|Ok(()))
+    pub fn build(&mut self, source: &str, cold: bool) -> Result<ObjectBuild, String> {
+        self.build_checked(source, cold, |_| Ok(()))
     }
     /// Trusted host validation of the complete native generation before
     /// publication or eviction. The callback must link all objects if link
     /// qualification is required; no executable persistence or guest authority.
     /// The exclusive mutable borrow prevents safe Rust reentry on this session.
-    pub fn build_checked(&mut self,source:&str,cold:bool,
-        validate:impl FnOnce(&ObjectBuild)->Result<(),String>)->Result<ObjectBuild,String>{
-        let (program,bindings)=plan(source)?;
-        let prior=self.prior.as_ref().filter(|_|!cold);
-        let mut objects=Vec::new();let mut next=BTreeMap::new();
-        let (mut compiled,mut reused,mut total)=(0,0,0usize);
-        let mut retained=true;
-        for (f,abi) in program.iter().zip(bindings){
-            let bytes=if let Some((_,_,bytes))=prior.and_then(|p|p.objects.get(&f.name))
-                .filter(|(old,old_abi,_)|old==f&&old_abi==&abi){
-                reused+=1;bytes.clone()
-            }else{compiled+=1;emit(&program,f,&abi)?};
-            total=total.saturating_add(bytes.len());
-            if total>MAX_RETAINED {retained=false;next.clear();}
-            if retained {next.insert(f.name.clone(),(f.clone(),abi,bytes.clone()));}
+    pub fn build_checked(
+        &mut self,
+        source: &str,
+        cold: bool,
+        validate: impl FnOnce(&ObjectBuild) -> Result<(), String>,
+    ) -> Result<ObjectBuild, String> {
+        let (program, bindings) = plan(source)?;
+        let prior = self.prior.as_ref().filter(|_| !cold);
+        let mut objects = Vec::new();
+        let mut next = BTreeMap::new();
+        let (mut compiled, mut reused, mut total) = (0, 0, 0usize);
+        let mut retained = true;
+        for (f, abi) in program.iter().zip(bindings) {
+            let bytes = if let Some((_, _, bytes)) = prior
+                .and_then(|p| p.objects.get(&f.name))
+                .filter(|(old, old_abi, _)| old == f && old_abi == &abi)
+            {
+                reused += 1;
+                bytes.clone()
+            } else {
+                compiled += 1;
+                emit(&program, f, &abi)?
+            };
+            total = total.saturating_add(bytes.len());
+            if total > MAX_RETAINED {
+                retained = false;
+                next.clear();
+            }
+            if retained {
+                next.insert(f.name.clone(), (f.clone(), abi, bytes.clone()));
+            }
             objects.push(bytes);
         }
-        let candidate=ObjectBuild{objects,compiled,reused,retained};
+        let candidate = ObjectBuild {
+            objects,
+            compiled,
+            reused,
+            retained,
+        };
         validate(&candidate)?;
         // A rejected candidate must not publish or evict the old generation.
-        self.prior=if retained{Some(Generation{objects:next})}else{None};
+        self.prior = if retained {
+            Some(Generation { objects: next })
+        } else {
+            None
+        };
         Ok(candidate)
     }
 }
 #[cfg(test)]
-mod tests{
+mod tests {
     use super::*;
-    use std::{fs,process::Command,sync::atomic::{AtomicU64,Ordering}};
-    static NEXT:AtomicU64=AtomicU64::new(0);
-    const DECLS:[&str;3]=[
+    use std::{
+        fs,
+        process::Command,
+        sync::atomic::{AtomicU64, Ordering},
+    };
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    const DECLS: [&str; 3] = [
         "fnc f(int x): int { return x + 39; }",
         "fnc g(): int { return f(1) + 1; }",
         "pub fnc main(): int { return g() + 1; }",
     ];
     struct Scratch(std::path::PathBuf);
-    impl Drop for Scratch{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
-    fn run(build:&ObjectBuild,expected:i64,status:i32){
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    fn run(build: &ObjectBuild, expected: i64, status: i32) {
         use std::os::unix::fs::DirBuilderExt;
-        let path=std::env::temp_dir().join(format!("atto-clif-linked-{}-{}",std::process::id(),NEXT.fetch_add(1,Ordering::Relaxed)));
+        let path = std::env::temp_dir().join(format!(
+            "atto-clif-linked-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
         fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
-        let scratch=Scratch(path);
-        let host=scratch.0.join("host.c");let bin=scratch.0.join("guest");
+        let scratch = Scratch(path);
+        let host = scratch.0.join("host.c");
+        let bin = scratch.0.join("guest");
         fs::write(&host,format!("#include <stdint.h>\nextern int32_t atto_link_entry(int64_t,int64_t,int64_t,int64_t,int64_t*);\nint main(void) {{ int64_t out=-99; int32_t s=atto_link_entry(0,0,0,0,&out); return s=={status} && out=={expected} ? 0 : 1; }}\n")).unwrap();
-        let mut cc=Command::new("cc");cc.arg(&host);
-        for (i,bytes) in build.objects.iter().enumerate(){let p=scratch.0.join(format!("{i}.o"));fs::write(&p,bytes).unwrap();cc.arg(p);}
+        let mut cc = Command::new("cc");
+        cc.arg(&host);
+        for (i, bytes) in build.objects.iter().enumerate() {
+            let p = scratch.0.join(format!("{i}.o"));
+            fs::write(&p, bytes).unwrap();
+            cc.arg(p);
+        }
         assert!(cc.arg("-o").arg(&bin).status().unwrap().success());
         assert!(Command::new(bin).status().unwrap().success());
     }
@@ -131,160 +225,236 @@ mod tests{
     // native object producer, not a separate mock or source variant.
     #[test]
     fn gradual_combined_cfg_and_linked_aot() {
-        for (name,expr,args,opcode,status,expected) in [
-            ("add","a + b","40, 2","CheckedAdd",0,42),
-            ("subtract","a - b","44, 2","CheckedSubtract",0,42),
-            ("multiply","a * b","6, 7","CheckedMultiply",0,42),
-            ("intermediate","(a + b) - b","9223372036854775807, 1","CheckedAdd",1,-99),
+        for (name, expr, args, opcode, status, expected) in [
+            ("add", "a + b", "40, 2", "CheckedAdd", 0, 42),
+            ("subtract", "a - b", "44, 2", "CheckedSubtract", 0, 42),
+            ("multiply", "a * b", "6, 7", "CheckedMultiply", 0, 42),
+            (
+                "intermediate",
+                "(a + b) - b",
+                "9223372036854775807, 1",
+                "CheckedAdd",
+                1,
+                -99,
+            ),
         ] {
-            let source=format!("fnc calculate(int a, int b): int {{ return {expr}; }}\npub fnc main(): int {{ return calculate({args}); }}\n");
-            let unit=format!("src/{name}.atto");
-            let hash=orescranelift::sha256::hex_digest(source.as_bytes());
-            let cfg=crate::index_scalar_cfg::emit(&source,&unit).unwrap();
+            let source = format!(
+                "fnc calculate(int a, int b): int {{ return {expr}; }}\npub fnc main(): int {{ return calculate({args}); }}\n"
+            );
+            let unit = format!("src/{name}.atto");
+            let hash = orescranelift::sha256::hex_digest(source.as_bytes());
+            let cfg = crate::index_scalar_cfg::emit(&source, &unit).unwrap();
             assert!(cfg.contains(&format!(r#""source_sha256":"{hash}""#)));
             assert!(cfg.contains(&format!(r#""op":"{opcode}","left":0,"right":1"#)));
-            if status==1 {
+            if status == 1 {
                 assert!(cfg.contains(r#""op":"CheckedSubtract","left":2,"right":1"#));
             }
-            assert_eq!(cfg,crate::index_scalar_cfg::emit(&source,&unit).unwrap());
-            let mut session=LinkedObjectSession::default();
-            let cold=session.build(&source,true).unwrap();
-            assert_eq!((cold.compiled,cold.reused,cold.objects.len()),(2,0,2));
-            assert!(cold.objects.iter().all(|o|o.starts_with(b"\x7fELF")));
-            run(&cold,expected,status);
-            let warm=session.build(&source,false).unwrap();
-            assert_eq!((warm.compiled,warm.reused),(0,2));
-            assert_eq!(cold.objects,warm.objects);
-            run(&warm,expected,status);
-            println!("GRADUAL_COMBINED_CFG_AOT fixture={name} source_sha256={hash} status={status} output={expected}");
+            assert_eq!(cfg, crate::index_scalar_cfg::emit(&source, &unit).unwrap());
+            let mut session = LinkedObjectSession::default();
+            let cold = session.build(&source, true).unwrap();
+            assert_eq!((cold.compiled, cold.reused, cold.objects.len()), (2, 0, 2));
+            assert!(cold.objects.iter().all(|o| o.starts_with(b"\x7fELF")));
+            run(&cold, expected, status);
+            let warm = session.build(&source, false).unwrap();
+            assert_eq!((warm.compiled, warm.reused), (0, 2));
+            assert_eq!(cold.objects, warm.objects);
+            run(&warm, expected, status);
+            println!(
+                "GRADUAL_COMBINED_CFG_AOT fixture={name} source_sha256={hash} status={status} output={expected}"
+            );
         }
         println!("GRADUAL_COMBINED_CFG_AOT_PASS fixtures=4 native_executions=8");
     }
 
     #[test]
     fn gradual_same_source_linked_aot_arithmetic() {
-        let mut session=LinkedObjectSession::default();
-        for (name,expr,args,status,expected) in [
-            ("add","a + b","40, 2",0,42),
-            ("subtract","a - b","44, 2",0,42),
-            ("multiply","a * b","6, 7",0,42),
-            ("intermediate","(a + b) - b","9223372036854775807, 1",1,-99),
+        let mut session = LinkedObjectSession::default();
+        for (name, expr, args, status, expected) in [
+            ("add", "a + b", "40, 2", 0, 42),
+            ("subtract", "a - b", "44, 2", 0, 42),
+            ("multiply", "a * b", "6, 7", 0, 42),
+            (
+                "intermediate",
+                "(a + b) - b",
+                "9223372036854775807, 1",
+                1,
+                -99,
+            ),
         ] {
-            let source=format!("fnc calculate(int a, int b): int {{ return {expr}; }}\npub fnc main(): int {{ return calculate({args}); }}\n");
-            let cold=session.build(&source,true).unwrap_or_else(|e|panic!("{name}: {e}"));
-            assert_eq!((cold.compiled,cold.reused,cold.objects.len()),(2,0,2));
-            assert!(cold.objects.iter().all(|o|o.starts_with(b"\x7fELF")));
-            run(&cold,expected,status);
-            let warm=session.build(&source,false).unwrap();
-            assert_eq!((warm.compiled,warm.reused),(0,2));
-            assert_eq!(cold.objects,warm.objects);
-            run(&warm,expected,status);
-            println!("GRADUAL_CLIF_LINKED_AOT fixture={name} source_sha256={} status={status} output={expected}",
-                orescranelift::sha256::hex_digest(source.as_bytes()));
+            let source = format!(
+                "fnc calculate(int a, int b): int {{ return {expr}; }}\npub fnc main(): int {{ return calculate({args}); }}\n"
+            );
+            let cold = session
+                .build(&source, true)
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!((cold.compiled, cold.reused, cold.objects.len()), (2, 0, 2));
+            assert!(cold.objects.iter().all(|o| o.starts_with(b"\x7fELF")));
+            run(&cold, expected, status);
+            let warm = session.build(&source, false).unwrap();
+            assert_eq!((warm.compiled, warm.reused), (0, 2));
+            assert_eq!(cold.objects, warm.objects);
+            run(&warm, expected, status);
+            println!(
+                "GRADUAL_CLIF_LINKED_AOT fixture={name} source_sha256={} status={status} output={expected}",
+                orescranelift::sha256::hex_digest(source.as_bytes())
+            );
         }
         println!("GRADUAL_CLIF_LINKED_AOT_PASS fixtures=4 native_executions=8");
     }
     #[test]
     fn checked_in_memory_link_publication() {
-        let source=DECLS.join(" ");
-        let edit=source.replace("x + 39","x + 40");
-        let mut session=LinkedObjectSession::default();
-        let initial=session.build_checked(&source,false,|candidate|{
-            run(candidate,42,0);
-            Ok(())
-        }).unwrap();
-        let mut link_attempted=false;
-        let failure=session.build_checked(&edit,false,|candidate|{
-            assert_eq!((candidate.compiled,candidate.reused),(1,2));
+        let source = DECLS.join(" ");
+        let edit = source.replace("x + 39", "x + 40");
+        let mut session = LinkedObjectSession::default();
+        let initial = session
+            .build_checked(&source, false, |candidate| {
+                run(candidate, 42, 0);
+                Ok(())
+            })
+            .unwrap();
+        let mut link_attempted = false;
+        let failure = session.build_checked(&edit, false, |candidate| {
+            assert_eq!((candidate.compiled, candidate.reused), (1, 2));
             use std::os::unix::fs::DirBuilderExt;
-            let path=std::env::temp_dir().join(format!("atto-clif-link-failure-{}-{}",
-                std::process::id(),NEXT.fetch_add(1,Ordering::Relaxed)));
+            let path = std::env::temp_dir().join(format!(
+                "atto-clif-link-failure-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
             fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
-            let scratch=Scratch(path);
-            let host=scratch.0.join("host.c");
-            fs::write(&host,"extern int atto_link_entry(void);\nint main(void){return atto_link_entry();}\n").unwrap();
-            let mut cc=Command::new("cc");
+            let scratch = Scratch(path);
+            let host = scratch.0.join("host.c");
+            fs::write(
+                &host,
+                "extern int atto_link_entry(void);\nint main(void){return atto_link_entry();}\n",
+            )
+            .unwrap();
+            let mut cc = Command::new("cc");
             cc.arg(&host);
             // Sorted functions f,g,main; deliberately omit the main object.
-            for (i,bytes) in candidate.objects.iter().take(2).enumerate(){
-                let p=scratch.0.join(format!("{i}.o"));
-                fs::write(&p,bytes).unwrap();cc.arg(p);
+            for (i, bytes) in candidate.objects.iter().take(2).enumerate() {
+                let p = scratch.0.join(format!("{i}.o"));
+                fs::write(&p, bytes).unwrap();
+                cc.arg(p);
             }
-            let output=cc.arg("-o").arg(scratch.0.join("guest")).output().unwrap();
+            let output = cc.arg("-o").arg(scratch.0.join("guest")).output().unwrap();
             assert!(!output.status.success());
             assert!(String::from_utf8_lossy(&output.stderr).contains("atto_link_entry"));
-            link_attempted=true;
+            link_attempted = true;
             Err("expected native link failure".into())
         });
-        assert!(link_attempted&&failure.is_err());
-        let recovered=session.build(&source,false).unwrap();
-        assert_eq!((recovered.compiled,recovered.reused),(0,3));
-        assert_eq!(recovered.objects,initial.objects);
-        let committed=session.build_checked(&edit,false,|candidate|{
-            run(candidate,43,0);
-            Ok(())
-        }).unwrap();
-        assert_eq!((committed.compiled,committed.reused),(1,2));
-        let mut hit_checked=false;
-        let hit=session.build_checked(&edit,false,|candidate|{
-            hit_checked=true;
-            assert_eq!((candidate.compiled,candidate.reused),(0,3));
-            run(candidate,43,0);
-            Ok(())
-        }).unwrap();
+        assert!(link_attempted && failure.is_err());
+        let recovered = session.build(&source, false).unwrap();
+        assert_eq!((recovered.compiled, recovered.reused), (0, 3));
+        assert_eq!(recovered.objects, initial.objects);
+        let committed = session
+            .build_checked(&edit, false, |candidate| {
+                run(candidate, 43, 0);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!((committed.compiled, committed.reused), (1, 2));
+        let mut hit_checked = false;
+        let hit = session
+            .build_checked(&edit, false, |candidate| {
+                hit_checked = true;
+                assert_eq!((candidate.compiled, candidate.reused), (0, 3));
+                run(candidate, 43, 0);
+                Ok(())
+            })
+            .unwrap();
         assert!(hit_checked);
-        assert_eq!(hit.objects,committed.objects);
-        let cold=session.build(&edit,true).unwrap();
-        assert_eq!(cold.objects,committed.objects);
+        assert_eq!(hit.objects, committed.objects);
+        let cold = session.build(&edit, true).unwrap();
+        assert_eq!(cold.objects, committed.objects);
         println!("CLIF_CHECKED_MEMORY|failed_link=preserved|hit_validated=pass|guest=42/43");
     }
     #[test]
-    fn linked_aot_objects_reorder_edit_and_cold(){
-        let source=DECLS.join(" ");let mut s=LinkedObjectSession::default();
-        let a=s.build(&source,false).unwrap();assert_eq!((a.compiled,a.reused,a.retained),(3,0,true));run(&a,42,0);
-        for order in [[0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]]{
-            let input=order.map(|i|DECLS[i]).join(" ");
-            let b=s.build(&input,false).unwrap();assert_eq!((b.compiled,b.reused),(0,3));assert_eq!(a.objects,b.objects);run(&b,42,0);
+    fn linked_aot_objects_reorder_edit_and_cold() {
+        let source = DECLS.join(" ");
+        let mut s = LinkedObjectSession::default();
+        let a = s.build(&source, false).unwrap();
+        assert_eq!((a.compiled, a.reused, a.retained), (3, 0, true));
+        run(&a, 42, 0);
+        for order in [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ] {
+            let input = order.map(|i| DECLS[i]).join(" ");
+            let b = s.build(&input, false).unwrap();
+            assert_eq!((b.compiled, b.reused), (0, 3));
+            assert_eq!(a.objects, b.objects);
+            run(&b, 42, 0);
         }
-        let edited=source.replace("x + 39","x + 40");
-        let b=s.build(&edited,false).unwrap();assert_eq!((b.compiled,b.reused),(1,2));run(&b,43,0);
-        let invalid=edited.replace("f(1)","missing(1)");
-        assert!(s.build(&invalid,false).is_err());assert_eq!(s.build(&edited,false).unwrap().reused,3);
-        let cold=s.build(&edited,true).unwrap();assert_eq!((cold.compiled,cold.reused),(3,0));assert_eq!(cold.objects,b.objects);
+        let edited = source.replace("x + 39", "x + 40");
+        let b = s.build(&edited, false).unwrap();
+        assert_eq!((b.compiled, b.reused), (1, 2));
+        run(&b, 43, 0);
+        let invalid = edited.replace("f(1)", "missing(1)");
+        assert!(s.build(&invalid, false).is_err());
+        assert_eq!(s.build(&edited, false).unwrap().reused, 3);
+        let cold = s.build(&edited, true).unwrap();
+        assert_eq!((cold.compiled, cold.reused), (3, 0));
+        assert_eq!(cold.objects, b.objects);
         println!("CLIF_LINKED_AOT|permutations=6|edit=1/2|guest=42/43");
     }
     #[test]
-    fn linked_aot_checked_failure_preserves_output(){
-        let mut s=LinkedObjectSession::default();
-        let src="fnc f(int x): int { return x + 1; } pub fnc main(): int { return f(9223372036854775807); }";
-        let a=s.build(src,false).unwrap();run(&a,-99,1);
-        let b=s.build(src,false).unwrap();assert_eq!(b.reused,2);run(&b,-99,1);
+    fn linked_aot_checked_failure_preserves_output() {
+        let mut s = LinkedObjectSession::default();
+        let src = "fnc f(int x): int { return x + 1; } pub fnc main(): int { return f(9223372036854775807); }";
+        let a = s.build(src, false).unwrap();
+        run(&a, -99, 1);
+        let b = s.build(src, false).unwrap();
+        assert_eq!(b.reused, 2);
+        run(&b, -99, 1);
         println!("CLIF_LINKED_AOT_FAILURE|status=1|output=unchanged");
     }
 
     #[test]
-    fn selective_abi_insertion_removal_and_signature_changes(){
-        let source=DECLS.join(" ");let mut session=LinkedObjectSession::default();
-        session.build(&source,false).unwrap();
-        let add=format!("fnc unused(int n): int {{ return n; }} {source}");
-        let a=session.build(&add,false).unwrap();assert_eq!((a.compiled,a.reused),(1,3));run(&a,42,0);
-        let change=add.replace("unused(int n)","unused(int n, int m)");
-        let b=session.build(&change,false).unwrap();assert_eq!((b.compiled,b.reused),(1,3));run(&b,42,0);
-        let c=session.build(&source,false).unwrap();assert_eq!((c.compiled,c.reused),(0,3));run(&c,42,0);
-        let abi=source.replace("f(int x)","f(int x, int y)").replace("f(1)","f(1, 2)");
-        let d=session.build(&abi,false).unwrap();assert_eq!((d.compiled,d.reused),(2,1));run(&d,42,0);
-        assert_eq!(d.objects,session.build(&abi,true).unwrap().objects);
+    fn selective_abi_insertion_removal_and_signature_changes() {
+        let source = DECLS.join(" ");
+        let mut session = LinkedObjectSession::default();
+        session.build(&source, false).unwrap();
+        let add = format!("fnc unused(int n): int {{ return n; }} {source}");
+        let a = session.build(&add, false).unwrap();
+        assert_eq!((a.compiled, a.reused), (1, 3));
+        run(&a, 42, 0);
+        let change = add.replace("unused(int n)", "unused(int n, int m)");
+        let b = session.build(&change, false).unwrap();
+        assert_eq!((b.compiled, b.reused), (1, 3));
+        run(&b, 42, 0);
+        let c = session.build(&source, false).unwrap();
+        assert_eq!((c.compiled, c.reused), (0, 3));
+        run(&c, 42, 0);
+        let abi = source
+            .replace("f(int x)", "f(int x, int y)")
+            .replace("f(1)", "f(1, 2)");
+        let d = session.build(&abi, false).unwrap();
+        assert_eq!((d.compiled, d.reused), (2, 1));
+        run(&d, 42, 0);
+        assert_eq!(d.objects, session.build(&abi, true).unwrap().objects);
         println!("CLIF_SELECTIVE_ABI|add=1/3|change=1/3|remove=0/3|referenced=2/1");
     }
     #[test]
-    fn named_binding_changes_invalidate_unchanged_caller(){
-        let source="fnc f(int x, int y): int { return x - y; } pub fnc main(): int { return f(x = 44, y = 2); }";
-        let mut session=LinkedObjectSession::default();let a=session.build(source,false).unwrap();run(&a,42,0);
-        let changed=source.replace("f(int x, int y)","f(int y, int x)");
-        let b=session.build(&changed,false).unwrap();assert_eq!((b.compiled,b.reused),(2,0));run(&b,42,0);
-        assert_eq!(b.objects,session.build(&changed,true).unwrap().objects);
-        let invalid=changed.replace("int x)","int z)").replace("return x - y","return z - y");
-        assert!(session.build(&invalid,false).is_err());assert_eq!(session.build(&changed,false).unwrap().reused,2);
+    fn named_binding_changes_invalidate_unchanged_caller() {
+        let source = "fnc f(int x, int y): int { return x - y; } pub fnc main(): int { return f(x = 44, y = 2); }";
+        let mut session = LinkedObjectSession::default();
+        let a = session.build(source, false).unwrap();
+        run(&a, 42, 0);
+        let changed = source.replace("f(int x, int y)", "f(int y, int x)");
+        let b = session.build(&changed, false).unwrap();
+        assert_eq!((b.compiled, b.reused), (2, 0));
+        run(&b, 42, 0);
+        assert_eq!(b.objects, session.build(&changed, true).unwrap().objects);
+        let invalid = changed
+            .replace("int x)", "int z)")
+            .replace("return x - y", "return z - y");
+        assert!(session.build(&invalid, false).is_err());
+        assert_eq!(session.build(&changed, false).unwrap().reused, 2);
     }
 }
 

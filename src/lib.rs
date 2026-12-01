@@ -29,9 +29,9 @@ mod functional_pipelines;
 #[path = "linked_native_host.rs"]
 mod linked_native;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-pub use linked_native::aot_objects::{LinkedObjectSession, ObjectBuild};
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub use compiler_artifact_store::linked_session::PersistentLinkedSession;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub use linked_native::aot_objects::{LinkedObjectSession, ObjectBuild};
 
 // The linked AOT test module is compiled in both the binary and library
 // test roots. Give it the same CFG projection and digest implementation
