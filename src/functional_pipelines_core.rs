@@ -124,10 +124,11 @@ fn lex(text: &str) -> Result<Vec<String>, String> {
 }
 pub(crate) const LINKED_MAX_ARITY: usize = 8;
 // Temporary control-flow tree. The source parser admits only returns and
-// restricted scalar conditional statements, not mutable state or effects.
+// restricted scalar conditional statements and function-level integer rebindings.
+// No branch-local assignments, addressable storage or effects.
 enum ReturnFlow {
     Return(Raw),
-    // A bounded immutable int local in the function's ordered suffix.
+    // A checked, once-only integer declaration or new SSA version.
     Bind { name: String, init: Raw, tail: Box<ReturnFlow> },
     If {
         condition: Raw,
@@ -606,7 +607,7 @@ impl Parser {
             locals.push((n, value));
         }
         let mut guards = 0;
-        let visible: Vec<String> = params.iter().cloned().chain(locals.iter().map(|(name, _)| name.clone())).collect();
+        let visible: Vec<(String, bool)> = params.iter().cloned().chain(locals.iter().map(|(name, _)| name.clone())).map(|name| (name, false)).collect();
         let flow = self.return_flow(&mut guards, 0, Some((&visible, 4 - locals.len())))?;
         if flow.falls() {
             return Err("E_PIPE_PARSE expected return".into());
@@ -615,24 +616,47 @@ impl Parser {
         let mut budget = MAX_EXPANSION;
         lower_return_flow(Some(&flow), Vec::new(), &mut budget, 0)
     }
-    fn return_flow(&mut self, guards: &mut usize, depth: usize, scope: Option<(&[String], usize)>) -> Result<ReturnFlow, String> {
+    fn return_flow(&mut self, guards: &mut usize, depth: usize, scope: Option<(&[(String, bool)], usize)>) -> Result<ReturnFlow, String> {
         if depth > MAX_DEPTH {
             return Err("E_PIPE_DEPTH".into());
         }
-        // Only the function-level suffix admits these immutable locals.
-        // Branch-local declarations and mutable set remain outside this pilot.
-        if self.peek() == "val" && let Some((visible, remaining)) = scope {
-            if remaining == 0 { return Err("E_PIPE_LOCAL_LIMIT".into()); }
-            self.need("val")?;
-            let name = self.name()?;
-            if visible.contains(&name) { return Err("E_LINK_DUP_LOCAL".into()); }
-            self.need("=")?;
-            let init = self.expr(0, 0, None)?;
-            self.need(";")?;
-            let mut nested = visible.to_vec();
-            nested.push(name.clone());
-            let tail = self.return_flow(guards, depth + 1, Some((&nested, remaining - 1)))?;
-            return Ok(ReturnFlow::Bind { name, init, tail: Box::new(tail) });
+        // Only the function-level suffix admits typed integer declarations
+        // and linear explicit set. Nested branches still accept returns only.
+        if let Some((visible, remaining)) = scope {
+            if matches!(self.peek(), "val" | "let" | "const" | "int") {
+                if remaining == 0 { return Err("E_PIPE_LOCAL_LIMIT".into()); }
+                let mutable = self.eat("let");
+                if mutable || self.eat("const") {
+                    self.need("int")?;
+                } else if !self.eat("val") {
+                    self.need("int")?;
+                }
+                let name = self.name()?;
+                if visible.iter().any(|(n, _)| n == &name) { return Err("E_LINK_DUP_LOCAL".into()); }
+                self.need("=")?;
+                let init = self.expr(0, 0, None)?;
+                self.need(";")?;
+                let mut nested = visible.to_vec();
+                nested.push((name.clone(), mutable));
+                let tail = self.return_flow(guards, depth + 1, Some((&nested, remaining - 1)))?;
+                return Ok(ReturnFlow::Bind { name, init, tail: Box::new(tail) });
+            }
+            if self.eat("set") {
+                let name = self.name()?;
+                match visible.iter().rev().find(|(n, _)| n == &name) {
+                    Some((_, true)) => {}
+                    Some(_) => return Err("E_IMMUTABLE".into()),
+                    None => return Err("E_UNBOUND".into()),
+                }
+                self.need("=")?;
+                let init = self.expr(0, 0, None)?;
+                self.need(";")?;
+                // The checked integer binding evaluates the initializer in
+                // the old scope, then exposes the new SSA value to the suffix.
+                // Depth and expansion bounds also limit the number of sets.
+                let tail = self.return_flow(guards, depth + 1, scope)?;
+                return Ok(ReturnFlow::Bind { name, init, tail: Box::new(tail) });
+            }
         }
         if !self.eat("if") {
             self.need("return")?;
