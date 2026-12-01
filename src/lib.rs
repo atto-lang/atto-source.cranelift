@@ -27,6 +27,6 @@ mod functional_pipelines;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod linked_native;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-pub use linked_native::aot_objects::{LinkedObjectSession,ObjectBuild};
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub use compiler_artifact_store::linked_session::PersistentLinkedSession;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub use linked_native::aot_objects::{LinkedObjectSession, ObjectBuild};

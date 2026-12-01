@@ -14,8 +14,8 @@ use cranelift_object::{ObjectBuilder, ObjectModule};
 
 mod telemetry;
 pub use crate::frontend::native_readonly::Plan as ReadonlyPlan;
-pub use native_readonly::ReadonlyResourceReceipt;
 pub use crate::frontend::point_placement::Plan as PlacementPlan;
+pub use native_readonly::ReadonlyResourceReceipt;
 pub use telemetry::Span;
 
 pub struct Compiled {
