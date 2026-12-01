@@ -127,6 +127,8 @@ pub(crate) const LINKED_MAX_ARITY: usize = 8;
 // restricted scalar conditional statements, not mutable state or effects.
 enum ReturnFlow {
     Return(Raw),
+    // A bounded immutable int local in the function's ordered suffix.
+    Bind { name: String, init: Raw, tail: Box<ReturnFlow> },
     If {
         condition: Raw,
         yes: Box<ReturnFlow>,
@@ -138,6 +140,7 @@ impl ReturnFlow {
     fn falls(&self) -> bool {
         match self {
             Self::Return(_) => false,
+            Self::Bind { tail, .. } => tail.falls(),
             Self::If { yes, no, after, .. } => {
                 (yes.falls() || no.as_ref().is_none_or(|branch| branch.falls()))
                     && after.as_ref().is_none_or(|suffix| suffix.falls())
@@ -192,6 +195,13 @@ fn lower_return_flow<'a>(
         ReturnFlow::Return(value) => {
             spend_flow_budget(budget, raw_nodes(value))?;
             Ok(value.clone())
+        }
+        ReturnFlow::Bind { name, init, tail } => {
+            // Reuse the existing checked once-only integer binding IR. The
+            // initializer is evaluated only on the path reaching this node.
+            spend_flow_budget(budget, 1 + raw_nodes(init))?;
+            let body = lower_return_flow(Some(tail), continuation, budget, depth + 1)?;
+            Ok(Raw::TuplePattern(vec![init.clone()], vec![Some(name.clone())], Box::new(body)))
         }
         ReturnFlow::If {
             condition,
@@ -584,7 +594,7 @@ impl Parser {
         }
         Ok(lhs)
     }
-    fn body(&mut self, locals: &mut Vec<(String, Raw)>) -> Result<Raw, String> {
+    fn body(&mut self, locals: &mut Vec<(String, Raw)>, params: &[String]) -> Result<Raw, String> {
         while self.eat("val") {
             let n = self.name()?;
             self.need("=")?;
@@ -596,7 +606,8 @@ impl Parser {
             locals.push((n, value));
         }
         let mut guards = 0;
-        let flow = self.return_flow(&mut guards, 0)?;
+        let visible: Vec<String> = params.iter().cloned().chain(locals.iter().map(|(name, _)| name.clone())).collect();
+        let flow = self.return_flow(&mut guards, 0, Some((&visible, 4 - locals.len())))?;
         if flow.falls() {
             return Err("E_PIPE_PARSE expected return".into());
         }
@@ -604,9 +615,24 @@ impl Parser {
         let mut budget = MAX_EXPANSION;
         lower_return_flow(Some(&flow), Vec::new(), &mut budget, 0)
     }
-    fn return_flow(&mut self, guards: &mut usize, depth: usize) -> Result<ReturnFlow, String> {
+    fn return_flow(&mut self, guards: &mut usize, depth: usize, scope: Option<(&[String], usize)>) -> Result<ReturnFlow, String> {
         if depth > MAX_DEPTH {
             return Err("E_PIPE_DEPTH".into());
+        }
+        // Only the function-level suffix admits these immutable locals.
+        // Branch-local declarations and mutable set remain outside this pilot.
+        if self.peek() == "val" && let Some((visible, remaining)) = scope {
+            if remaining == 0 { return Err("E_PIPE_LOCAL_LIMIT".into()); }
+            self.need("val")?;
+            let name = self.name()?;
+            if visible.contains(&name) { return Err("E_LINK_DUP_LOCAL".into()); }
+            self.need("=")?;
+            let init = self.expr(0, 0, None)?;
+            self.need(";")?;
+            let mut nested = visible.to_vec();
+            nested.push(name.clone());
+            let tail = self.return_flow(guards, depth + 1, Some((&nested, remaining - 1)))?;
+            return Ok(ReturnFlow::Bind { name, init, tail: Box::new(tail) });
         }
         if !self.eat("if") {
             self.need("return")?;
@@ -624,16 +650,16 @@ impl Parser {
         } else {
             self.need("then")?;
         }
-        let yes = Box::new(self.return_flow(guards, depth + 1)?);
+        let yes = Box::new(self.return_flow(guards, depth + 1, None)?);
         let no = if self.eat("else") {
-            Some(Box::new(self.return_flow(guards, depth + 1)?))
+            Some(Box::new(self.return_flow(guards, depth + 1, None)?))
         } else {
             None
         };
         self.need("fi")?;
         let falls = yes.falls() || no.as_ref().is_none_or(|branch| branch.falls());
         let after = if falls && !matches!(self.peek(), "}" | "fi" | "else" | "<eof>") {
-            Some(Box::new(self.return_flow(guards, depth + 1)?))
+            Some(Box::new(self.return_flow(guards, depth + 1, scope)?))
         } else {
             None
         };
@@ -696,10 +722,10 @@ impl Parser {
             let return_type = self.scalar_type()?;
             let mut locals = Vec::new();
             let result = if self.eat("{") {
-                self.body(&mut locals)?
+                self.body(&mut locals, &params)?
             } else if colon && self.eat("->") {
                 if self.eat("{") {
-                    self.body(&mut locals)?
+                    self.body(&mut locals, &params)?
                 } else {
                     let x = self.expr(0, 0, None)?;
                     self.need(";")?;
