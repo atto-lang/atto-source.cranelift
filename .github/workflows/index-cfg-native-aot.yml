@@ -1,0 +1,32 @@
+name: Checked scalar CFG native AOT exact head
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'tests/index_cfg_checked_arithmetic_aot.rs'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/index-cfg-native-aot.yml'
+permissions:
+  contents: read
+jobs:
+  native-cfg:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Verify exact revision and execute native objects
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='%H %T'
+          rustc --version
+          cc --version
+          cargo test --locked --bin orescranelift index_scalar_cfg::tests -- --nocapture
+          cargo test --locked --test index_cfg_checked_arithmetic_aot -- --nocapture | tee "$RUNNER_TEMP/cfg-aot.log"
+          grep -F 'CFG_AOT_SCALAR cases=6 native_executions=12' "$RUNNER_TEMP/cfg-aot.log"
