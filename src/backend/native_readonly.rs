@@ -338,6 +338,26 @@ mod tests {
         assert!(ir.contains("explicit_slot"));
     }
     #[test]
+    fn readonly_rank_counts_local_and_nested_argument_without_double_counting() {
+        let base = "// atto-ownership: borrow-default-v1\ndefine class Parcel as pub let int value = 42; end\nfnc leaf(Parcel p): int { return p.value; }\nfnc mid(Parcel p): int { return leaf(p); }\nfnc deep(Parcel p): int { return mid(p); }\nfnc identity(Parcel p, int n): int { return n; }\n";
+        for body in [
+            "return identity(p, deep(p));",
+            "val int n = deep(p); return n;",
+        ] {
+            let source = format!("{base}pub fnc main(): int {{ let p = new Parcel(); {body} }}");
+            let plan = parse(&source).unwrap();
+            let (bytes, facts, ir) = object_with_evidence(&plan).unwrap();
+            assert_eq!(facts.guest_call_depth, 4);
+            assert_eq!(facts.root_payload_bytes, 8);
+            assert_eq!(facts.root_objects, 1);
+            assert_eq!(facts.heap_ops, 0);
+            assert!(ir.contains("guest_call_depth=4"));
+            assert_eq!(bytes, crate::backend::emit_readonly_plan(&plan).unwrap());
+            assert_eq!(compile(&plan).unwrap().run(&[]).unwrap(), 42);
+        }
+    }
+
+    #[test]
     fn readonly_class_native_jit_and_object() {
         let plan = parse(S).unwrap();
         let compiled = compile(&plan).unwrap();
@@ -345,7 +365,11 @@ mod tests {
         assert_eq!(compiled.clif.matches("explicit_slot").count(), 1);
         assert!(compiled.clif.contains("load.i64"));
         assert!(compiled.clif.contains("stack_addr"));
-        assert!(!object_with_receipt(&plan).unwrap().0.is_empty());
+        assert!(
+            !crate::backend::emit_readonly_plan(&plan)
+                .unwrap()
+                .is_empty()
+        );
         let overflow = S.replace("value = 21", "value = 9223372036854775807");
         assert!(
             compile(&parse(&overflow).unwrap())
@@ -381,7 +405,11 @@ mod mixed_tests {
         assert_eq!(c.run(&[]).unwrap(), 42);
         assert_eq!(c.clif.matches("explicit_slot").count(), 1);
         assert!(c.clif.contains("load.i64"));
-        assert!(!object_with_receipt(&parse(S).unwrap()).unwrap().0.is_empty());
+        assert!(
+            !crate::backend::emit_readonly_plan(&parse(S).unwrap())
+                .unwrap()
+                .is_empty()
+        );
         let over = S.replace("value = 20", "value = 9223372036854775807");
         assert!(compile(&parse(&over).unwrap()).unwrap().run(&[]).is_err());
         assert_eq!(c.run(&[]).unwrap(), 42);

@@ -22,9 +22,12 @@ def main():
         digest = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
         if digest != row["blob"]:
             raise SystemExit(f"model blob mismatch: {name}: {digest}")
-        if not isinstance(row["unsat"], int) or not isinstance(row["sat"], int) or min(row["unsat"], row["sat"]) < 1:
+        if type(row["unsat"]) is not int or type(row["sat"]) is not int or min(row["unsat"], row["sat"]) < 1:
             raise SystemExit(f"missing proof or nonvacuity controls: {name}")
-        want = ["unsat"] * row["unsat"] + ["sat"] * row["sat"]
+        want = row.get("outcomes", ["unsat"] * row["unsat"] + ["sat"] * row["sat"])
+        if (not isinstance(want, list) or any(x not in ("unsat", "sat") for x in want)
+                or want.count("unsat") != row["unsat"] or want.count("sat") != row["sat"]):
+            raise SystemExit(f"invalid ordered model outcomes: {name}")
         result = subprocess.run(["z3", "-smt2", str(path)], text=True, capture_output=True, timeout=60, check=False)
         if result.returncode or result.stderr.strip() or result.stdout.splitlines() != want:
             raise SystemExit(f"formal failure: {name}: {result.returncode}: {result.stdout!r} {result.stderr!r}")
