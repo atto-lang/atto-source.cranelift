@@ -113,6 +113,32 @@ mod tests{
         assert!(cc.arg("-o").arg(&bin).status().unwrap().success());
         assert!(Command::new(bin).status().unwrap().success());
     }
+    // Same positive source bytes as the executed Rust/JS AttoIndex pair.
+    // No inlining or JIT substitution: require two independently emitted
+    // object partitions and execute the complete linked generation.
+    #[test]
+    fn gradual_same_source_linked_aot_arithmetic() {
+        let mut session=LinkedObjectSession::default();
+        for (name,expr,args,status,expected) in [
+            ("add","a + b","40, 2",0,42),
+            ("subtract","a - b","44, 2",0,42),
+            ("multiply","a * b","6, 7",0,42),
+            ("intermediate","(a + b) - b","9223372036854775807, 1",1,-99),
+        ] {
+            let source=format!("fnc calculate(int a, int b): int {{ return {expr}; }}\npub fnc main(): int {{ return calculate({args}); }}\n");
+            let cold=session.build(&source,true).unwrap_or_else(|e|panic!("{name}: {e}"));
+            assert_eq!((cold.compiled,cold.reused,cold.objects.len()),(2,0,2));
+            assert!(cold.objects.iter().all(|o|o.starts_with(b"\x7fELF")));
+            run(&cold,expected,status);
+            let warm=session.build(&source,false).unwrap();
+            assert_eq!((warm.compiled,warm.reused),(0,2));
+            assert_eq!(cold.objects,warm.objects);
+            run(&warm,expected,status);
+            println!("GRADUAL_CLIF_LINKED_AOT fixture={name} source_sha256={} status={status} output={expected}",
+                orescranelift::sha256::hex_digest(source.as_bytes()));
+        }
+        println!("GRADUAL_CLIF_LINKED_AOT_PASS fixtures=4 native_executions=8");
+    }
     #[test]
     fn linked_aot_objects_reorder_edit_and_cold(){
         let source=DECLS.join(" ");let mut s=LinkedObjectSession::default();
@@ -160,5 +186,119 @@ mod tests{
         assert_eq!(b.objects,session.build(&changed,true).unwrap().objects);
         let invalid=changed.replace("int x)","int z)").replace("return x - y","return z - y");
         assert!(session.build(&invalid,false).is_err());assert_eq!(session.build(&changed,false).unwrap().reused,2);
+    }
+}
+
+#[cfg(test)]
+mod vrtl_lifecycle_tests {
+    use super::*;
+    use std::os::unix::fs::DirBuilderExt;
+    use std::{
+        fs,
+        process::Command,
+        sync::atomic::{AtomicU64, Ordering},
+    };
+    const SOURCE: &str = include_str!("../tests/vrtl-lifecycle/lifecycle.atto");
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    struct Scratch(std::path::PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    fn run(name: &str, body: &str) {
+        let source = format!("{SOURCE}\npub fnc main(): int {{\n{body}\n}}\n");
+        let mut session = LinkedObjectSession::default();
+        let build = session
+            .build(&source, true)
+            .unwrap_or_else(|e| panic!("{name}: exact lifecycle source rejected: {e}"));
+        assert_eq!(build.compiled, 3);
+        assert_eq!(build.reused, 0);
+        let repeat = session
+            .build(&source, true)
+            .expect("repeat AOT compilation");
+        assert_eq!(build.objects, repeat.objects);
+        let path = std::env::temp_dir().join(format!(
+            "atto-vrtl-clif-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+        let scratch = Scratch(path);
+        let host = scratch.0.join("host.c");
+        let bin = scratch.0.join("guest");
+        fs::write(&host, "#include <stdint.h>\n#include <stdio.h>\nextern int32_t atto_link_entry(int64_t,int64_t,int64_t,int64_t,int64_t*);\nint main(void){int64_t out=-99;int32_t s=atto_link_entry(0,0,0,0,&out);if(s!=0||out!=42)return 1;puts(\"42\");return 0;}\n").unwrap();
+        let mut cc = Command::new("cc");
+        cc.arg(&host);
+        for (i, bytes) in build.objects.iter().enumerate() {
+            assert!(bytes.starts_with(b"\x7fELF"), "native object required");
+            let obj = scratch.0.join(format!("{i}.o"));
+            fs::write(&obj, bytes).unwrap();
+            cc.arg(obj);
+        }
+        assert!(
+            cc.arg("-o").arg(&bin).status().unwrap().success(),
+            "{name}: link failed"
+        );
+        let out = Command::new("bash")
+            .args(["-c", "ulimit -s 256; exec timeout 10s \"$1\"", "_"])
+            .arg(&bin)
+            .output()
+            .expect("execute linked native guest");
+        assert!(
+            out.status.success(),
+            "{name}: native exit {:?}, stderr {:?}",
+            out.status,
+            out.stderr
+        );
+        assert_eq!(out.stdout, b"42\n");
+        assert!(out.stderr.is_empty());
+        println!("VRTL_CRANELIFT_AOT name={name} result=42 objects=3 stack_kib=256");
+    }
+    #[test]
+    fn exact_lifecycle_fixture() {
+        run("fixture", "return lifecycle_fixture();");
+    }
+    #[test]
+    fn exact_lifecycle_reference_matrix() {
+        let table = [
+            [0, 0, 0, 0, 0, 0],
+            [0, 0, 0, 0, 0, 0],
+            [0, 0, 2, 0, 3, 0],
+            [0, 0, 0, 3, 3, 0],
+            [0, 0, 0, 0, 0, 0],
+            [0, 0, 0, 0, 0, 0],
+        ];
+        for (i, row) in table.iter().enumerate() {
+            let state = i as i32 - 1;
+            let mut body = String::new();
+            for (j, expected) in row.iter().enumerate() {
+                let event = j as i32 - 1;
+                body.push_str(&format!(
+                    "if lifecycle_transition({state}, {event}) neq {expected} then return {}; fi\n",
+                    j + 1
+                ));
+            }
+            body.push_str("return 42;");
+            run(&format!("matrix-state-{state}"), &body);
+        }
+    }
+    #[test]
+    fn nested_else_fallthrough_and_rejection() {
+        run(
+            "nested-else",
+            "if true then if false then return 1; fi else if true then return 2; fi fi return 42;",
+        );
+        for body in [
+            "if true then if false then return 1; fi fi",
+            "if !1 then return 1; fi return 42;",
+            "if true then return 1; else return 2; fi return 42;",
+        ] {
+            let source = format!("pub fnc main(): int {{ {body} }}");
+            assert!(
+                LinkedObjectSession::default().build(&source, true).is_err(),
+                "{body}"
+            );
+        }
     }
 }

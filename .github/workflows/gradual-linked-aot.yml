@@ -1,0 +1,31 @@
+name: Gradual linked scalar AOT arithmetic exact head
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/gradual-linked-aot.yml'
+permissions:
+  contents: read
+jobs:
+  linked-aot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact head and execute linked AOT guests
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='%H %T'
+          cargo test --locked --bin orescranelift linked_native::aot_objects::tests::gradual_same_source_linked_aot_arithmetic -- --nocapture | tee "$RUNNER_TEMP/gradual-aot.log"
+          grep -Fx 'GRADUAL_CLIF_LINKED_AOT_PASS fixtures=4 native_executions=8' "$RUNNER_TEMP/gradual-aot.log"
+          for pin in 7a5e699f38ea0d8b0d29636d203ae9390d818063fc590c8ce3adcb4a702b8570 2a3750957741f172e60a9318691a379850b061d39d92fb5a044350625a662e8f daf102366f2bf8241498ee05ccf819c4cb6cda446996df0871321619fddd55d0; do
+            grep -F "source_sha256=$pin status=0 output=42" "$RUNNER_TEMP/gradual-aot.log"
+          done
