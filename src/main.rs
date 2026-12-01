@@ -504,8 +504,9 @@ fn run() -> Result<(), String> {
     // Keep explicit pipe/inline-arrow syntax on the existing pure pipeline lane.
     if generic_program.is_none()
         && path.extension().and_then(|ext| ext.to_str()) == Some("atto")
-        && let Ok(functions) = functional_pipelines::parse_linked_native(source, &[])
-        && (functional_pipelines::requires_tuple_lowering(&functions)
+        && let Ok((functions, source_tuple_or_named)) =
+            functional_pipelines::parse_cli_linked_native(source)
+        && ((source_tuple_or_named && functional_pipelines::requires_tuple_lowering(&functions))
             || (!source.contains("|>")
                 && !source.contains("<|")
                 && !source.contains(": int ->")
