@@ -29,7 +29,9 @@ fn expr_depth(e: &Expr, earlier: &[usize]) -> Result<usize, String> {
             Ok(expr_depth(left, earlier)?.max(expr_depth(right, earlier)?))
         }
         Expr::Call(i, args) => {
-            let mut depth = *earlier.get(*i).ok_or("E_NATIVE_READONLY: invalid call rank")?;
+            let mut depth = *earlier
+                .get(*i)
+                .ok_or("E_NATIVE_READONLY: invalid call rank")?;
             // Arguments execute before the callee frame becomes live.
             for arg in args {
                 if let Arg::Int(e) = arg {
@@ -244,10 +246,6 @@ pub(crate) fn compile(plan: &Plan) -> Result<Compiled, String> {
         clif: ir,
     })
 }
-pub(crate) fn object(plan: &Plan) -> Result<Vec<u8>, String> {
-    object_with_receipt(plan).map(|(object, _)| object)
-}
-
 pub(crate) fn object_with_receipt(
     plan: &Plan,
 ) -> Result<(Vec<u8>, ReadonlyResourceReceipt), String> {
@@ -286,13 +284,18 @@ mod tests {
         let shallow = S.replace("forward(p) + get(p)", "get(p) + get(p)");
         let (_, facts) = object_with_receipt(&parse(&shallow).unwrap()).unwrap();
         assert_eq!(facts.guest_call_depth, 2);
-        let wider = S.replace("pub let int value", "pub let int other = 0; pub let int value");
+        let wider = S.replace(
+            "pub let int value",
+            "pub let int other = 0; pub let int value",
+        );
         let (_, facts) = object_with_receipt(&parse(&wider).unwrap()).unwrap();
         assert_eq!(facts.root_payload_bytes, 24);
-        let nested = S.replace(
-            "pub fnc main()",
-            "fnc scalar(Parcel p, int n): int { return n; } pub fnc main()",
-        ).replace("forward(p) + get(p)", "scalar(p, forward(p)) + get(p)");
+        let nested = S
+            .replace(
+                "pub fnc main()",
+                "fnc scalar(Parcel p, int n): int { return n; } pub fnc main()",
+            )
+            .replace("forward(p) + get(p)", "scalar(p, forward(p)) + get(p)");
         let (_, facts) = object_with_receipt(&parse(&nested).unwrap()).unwrap();
         assert_eq!(facts.guest_call_depth, 3);
     }
@@ -305,7 +308,7 @@ mod tests {
         assert_eq!(compiled.clif.matches("explicit_slot").count(), 1);
         assert!(compiled.clif.contains("load.i64"));
         assert!(compiled.clif.contains("stack_addr"));
-        assert!(!object(&plan).unwrap().is_empty());
+        assert!(!object_with_receipt(&plan).unwrap().0.is_empty());
         let overflow = S.replace("value = 21", "value = 9223372036854775807");
         assert!(
             compile(&parse(&overflow).unwrap())
@@ -341,7 +344,7 @@ mod mixed_tests {
         assert_eq!(c.run(&[]).unwrap(), 42);
         assert_eq!(c.clif.matches("explicit_slot").count(), 1);
         assert!(c.clif.contains("load.i64"));
-        assert!(!object(&parse(S).unwrap()).unwrap().is_empty());
+        assert!(!object_with_receipt(&parse(S).unwrap()).unwrap().0.is_empty());
         let over = S.replace("value = 20", "value = 9223372036854775807");
         assert!(compile(&parse(&over).unwrap()).unwrap().run(&[]).is_err());
         assert_eq!(c.run(&[]).unwrap(), 42);

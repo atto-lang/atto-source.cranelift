@@ -48,7 +48,11 @@ fn contextual_aot_object_executes_without_runtime_factory() {
                     .unwrap();
                 assert!(link.status.success(), "{link:?}");
                 let result = Command::new(&exe).output().unwrap();
-                assert_eq!(result.status.code(), Some(if hook == 0 { 0 } else { 77 }), "{opt} hook={hook}: {result:?}");
+                assert_eq!(
+                    result.status.code(),
+                    Some(if hook == 0 { 0 } else { 77 }),
+                    "{opt} hook={hook}: {result:?}"
+                );
             }
         }
     }
@@ -137,7 +141,10 @@ int main(void){for(int i=0;i<100;i++){int64_t out=17;int32_t status=oreslang_sca
         for opt in ["-O0", "-O2"] {
             let mut command = Command::new("cc");
             #[cfg(target_os = "linux")]
-            command.args(["-fno-builtin", "-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=aligned_alloc,--wrap=free"]);
+            command.args([
+                "-fno-builtin",
+                "-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=aligned_alloc,--wrap=free",
+            ]);
             let link = command
                 .args(["-std=c11", "-Wall", "-Wextra", "-Werror", opt])
                 .arg(format!("-DSTATUS={status}"))
