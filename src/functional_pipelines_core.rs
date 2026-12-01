@@ -228,6 +228,7 @@ struct Parser {
     tokens: Vec<String>,
     at: usize,
     max_arity: usize,
+    source_tuple_or_named: bool,
 }
 impl Parser {
     fn new(src: &str, max_arity: usize) -> Result<Self, String> {
@@ -235,6 +236,7 @@ impl Parser {
             tokens: lex(src)?,
             at: 0,
             max_arity,
+            source_tuple_or_named: false,
         })
     }
     fn peek(&self) -> &str {
@@ -362,7 +364,10 @@ impl Parser {
                 };
                 let value = self.expr(0, depth + 1, None)?;
                 args.push(match label {
-                    Some(name) => Raw::NamedActual(name, Box::new(value)),
+                    Some(name) => {
+                        self.source_tuple_or_named = true;
+                        Raw::NamedActual(name, Box::new(value))
+                    }
                     None => value,
                 });
                 if args.len() > self.max_arity {
@@ -382,10 +387,12 @@ impl Parser {
         }
         let mut lhs = if self.eat("(") {
             if self.eat(")") {
+                self.source_tuple_or_named = true;
                 Raw::Tuple(Vec::new())
             } else {
                 let inner = self.expr(0, depth + 1, None)?;
                 if self.eat(",") {
+                    self.source_tuple_or_named = true;
                     let mut items = vec![inner];
                     while self.peek() != ")" {
                         if items.len() >= 8 {
@@ -626,9 +633,10 @@ impl Parser {
             if matches!(self.peek(), "val" | "let" | "const" | "int") {
                 if remaining == 0 { return Err("E_PIPE_LOCAL_LIMIT".into()); }
                 let mutable = self.eat("let");
-                if mutable || self.eat("const") {
-                    self.need("int")?;
-                } else if !self.eat("val") {
+                // Preserve short-circuit token consumption: let already
+                // consumed its introducer; const consumes only const;
+                // val alone has no explicit int token.
+                if mutable || self.eat("const") || !self.eat("val") {
                     self.need("int")?;
                 }
                 let name = self.name()?;
@@ -735,7 +743,10 @@ impl Parser {
             Err("E_LINK_SCALAR_TYPE".into())
         }
     }
-    fn parse(mut self) -> Result<Vec<Fn>, String> {
+    fn parse(self) -> Result<Vec<Fn>, String> {
+        self.parse_with_source_route().map(|(functions, _)| functions)
+    }
+    fn parse_with_source_route(mut self) -> Result<(Vec<Fn>, bool), String> {
         let mut fns = Vec::new();
         while self.peek() != "<eof>" {
             let public = self.eat("pub");
@@ -803,7 +814,7 @@ impl Parser {
                 return Err("E_PIPE_FUNCTION_LIMIT".into());
             }
         }
-        Ok(fns)
+        Ok((fns, self.source_tuple_or_named))
     }
 }
 
