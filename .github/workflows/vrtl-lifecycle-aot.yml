@@ -31,7 +31,7 @@ jobs:
           set -euo pipefail
           log="$(mktemp)"
           trap 'rm -f "$log" "$log.receipts"' EXIT
-          cargo test --locked --lib vrtl_lifecycle_tests -- --nocapture | tee "$log"
+          cargo test --locked --lib vrtl_lifecycle_tests -- --nocapture --test-threads=1 | tee "$log"
           grep -Eq '^test result: ok\. 3 passed; 0 failed;' "$log"
           # libtest prefixes the first output line with the test name.
           sed -E 's/^test [^ ]+ \.\.\. //' "$log" > "$log.receipts"
