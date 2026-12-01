@@ -185,6 +185,60 @@ mod tests{
         println!("GRADUAL_CLIF_LINKED_AOT_PASS fixtures=4 native_executions=8");
     }
     #[test]
+    fn checked_in_memory_link_publication() {
+        let source=DECLS.join(" ");
+        let edit=source.replace("x + 39","x + 40");
+        let mut session=LinkedObjectSession::default();
+        let initial=session.build_checked(&source,false,|candidate|{
+            run(candidate,42,0);
+            Ok(())
+        }).unwrap();
+        let mut link_attempted=false;
+        let failure=session.build_checked(&edit,false,|candidate|{
+            assert_eq!((candidate.compiled,candidate.reused),(1,2));
+            use std::os::unix::fs::DirBuilderExt;
+            let path=std::env::temp_dir().join(format!("atto-clif-link-failure-{}-{}",
+                std::process::id(),NEXT.fetch_add(1,Ordering::Relaxed)));
+            fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+            let scratch=Scratch(path);
+            let host=scratch.0.join("host.c");
+            fs::write(&host,"extern int atto_link_entry(void);\nint main(void){return atto_link_entry();}\n").unwrap();
+            let mut cc=Command::new("cc");
+            cc.arg(&host);
+            // Sorted functions f,g,main; deliberately omit the main object.
+            for (i,bytes) in candidate.objects.iter().take(2).enumerate(){
+                let p=scratch.0.join(format!("{i}.o"));
+                fs::write(&p,bytes).unwrap();cc.arg(p);
+            }
+            let output=cc.arg("-o").arg(scratch.0.join("guest")).output().unwrap();
+            assert!(!output.status.success());
+            assert!(String::from_utf8_lossy(&output.stderr).contains("atto_link_entry"));
+            link_attempted=true;
+            Err("expected native link failure".into())
+        });
+        assert!(link_attempted&&failure.is_err());
+        let recovered=session.build(&source,false).unwrap();
+        assert_eq!((recovered.compiled,recovered.reused),(0,3));
+        assert_eq!(recovered.objects,initial.objects);
+        let committed=session.build_checked(&edit,false,|candidate|{
+            run(candidate,43,0);
+            Ok(())
+        }).unwrap();
+        assert_eq!((committed.compiled,committed.reused),(1,2));
+        let mut hit_checked=false;
+        let hit=session.build_checked(&edit,false,|candidate|{
+            hit_checked=true;
+            assert_eq!((candidate.compiled,candidate.reused),(0,3));
+            run(candidate,43,0);
+            Ok(())
+        }).unwrap();
+        assert!(hit_checked);
+        assert_eq!(hit.objects,committed.objects);
+        let cold=session.build(&edit,true).unwrap();
+        assert_eq!(cold.objects,committed.objects);
+        println!("CLIF_CHECKED_MEMORY|failed_link=preserved|hit_validated=pass|guest=42/43");
+    }
+    #[test]
     fn linked_aot_objects_reorder_edit_and_cold(){
         let source=DECLS.join(" ");let mut s=LinkedObjectSession::default();
         let a=s.build(&source,false).unwrap();assert_eq!((a.compiled,a.reused,a.retained),(3,0,true));run(&a,42,0);
