@@ -3,7 +3,8 @@
 //! loaded here. A caller must link the complete returned generation.
 use super::*;
 use cranelift_codegen::settings::{self,Configurable};
-use cranelift_object::{ObjectBuilder,ObjectModule};
+use cranelift_module::{Linkage, default_libcall_names};
+use cranelift_object::{ObjectBuilder, ObjectModule};
 use std::collections::BTreeMap;
 
 const MAX_RETAINED:usize=8*1024*1024;
