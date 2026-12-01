@@ -308,7 +308,7 @@ mod tests {
         assert_eq!(compiled.clif.matches("explicit_slot").count(), 1);
         assert!(compiled.clif.contains("load.i64"));
         assert!(compiled.clif.contains("stack_addr"));
-        assert!(!object(&plan).unwrap().is_empty());
+        assert!(!crate::backend::emit_readonly_plan(&plan).unwrap().is_empty());
         let overflow = S.replace("value = 21", "value = 9223372036854775807");
         assert!(
             compile(&parse(&overflow).unwrap())
@@ -344,7 +344,11 @@ mod mixed_tests {
         assert_eq!(c.run(&[]).unwrap(), 42);
         assert_eq!(c.clif.matches("explicit_slot").count(), 1);
         assert!(c.clif.contains("load.i64"));
-        assert!(!object(&parse(S).unwrap()).unwrap().is_empty());
+        assert!(
+            !crate::backend::emit_readonly_plan(&parse(S).unwrap())
+                .unwrap()
+                .is_empty()
+        );
         let over = S.replace("value = 20", "value = 9223372036854775807");
         assert!(compile(&parse(&over).unwrap()).unwrap().run(&[]).is_err());
         assert_eq!(c.run(&[]).unwrap(), 42);
