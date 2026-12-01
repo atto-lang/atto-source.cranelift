@@ -239,6 +239,48 @@ mod tests{
         println!("CLIF_CHECKED_MEMORY|failed_link=preserved|hit_validated=pass|guest=42/43");
     }
     #[test]
+    fn ordered_int_bindings_compute_fixture() {
+        let source = format!("{}\npub fnc main(): int {{ return vrtl_compute_fixture(); }}\n",
+            include_str!("../tests/vrtl-ordered-bindings/compute.atto"));
+        let mut session = LinkedObjectSession::default();
+        let cold = session.build(&source, true).expect("exact compute fixture");
+        assert_eq!((cold.compiled, cold.reused, cold.objects.len()), (5, 0, 5));
+        assert!(cold.objects.iter().all(|o| o.starts_with(b"\x7fELF")));
+        run(&cold, 42, 0);
+        let warm = session.build(&source, false).unwrap();
+        assert_eq!((warm.compiled, warm.reused), (0, 5));
+        assert_eq!(cold.objects, warm.objects);
+        run(&warm, 42, 0);
+        println!("ORDERED_INT_BINDINGS_COMPUTE_PASS checks=9 native_executions=2 objects=5");
+    }
+
+    #[test]
+    fn ordered_int_bindings_checked_order_and_rejections() {
+        let mut session = LinkedObjectSession::default();
+        for (source, expected, status) in [
+            ("pub fnc main(): int { if true then return 42; fi val x = 9223372036854775807 + 1; return x; }", 42, 0),
+            ("pub fnc main(): int { if false then return 42; fi val x = 9223372036854775807 + 1; return x; }", -99, 1),
+            ("pub fnc main(): int { if false then return 1; fi val x = 20; if x neq 20 then return 2; fi val y = x + 1; return y + y; }", 42, 0),
+            ("pub fnc main(): int { if false then return 1; fi val unused = 9223372036854775807 + 1; return 42; }", -99, 1),
+        ] {
+            let build = session.build(source, true).unwrap_or_else(|e| panic!("{source}: {e}"));
+            run(&build, expected, status);
+        }
+        for source in [
+            "pub fnc main(): int { val x = 1; if false then return 1; fi val x = 42; return x; }",
+            "fnc f(int x): int { if false then return 1; fi val x = 42; return x; } pub fnc main(): int { return f(1); }",
+            "pub fnc main(): int { if false then return 1; fi val x = x + 1; return x; }",
+            "pub fnc main(): int { if false then return 1; fi val x = true; return 42; }",
+            "pub fnc main(): int { val a = 1; val b = 2; val c = 3; val d = 4; if false then return 1; fi val e = 42; return e; }",
+            "pub fnc main(): int { if true then val x = 42; return x; fi return 1; }",
+            "pub fnc main(): int { if false then return 1; fi val x = 1; set x = 42; return x; }",
+        ] {
+            assert!(session.build(source, true).is_err(), "unexpected admission: {source}");
+        }
+        println!("ORDERED_INT_BINDINGS_CHECKED_PASS native_executions=4 rejections=7");
+    }
+
+    #[test]
     fn linked_aot_objects_reorder_edit_and_cold(){
         let source=DECLS.join(" ");let mut s=LinkedObjectSession::default();
         let a=s.build(&source,false).unwrap();assert_eq!((a.compiled,a.reused,a.retained),(3,0,true));run(&a,42,0);
