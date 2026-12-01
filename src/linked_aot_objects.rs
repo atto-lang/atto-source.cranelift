@@ -116,6 +116,40 @@ mod tests{
     // Same positive source bytes as the executed Rust/JS AttoIndex pair.
     // No inlining or JIT substitution: require two independently emitted
     // object partitions and execute the complete linked generation.
+    // The combined tree must project the same source admitted by the
+    // native object producer, not a separate mock or source variant.
+    #[test]
+    fn gradual_combined_cfg_and_linked_aot() {
+        for (name,expr,args,opcode,status,expected) in [
+            ("add","a + b","40, 2","CheckedAdd",0,42),
+            ("subtract","a - b","44, 2","CheckedSubtract",0,42),
+            ("multiply","a * b","6, 7","CheckedMultiply",0,42),
+            ("intermediate","(a + b) - b","9223372036854775807, 1","CheckedAdd",1,-99),
+        ] {
+            let source=format!("fnc calculate(int a, int b): int {{ return {expr}; }}\npub fnc main(): int {{ return calculate({args}); }}\n");
+            let unit=format!("src/{name}.atto");
+            let hash=orescranelift::sha256::hex_digest(source.as_bytes());
+            let cfg=crate::index_scalar_cfg::emit(&source,&unit).unwrap();
+            assert!(cfg.contains(&format!(r#""source_sha256":"{hash}""#)));
+            assert!(cfg.contains(&format!(r#""op":"{opcode}","left":0,"right":1"#)));
+            if status==1 {
+                assert!(cfg.contains(r#""op":"CheckedSubtract","left":2,"right":1"#));
+            }
+            assert_eq!(cfg,crate::index_scalar_cfg::emit(&source,&unit).unwrap());
+            let mut session=LinkedObjectSession::default();
+            let cold=session.build(&source,true).unwrap();
+            assert_eq!((cold.compiled,cold.reused,cold.objects.len()),(2,0,2));
+            assert!(cold.objects.iter().all(|o|o.starts_with(b"\x7fELF")));
+            run(&cold,expected,status);
+            let warm=session.build(&source,false).unwrap();
+            assert_eq!((warm.compiled,warm.reused),(0,2));
+            assert_eq!(cold.objects,warm.objects);
+            run(&warm,expected,status);
+            println!("GRADUAL_COMBINED_CFG_AOT fixture={name} source_sha256={hash} status={status} output={expected}");
+        }
+        println!("GRADUAL_COMBINED_CFG_AOT_PASS fixtures=4 native_executions=8");
+    }
+
     #[test]
     fn gradual_same_source_linked_aot_arithmetic() {
         let mut session=LinkedObjectSession::default();
