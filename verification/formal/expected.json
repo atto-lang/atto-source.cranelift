@@ -14,10 +14,30 @@
     "unsat": 9,
     "sat": 3
   },
+  "linked-aot-link-publication.smt2": {
+    "blob": "db80feffb2a43644b6b7b8dd7495c19c9b347937",
+    "unsat": 5,
+    "sat": 2
+  },
+  "linked-aot-object-reuse.smt2": {
+    "blob": "949864381a08df3f3e1ba9ab16147cc998d0923f",
+    "unsat": 4,
+    "sat": 1
+  },
+  "linked-aot-selective-abi.smt2": {
+    "blob": "986d0a7296797f05b74e09d7f99f8af673e2afcb",
+    "unsat": 3,
+    "sat": 2
+  },
   "mailbox-lifecycle-v1.smt2": {
     "blob": "ac1d323eae625024ba36403b15f337c68754d4fb",
     "unsat": 9,
     "sat": 3
+  },
+  "persistent-linked-aot-generation.smt2": {
+    "blob": "c9c0e5bec8fb5af00281816074c08d0f0bc64b27",
+    "unsat": 7,
+    "sat": 2
   },
   "placement-generation-v1.smt2": {
     "blob": "dac2b1fb0fa4d12cb91dd5fc22203683fa7e6207",
