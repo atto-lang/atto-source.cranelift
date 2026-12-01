@@ -36,3 +36,13 @@ jobs:
           for fixture in restart clock dsp compute; do
             test "$(grep -Ec "VRTL_CRANELIFT_POLICY name=${fixture} result=42 objects=[1-9][0-9]* stack_kib=256$" "$log")" = 1
           done
+      - name: Replay independent DSP arithmetic lemmas (not guest proof)
+        run: |
+          set -euo pipefail
+          test "$(git hash-object tests/vrtl-policy/dsp-quotient-step.smt2)" = "c075e13345ca29a74dc037218605c06580b2d1c3"
+          sudo apt-get update -qq
+          sudo apt-get install -y z3
+          z3 --version
+          actual="$(timeout 60s z3 -smt2 tests/vrtl-policy/dsp-quotient-step.smt2)"
+          printf '%s\n' "$actual"
+          test "$actual" = "$(printf '%s\n' unsat sat sat unsat unsat unsat)"
