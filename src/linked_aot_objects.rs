@@ -370,6 +370,54 @@ mod tests {
         println!("CLIF_CHECKED_MEMORY|failed_link=preserved|hit_validated=pass|guest=42/43");
     }
     #[test]
+    fn bounded_dsp_native_and_matrix() {
+        let fixture = include_str!("../tests/vrtl-bounded-dsp/dsp-canonical.atto");
+        let mut session = LinkedObjectSession::default();
+        let mut guests = vec![format!("{fixture}\npub fnc main(): int {{ return vrtl_dsp_fixture(); }}")];
+        let mut cases = 0;
+        for count in [1_i64, 2, 3, 7, 256, 1023, 32768, 65535, 65536] {
+            let mut body = String::new();
+            for (i, sum) in [-32768 * count, -32768 * count + 1, -count, -1, 0, 1, count, 32767 * count - 1, 32767 * count].into_iter().enumerate() {
+                let expected = sum / count;
+                body.push_str(&format!("if vrtl_dsp_average({sum}, {count}) neq {expected} then return {}; fi\n", i + 1));
+                cases += 1;
+            }
+            guests.push(format!("{fixture}\npub fnc main(): int {{ {body} return 42; }}"));
+        }
+        for source in &guests {
+            let cold = session.build(source, true).unwrap_or_else(|e| panic!("canonical DSP: {e}"));
+            assert_eq!((cold.compiled, cold.reused, cold.objects.len()), (7, 0, 7));
+            assert!(cold.objects.iter().all(|o| o.starts_with(b"\x7fELF")));
+            run(&cold, 42, 0);
+            let warm = session.build(source, false).unwrap();
+            assert_eq!(warm.compiled, 0);
+            assert_eq!(warm.objects, cold.objects);
+            run(&warm, 42, 0);
+        }
+        assert_eq!(cases, 81);
+        println!("BOUNDED_DSP_NATIVE_PASS fixture_checks=12 matrix_cases=81 native_executions=20");
+    }
+
+    #[test]
+    fn bounded_dsp_admission_controls() {
+        let mut session = LinkedObjectSession::default();
+        let long = format!("pub fnc main(): int {{ return 0{}; }}", " + 1".repeat(260));
+        let many_guards = format!("pub fnc main(): int {{ {} return 42; }}", "if false then return 1; fi ".repeat(17));
+        let many_joins = format!("pub fnc main(): int {{ let int x = 42; {} return x; }}", "if false then set x = 0; fi ".repeat(17));
+        let inferred_bool = "pub fnc main(): int { const x = true; return 42; }";
+        for (source, diagnostic) in [
+            (long.as_str(), "E_PIPE_TOKEN_LIMIT"),
+            (many_guards.as_str(), "E_LINK_GUARD_LIMIT"),
+            (many_joins.as_str(), "E_LINK_SET_JOIN_LIMIT"),
+            (inferred_bool, "E_LINK_PATTERN_ELEMENT_TYPE"),
+        ] {
+            let e = session.build(source, true).err().expect("unexpected admission");
+            assert!(e.contains(diagnostic), "{e}");
+        }
+        println!("BOUNDED_DSP_LIMIT_PASS rejections=4");
+    }
+
+    #[test]
     fn conditional_int_set_native_and_rejections() {
         let mut session = LinkedObjectSession::default();
         for (source, expected, status) in [
