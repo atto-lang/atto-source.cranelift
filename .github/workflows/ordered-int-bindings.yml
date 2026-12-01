@@ -1,0 +1,38 @@
+name: Linked native ordered integer bindings
+on:
+  pull_request:
+    paths:
+      - 'src/functional_pipelines_core.rs'
+      - 'src/linked_native_core.rs'
+      - 'src/linked_aot_objects.rs'
+      - 'tests/vrtl-ordered-bindings/**'
+      - '.github/workflows/ordered-int-bindings.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Execute exact native regressions
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object tests/vrtl-ordered-bindings/compute.atto)" = 41d2d2996afd7da02b57ddccb6c80ab5baf4b462
+          test -z "$(git status --porcelain --untracked-files=all)"
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          cargo test --locked --bin orescranelift ordered_int_bindings -- --nocapture --test-threads=1 | tee "$log"
+          grep -F 'ORDERED_INT_BINDINGS_COMPUTE_PASS checks=9 native_executions=2 objects=5' "$log"
+          grep -F 'ORDERED_INT_BINDINGS_CHECKED_PASS native_executions=4 rejections=7' "$log"
+          cargo test --locked --bin orescranelift
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
+          test -z "$(git status --porcelain --untracked-files=all)"
