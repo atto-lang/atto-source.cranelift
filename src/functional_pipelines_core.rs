@@ -4,6 +4,7 @@ use crate::frontend::{skip_block_comment, validate_source_envelope};
 const MAX_SOURCE: usize = 16 * 1024;
 const MAX_TOKENS: usize = 512;
 const MAX_DEPTH: usize = 32;
+const MAX_EXPANSION: usize = 2048;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ScalarType {

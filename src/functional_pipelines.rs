@@ -9,8 +9,6 @@ include!("functional_pipelines_core.rs");
 use crate::frontend::{Expr, Program, validate_ast_depth};
 use std::collections::HashMap;
 
-const MAX_EXPANSION: usize = 2048;
-
 impl Raw {
     fn requires_tuple_lowering(&self) -> bool {
         match self {
