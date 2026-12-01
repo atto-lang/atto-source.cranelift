@@ -70,24 +70,34 @@ impl LinkedObjectSession{
     // Closed local declarations only. No external import authority or disk
     // cache. Assume immutable host ISA/toolchain for this session's lifetime.
     pub fn build(&mut self,source:&str,cold:bool)->Result<ObjectBuild,String>{
+        self.build_checked(source,cold,|_|Ok(()))
+    }
+    /// Trusted host validation of the complete native generation before
+    /// publication or eviction. The callback must link all objects if link
+    /// qualification is required; no executable persistence or guest authority.
+    /// The exclusive mutable borrow prevents safe Rust reentry on this session.
+    pub fn build_checked(&mut self,source:&str,cold:bool,
+        validate:impl FnOnce(&ObjectBuild)->Result<(),String>)->Result<ObjectBuild,String>{
         let (program,bindings)=plan(source)?;
         let prior=self.prior.as_ref().filter(|_|!cold);
         let mut objects=Vec::new();let mut next=BTreeMap::new();
         let (mut compiled,mut reused,mut total)=(0,0,0usize);
+        let mut retained=true;
         for (f,abi) in program.iter().zip(bindings){
             let bytes=if let Some((_,_,bytes))=prior.and_then(|p|p.objects.get(&f.name))
                 .filter(|(old,old_abi,_)|old==f&&old_abi==&abi){
                 reused+=1;bytes.clone()
             }else{compiled+=1;emit(&program,f,&abi)?};
             total=total.saturating_add(bytes.len());
-            next.insert(f.name.clone(),(f.clone(),abi,bytes.clone()));
+            if total>MAX_RETAINED {retained=false;next.clear();}
+            if retained {next.insert(f.name.clone(),(f.clone(),abi,bytes.clone()));}
             objects.push(bytes);
         }
-        let retained=total<=MAX_RETAINED;
-        // Only after every object emits successfully. This is an object
-        // generation, NOT publication of a successfully linked executable.
+        let candidate=ObjectBuild{objects,compiled,reused,retained};
+        validate(&candidate)?;
+        // A rejected candidate must not publish or evict the old generation.
         self.prior=if retained{Some(Generation{objects:next})}else{None};
-        Ok(ObjectBuild{objects,compiled,reused,retained})
+        Ok(candidate)
     }
 }
 #[cfg(test)]
