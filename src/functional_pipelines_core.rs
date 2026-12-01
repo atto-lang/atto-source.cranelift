@@ -786,14 +786,6 @@ impl Parser {
     }
 }
 
-/// CLI dispatch must distinguish actual source tuple/named syntax from
-/// compiler-generated binding nodes that reuse the tuple lowering IR.
-/// Ordinary single-main scalar source retains the primary frontend.
-pub(crate) fn parse_cli_linked_native(source: &str) -> Result<(Vec<Fn>, bool), String> {
-    validate_source_envelope(source)?;
-    Parser::new(source, LINKED_MAX_ARITY)?.parse_with_source_route()
-}
-
 /// Compiler-only symbol: the source lexer cannot spell '$'.
 pub(crate) const NAMED_STAGE: &str = "$closed_named_stage";
 
