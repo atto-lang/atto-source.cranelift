@@ -63,5 +63,20 @@
     "blob": "3eb1125ca67aea06d86aa89c70a360776c049797",
     "unsat": 8,
     "sat": 4
+  },
+  "checked-scalar-rewrite-v1.smt2": {
+    "blob": "6e9c98de593388051ed31075fde68da8494956c3",
+    "unsat": 3,
+    "sat": 5,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat"
+    ]
   }
 }
