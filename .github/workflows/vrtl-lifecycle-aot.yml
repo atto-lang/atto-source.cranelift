@@ -30,11 +30,13 @@ jobs:
         run: |
           set -euo pipefail
           log="$(mktemp)"
-          trap 'rm -f "$log"' EXIT
+          trap 'rm -f "$log" "$log.receipts"' EXIT
           cargo test --locked --lib vrtl_lifecycle_tests -- --nocapture | tee "$log"
           grep -Eq '^test result: ok\. 3 passed; 0 failed;' "$log"
-          grep -Fx 'VRTL_CRANELIFT_AOT name=fixture result=42 objects=3 stack_kib=256' "$log"
+          # libtest prefixes the first output line with the test name.
+          sed -E 's/^test [^ ]+ \.\.\. //' "$log" > "$log.receipts"
+          grep -Fx 'VRTL_CRANELIFT_AOT name=fixture result=42 objects=3 stack_kib=256' "$log.receipts"
           for state in -1 0 1 2 3 4; do
-            grep -Fx "VRTL_CRANELIFT_AOT name=matrix-state-$state result=42 objects=3 stack_kib=256" "$log"
+            grep -Fx "VRTL_CRANELIFT_AOT name=matrix-state-$state result=42 objects=3 stack_kib=256" "$log.receipts"
           done
-          grep -Fx 'VRTL_CRANELIFT_AOT name=nested-else result=42 objects=3 stack_kib=256' "$log"
+          grep -Fx 'VRTL_CRANELIFT_AOT name=nested-else result=42 objects=3 stack_kib=256' "$log.receipts"
