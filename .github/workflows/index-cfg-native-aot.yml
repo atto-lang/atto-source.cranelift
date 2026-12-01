@@ -4,6 +4,7 @@ on:
     paths:
       - 'src/**'
       - 'tests/index_cfg_checked_arithmetic_aot.rs'
+      - 'verification/formal/checked-scalar-outcomes-v1.smt2'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - '.github/workflows/index-cfg-native-aot.yml'
@@ -38,3 +39,14 @@ jobs:
           for pin in 7a5e699f38ea0d8b0d29636d203ae9390d818063fc590c8ce3adcb4a702b8570 2a3750957741f172e60a9318691a379850b061d39d92fb5a044350625a662e8f daf102366f2bf8241498ee05ccf819c4cb6cda446996df0871321619fddd55d0; do
             grep -F "source_sha256=$pin status=0 output=42" "$RUNNER_TEMP/combined-aot.log"
           done
+      - name: Prove checked scalar reference obligations
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y z3
+          z3 --version
+          timeout 30s z3 verification/formal/checked-scalar-outcomes-v1.smt2 > "$RUNNER_TEMP/checked-scalar-proof.log"
+          cat "$RUNNER_TEMP/checked-scalar-proof.log"
+          printf '%s\n' unsat unsat sat sat unsat sat unsat unsat unsat unsat sat > "$RUNNER_TEMP/checked-scalar-expected.log"
+          diff -u "$RUNNER_TEMP/checked-scalar-expected.log" "$RUNNER_TEMP/checked-scalar-proof.log"
