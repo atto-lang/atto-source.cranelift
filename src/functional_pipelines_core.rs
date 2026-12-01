@@ -626,9 +626,10 @@ impl Parser {
             if matches!(self.peek(), "val" | "let" | "const" | "int") {
                 if remaining == 0 { return Err("E_PIPE_LOCAL_LIMIT".into()); }
                 let mutable = self.eat("let");
-                if mutable || self.eat("const") {
-                    self.need("int")?;
-                } else if !self.eat("val") {
+                // Preserve short-circuit token consumption: let already
+                // consumed its introducer; const consumes only const;
+                // val alone has no explicit int token.
+                if mutable || self.eat("const") || !self.eat("val") {
                     self.need("int")?;
                 }
                 let name = self.name()?;
