@@ -308,7 +308,11 @@ mod tests {
         assert_eq!(compiled.clif.matches("explicit_slot").count(), 1);
         assert!(compiled.clif.contains("load.i64"));
         assert!(compiled.clif.contains("stack_addr"));
-        assert!(!crate::backend::emit_readonly_plan(&plan).unwrap().is_empty());
+        assert!(
+            !crate::backend::emit_readonly_plan(&plan)
+                .unwrap()
+                .is_empty()
+        );
         let overflow = S.replace("value = 21", "value = 9223372036854775807");
         assert!(
             compile(&parse(&overflow).unwrap())
