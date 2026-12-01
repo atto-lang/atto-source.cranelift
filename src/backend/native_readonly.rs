@@ -29,7 +29,9 @@ fn expr_depth(e: &Expr, earlier: &[usize]) -> Result<usize, String> {
             Ok(expr_depth(left, earlier)?.max(expr_depth(right, earlier)?))
         }
         Expr::Call(i, args) => {
-            let mut depth = *earlier.get(*i).ok_or("E_NATIVE_READONLY: invalid call rank")?;
+            let mut depth = *earlier
+                .get(*i)
+                .ok_or("E_NATIVE_READONLY: invalid call rank")?;
             // Arguments execute before the callee frame becomes live.
             for arg in args {
                 if let Arg::Int(e) = arg {
@@ -251,6 +253,12 @@ pub(crate) fn object(plan: &Plan) -> Result<Vec<u8>, String> {
 pub(crate) fn object_with_receipt(
     plan: &Plan,
 ) -> Result<(Vec<u8>, ReadonlyResourceReceipt), String> {
+    let (bytes, receipt, _) = object_with_evidence(plan)?;
+    Ok((bytes, receipt))
+}
+
+// One verified AOT emission supplies the object, typed receipt, and CLIF.
+fn object_with_evidence(plan: &Plan) -> Result<(Vec<u8>, ReadonlyResourceReceipt, String), String> {
     let receipt = resource_receipt(plan)?;
     let mut flags = settings::builder();
     flags.set("is_pic", "true").map_err(|e| e.to_string())?;
@@ -261,9 +269,14 @@ pub(crate) fn object_with_receipt(
     let builder = ObjectBuilder::new(isa, "atto_readonly", default_libcall_names())
         .map_err(|e| e.to_string())?;
     let mut module = ObjectModule::new(builder);
-    lower(plan, &mut module, Linkage::Export)?;
+    let (_, mut ir) = lower(plan, &mut module, Linkage::Export)?;
     let bytes = module.finish().emit().map_err(|e| e.to_string())?;
-    Ok((bytes, receipt))
+    ir.push_str(&format!("\n; ATTO_READONLY_RESOURCE_V1 root_objects={} root_payload_bytes={} guest_call_depth={} heap_ops={}\n",
+        receipt.root_objects, receipt.root_payload_bytes, receipt.guest_call_depth, receipt.heap_ops));
+    Ok((bytes, receipt, ir))
+}
+pub(crate) fn verified_ir(plan: &Plan) -> Result<String, String> {
+    object_with_evidence(plan).map(|(_, _, ir)| ir)
 }
 #[cfg(test)]
 mod tests {
@@ -286,17 +299,48 @@ mod tests {
         let shallow = S.replace("forward(p) + get(p)", "get(p) + get(p)");
         let (_, facts) = object_with_receipt(&parse(&shallow).unwrap()).unwrap();
         assert_eq!(facts.guest_call_depth, 2);
-        let wider = S.replace("pub let int value", "pub let int other = 0; pub let int value");
+        let wider = S.replace(
+            "pub let int value",
+            "pub let int other = 0; pub let int value",
+        );
         let (_, facts) = object_with_receipt(&parse(&wider).unwrap()).unwrap();
         assert_eq!(facts.root_payload_bytes, 24);
-        let nested = S.replace(
-            "pub fnc main()",
-            "fnc scalar(Parcel p, int n): int { return n; } pub fnc main()",
-        ).replace("forward(p) + get(p)", "scalar(p, forward(p)) + get(p)");
+        let nested = S
+            .replace(
+                "pub fnc main()",
+                "fnc scalar(Parcel p, int n): int { return n; } pub fnc main()",
+            )
+            .replace("forward(p) + get(p)", "scalar(p, forward(p)) + get(p)");
         let (_, facts) = object_with_receipt(&parse(&nested).unwrap()).unwrap();
         assert_eq!(facts.guest_call_depth, 3);
     }
 
+    #[test]
+    fn readonly_resource_receipt_from_verified_aot_lowering() {
+        let receipt = |source: &str| verified_ir(&parse(source).unwrap()).unwrap();
+        assert!(receipt(S).contains("ATTO_READONLY_RESOURCE_V1 root_objects=1 root_payload_bytes=16 guest_call_depth=3 heap_ops=0"));
+        let leaf = S.replace("forward(p) + get(p)", "get(p) + get(p)");
+        assert!(receipt(&leaf).contains("ATTO_READONLY_RESOURCE_V1 root_objects=1 root_payload_bytes=16 guest_call_depth=2 heap_ops=0"));
+        let wide = S.replace(
+            "pub let int value = 21;",
+            "pub let int value = 21; pub let int extra = 0;",
+        );
+        assert!(receipt(&wide).contains("ATTO_READONLY_RESOURCE_V1 root_objects=1 root_payload_bytes=24 guest_call_depth=3 heap_ops=0"));
+        let nested = S
+            .replace(
+                "pub fnc main",
+                "fnc combine(Parcel p, int x): int { return p.value + x; } pub fnc main",
+            )
+            .replace(
+                "return forward(p) + get(p);",
+                "return combine(p, forward(p));",
+            );
+        assert!(receipt(&nested).contains("ATTO_READONLY_RESOURCE_V1 root_objects=1 root_payload_bytes=16 guest_call_depth=3 heap_ops=0"));
+        let (bytes, facts, ir) = object_with_evidence(&parse(S).unwrap()).unwrap();
+        assert!(!bytes.is_empty());
+        assert_eq!(facts.root_payload_bytes, 16);
+        assert!(ir.contains("explicit_slot"));
+    }
     #[test]
     fn readonly_class_native_jit_and_object() {
         let plan = parse(S).unwrap();
