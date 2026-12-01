@@ -149,7 +149,11 @@ pub(crate) const LINKED_MAX_ARITY: usize = 8;
 enum ReturnFlow {
     Return(Raw),
     // A checked, once-only integer declaration or new SSA version.
-    Bind { name: String, init: Raw, tail: Box<ReturnFlow> },
+    Bind {
+        name: String,
+        init: Raw,
+        tail: Box<ReturnFlow>,
+    },
     If {
         condition: Raw,
         yes: Box<ReturnFlow>,
@@ -222,7 +226,11 @@ fn lower_return_flow<'a>(
             // initializer is evaluated only on the path reaching this node.
             spend_flow_budget(budget, 1 + raw_nodes(init))?;
             let body = lower_return_flow(Some(tail), continuation, budget, depth + 1)?;
-            Ok(Raw::TuplePattern(vec![init.clone()], vec![Some(name.clone())], Box::new(body)))
+            Ok(Raw::TuplePattern(
+                vec![init.clone()],
+                vec![Some(name.clone())],
+                Box::new(body),
+            ))
         }
         ReturnFlow::If {
             condition,
@@ -634,7 +642,12 @@ impl Parser {
             locals.push((n, value));
         }
         let mut guards = (0, 0);
-        let visible: Vec<(String, bool)> = params.iter().cloned().chain(locals.iter().map(|(name, _)| name.clone())).map(|name| (name, false)).collect();
+        let visible: Vec<(String, bool)> = params
+            .iter()
+            .cloned()
+            .chain(locals.iter().map(|(name, _)| name.clone()))
+            .map(|name| (name, false))
+            .collect();
         let flow = self.return_flow(&mut guards, 0, Some((&visible, 4 - locals.len())))?;
         if flow.falls() {
             return Err("E_PIPE_PARSE expected return".into());
@@ -643,7 +656,12 @@ impl Parser {
         let mut budget = MAX_EXPANSION;
         lower_return_flow(Some(&flow), Vec::new(), &mut budget, 0)
     }
-    fn return_flow(&mut self, guards: &mut (usize, usize), depth: usize, scope: Option<(&[(String, bool)], usize)>) -> Result<ReturnFlow, String> {
+    fn return_flow(
+        &mut self,
+        guards: &mut (usize, usize),
+        depth: usize,
+        scope: Option<(&[(String, bool)], usize)>,
+    ) -> Result<ReturnFlow, String> {
         if depth > MAX_DEPTH {
             return Err("E_PIPE_DEPTH".into());
         }
@@ -651,7 +669,9 @@ impl Parser {
         // and explicit set. Conditional single-target joins are handled below.
         if let Some((visible, remaining)) = scope {
             if matches!(self.peek(), "val" | "let" | "const" | "int") {
-                if remaining == 0 { return Err("E_PIPE_LOCAL_LIMIT".into()); }
+                if remaining == 0 {
+                    return Err("E_PIPE_LOCAL_LIMIT".into());
+                }
                 let mutable = self.eat("let");
                 if mutable {
                     self.need("int")?;
@@ -663,14 +683,26 @@ impl Parser {
                     self.need("int")?;
                 }
                 let name = self.name()?;
-                if visible.iter().any(|(n, _)| n == &name) { return Err("E_LINK_DUP_LOCAL".into()); }
+                if visible.iter().any(|(n, _)| n == &name) {
+                    return Err("E_LINK_DUP_LOCAL".into());
+                }
                 self.need("=")?;
                 let init = self.expr(0, 0, None)?;
+                // Direct product values are not scalar bindings. Leave their
+                // admission to the existing aggregate frontend; never turn a
+                // tuple initializer into a synthetic integer SSA binding.
+                if matches!(&init, Raw::Tuple(_)) {
+                    return Err("E_LINK_UNSUPPORTED_TUPLE_VALUE".into());
+                }
                 self.need(";")?;
                 let mut nested = visible.to_vec();
                 nested.push((name.clone(), mutable));
                 let tail = self.return_flow(guards, depth + 1, Some((&nested, remaining - 1)))?;
-                return Ok(ReturnFlow::Bind { name, init, tail: Box::new(tail) });
+                return Ok(ReturnFlow::Bind {
+                    name,
+                    init,
+                    tail: Box::new(tail),
+                });
             }
             if self.eat("set") {
                 let name = self.name()?;
@@ -686,7 +718,11 @@ impl Parser {
                 // the old scope, then exposes the new SSA value to the suffix.
                 // Depth and expansion bounds also limit the number of sets.
                 let tail = self.return_flow(guards, depth + 1, scope)?;
-                return Ok(ReturnFlow::Bind { name, init, tail: Box::new(tail) });
+                return Ok(ReturnFlow::Bind {
+                    name,
+                    init,
+                    tail: Box::new(tail),
+                });
             }
         }
         if !self.eat("if") {
@@ -704,7 +740,9 @@ impl Parser {
         // One assignment to a pre-existing mutable integer per arm.
         // The existing typed, lazy Raw::If produces the joined value.
         // No arm-local declarations, multi-target or mixed return/set flow.
-        if self.peek() == "set" && let Some((visible, _)) = scope {
+        if self.peek() == "set"
+            && let Some((visible, _)) = scope
+        {
             guards.1 += 1;
             if guards.1 > MAX_SET_JOINS {
                 return Err("E_LINK_SET_JOIN_LIMIT".into());
@@ -735,7 +773,11 @@ impl Parser {
             self.need("fi")?;
             let tail = self.return_flow(guards, depth + 1, scope)?;
             let init = Raw::If(Box::new(condition), Box::new(yes), Box::new(no));
-            return Ok(ReturnFlow::Bind { name, init, tail: Box::new(tail) });
+            return Ok(ReturnFlow::Bind {
+                name,
+                init,
+                tail: Box::new(tail),
+            });
         }
         guards.0 += 1;
         if guards.0 > MAX_RETURN_GUARDS {
@@ -771,7 +813,8 @@ impl Parser {
         }
     }
     fn parse(self) -> Result<Vec<Fn>, String> {
-        self.parse_with_source_route().map(|(functions, _)| functions)
+        self.parse_with_source_route()
+            .map(|(functions, _)| functions)
     }
     fn parse_with_source_route(mut self) -> Result<(Vec<Fn>, bool), String> {
         let mut fns = Vec::new();
