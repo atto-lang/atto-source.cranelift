@@ -1,0 +1,50 @@
+name: Linked native conditional integer set
+on:
+  pull_request:
+    paths:
+      - 'src/functional_pipelines_core.rs'
+      - 'src/linked_native_core.rs'
+      - 'src/linked_aot_objects.rs'
+      - 'verification/formal/conditional-int-set-v1.smt2'
+      - '.github/workflows/conditional-int-set.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Execute exact checked conditional SSA guest regressions
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          cargo test --locked --lib conditional_int_set -- --nocapture --test-threads=1 | tee "$log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed;' "$log"
+          grep -F 'CONDITIONAL_INT_SET_PASS native_executions=18 rejections=9' "$log"
+          cargo test --locked --lib
+          cargo test --locked --bin orescranelift
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
+          test -z "$(git status --porcelain --untracked-files=all)"
+      - name: Independent abstract join model
+        if: always()
+        run: |
+          set -euo pipefail
+          test "$(git hash-object verification/formal/conditional-int-set-v1.smt2)" = 1f2b009b4e7effbb58d20f531f7fa624830c6fec
+          sudo apt-get update -qq
+          sudo apt-get install -y z3
+          z3 --version
+          actual="$(timeout 60 z3 -smt2 verification/formal/conditional-int-set-v1.smt2)"
+          printf '%s\n' "$actual"
+          test "$actual" = "$(printf '%s\n' unsat unsat unsat unsat unsat unsat sat sat)"
+          echo 'CONDITIONAL_INT_SET_ABSTRACT_PASS unsat=6 sat=2'
