@@ -70,24 +70,34 @@ impl LinkedObjectSession{
     // Closed local declarations only. No external import authority or disk
     // cache. Assume immutable host ISA/toolchain for this session's lifetime.
     pub fn build(&mut self,source:&str,cold:bool)->Result<ObjectBuild,String>{
+        self.build_checked(source,cold,|_|Ok(()))
+    }
+    /// Trusted host validation of the complete native generation before
+    /// publication or eviction. The callback must link all objects if link
+    /// qualification is required; no executable persistence or guest authority.
+    /// The exclusive mutable borrow prevents safe Rust reentry on this session.
+    pub fn build_checked(&mut self,source:&str,cold:bool,
+        validate:impl FnOnce(&ObjectBuild)->Result<(),String>)->Result<ObjectBuild,String>{
         let (program,bindings)=plan(source)?;
         let prior=self.prior.as_ref().filter(|_|!cold);
         let mut objects=Vec::new();let mut next=BTreeMap::new();
         let (mut compiled,mut reused,mut total)=(0,0,0usize);
+        let mut retained=true;
         for (f,abi) in program.iter().zip(bindings){
             let bytes=if let Some((_,_,bytes))=prior.and_then(|p|p.objects.get(&f.name))
                 .filter(|(old,old_abi,_)|old==f&&old_abi==&abi){
                 reused+=1;bytes.clone()
             }else{compiled+=1;emit(&program,f,&abi)?};
             total=total.saturating_add(bytes.len());
-            next.insert(f.name.clone(),(f.clone(),abi,bytes.clone()));
+            if total>MAX_RETAINED {retained=false;next.clear();}
+            if retained {next.insert(f.name.clone(),(f.clone(),abi,bytes.clone()));}
             objects.push(bytes);
         }
-        let retained=total<=MAX_RETAINED;
-        // Only after every object emits successfully. This is an object
-        // generation, NOT publication of a successfully linked executable.
+        let candidate=ObjectBuild{objects,compiled,reused,retained};
+        validate(&candidate)?;
+        // A rejected candidate must not publish or evict the old generation.
         self.prior=if retained{Some(Generation{objects:next})}else{None};
-        Ok(ObjectBuild{objects,compiled,reused,retained})
+        Ok(candidate)
     }
 }
 #[cfg(test)]
@@ -173,6 +183,60 @@ mod tests{
                 orescranelift::sha256::hex_digest(source.as_bytes()));
         }
         println!("GRADUAL_CLIF_LINKED_AOT_PASS fixtures=4 native_executions=8");
+    }
+    #[test]
+    fn checked_in_memory_link_publication() {
+        let source=DECLS.join(" ");
+        let edit=source.replace("x + 39","x + 40");
+        let mut session=LinkedObjectSession::default();
+        let initial=session.build_checked(&source,false,|candidate|{
+            run(candidate,42,0);
+            Ok(())
+        }).unwrap();
+        let mut link_attempted=false;
+        let failure=session.build_checked(&edit,false,|candidate|{
+            assert_eq!((candidate.compiled,candidate.reused),(1,2));
+            use std::os::unix::fs::DirBuilderExt;
+            let path=std::env::temp_dir().join(format!("atto-clif-link-failure-{}-{}",
+                std::process::id(),NEXT.fetch_add(1,Ordering::Relaxed)));
+            fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+            let scratch=Scratch(path);
+            let host=scratch.0.join("host.c");
+            fs::write(&host,"extern int atto_link_entry(void);\nint main(void){return atto_link_entry();}\n").unwrap();
+            let mut cc=Command::new("cc");
+            cc.arg(&host);
+            // Sorted functions f,g,main; deliberately omit the main object.
+            for (i,bytes) in candidate.objects.iter().take(2).enumerate(){
+                let p=scratch.0.join(format!("{i}.o"));
+                fs::write(&p,bytes).unwrap();cc.arg(p);
+            }
+            let output=cc.arg("-o").arg(scratch.0.join("guest")).output().unwrap();
+            assert!(!output.status.success());
+            assert!(String::from_utf8_lossy(&output.stderr).contains("atto_link_entry"));
+            link_attempted=true;
+            Err("expected native link failure".into())
+        });
+        assert!(link_attempted&&failure.is_err());
+        let recovered=session.build(&source,false).unwrap();
+        assert_eq!((recovered.compiled,recovered.reused),(0,3));
+        assert_eq!(recovered.objects,initial.objects);
+        let committed=session.build_checked(&edit,false,|candidate|{
+            run(candidate,43,0);
+            Ok(())
+        }).unwrap();
+        assert_eq!((committed.compiled,committed.reused),(1,2));
+        let mut hit_checked=false;
+        let hit=session.build_checked(&edit,false,|candidate|{
+            hit_checked=true;
+            assert_eq!((candidate.compiled,candidate.reused),(0,3));
+            run(candidate,43,0);
+            Ok(())
+        }).unwrap();
+        assert!(hit_checked);
+        assert_eq!(hit.objects,committed.objects);
+        let cold=session.build(&edit,true).unwrap();
+        assert_eq!(cold.objects,committed.objects);
+        println!("CLIF_CHECKED_MEMORY|failed_link=preserved|hit_validated=pass|guest=42/43");
     }
     #[test]
     fn linked_aot_objects_reorder_edit_and_cold(){
