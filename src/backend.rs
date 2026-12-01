@@ -14,8 +14,8 @@ use cranelift_object::{ObjectBuilder, ObjectModule};
 
 mod telemetry;
 pub use crate::frontend::native_readonly::Plan as ReadonlyPlan;
-pub use native_readonly::ReadonlyResourceReceipt;
 pub use crate::frontend::point_placement::Plan as PlacementPlan;
+pub use native_readonly::ReadonlyResourceReceipt;
 pub use telemetry::Span;
 
 pub struct Compiled {
@@ -1097,6 +1097,11 @@ pub fn compile_readonly_plan(plan: &ReadonlyPlan) -> Result<Compiled, String> {
 /// Emit a verified read-only object without allocating executable JIT memory.
 pub fn emit_readonly_plan(plan: &ReadonlyPlan) -> Result<Vec<u8>, String> {
     native_readonly::object(plan)
+}
+
+/// Return verified readonly CLIF and typed resource receipt through the AOT path.
+pub fn readonly_plan_ir(plan: &ReadonlyPlan) -> Result<String, String> {
+    native_readonly::verified_ir(plan)
 }
 
 /// Emit a native object and its logical resource receipt together.
