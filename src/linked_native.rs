@@ -753,11 +753,12 @@ fn prepare(program: &[ScalarFn]) -> Result<Prepared, String> {
     })
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+// The linked object prototype has no production CLI or library entrypoint.
+// Compile its actual emitter and native execution tests in the test target,
+// without adding an unused production API or disabling strict lint checks.
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
 #[path = "linked_aot_objects.rs"]
 mod aot_objects;
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-pub use aot_objects::LinkedObjectSession;
 
 /// IR-only inspection: never define or finalize executable JIT allocations.
 pub fn render_ir(program: &[ScalarFn]) -> Result<String, String> {

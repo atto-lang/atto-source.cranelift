@@ -246,10 +246,6 @@ pub(crate) fn compile(plan: &Plan) -> Result<Compiled, String> {
         clif: ir,
     })
 }
-pub(crate) fn object(plan: &Plan) -> Result<Vec<u8>, String> {
-    object_with_receipt(plan).map(|(object, _)| object)
-}
-
 pub(crate) fn object_with_receipt(
     plan: &Plan,
 ) -> Result<(Vec<u8>, ReadonlyResourceReceipt), String> {
