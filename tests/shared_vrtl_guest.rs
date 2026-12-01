@@ -40,3 +40,38 @@ fn nested_guards_preserve_fallthrough_and_lazy_branch() {
     assert!(out.status.success(),"{:?}",out);
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(),"42");
 }
+
+#[test]
+fn shared_lifecycle_independent_transition_matrix() {
+    let dir = std::env::temp_dir().join(format!("atto-vrtl-matrix-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    struct Cleanup(std::path::PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    }
+    let _cleanup = Cleanup(dir.clone());
+    let source = dir.join("matrix.atto");
+    let fixture = include_str!("fixtures/vrtl-parity/lifecycle.atto");
+    let mut checks = 0;
+    for state in -1..=4 {
+        for event in -1..=4 {
+            let expected = match (state, event) {
+                (1, 1) => 2,
+                (1, 3) | (2, 2) | (2, 3) => 3,
+                _ => 0,
+            };
+            // Preserve the entire canonical fixture, and append only an entry.
+            // Separate entry programs preserve the scalar parser's guard budget.
+            fs::write(&source, format!("{fixture}\npub fnc main(): int {{ return lifecycle_transition({state}, {event}); }}\n")).unwrap();
+            let out = Command::new(env!("CARGO_BIN_EXE_orescranelift"))
+                .arg("run").arg(&source).output().unwrap();
+            assert!(out.status.success(), "state={state} event={event}: {:?}", out);
+            assert!(out.stderr.is_empty());
+            assert_eq!(String::from_utf8_lossy(&out.stdout).trim().parse::<i64>().unwrap(), expected,
+                "state={state} event={event}");
+            checks += 1;
+        }
+    }
+    assert_eq!(checks, 36);
+    println!("VRTL_CRANELIFT_MATRIX checks={checks}");
+}
