@@ -30,3 +30,4 @@ jobs:
           cargo test --locked --bin orescranelift index_scalar_cfg::tests -- --nocapture
           cargo test --locked --test index_cfg_checked_arithmetic_aot -- --nocapture | tee "$RUNNER_TEMP/cfg-aot.log"
           grep -F 'CFG_AOT_SCALAR cases=6 native_executions=12' "$RUNNER_TEMP/cfg-aot.log"
+          grep -F 'CFG_AOT_BOUNDARY_MATRIX cases=324 guest_calls=648 success=240 overflow=75 zero=9' "$RUNNER_TEMP/cfg-aot.log"
