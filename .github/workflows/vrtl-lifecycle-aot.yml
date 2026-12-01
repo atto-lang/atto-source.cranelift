@@ -27,4 +27,14 @@ jobs:
           rustc --version
           cc --version
       - name: Compile, link and execute lifecycle AOT objects
-        run: cargo test --locked --bin orescranelift vrtl_lifecycle_tests -- --nocapture
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          cargo test --locked --lib vrtl_lifecycle_tests -- --nocapture | tee "$log"
+          grep -Eq '^test result: ok\. 3 passed; 0 failed;' "$log"
+          grep -Fx 'VRTL_CRANELIFT_AOT name=fixture result=42 objects=3 stack_kib=256' "$log"
+          for state in -1 0 1 2 3 4; do
+            grep -Fx "VRTL_CRANELIFT_AOT name=matrix-state-$state result=42 objects=3 stack_kib=256" "$log"
+          done
+          grep -Fx 'VRTL_CRANELIFT_AOT name=nested-else result=42 objects=3 stack_kib=256' "$log"
