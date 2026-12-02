@@ -480,6 +480,22 @@
       "sat"
     ]
   },
+  "signed-overflow-classification-v1.smt2": {
+    "blob": "5caf95b29e170956ee65cf00c32951c13ac22303",
+    "unsat": 3,
+    "sat": 6,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
   "ssa-slot-transfer-v1.smt2": {
     "blob": "3eb1125ca67aea06d86aa89c70a360776c049797",
     "unsat": 8,
