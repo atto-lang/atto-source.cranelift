@@ -4435,7 +4435,7 @@ pub(crate) fn parse_numeric_trap(text: &str) -> Result<NumericTrapProgram, Strin
             let type_first = p.take(Token::Word("int"))?;
             let name = p.name()?;
             if is_java_v1_reserved_parameter_name(&name)
-                || matches!(name.as_str(), "int" | "Integer" | "Error" | "Result" | "main" | "seq" | "sync" | "ashr" | "io" | "stdio" | "print")
+                || matches!(name.as_str(), "int" | "Integer" | "Error" | "Result" | "trap!" | "main" | "seq" | "sync" | "ashr" | "io" | "stdio" | "print")
                 || p.parameters.contains(&name)
                 || p.parameters.len() == MAX_PARAMS
             {
