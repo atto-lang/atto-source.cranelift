@@ -57,6 +57,11 @@
       "sat"
     ]
   },
+  "conditional-selector-checked-flow-v1.smt2": {
+    "blob": "9c032596245a43b533e5a83b771efae769e7f2aa",
+    "unsat": 8,
+    "sat": 4
+  },
   "conditional-selector-evaluation-order-v1.smt2": {
     "blob": "750850249830bf7c9855c3c68c05f18959b432cd",
     "unsat": 10,
@@ -165,6 +170,11 @@
       "sat",
       "sat"
     ]
+  },
+  "conditional-selector-signed-order-v1.smt2": {
+    "blob": "7eea69a939f2ce2bc56124ad8375fc83eaf5b3de",
+    "unsat": 8,
+    "sat": 4
   },
   "continuation-fence-v1.smt2": {
     "blob": "3920576ff7d12bbbf55991000995aedc1c8368b8",
