@@ -42,6 +42,21 @@
     "unsat": 7,
     "sat": 4
   },
+  "conditional-int-set-v1.smt2": {
+    "blob": "1f2b009b4e7effbb58d20f531f7fa624830c6fec",
+    "unsat": 6,
+    "sat": 2,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat"
+    ]
+  },
   "continuation-fence-v1.smt2": {
     "blob": "3920576ff7d12bbbf55991000995aedc1c8368b8",
     "unsat": 9,

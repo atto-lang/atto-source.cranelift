@@ -370,6 +370,325 @@ mod tests {
         println!("CLIF_CHECKED_MEMORY|failed_link=preserved|hit_validated=pass|guest=42/43");
     }
     #[test]
+    fn bounded_dsp_native_and_matrix() {
+        let fixture = include_str!("../tests/vrtl-bounded-dsp/dsp-canonical.atto");
+        let mut session = LinkedObjectSession::default();
+        let mut guests = vec![format!(
+            "{fixture}\npub fnc main(): int {{ return vrtl_dsp_fixture(); }}"
+        )];
+        let mut cases = 0;
+        for count in [1_i64, 2, 3, 7, 256, 1023, 32768, 65535, 65536] {
+            let mut body = String::new();
+            for (i, sum) in [
+                -32768 * count,
+                -32768 * count + 1,
+                -count,
+                -1,
+                0,
+                1,
+                count,
+                32767 * count - 1,
+                32767 * count,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let expected = sum / count;
+                body.push_str(&format!(
+                    "if vrtl_dsp_average({sum}, {count}) neq {expected} then return {}; fi\n",
+                    i + 1
+                ));
+                cases += 1;
+            }
+            guests.push(format!(
+                "{fixture}\npub fnc main(): int {{ {body} return 42; }}"
+            ));
+        }
+        for source in &guests {
+            let cold = session
+                .build(source, true)
+                .unwrap_or_else(|e| panic!("canonical DSP: {e}"));
+            assert_eq!((cold.compiled, cold.reused, cold.objects.len()), (7, 0, 7));
+            assert!(cold.objects.iter().all(|o| o.starts_with(b"\x7fELF")));
+            run(&cold, 42, 0);
+            let warm = session.build(source, false).unwrap();
+            assert_eq!(warm.compiled, 0);
+            assert_eq!(warm.objects, cold.objects);
+            run(&warm, 42, 0);
+        }
+        assert_eq!(cases, 81);
+        println!("BOUNDED_DSP_NATIVE_PASS fixture_checks=12 matrix_cases=81 native_executions=20");
+    }
+
+    #[test]
+    fn bounded_dsp_admission_controls() {
+        let mut session = LinkedObjectSession::default();
+        let long = format!("pub fnc main(): int {{ return 0{}; }}", " + 1".repeat(260));
+        let many_guards = format!(
+            "pub fnc main(): int {{ {} return 42; }}",
+            "if false then return 1; fi ".repeat(17)
+        );
+        let many_joins = format!(
+            "pub fnc main(): int {{ let int x = 42; {} return x; }}",
+            "if false then set x = 0; fi ".repeat(17)
+        );
+        let inferred_bool = "pub fnc main(): int { const x = true; return 42; }";
+        for (source, diagnostic) in [
+            (long.as_str(), "E_PIPE_TOKEN_LIMIT"),
+            (many_guards.as_str(), "E_LINK_GUARD_LIMIT"),
+            (many_joins.as_str(), "E_LINK_SET_JOIN_LIMIT"),
+            (inferred_bool, "E_LINK_PATTERN_ELEMENT_TYPE"),
+        ] {
+            let e = session
+                .build(source, true)
+                .err()
+                .expect("unexpected admission");
+            assert!(e.contains(diagnostic), "{e}");
+        }
+        println!("BOUNDED_DSP_LIMIT_PASS rejections=4");
+    }
+
+    #[test]
+    fn conditional_int_set_native_and_rejections() {
+        let mut session = LinkedObjectSession::default();
+        for (source, expected, status) in [
+            (
+                "pub fnc main(): int { let int x = 40; if true then set x = x + 2; fi return x; }",
+                42,
+                0,
+            ),
+            (
+                "pub fnc main(): int { let int x = 42; if false then set x = 0; fi return x; }",
+                42,
+                0,
+            ),
+            (
+                "pub fnc main(): int { let int x = 40; if true then set x = x + 2; else set x = 9223372036854775807 + 1; fi return x; }",
+                42,
+                0,
+            ),
+            (
+                "pub fnc main(): int { let int x = 40; if false then set x = 9223372036854775807 + 1; else set x = x + 2; fi return x; }",
+                42,
+                0,
+            ),
+            (
+                "pub fnc main(): int { let int x = 40; if true then set x = 9223372036854775807 + 1; fi return 42; }",
+                -99,
+                1,
+            ),
+            (
+                "pub fnc main(): int { let int x = 40; if false then set x = 42; else set x = 9223372036854775807 + 1; fi return 42; }",
+                -99,
+                1,
+            ),
+            (
+                "pub fnc main(): int { let int x = 40; if x eq 40 then set x = x + 1; fi if x eq 41 then set x = x + 1; fi return x; }",
+                42,
+                0,
+            ),
+            (
+                "fnc f(int n): int { let int x = 40; if n eq 1 then set x = x + 2; else set x = x + 1; fi return x; } pub fnc main(): int { return f(1); }",
+                42,
+                0,
+            ),
+            (
+                "pub fnc main(): int { let int x = 42; if (9223372036854775807 + 1) eq 0 then set x = 0; fi return x; }",
+                -99,
+                1,
+            ),
+        ] {
+            let cold = session
+                .build(source, true)
+                .unwrap_or_else(|e| panic!("{source}: {e}"));
+            assert!(cold.objects.iter().all(|o| o.starts_with(b"\x7fELF")));
+            run(&cold, expected, status);
+            let warm = session.build(source, false).unwrap();
+            assert_eq!(warm.compiled, 0);
+            assert_eq!(warm.objects, cold.objects);
+            run(&warm, expected, status);
+        }
+        for source in [
+            "pub fnc main(): int { const int x = 1; if true then set x = 42; fi return x; }",
+            "pub fnc main(): int { if true then set x = 42; fi return 42; }",
+            "pub fnc main(): int { let int x = 1; if true then set x = true; fi return x; }",
+            "pub fnc main(): int { let int x = 1; if true then set x = 42; else set x = false; fi return x; }",
+            "pub fnc main(): int { let int x = 1; if 1 then set x = 42; fi return x; }",
+            "pub fnc main(): int { let int x = 1; let int y = 2; if true then set x = 42; else set y = 42; fi return x; }",
+            "pub fnc main(): int { let int x = 1; if true then set x = 40; set x = 42; fi return x; }",
+            "pub fnc main(): int { let int x = 1; if true then set x = 42; else return 42; fi return x; }",
+            "pub fnc main(): int { let int x = 1; if true then set x = 42; fi }",
+        ] {
+            assert!(
+                session.build(source, true).is_err(),
+                "unexpected admission: {source}"
+            );
+        }
+        println!("CONDITIONAL_INT_SET_PASS native_executions=18 rejections=9");
+    }
+
+    #[test]
+    fn linear_int_set_native_and_rejections() {
+        let mut session = LinkedObjectSession::default();
+        for (source, expected, status) in [
+            (
+                "pub fnc main(): int { let int x = 40; set x = x + 2; return x; }",
+                42,
+                0,
+            ),
+            (
+                "pub fnc main(): int { const int a = 19; int b = 2; let int x = a; set x = x + b; set x = x + x; return x; }",
+                42,
+                0,
+            ),
+            (
+                "pub fnc main(): int { let int x = 40; if true then return x + 2; fi set x = 9223372036854775807 + 1; return x; }",
+                42,
+                0,
+            ),
+            (
+                "pub fnc main(): int { let int x = 40; if false then return x + 2; fi set x = 9223372036854775807 + 1; return x; }",
+                -99,
+                1,
+            ),
+            (
+                "pub fnc main(): int { let int x = 1; set x = 9223372036854775807 + 1; return 42; }",
+                -99,
+                1,
+            ),
+            (
+                "pub fnc main(): int { let int x = 40; set x = x + 1; if x neq 41 then return 1; fi set x = x + 1; return x; }",
+                42,
+                0,
+            ),
+        ] {
+            let cold = session
+                .build(source, true)
+                .unwrap_or_else(|e| panic!("{source}: {e}"));
+            assert!(cold.objects.iter().all(|o| o.starts_with(b"\x7fELF")));
+            run(&cold, expected, status);
+            let warm = session.build(source, false).unwrap();
+            assert_eq!(warm.compiled, 0);
+            assert_eq!(warm.objects, cold.objects);
+            run(&warm, expected, status);
+        }
+        for (source, diagnostic) in [
+            (
+                "pub fnc main(): int { const int x = 1; set x = 42; return x; }",
+                "E_IMMUTABLE",
+            ),
+            (
+                "pub fnc main(): int { int x = 1; set x = 42; return x; }",
+                "E_IMMUTABLE",
+            ),
+            (
+                "pub fnc main(): int { val x = 1; set x = 42; return x; }",
+                "E_IMMUTABLE",
+            ),
+            (
+                "fnc f(int x): int { set x = 42; return x; } pub fnc main(): int { return f(1); }",
+                "E_IMMUTABLE",
+            ),
+            (
+                "pub fnc main(): int { set x = 42; return 42; }",
+                "E_UNBOUND",
+            ),
+            (
+                "pub fnc main(): int { let int x = 1; set x = true; return x; }",
+                "E_LINK_PATTERN_ELEMENT_TYPE",
+            ),
+            (
+                "pub fnc main(): int { let int x = true; return 42; }",
+                "E_LINK_PATTERN_ELEMENT_TYPE",
+            ),
+            (
+                "pub fnc main(): int { let int x = 1; x = 42; return x; }",
+                "E_PIPE_PARSE",
+            ),
+            (
+                "pub fnc main(): int { let int x = 1; if true then set x = 42; return x; fi return x; }",
+                "E_PIPE_PARSE",
+            ),
+            (
+                "pub fnc main(): int { let int x = 1; let int x = 42; return x; }",
+                "E_LINK_DUP_LOCAL",
+            ),
+        ] {
+            let e = session
+                .build(source, true)
+                .err()
+                .expect("unexpected admission");
+            assert!(e.contains(diagnostic), "{source}: {e}");
+        }
+        println!("LINEAR_INT_SET_PASS native_executions=12 rejections=10");
+    }
+
+    #[test]
+    fn ordered_int_bindings_compute_fixture() {
+        let source = format!(
+            "{}\npub fnc main(): int {{ return vrtl_compute_fixture(); }}\n",
+            include_str!("../tests/vrtl-ordered-bindings/compute.atto")
+        );
+        let mut session = LinkedObjectSession::default();
+        let cold = session.build(&source, true).expect("exact compute fixture");
+        assert_eq!((cold.compiled, cold.reused, cold.objects.len()), (5, 0, 5));
+        assert!(cold.objects.iter().all(|o| o.starts_with(b"\x7fELF")));
+        run(&cold, 42, 0);
+        let warm = session.build(&source, false).unwrap();
+        assert_eq!((warm.compiled, warm.reused), (0, 5));
+        assert_eq!(cold.objects, warm.objects);
+        run(&warm, 42, 0);
+        println!("ORDERED_INT_BINDINGS_COMPUTE_PASS checks=9 native_executions=2 objects=5");
+    }
+
+    #[test]
+    fn ordered_int_bindings_checked_order_and_rejections() {
+        let mut session = LinkedObjectSession::default();
+        for (source, expected, status) in [
+            (
+                "pub fnc main(): int { if true then return 42; fi val x = 9223372036854775807 + 1; return x; }",
+                42,
+                0,
+            ),
+            (
+                "pub fnc main(): int { if false then return 42; fi val x = 9223372036854775807 + 1; return x; }",
+                -99,
+                1,
+            ),
+            (
+                "pub fnc main(): int { if false then return 1; fi val x = 20; if x neq 20 then return 2; fi val y = x + 1; return y + y; }",
+                42,
+                0,
+            ),
+            (
+                "pub fnc main(): int { if false then return 1; fi val unused = 9223372036854775807 + 1; return 42; }",
+                -99,
+                1,
+            ),
+        ] {
+            let build = session
+                .build(source, true)
+                .unwrap_or_else(|e| panic!("{source}: {e}"));
+            run(&build, expected, status);
+        }
+        for source in [
+            "pub fnc main(): int { val x = 1; if false then return 1; fi val x = 42; return x; }",
+            "fnc f(int x): int { if false then return 1; fi val x = 42; return x; } pub fnc main(): int { return f(1); }",
+            "pub fnc main(): int { if false then return 1; fi val x = x + 1; return x; }",
+            "pub fnc main(): int { if false then return 1; fi val x = true; return 42; }",
+            "pub fnc main(): int { val a = 1; val b = 2; val c = 3; val d = 4; if false then return 1; fi val e = 42; return e; }",
+            "pub fnc main(): int { if true then val x = 42; return x; fi return 1; }",
+            "pub fnc main(): int { if false then return 1; fi val x = 1; set x = 42; return x; }",
+        ] {
+            assert!(
+                session.build(source, true).is_err(),
+                "unexpected admission: {source}"
+            );
+        }
+        println!("ORDERED_INT_BINDINGS_CHECKED_PASS native_executions=4 rejections=7");
+    }
+
+    #[test]
     fn linked_aot_objects_reorder_edit_and_cold() {
         let source = DECLS.join(" ");
         let mut s = LinkedObjectSession::default();
