@@ -4,7 +4,11 @@
 fn conditional_linked_object_status_and_rejection() {
     use std::{fs, process::Command};
     struct Cleanup(std::path::PathBuf);
-    impl Drop for Cleanup { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
     let dir = std::env::temp_dir().join(format!("atto-linked-conditional-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let _cleanup = Cleanup(dir.clone());
@@ -21,18 +25,43 @@ fn conditional_linked_object_status_and_rejection() {
         ("^? 0; return attempt(0);", 2, -99),
         ("^?=[0] 0; return attempt(0);", 0, 0),
         ("let int x = 40; let int x = x + 2; ^?=[7] x; ^ x;", 0, 42),
-        ("let int x = 40; let int x = x + 2; return?=[42] x; ^ 0;", 0, 42),
+        (
+            "let int x = 40; let int x = x + 2; return?=[42] x; ^ 0;",
+            0,
+            42,
+        ),
     ] {
-        let source = format!("{prefix}fnc choose(): int {{ {body} }} pub fnc main(): int {{ return choose(); }}");
+        let source = format!(
+            "{prefix}fnc choose(): int {{ {body} }} pub fnc main(): int {{ return choose(); }}"
+        );
         fs::write(&src, &source).unwrap();
-        let out = Command::new(compiler).arg("emit-object").arg(&src).output().unwrap();
-        assert!(out.status.success(), "{source}: {}", String::from_utf8_lossy(&out.stderr));
+        let out = Command::new(compiler)
+            .arg("emit-object")
+            .arg(&src)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{source}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
         assert!(out.stderr.is_empty() && !out.stdout.is_empty());
         fs::write(&obj, &out.stdout).unwrap();
         fs::write(&c, format!("#include <stdint.h>\nextern int32_t oreslang_scalar_entry(int64_t,int64_t,int64_t,int64_t,int64_t*);\nint main(void){{int64_t out=-99;int32_t status=oreslang_scalar_entry(0,0,0,0,&out);return status!={status} || out!={expected};}}\n")).unwrap();
         for opt in ["-O0", "-O2"] {
-            let link = Command::new("cc").args(["-std=c11", "-Wall", "-Wextra", "-Werror", opt]).arg(&c).arg(&obj).arg("-o").arg(&exe).output().unwrap();
-            assert!(link.status.success(), "{}", String::from_utf8_lossy(&link.stderr));
+            let link = Command::new("cc")
+                .args(["-std=c11", "-Wall", "-Wextra", "-Werror", opt])
+                .arg(&c)
+                .arg(&obj)
+                .arg("-o")
+                .arg(&exe)
+                .output()
+                .unwrap();
+            assert!(
+                link.status.success(),
+                "{}",
+                String::from_utf8_lossy(&link.stderr)
+            );
             assert!(Command::new(&exe).status().unwrap().success(), "{source}");
         }
     }
@@ -47,9 +76,20 @@ fn conditional_linked_object_status_and_rejection() {
         "^?=9223372036854775808 1; return 42;",
         "const int x = 1; const int x = 2; ^?=2 x; return 42;",
     ] {
-        fs::write(&src, format!("fnc choose(): int {{ {invalid} }} pub fnc main(): int {{ return choose(); }}")).unwrap();
-        let out = Command::new(compiler).arg("emit-object").arg(&src).output().unwrap();
-        assert!(!out.status.success() && out.status.code().is_some(), "{invalid}");
+        fs::write(
+            &src,
+            format!("fnc choose(): int {{ {invalid} }} pub fnc main(): int {{ return choose(); }}"),
+        )
+        .unwrap();
+        let out = Command::new(compiler)
+            .arg("emit-object")
+            .arg(&src)
+            .output()
+            .unwrap();
+        assert!(
+            !out.status.success() && out.status.code().is_some(),
+            "{invalid}"
+        );
         assert!(out.stdout.is_empty() && !out.stderr.is_empty(), "{invalid}");
     }
     println!("CONDITIONAL_LINKED_OBJECT_PASS native=14 rejected=9");

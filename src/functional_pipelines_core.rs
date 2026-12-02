@@ -771,8 +771,14 @@ impl Parser {
                     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
                         return Err("E_LINK_CONDITIONAL_SELECTOR_TYPE".into());
                     }
-                    let signed = if negative { format!("-{digits}") } else { digits.to_owned() };
-                    let key = signed.parse::<i64>().map_err(|_| "E_LINK_CONDITIONAL_SELECTOR_RANGE")?;
+                    let signed = if negative {
+                        format!("-{digits}")
+                    } else {
+                        digits.to_owned()
+                    };
+                    let key = signed
+                        .parse::<i64>()
+                        .map_err(|_| "E_LINK_CONDITIONAL_SELECTOR_RANGE")?;
                     self.at += 1;
                     if selectors.contains(&key) {
                         return Err("E_LINK_CONDITIONAL_DUPLICATE".into());
@@ -795,10 +801,16 @@ impl Parser {
                     return Raw::Ne(Box::new(Raw::Name(name.into())), Box::new(Raw::Literal(0)));
                 }
                 if keys.len() == 1 {
-                    return Raw::Eq(Box::new(Raw::Name(name.into())), Box::new(Raw::Literal(keys[0])));
+                    return Raw::Eq(
+                        Box::new(Raw::Name(name.into())),
+                        Box::new(Raw::Literal(keys[0])),
+                    );
                 }
                 let mid = keys.len() / 2;
-                Raw::Or(Box::new(membership(name, &keys[..mid])), Box::new(membership(name, &keys[mid..])))
+                Raw::Or(
+                    Box::new(membership(name, &keys[..mid])),
+                    Box::new(membership(name, &keys[mid..])),
+                )
             }
             let condition = membership(&name, &selectors);
             let tail = self.return_flow(guards, depth + 1, scope)?;

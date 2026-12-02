@@ -25,7 +25,9 @@ pub(crate) fn parse_cli_conditional_linked_native(source: &str) -> Result<Option
         Ok(tokens) => tokens,
         Err(_) => return Ok(None),
     };
-    if !tokens.iter().any(|t| matches!(t.as_str(), "^?" | "return?" | "^?=" | "return?="))
+    if !tokens
+        .iter()
+        .any(|t| matches!(t.as_str(), "^?" | "return?" | "^?=" | "return?="))
         || tokens.iter().filter(|t| t.as_str() == "fnc").count() < 2
     {
         return Ok(None);

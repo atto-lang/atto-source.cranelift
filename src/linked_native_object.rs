@@ -25,17 +25,34 @@ pub(crate) fn emit_closed_object(program: &[ScalarFn]) -> Result<Vec<u8>, String
     let mut signatures = HashMap::new();
     for (index, function) in program.iter().enumerate() {
         let entry = function.name == "main";
-        let sig = signature(&module, if entry { None } else { Some(function.params.len()) });
-        let symbol = if entry { "oreslang_scalar_entry".to_owned() } else { format!("atto_closed_helper_{index}") };
-        let linkage = if entry { Linkage::Export } else { Linkage::Local };
-        let id = module.declare_function(&symbol, linkage, &sig)
+        let sig = signature(
+            &module,
+            if entry {
+                None
+            } else {
+                Some(function.params.len())
+            },
+        );
+        let symbol = if entry {
+            "oreslang_scalar_entry".to_owned()
+        } else {
+            format!("atto_closed_helper_{index}")
+        };
+        let linkage = if entry {
+            Linkage::Export
+        } else {
+            Linkage::Local
+        };
+        let id = module
+            .declare_function(&symbol, linkage, &sig)
             .map_err(|e| format!("E_LINK_AOT_DECLARE {e}"))?;
         ids.insert(function.name.clone(), id);
         signatures.insert(function.name.clone(), sig);
     }
     for function in program {
         let mut ctx = prepare_function(&mut module, program, function, &ids, &signatures)?;
-        module.define_function(ids[&function.name], &mut ctx)
+        module
+            .define_function(ids[&function.name], &mut ctx)
             .map_err(|e| format!("E_LINK_AOT_DEFINE {e}"))?;
         module.clear_context(&mut ctx);
     }
