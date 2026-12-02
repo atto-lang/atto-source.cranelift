@@ -248,7 +248,7 @@ mod tests {
         let store = ArtifactStore::open(&t.0).unwrap();
         let data = receipt::seal(&KEY, PAYLOAD, &SECRET).unwrap();
         assert!(store.load(&KEY, &SECRET).unwrap().is_none());
-        store.publish(&KEY, &data, &SECRET).unwrap();
+        after_fork(|| store.publish(&KEY, &data, &SECRET)).unwrap();
         let status = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -277,18 +277,13 @@ mod tests {
         fs::write(&path, &wrong_slot).unwrap();
         assert!(store.load(&KEY, &SECRET).is_err());
         fs::write(t.0.join(PENDING), b"partial").unwrap();
-        store.publish(&KEY, &data, &SECRET).unwrap();
+        after_fork(|| store.publish(&KEY, &data, &SECRET)).unwrap();
         assert!(!t.0.join(PENDING).exists());
         assert_eq!(store.load(&KEY, &SECRET).unwrap().unwrap(), PAYLOAD);
         let mut other = KEY;
         other[31] ^= 1;
-        store
-            .publish(
-                &other,
-                &receipt::seal(&other, b"other", &SECRET).unwrap(),
-                &SECRET,
-            )
-            .unwrap();
+        let other_data = receipt::seal(&other, b"other", &SECRET).unwrap();
+        after_fork(|| store.publish(&other, &other_data, &SECRET)).unwrap();
         assert!(store.load(&KEY, &SECRET).unwrap().is_none());
         assert_eq!(store.load(&other, &SECRET).unwrap().unwrap(), b"other");
         println!("CACHE_STORE_RUST|second-process|forgery|interrupted-writer|eviction");
