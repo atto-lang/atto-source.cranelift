@@ -4,8 +4,6 @@
 //! the stage-0 Expr IR has no let node; this keeps checked evaluation order
 //! and exact-once semantics for the admitted subset.
 
-include!("functional_pipelines_core.rs");
-
 use crate::frontend::{Expr, Program, validate_ast_depth};
 use std::collections::HashMap;
 
@@ -633,3 +631,5 @@ fn compile_functions(functions: Vec<Fn>) -> Result<Program, String> {
         trace_steps: Vec::new(),
     })
 }
+
+include!("functional_pipelines_core.rs");
