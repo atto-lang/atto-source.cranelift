@@ -370,6 +370,28 @@
     "unsat": 9,
     "sat": 3
   },
+  "numeric-trap-output-abi-v1.smt2": {
+    "blob": "a8d066596c493e1c6679c91d7e860eea26a8eee5",
+    "unsat": 5,
+    "sat": 5,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat"
+    ]
+  },
+  "numeric-trap-publication-v2.smt2": {
+    "blob": "9c6ee9243db431dfa4527459b301f49b6a80e166",
+    "unsat": 8,
+    "sat": 8
+  },
   "persistent-linked-aot-generation.smt2": {
     "blob": "c9c0e5bec8fb5af00281816074c08d0f0bc64b27",
     "unsat": 7,
