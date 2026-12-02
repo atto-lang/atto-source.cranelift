@@ -1435,7 +1435,12 @@ fn odb1_native_signed_shift8_scalar_gate() {
     ] {
         fixture(source, &[operand], true, expected);
     }
-    fixture("fnc main(x:int):int{return x+1 ashr 8;}", &["255"], true, "1\n");
+    fixture(
+        "fnc main(x:int):int{return x+1 ashr 8;}",
+        &["255"],
+        true,
+        "1\n",
+    );
     fixture(
         "fnc main(x:int):int{return x+1 ashr 8;}",
         &["9223372036854775807"],
@@ -1484,9 +1489,15 @@ fn odb1_native_signed_shift8_scalar_gate() {
             .unwrap();
         std::fs::remove_file(path).unwrap();
         assert_eq!(output.status.code(), Some(1), "{invalid}");
-        assert!(output.stdout.is_empty(), "invalid shift emitted CLIF: {invalid}");
+        assert!(
+            output.stdout.is_empty(),
+            "invalid shift emitted CLIF: {invalid}"
+        );
         let diagnostic = String::from_utf8_lossy(&output.stderr);
-        assert!(diagnostic.starts_with("orescranelift: ") && !diagnostic.contains("panicked at"), "{invalid}: {diagnostic}");
+        assert!(
+            diagnostic.starts_with("orescranelift: ") && !diagnostic.contains("panicked at"),
+            "{invalid}: {diagnostic}"
+        );
     }
 }
 
