@@ -76,6 +76,21 @@
       "sat"
     ]
   },
+  "linked-aot-full-direct-abi-v1.smt2": {
+    "blob": "b9add13e511d4829c72a447d97ba2fdf61afb9ad",
+    "unsat": 6,
+    "sat": 2,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat"
+    ]
+  },
   "linked-aot-link-publication.smt2": {
     "blob": "db80feffb2a43644b6b7b8dd7495c19c9b347937",
     "unsat": 5,
