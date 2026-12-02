@@ -571,6 +571,85 @@ mod tests {
         fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).unwrap();
         assert_eq!(Command::new(bin).status().unwrap().code(), Some(expected));
     }
+    // Exercise the actual production raw encoder, not a duplicate encoder.
+    // These are structural shapes, not claims of source-language admission.
+    #[test]
+    fn partition_raw_bounded_prefix_free_encoding() {
+        let names = ["a", "ab", "b", "bc", "", "é", "e\u{301}", "α"];
+        let mut leaves = vec![
+            Raw::Literal(0),
+            Raw::Literal(-1),
+            Raw::Literal(i64::MAX),
+            Raw::Literal(i64::MIN),
+            Raw::Bool(false),
+            Raw::Bool(true),
+            Raw::Tuple(vec![]),
+        ];
+        leaves.extend(names.iter().map(|n| Raw::Name((*n).into())));
+        type Binary = fn(Box<Raw>, Box<Raw>) -> Raw;
+        let binary: [Binary; 14] = [
+            Raw::Eq,
+            Raw::Ne,
+            Raw::BitAnd,
+            Raw::Lt,
+            Raw::Le,
+            Raw::Gt,
+            Raw::Ge,
+            Raw::And,
+            Raw::Or,
+            Raw::Xor,
+            Raw::Add,
+            Raw::Sub,
+            Raw::Mul,
+            Raw::Div,
+        ];
+        let mut encoded = std::collections::BTreeSet::new();
+        let mut tags = std::collections::BTreeSet::new();
+        let mut insert = |e: Raw| {
+            let mut bytes = Vec::new();
+            raw(&mut bytes, &e);
+            tags.insert(bytes[0]);
+            assert!(encoded.insert(bytes), "bounded raw encoding collision");
+        };
+        for a in &leaves {
+            insert(a.clone());
+            insert(Raw::Not(Box::new(a.clone())));
+            insert(Raw::Tuple(vec![a.clone()]));
+            for n in names {
+                insert(Raw::Call(n.into(), vec![a.clone()]));
+                insert(Raw::NamedActual(n.into(), Box::new(a.clone())));
+            }
+            for b in &leaves {
+                for op in binary {
+                    insert(op(Box::new(a.clone()), Box::new(b.clone())));
+                }
+                insert(Raw::Tuple(vec![a.clone(), b.clone()]));
+                for label in [None, Some(String::new())] {
+                    insert(Raw::TuplePattern(
+                        vec![a.clone()],
+                        vec![label],
+                        Box::new(b.clone()),
+                    ));
+                }
+                for c in &leaves {
+                    insert(Raw::If(
+                        Box::new(a.clone()),
+                        Box::new(b.clone()),
+                        Box::new(c.clone()),
+                    ));
+                }
+            }
+        }
+        assert_eq!(encoded.len(), 7485);
+        assert_eq!(tags, (0_u8..=22).collect());
+        // In lexicographic order, any strict prefix must prefix its immediate
+        // successor, so checking adjacent distinct keys suffices for this set.
+        for (a, b) in encoded.iter().zip(encoded.iter().skip(1)) {
+            assert!(!b.starts_with(a), "ambiguous bounded raw prefix");
+        }
+        println!("RAW_ENCODING_PASS cases=7485 tags=23 adjacent_prefix_checks=7484");
+    }
+
     #[test]
     fn partition_raw_division_has_distinct_append_only_tag() {
         let literal = |v: i64| Box::new(Raw::Literal(v));

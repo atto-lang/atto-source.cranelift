@@ -1,0 +1,26 @@
+// Scalar fixed-window restart budget. Trusted host supplies timestamps and persists state.
+// Nonnegative return is new used count; -1 invalid state, -2 regression, -3 exhausted.
+// Caller updates last on every non-regressing valid request, even exhaustion.
+pub fnc restart_budget_next(int limit, int window, int start, int last, int used, int now): int {
+    if limit < 1 || limit > 4294967295 || window < 1 then return -1; fi
+    if start < 0 || last < start || used < 0 || used > limit then return -1; fi
+    if now < last then return -2; fi
+    if now - start >= window then return 1; fi
+    if used eq limit then return -3; fi
+    return used + 1;
+}
+pub fnc restart_budget_fixture(): int {
+    if restart_budget_next(2,10,5,5,0,5) neq 1 then return 1; fi
+    if restart_budget_next(2,10,5,5,1,6) neq 2 then return 2; fi
+    if restart_budget_next(2,10,5,6,2,14) neq -3 then return 3; fi
+    if restart_budget_next(2,10,5,14,2,15) neq 1 then return 4; fi
+    if restart_budget_next(2,10,5,6,1,5) neq -2 then return 5; fi
+    if restart_budget_next(0,10,5,5,0,5) neq -1 then return 6; fi
+    if restart_budget_next(2,0,5,5,0,5) neq -1 then return 7; fi
+    if restart_budget_next(2,10,-1,5,0,5) neq -1 then return 8; fi
+    if restart_budget_next(2,10,5,4,0,5) neq -1 then return 9; fi
+    if restart_budget_next(2,10,5,5,3,5) neq -1 then return 10; fi
+    if restart_budget_next(1,2,9223372036854775805,9223372036854775806,1,9223372036854775807) neq 1 then return 11; fi
+    if restart_budget_next(4294967295,10,0,0,4294967294,0) neq 4294967295 then return 12; fi
+    return 42;
+}
