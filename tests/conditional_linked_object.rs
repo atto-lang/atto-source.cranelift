@@ -20,6 +20,8 @@ fn conditional_linked_object_status_and_rejection() {
         ("return?=42 attempt(0); return 9;", 2, -99),
         ("^? 0; return attempt(0);", 2, -99),
         ("^?=[0] 0; return attempt(0);", 0, 0),
+        ("let int x = 40; let int x = x + 2; ^?=[7] x; ^ x;", 0, 42),
+        ("let int x = 40; let int x = x + 2; return?=[42] x; ^ 0;", 0, 42),
     ] {
         let source = format!("{prefix}fnc choose(): int {{ {body} }} pub fnc main(): int {{ return choose(); }}");
         fs::write(&src, &source).unwrap();
@@ -43,11 +45,12 @@ fn conditional_linked_object_status_and_rejection() {
         "return /* split */ ? 1; return 42;",
         "return? /* split */ =1 1; return 42;",
         "^?=9223372036854775808 1; return 42;",
+        "const int x = 1; const int x = 2; ^?=2 x; return 42;",
     ] {
         fs::write(&src, format!("fnc choose(): int {{ {invalid} }} pub fnc main(): int {{ return choose(); }}")).unwrap();
         let out = Command::new(compiler).arg("emit-object").arg(&src).output().unwrap();
         assert!(!out.status.success() && out.status.code().is_some(), "{invalid}");
         assert!(out.stdout.is_empty() && !out.stderr.is_empty(), "{invalid}");
     }
-    println!("CONDITIONAL_LINKED_OBJECT_PASS native=10 rejected=8");
+    println!("CONDITIONAL_LINKED_OBJECT_PASS native=14 rejected=9");
 }
