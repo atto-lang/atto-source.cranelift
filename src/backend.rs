@@ -1094,6 +1094,47 @@ pub fn compile(source: &Program) -> Result<Compiled, String> {
     })
 }
 
+// The typed wrapper is the only public-in-crate route to this native lane.
+// Its output is owned stack storage, not an unvalidated external pointer.
+pub(crate) fn render_numeric_trap_ir(source: &crate::frontend::NumericTrapProgram) -> Result<String, String> {
+    let mut module = jit_module()?;
+    let (ctx, _) = prepare_ir_inner(source.inner(), &mut module, Linkage::Local, false, None, true)?;
+    Ok(ctx.func.display().to_string())
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum NumericTrapResult {
+    Ok(i64),
+    Err(i64),
+}
+
+pub(crate) fn run_numeric_trap(source: &crate::frontend::NumericTrapProgram, args: &[i64]) -> Result<NumericTrapResult, String> {
+    if args.len() > 4 || args.len() != source.inner().parameters.len() {
+        return Err("runtime argument count mismatch".into());
+    }
+    let mut module = jit_module()?;
+    let (mut ctx, id) = prepare_ir_inner(source.inner(), &mut module, Linkage::Local, false, None, true)?;
+    module.define_function(id, &mut ctx).map_err(|e| e.to_string())?;
+    module.clear_context(&mut ctx);
+    module.finalize_definitions().map_err(|e| e.to_string())?;
+    type Entry = unsafe extern "C" fn(i64, i64, i64, i64, *mut i64) -> i32;
+    // SAFETY: the typed lane emits the exact signature; the JIT module
+    // remains alive and the aligned output array has all three words.
+    let function: Entry = unsafe { std::mem::transmute(module.get_finalized_function(id)) };
+    let mut padded = [0_i64; 4];
+    padded[..args.len()].copy_from_slice(args);
+    let mut out = [i64::MIN; 3];
+    let status = unsafe { function(padded[0], padded[1], padded[2], padded[3], out.as_mut_ptr()) };
+    if status != 0 {
+        return Err("E_NUMERIC_RESULT_ESCAPE: native status not captured".into());
+    }
+    match out {
+        [0, payload, 0] => Ok(NumericTrapResult::Ok(payload)),
+        [1, 0, code @ (0x10001 | 0x10002)] => Ok(NumericTrapResult::Err(code)),
+        _ => Err("E_NUMERIC_RESULT_ABI: invalid tagged output".into()),
+    }
+}
+
 /// Emit a host-target relocatable object for the verified scalar entry ABI.
 /// Native linking uses a caller-supplied host. This path owns no JIT module.
 pub fn emit_object(source: &Program) -> Result<Vec<u8>, String> {
