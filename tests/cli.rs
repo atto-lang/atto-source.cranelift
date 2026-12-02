@@ -804,15 +804,29 @@ fn canonical_infix_xor_matches_named_native_operation() {
         ("(12 ^^ 10) + 1", "7\n"),
         ("7 ^^ 3 as int", "4\n"),
     ] {
-        fixture(&format!("fnc main():int{{return {expression};}}"), &[], true, expected);
+        fixture(
+            &format!("fnc main():int{{return {expression};}}"),
+            &[],
+            true,
+            expected,
+        );
     }
-    fixture("fnc main(x:int,y:int):int{return x^^y;}", &["-1", "0"], true, "-1\n");
+    fixture(
+        "fnc main(x:int,y:int):int{return x^^y;}",
+        &["-1", "0"],
+        true,
+        "-1\n",
+    );
     for expression in [
         "(9223372036854775807 + 1) ^^ 0",
         "0 ^^ (9223372036854775807 + 1)",
         "(9223372036854775807 + 1) ^^ (1 / 0)",
     ] {
-        fixture_diagnostic(&format!("fnc main():int{{return {expression};}}"), &[], "i64 arithmetic overflow");
+        fixture_diagnostic(
+            &format!("fnc main():int{{return {expression};}}"),
+            &[],
+            "i64 arithmetic overflow",
+        );
     }
 }
 
@@ -849,13 +863,24 @@ fn canonical_scalar_caret_return_and_infix_xor() {
         ("fnc main():int{return 5 ^^ 256 ashr 8;}", "4\n"),
         ("fnc main():int{return 256 ashr 8 ^^ 5;}", "4\n"),
         ("fnc main():int{return 5 ^^ 3 ^^ 6;}", "0\n"),
-        ("fnc main():int{return -9223372036854775808 ^^ 9223372036854775807;}", "-1\n"),
-        ("fnc main():int{return 9223372036854775807 ^^ -1;}", "-9223372036854775808\n"),
+        (
+            "fnc main():int{return -9223372036854775808 ^^ 9223372036854775807;}",
+            "-1\n",
+        ),
+        (
+            "fnc main():int{return 9223372036854775807 ^^ -1;}",
+            "-9223372036854775808\n",
+        ),
         ("fnc main():int{^ seq! (1, 42);}", "42\n"),
     ] {
         fixture(source, &[], true, expected);
     }
-    fixture("fnc main(x:int,y:int):int{^ x ^^ y;}", &["12", "10"], true, "6\n");
+    fixture(
+        "fnc main(x:int,y:int):int{^ x ^^ y;}",
+        &["12", "10"],
+        true,
+        "6\n",
+    );
     fixture_diagnostic(
         "fnc main(x:int):int{^ (x+1) ^^ (1/0);}",
         &["9223372036854775807"],

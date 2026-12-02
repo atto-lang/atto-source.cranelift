@@ -775,7 +775,12 @@ fn prepare_ir_inner(
 ) -> Result<(cranelift_codegen::Context, cranelift_module::FuncId), String> {
     // Separate candidate ABI; scalar, unsigned and placement callers cannot
     // enter this lane. No source admission or public host API is added here.
-    if tagged_numeric && (unsigned || placement.is_some() || !source.locals.is_empty() || !source.trace_steps.is_empty()) {
+    if tagged_numeric
+        && (unsigned
+            || placement.is_some()
+            || !source.locals.is_empty()
+            || !source.trace_steps.is_empty())
+    {
         return Err("E_NUMERIC_RESULT_PROFILE: closed signed scalar expression required".into());
     }
     if let Some(plan) = placement {
@@ -1252,7 +1257,8 @@ mod verification_tests {
         // aligned three-word output remain alive for the whole call.
         let function: Entry = unsafe { std::mem::transmute(module.get_finalized_function(id)) };
         let mut words = [91, 92, 93, 94, 95];
-        let status = unsafe { function(args[0], args[1], args[2], args[3], words[1..4].as_mut_ptr()) };
+        let status =
+            unsafe { function(args[0], args[1], args[2], args[3], words[1..4].as_mut_ptr()) };
         (status, words)
     }
 
@@ -1271,15 +1277,23 @@ mod verification_tests {
         }
         let left_first = "fnc main(a:int,b:int):int{return (a+1) ^^ (b/0);}";
         let right_first = "fnc main(a:int,b:int):int{return (b/0) ^^ (a+1);}";
-        assert_eq!(tagged_guest(left_first, [i64::MAX, 1, 0, 0]), (0, [91, 1, 0, 0x10001, 95]));
-        assert_eq!(tagged_guest(right_first, [i64::MAX, 1, 0, 0]), (0, [91, 1, 0, 0x10002, 95]));
+        assert_eq!(
+            tagged_guest(left_first, [i64::MAX, 1, 0, 0]),
+            (0, [91, 1, 0, 0x10001, 95])
+        );
+        assert_eq!(
+            tagged_guest(right_first, [i64::MAX, 1, 0, 0]),
+            (0, [91, 1, 0, 0x10002, 95])
+        );
         let escape = "fnc main(a:int,b:int):int{return Integer.pow(a,b);}";
-        assert_eq!(tagged_guest(escape, [2, -1, 0, 0]), (3, [91, 92, 93, 94, 95]));
+        assert_eq!(
+            tagged_guest(escape, [2, -1, 0, 0]),
+            (3, [91, 92, 93, 94, 95])
+        );
         // The unchanged scalar entry continues to return a scalar error.
         let scalar = compile(&crate::frontend::parse(source).unwrap()).unwrap();
         assert_eq!(scalar.run(&[1, 0]), Err("integer divisor zero".into()));
     }
-
 
     // Independent widened arithmetic oracle: compile once per operator,
     // exercise the actual tagged machine-code entry over every input pair.
@@ -2167,15 +2181,27 @@ pub fn placement_command(plan: &PlacementPlan, mode: &str, values: &[i64]) -> Re
         "check" => Ok(()),
         "ir" => {
             let mut module = jit_module()?;
-            let (ctx, _) =
-                prepare_ir_inner(&source, &mut module, Linkage::Local, false, Some(plan), false)?;
+            let (ctx, _) = prepare_ir_inner(
+                &source,
+                &mut module,
+                Linkage::Local,
+                false,
+                Some(plan),
+                false,
+            )?;
             print!("{}", ctx.func.display());
             Ok(())
         }
         "run" => {
             let mut module = jit_module()?;
-            let (mut ctx, id) =
-                prepare_ir_inner(&source, &mut module, Linkage::Local, false, Some(plan), false)?;
+            let (mut ctx, id) = prepare_ir_inner(
+                &source,
+                &mut module,
+                Linkage::Local,
+                false,
+                Some(plan),
+                false,
+            )?;
             #[cfg(test)]
             let clif = ctx.func.display().to_string();
             module
@@ -2203,8 +2229,14 @@ pub fn placement_command(plan: &PlacementPlan, mode: &str, values: &[i64]) -> Re
             let builder = ObjectBuilder::new(isa, "atto_placement", default_libcall_names())
                 .map_err(|e| e.to_string())?;
             let mut module = ObjectModule::new(builder);
-            let (mut ctx, id) =
-                prepare_ir_inner(&source, &mut module, Linkage::Export, false, Some(plan), false)?;
+            let (mut ctx, id) = prepare_ir_inner(
+                &source,
+                &mut module,
+                Linkage::Export,
+                false,
+                Some(plan),
+                false,
+            )?;
             module
                 .define_function(id, &mut ctx)
                 .map_err(|e| e.to_string())?;
