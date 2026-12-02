@@ -4,6 +4,11 @@ on:
     paths:
       - 'src/**'
       - 'tests/conditional_return_canonical.py'
+      - 'tests/conditional_selector_native.mjs'
+      - 'tests/conditional_linked_object.rs'
+      - 'tests/conditional_selector_parameterized.mjs'
+      - 'tests/formal/conditional-selector-residue-mask.*'
+      - 'tests/fixtures/conditional-return-selector-corpus*'
       - 'tests/fixtures/conditional-return-boundaries-v1.json'
       - '.github/workflows/conditional-return-canonical.yml'
 permissions:
@@ -11,7 +16,7 @@ permissions:
 jobs:
   native:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -23,8 +28,25 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git write-tree)" = "$(git rev-parse HEAD^{tree})"
+          test -z "$(git status --porcelain)"
           git rev-parse HEAD 'HEAD^{tree}'
           rustc --version
           cargo build --locked --bin orescranelift
           python3 tests/conditional_return_canonical.py target/debug/orescranelift
-          cargo test --locked --test conditional_return_aot --test conditional_return_native
+          cargo test --locked --test conditional_return_aot --test conditional_return_native --test conditional_linked_object
+          test "$(git hash-object tests/fixtures/conditional-return-selector-corpus.mjs)" = f65c58970c2e23335c03660e8fe96a0bf2b94b58
+          test "$(git hash-object tests/fixtures/conditional-return-selector-corpus.test.mjs)" = e297d03f3c71e6ede5f64e1f1d69fe65dcaf1b70
+          node --test tests/fixtures/conditional-return-selector-corpus.test.mjs
+          node tests/conditional_selector_parameterized.mjs target/debug/orescranelift
+      - name: Verify two-word residue arithmetic
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq z3
+          test "$(git hash-object tests/formal/conditional-selector-residue-mask.smt2)" = 22bf907d4c18025ba02bf5c633dacfadc92cde82
+          z3 -smt2 tests/formal/conditional-selector-residue-mask.smt2 > "$RUNNER_TEMP/residue-results"
+          diff -u tests/formal/conditional-selector-residue-mask.expected "$RUNNER_TEMP/residue-results"
+          echo 'CRANELIFT_RESIDUE_MODEL_PASS unsat=5 sat=3; model only'
+      - name: Execute original multi-function corpus (independent gate)
+        run: node tests/conditional_selector_native.mjs target/debug/orescranelift

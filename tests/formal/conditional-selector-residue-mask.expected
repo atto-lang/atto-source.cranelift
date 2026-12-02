@@ -1,0 +1,16 @@
+span-equivalence
+unsat
+range-injective-residue
+unsat
+word-and-shift-decomposition
+unsat
+shift-bounded
+unsat
+singleton-refinement
+unsat
+range-omission-mutant
+sat
+wide-window-mutant
+sat
+word-omission-mutant
+sat

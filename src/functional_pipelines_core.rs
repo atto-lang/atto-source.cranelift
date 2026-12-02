@@ -96,6 +96,18 @@ fn lex(text: &str) -> Result<Vec<String>, String> {
             while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
                 i += 1;
             }
+            // The long marker is contiguous and only follows the exact word return.
+            if &text[start..i] == "return" && bytes.get(i) == Some(&b'?') {
+                i += 1;
+                if bytes.get(i) == Some(&b'=') {
+                    i += 1;
+                }
+            }
+        } else if bytes[i..].starts_with(b"^?") {
+            i += 2;
+            if bytes.get(i) == Some(&b'=') {
+                i += 1;
+            }
         } else if bytes[i].is_ascii_digit() {
             i += 1;
             while i < bytes.len() && bytes[i].is_ascii_digit() {
@@ -112,7 +124,7 @@ fn lex(text: &str) -> Result<Vec<String>, String> {
             || bytes[i..].starts_with(b">=")
         {
             i += 2;
-        } else if b"(){}:,;+-*/=!|^&<>".contains(&bytes[i]) {
+        } else if b"(){}[]:,;+-*/=!|^&<>".contains(&bytes[i]) {
             i += 1;
         } else {
             return Err("E_PIPE_LEX_UNSUPPORTED".into());
@@ -732,6 +744,86 @@ impl Parser {
                     tail: Box::new(tail),
                 });
             }
+        }
+        if matches!(self.peek(), "^?" | "return?" | "^?=" | "return?=") {
+            // This first linked profile is deliberately int-only and admits
+            // conditional returns at the lexical function tail, not inside
+            // branch bodies. TuplePattern's checked integer slot admission
+            // rejects bool/tagged operands; it never coerces them.
+            if scope.is_none() {
+                return Err("E_LINK_CONDITIONAL_SCOPE".into());
+            }
+            guards.0 += 1;
+            if guards.0 > MAX_RETURN_GUARDS {
+                return Err("E_LINK_GUARD_LIMIT".into());
+            }
+            let explicit = self.peek().ends_with('=');
+            self.at += 1;
+            let mut selectors = Vec::new();
+            if explicit {
+                let list = self.eat("[");
+                loop {
+                    if selectors.len() >= 64 {
+                        return Err("E_LINK_CONDITIONAL_SELECTOR_LIMIT".into());
+                    }
+                    let negative = self.eat("-");
+                    let digits = self.peek();
+                    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                        return Err("E_LINK_CONDITIONAL_SELECTOR_TYPE".into());
+                    }
+                    let signed = if negative {
+                        format!("-{digits}")
+                    } else {
+                        digits.to_owned()
+                    };
+                    let key = signed
+                        .parse::<i64>()
+                        .map_err(|_| "E_LINK_CONDITIONAL_SELECTOR_RANGE")?;
+                    self.at += 1;
+                    if selectors.contains(&key) {
+                        return Err("E_LINK_CONDITIONAL_DUPLICATE".into());
+                    }
+                    selectors.push(key);
+                    if !list || self.eat("]") {
+                        break;
+                    }
+                    self.need(",")?;
+                }
+            }
+            let init = self.expr(0, 0, None)?;
+            self.need(";")?;
+            // The lexer cannot spell the dollar prefix. Each binding owns a unique saved
+            // operand within this lexical function; no source-name collision.
+            let name = format!("$conditional_operand_{}", guards.0);
+            let read = Raw::Name(name.clone());
+            fn membership(name: &str, keys: &[i64]) -> Raw {
+                if keys.is_empty() {
+                    return Raw::Ne(Box::new(Raw::Name(name.into())), Box::new(Raw::Literal(0)));
+                }
+                if keys.len() == 1 {
+                    return Raw::Eq(
+                        Box::new(Raw::Name(name.into())),
+                        Box::new(Raw::Literal(keys[0])),
+                    );
+                }
+                let mid = keys.len() / 2;
+                Raw::Or(
+                    Box::new(membership(name, &keys[..mid])),
+                    Box::new(membership(name, &keys[mid..])),
+                )
+            }
+            let condition = membership(&name, &selectors);
+            let tail = self.return_flow(guards, depth + 1, scope)?;
+            return Ok(ReturnFlow::Bind {
+                name,
+                init,
+                tail: Box::new(ReturnFlow::If {
+                    condition,
+                    yes: Box::new(ReturnFlow::Return(read)),
+                    no: Some(Box::new(tail)),
+                    after: None,
+                }),
+            });
         }
         if !self.eat("if") {
             if !self.eat("return") {

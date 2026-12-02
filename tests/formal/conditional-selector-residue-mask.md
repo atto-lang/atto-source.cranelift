@@ -1,0 +1,5 @@
+# Separate parameterized selector qualification
+
+The original canonical multi-function corpus remains unchanged and blocking. On prior head 88233fb08b58c532b81e10baf931c3b11042b973 its first control failed at byte 36: stage-0 accepts only scalar main, and the existing linked multi-function path does not admit emit-object. This is not a signed literal range bug. The new test adapts only the entrypoint of positive cases, passes the original operand through the native scalar ABI at runtime, and tests additional dense intervals of width 127 (including both signed endpoints and residue rollover). No adapted result qualifies original multi-function source.
+
+The exact locally executed Z3 model (blob 22bf907d4c18025ba02bf5c633dacfadc92cde82) reflects the existing backend's signed interval gate and two-word residue arithmetic. Five UNSAT obligations and three SAT mutation witnesses. This is not compiler refinement: the matcher and emitted object still require actual execution and independent audit. No compiler implementation modified.
