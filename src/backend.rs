@@ -763,7 +763,7 @@ fn prepare_ir(
     linkage: Linkage,
     unsigned: bool,
 ) -> Result<(cranelift_codegen::Context, cranelift_module::FuncId), String> {
-    prepare_ir_inner(source, module, linkage, unsigned, None)
+    prepare_ir_inner(source, module, linkage, unsigned, None, false)
 }
 fn prepare_ir_inner(
     source: &Program,
@@ -771,7 +771,13 @@ fn prepare_ir_inner(
     linkage: Linkage,
     unsigned: bool,
     placement: Option<&crate::frontend::point_placement::Plan>,
+    tagged_numeric: bool,
 ) -> Result<(cranelift_codegen::Context, cranelift_module::FuncId), String> {
+    // Separate candidate ABI; scalar, unsigned and placement callers cannot
+    // enter this lane. No source admission or public host API is added here.
+    if tagged_numeric && (unsigned || placement.is_some() || !source.locals.is_empty() || !source.trace_steps.is_empty()) {
+        return Err("E_NUMERIC_RESULT_PROFILE: closed signed scalar expression required".into());
+    }
     if let Some(plan) = placement {
         plan.verify()?;
     }
@@ -789,7 +795,9 @@ fn prepare_ir_inner(
     sig.returns.push(AbiParam::new(types::I32));
     let id = module
         .declare_function(
-            if unsigned {
+            if tagged_numeric {
+                "atto_numeric_result_entry"
+            } else if unsigned {
                 "atto_u64_scalar_entry"
             } else {
                 "oreslang_scalar_entry"
@@ -991,7 +999,11 @@ fn prepare_ir_inner(
     } else {
         emit(&source.result, &mut b, &p[..4], &locals, errors)
     };
-    b.ins().store(MemFlagsData::new(), value, p[4], 0);
+    if tagged_numeric {
+        store_numeric_result(&mut b, p[4], 0, value, 0);
+    } else {
+        b.ins().store(MemFlagsData::new(), value, p[4], 0);
+    }
     return_status(&mut b, 0, cleanup);
     for (block, status) in [
         (failure, 1),
@@ -1001,7 +1013,15 @@ fn prepare_ir_inner(
         (i32_error, 8),
     ] {
         b.switch_to_block(block);
-        return_status(&mut b, status, cleanup);
+        if tagged_numeric && matches!(status, 1 | 2) {
+            let zero = b.ins().iconst(types::I64, 0);
+            // Candidate identities from the registered abstract model.
+            // Do not capture any other status or claim a finalized registry.
+            store_numeric_result(&mut b, p[4], 1, zero, 0x10000 + status);
+            return_status(&mut b, 0, cleanup);
+        } else {
+            return_status(&mut b, status, cleanup);
+        }
     }
     if let Some(block) = cleanup {
         b.switch_to_block(block);
@@ -1018,6 +1038,17 @@ fn prepare_ir_inner(
     // This must not depend on Cranelift's optional enable_verifier setting.
     validate_ir(&ctx.func, module.isa())?;
     Ok((ctx, id))
+}
+
+// Caller of this distinct trusted ABI must provide three aligned i64 words.
+// The current scalar caller never invokes this entry. These stores publish a
+// synchronous result only; they are not a concurrent atomic publication.
+fn store_numeric_result(b: &mut FunctionBuilder, out: Value, tag: i64, payload: Value, error: i64) {
+    let tag = b.ins().iconst(types::I64, tag);
+    let error = b.ins().iconst(types::I64, error);
+    b.ins().store(MemFlagsData::new(), tag, out, 0);
+    b.ins().store(MemFlagsData::new(), payload, out, 8);
+    b.ins().store(MemFlagsData::new(), error, out, 16);
 }
 
 fn return_status(b: &mut FunctionBuilder, status: i64, cleanup: Option<Block>) {
@@ -1205,6 +1236,50 @@ impl Compiled {
 #[cfg(test)]
 mod verification_tests {
     use super::*;
+
+    // This invokes generated native code directly, not host translation of
+    // the scalar error string. The five words bracket the three-slot ABI.
+    fn tagged_guest(source: &str, args: [i64; 4]) -> (i32, [i64; 5]) {
+        let source = crate::frontend::parse(source).unwrap();
+        let mut module = jit_module().unwrap();
+        let (mut ctx, id) =
+            prepare_ir_inner(&source, &mut module, Linkage::Local, false, None, true).unwrap();
+        module.define_function(id, &mut ctx).unwrap();
+        module.clear_context(&mut ctx);
+        module.finalize_definitions().unwrap();
+        type Entry = unsafe extern "C" fn(i64, i64, i64, i64, *mut i64) -> i32;
+        // SAFETY: prepare_ir_inner emits this signature; module and the
+        // aligned three-word output remain alive for the whole call.
+        let function: Entry = unsafe { std::mem::transmute(module.get_finalized_function(id)) };
+        let mut words = [91, 92, 93, 94, 95];
+        let status = unsafe { function(args[0], args[1], args[2], args[3], words[1..4].as_mut_ptr()) };
+        (status, words)
+    }
+
+    #[test]
+    fn native_tagged_numeric_contract_preserves_status_payload_and_canaries() {
+        let source = "fnc main(a:int,b:int):int{return a/b;}";
+        for (a, b, expected) in [
+            (7, -3, [91, 0, -2, 0, 95]),
+            (i64::MIN, 1, [91, 0, i64::MIN, 0, 95]),
+            (i64::MAX, 1, [91, 0, i64::MAX, 0, 95]),
+            (0, 1, [91, 0, 0, 0, 95]),
+            (i64::MIN, -1, [91, 1, 0, 0x10001, 95]),
+            (1, 0, [91, 1, 0, 0x10002, 95]),
+        ] {
+            assert_eq!(tagged_guest(source, [a, b, 0, 0]), (0, expected));
+        }
+        let left_first = "fnc main(a:int,b:int):int{return (a+1) ^^ (b/0);}";
+        let right_first = "fnc main(a:int,b:int):int{return (b/0) ^^ (a+1);}";
+        assert_eq!(tagged_guest(left_first, [i64::MAX, 1, 0, 0]), (0, [91, 1, 0, 0x10001, 95]));
+        assert_eq!(tagged_guest(right_first, [i64::MAX, 1, 0, 0]), (0, [91, 1, 0, 0x10002, 95]));
+        let escape = "fnc main(a:int,b:int):int{return Integer.pow(a,b);}";
+        assert_eq!(tagged_guest(escape, [2, -1, 0, 0]), (3, [91, 92, 93, 94, 95]));
+        // The unchanged scalar entry continues to return a scalar error.
+        let scalar = compile(&crate::frontend::parse(source).unwrap()).unwrap();
+        assert_eq!(scalar.run(&[1, 0]), Err("integer divisor zero".into()));
+    }
+
 
     #[test]
     fn traced_machine_code_retires_nested_scopes_on_return_and_checked_error() {
@@ -2033,14 +2108,14 @@ pub fn placement_command(plan: &PlacementPlan, mode: &str, values: &[i64]) -> Re
         "ir" => {
             let mut module = jit_module()?;
             let (ctx, _) =
-                prepare_ir_inner(&source, &mut module, Linkage::Local, false, Some(plan))?;
+                prepare_ir_inner(&source, &mut module, Linkage::Local, false, Some(plan), false)?;
             print!("{}", ctx.func.display());
             Ok(())
         }
         "run" => {
             let mut module = jit_module()?;
             let (mut ctx, id) =
-                prepare_ir_inner(&source, &mut module, Linkage::Local, false, Some(plan))?;
+                prepare_ir_inner(&source, &mut module, Linkage::Local, false, Some(plan), false)?;
             #[cfg(test)]
             let clif = ctx.func.display().to_string();
             module
@@ -2069,7 +2144,7 @@ pub fn placement_command(plan: &PlacementPlan, mode: &str, values: &[i64]) -> Re
                 .map_err(|e| e.to_string())?;
             let mut module = ObjectModule::new(builder);
             let (mut ctx, id) =
-                prepare_ir_inner(&source, &mut module, Linkage::Export, false, Some(plan))?;
+                prepare_ir_inner(&source, &mut module, Linkage::Export, false, Some(plan), false)?;
             module
                 .define_function(id, &mut ctx)
                 .map_err(|e| e.to_string())?;
