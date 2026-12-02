@@ -57,6 +57,11 @@
       "sat"
     ]
   },
+  "conditional-selector-checked-flow-v1.smt2": {
+    "blob": "9c032596245a43b533e5a83b771efae769e7f2aa",
+    "unsat": 8,
+    "sat": 4
+  },
   "conditional-selector-evaluation-order-v1.smt2": {
     "blob": "750850249830bf7c9855c3c68c05f18959b432cd",
     "unsat": 10,
@@ -77,6 +82,11 @@
       "sat",
       "sat"
     ]
+  },
+  "conditional-selector-lazy-cost-v1.smt2": {
+    "blob": "dd1b3ecdb59deec3be619f2966ffde77ecbbadc2",
+    "unsat": 192,
+    "sat": 4
   },
   "conditional-selector-membership-v1.smt2": {
     "blob": "2de3897ca63f60945398c268a6542d958246a48c",
@@ -160,6 +170,11 @@
       "sat",
       "sat"
     ]
+  },
+  "conditional-selector-signed-order-v1.smt2": {
+    "blob": "7eea69a939f2ce2bc56124ad8375fc83eaf5b3de",
+    "unsat": 8,
+    "sat": 4
   },
   "continuation-fence-v1.smt2": {
     "blob": "3920576ff7d12bbbf55991000995aedc1c8368b8",

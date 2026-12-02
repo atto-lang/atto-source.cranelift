@@ -1029,3 +1029,108 @@ pub(crate) fn parse_linked_native(
     }
     Ok(selected)
 }
+
+#[cfg(test)]
+mod selector_membership_refinement_tests {
+    use super::*;
+
+    // Inspect the actual parser's checked-binding IR, not a second compiler.
+    // A leaf must compare the saved operand with the exact signed key.
+    fn inspect(raw: &Raw, saved: &str, keys: &[i64]) -> usize {
+        if keys.len() == 1 {
+            let Raw::Eq(left, right) = raw else {
+                panic!("selector leaf is not equality");
+            };
+            assert!(matches!(left.as_ref(), Raw::Name(name) if name == saved));
+            assert!(matches!(right.as_ref(), Raw::Literal(n) if *n == keys[0]));
+            return 0;
+        }
+        let Raw::Or(left, right) = raw else {
+            panic!("selector tree is not a balanced disjunction");
+        };
+        let mid = keys.len() / 2;
+        1 + inspect(left, saved, &keys[..mid]).max(inspect(right, saved, &keys[mid..]))
+    }
+
+    #[test]
+    fn actual_selector_ir_refines_membership_model() {
+        let keys: Vec<i64> = (0..64)
+            .map(|i| match i % 4 {
+                0 => i64::MIN + i,
+                1 => i64::MAX - i,
+                2 => i,
+                _ => -i,
+            })
+            .collect();
+        for length in 1..=64 {
+            let expected = &keys[..length];
+            let list = expected
+                .iter()
+                .map(i64::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
+            for marker in ["^?=", "return?="] {
+                let source = format!(
+                    "fnc choose(int x): int {{ {marker}[{list}] attempt(x); ^ 17; }}"
+                );
+                let funcs = Parser::new(&source, LINKED_MAX_ARITY)
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                assert_eq!(funcs.len(), 1);
+                let Raw::TuplePattern(values, names, body) = &funcs[0].result else {
+                    panic!("missing single saved operand binding");
+                };
+                assert_eq!(values.len(), 1);
+                assert_eq!(names.len(), 1);
+                let saved = names[0].as_deref().unwrap();
+                assert_eq!(saved, "$conditional_operand_1");
+                assert!(matches!(&values[0], Raw::Call(name, args)
+                    if name == "attempt" && matches!(args.as_slice(), [Raw::Name(x)] if x == "x")));
+                let Raw::If(condition, yes, no) = body.as_ref() else {
+                    panic!("missing conditional branch");
+                };
+                let depth = inspect(condition, saved, expected);
+                assert_eq!(depth, usize::BITS as usize - (length - 1).leading_zeros() as usize);
+                assert!(matches!(yes.as_ref(), Raw::Name(name) if name == saved));
+                assert!(matches!(no.as_ref(), Raw::Literal(17)));
+            }
+        }
+        println!("SELECTOR_IR_REFINEMENT_PASS shapes=128 widths=64");
+    }
+
+    #[test]
+    fn actual_selector_ir_uses_distinct_saved_operands() {
+        let source = "fnc choose(int x): int { ^? attempt(x); return?=[0] attempt(x); ^ 17; }";
+        let funcs = Parser::new(source, LINKED_MAX_ARITY)
+            .unwrap()
+            .parse()
+            .unwrap();
+        let Raw::TuplePattern(first, names, body) = &funcs[0].result else {
+            panic!("missing first binding");
+        };
+        assert_eq!(first.len(), 1);
+        let saved = names[0].as_deref().unwrap();
+        assert_eq!(saved, "$conditional_operand_1");
+        let Raw::If(condition, yes, no) = body.as_ref() else {
+            panic!("missing first branch");
+        };
+        assert!(matches!(condition.as_ref(), Raw::Ne(a, b)
+            if matches!(a.as_ref(), Raw::Name(name) if name == saved)
+                && matches!(b.as_ref(), Raw::Literal(0))));
+        assert!(matches!(yes.as_ref(), Raw::Name(name) if name == saved));
+        let Raw::TuplePattern(second, names, body) = no.as_ref() else {
+            panic!("missing lazy second binding");
+        };
+        assert_eq!(second.len(), 1);
+        assert!(first[0] == second[0]);
+        let saved = names[0].as_deref().unwrap();
+        assert_eq!(saved, "$conditional_operand_2");
+        let Raw::If(condition, yes, no) = body.as_ref() else {
+            panic!("missing second branch");
+        };
+        assert_eq!(inspect(condition, saved, &[0]), 0);
+        assert!(matches!(yes.as_ref(), Raw::Name(name) if name == saved));
+        assert!(matches!(no.as_ref(), Raw::Literal(17)));
+    }
+}
