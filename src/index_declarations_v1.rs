@@ -98,14 +98,28 @@ fn scalar_body(
                     id,
                     &format!("{key}#param{i}"),
                     src,
-                    if direct { "PASSED_AS" } else { "PASSED_DERIVED" },
+                    if direct {
+                        "PASSED_AS"
+                    } else {
+                        "PASSED_DERIVED"
+                    },
                 )?;
             }
-            let quoted = keys.iter().map(|k| format!("\"{k}\"")).collect::<Vec<_>>().join(",");
+            let quoted = keys
+                .iter()
+                .map(|k| format!("\"{k}\""))
+                .collect::<Vec<_>>()
+                .join(",");
             metadata.push(format!(r#"{{"reads":[{quoted}],"direct":{direct}}}"#));
         }
         writeln!(out,r#"{{"kind":"call","fn":"{id}","callee":"{key}","call_kind":"call","certainty":"EXACT","args":[{}],"line":0,"col":0,"guard":null}}"#,metadata.join(",")).ok()?;
-        flow(&mut out, id, &dst, &format!("{key}#return"), "RETURNED_FROM")?;
+        flow(
+            &mut out,
+            id,
+            &dst,
+            &format!("{key}#return"),
+            "RETURNED_FROM",
+        )?;
     } else {
         let keys = reads(&f.result, f, id, &mut out, &mut nodes, 0)?;
         let rel = if matches!(&f.result, Raw::Name(_)) {
@@ -269,7 +283,9 @@ mod tests {
             .filter(|r| r.contains(r#""fn":"relay/2""#))
             .collect();
         assert_eq!(
-            rows.iter().filter(|r| r.contains(r#""kind":"ref""#)).count(),
+            rows.iter()
+                .filter(|r| r.contains(r#""kind":"ref""#))
+                .count(),
             4
         );
         assert!(out.contains(r#""callee":"subtract/2","call_kind":"call","certainty":"EXACT","args":[{"reads":["relay/2#y@0"],"direct":true},{"reads":["relay/2#x@0","relay/2#y@0"],"direct":false}]"#));
@@ -285,8 +301,17 @@ mod tests {
         assert_eq!(out, emit(source, "body.atto").unwrap());
 
         let nested = emit("fnc f(int a,int b):int{return a-b;} fnc g(int x):int{return f(x,f(x,1));} fnc main():int{return g(4);}", "body.atto").unwrap();
-        assert!(nested.lines().any(|r| r.contains(r#""id":"g/1""#) && r.contains("body-not-exported")));
-        assert!(nested.lines().filter(|r| r.contains(r#""fn":"g/1""#)).all(|r| r.contains(r#""kind":"binding""#)));
+        assert!(
+            nested
+                .lines()
+                .any(|r| r.contains(r#""id":"g/1""#) && r.contains("body-not-exported"))
+        );
+        assert!(
+            nested
+                .lines()
+                .filter(|r| r.contains(r#""fn":"g/1""#))
+                .all(|r| r.contains(r#""kind":"binding""#))
+        );
     }
 
     #[test]
@@ -294,9 +319,13 @@ mod tests {
         let source = "fnc divide(int a,int b):int{return a/b;} fnc identity(bool x):bool{return x;} fnc main():int{return divide(84,2);}";
         let out = emit(source, "body.atto").unwrap();
         for binding in ["divide/2#a@0", "divide/2#b@0"] {
-            assert!(out.contains(&format!(r#""dst":"divide/2#return","src":"{binding}","rel":"DERIVED_FROM""#)));
+            assert!(out.contains(&format!(
+                r#""dst":"divide/2#return","src":"{binding}","rel":"DERIVED_FROM""#
+            )));
         }
-        assert!(out.contains(r#""dst":"identity/1#return","src":"identity/1#x@0","rel":"COPIED_FROM""#));
+        assert!(
+            out.contains(r#""dst":"identity/1#return","src":"identity/1#x@0","rel":"COPIED_FROM""#)
+        );
         assert!(emit("fnc main():int{return missing(1);}", "body.atto").is_err());
     }
 

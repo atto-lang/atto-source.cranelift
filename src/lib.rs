@@ -14,9 +14,9 @@ mod compiler_cache_key_policy;
 mod compiler_cache_ledger;
 pub mod frontend;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-pub mod incremental_object;
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub mod incremental_native;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub mod incremental_object;
 pub mod isolate;
 pub mod sha256;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]

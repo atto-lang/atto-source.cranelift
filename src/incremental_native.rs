@@ -1,7 +1,7 @@
 //! Compatibility facade for semantic whole-object reuse.
 //! The compiler, target ISA, and toolchain are fixed for a session.
-use crate::incremental_object::ObjectSession;
 pub use crate::incremental_object::Build;
+use crate::incremental_object::ObjectSession;
 
 pub struct SemanticObjectSession {
     inner: ObjectSession,

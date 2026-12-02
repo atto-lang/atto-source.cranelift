@@ -93,9 +93,7 @@ impl ObjectSession {
         if self.semantic && !current.trace_steps.is_empty() {
             return Err("E_CACHE_SOURCE: trace-free scalar profile only".into());
         }
-        if !cold
-            && let Some(prior) = &self.prior
-        {
+        if !cold && let Some(prior) = &self.prior {
             let same = match &prior.key {
                 Key::Exact(old) => old == source,
                 Key::Semantic(old) => old == &current,
@@ -230,8 +228,14 @@ mod tests {
         assert_eq!(a.bytes, warm.bytes);
         assert_eq!(warm.bytes, s.build(FORMAT, true).unwrap().bytes);
         execute(&warm.bytes, 42);
-        assert!(s.build("import x; pub fnc main(): int { return 42; }", false).is_err());
-        assert!(s.build("pub fnc main(): int { return missing; }", false).is_err());
+        assert!(
+            s.build("import x; pub fnc main(): int { return 42; }", false)
+                .is_err()
+        );
+        assert!(
+            s.build("pub fnc main(): int { return missing; }", false)
+                .is_err()
+        );
         assert!(s.build(&" ".repeat(MAX_SOURCE + 1), false).is_err());
         assert!(s.build(A, false).unwrap().reused);
         let changed = s.build(B, false).unwrap();
