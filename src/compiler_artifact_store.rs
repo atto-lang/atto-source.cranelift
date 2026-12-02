@@ -366,13 +366,13 @@ mod tests {
             let start = Barrier::new(2);
             std::thread::scope(|scope| {
                 let first = scope.spawn(|| {
-                    let writer = ArtifactStore::open(&t.0).unwrap();
                     start.wait();
+                    let writer = ArtifactStore::open(&t.0).unwrap();
                     after_fork(|| writer.publish(&KEY, &a, &SECRET)).unwrap();
                 });
                 let second = scope.spawn(|| {
-                    let writer = ArtifactStore::open(&t.0).unwrap();
                     start.wait();
+                    let writer = ArtifactStore::open(&t.0).unwrap();
                     after_fork(|| writer.publish(&KEY, &b, &SECRET)).unwrap();
                 });
                 first.join().unwrap();
