@@ -293,6 +293,79 @@ mod tests {
         assert_eq!(store.load(&other, &SECRET).unwrap().unwrap(), b"other");
         println!("CACHE_STORE_RUST|second-process|forgery|interrupted-writer|eviction");
     }
+    // These subprocess controls simulate interruption before rename and
+    // termination after a successful production publication. They do not
+    // simulate power loss or a failure of the filesystem's sync operation.
+    #[test]
+    fn interrupted_child_publication_recovers_complete_generation() {
+        let t = Temp::new();
+        let store = ArtifactStore::open(&t.0).unwrap();
+        let old = receipt::seal(&KEY, PAYLOAD, &SECRET).unwrap();
+        let next = receipt::seal(&KEY, b"next-generation", &SECRET).unwrap();
+        let exe = std::env::current_exe().unwrap();
+        for stage in ["partial", "synced", "published"] {
+            after_fork(|| store.publish(&KEY, &old, &SECRET)).unwrap();
+            let status = Command::new(&exe)
+                .args([
+                    "--exact",
+                    "compiler_artifact_store::tests::interrupted_publication_child",
+                ])
+                .env("ATTO_CACHE_INTERRUPTED_ROOT", &t.0)
+                .env("ATTO_CACHE_INTERRUPTED_STAGE", stage)
+                .status()
+                .unwrap();
+            assert_eq!(status.code(), Some(91), "child stage {stage}");
+            if stage == "published" {
+                assert_eq!(
+                    store.load(&KEY, &SECRET).unwrap().unwrap(),
+                    b"next-generation"
+                );
+                assert!(!t.0.join(PENDING).exists());
+            } else {
+                assert_eq!(store.load(&KEY, &SECRET).unwrap().unwrap(), PAYLOAD);
+                assert!(t.0.join(PENDING).exists());
+            }
+            after_fork(|| store.publish(&KEY, &next, &SECRET)).unwrap();
+            assert_eq!(
+                store.load(&KEY, &SECRET).unwrap().unwrap(),
+                b"next-generation"
+            );
+            assert!(!t.0.join(PENDING).exists());
+        }
+        println!("CACHE_CHILD_EXIT_PASS stages=3 pre_rename=2 after_publish=1");
+    }
+
+    #[test]
+    fn interrupted_publication_child() {
+        let Some(root) = std::env::var_os("ATTO_CACHE_INTERRUPTED_ROOT") else {
+            return;
+        };
+        let stage = std::env::var("ATTO_CACHE_INTERRUPTED_STAGE").unwrap();
+        let store = ArtifactStore::open(Path::new(&root)).unwrap();
+        let data = receipt::seal(&KEY, b"next-generation", &SECRET).unwrap();
+        if stage == "published" {
+            after_fork(|| store.publish(&KEY, &data, &SECRET)).unwrap();
+        } else {
+            assert!(matches!(stage.as_str(), "partial" | "synced"));
+            let root = store.root.directory();
+            let mut pending = open_child(
+                root,
+                PENDING,
+                O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+                0o600,
+            )
+            .unwrap();
+            if stage == "partial" {
+                pending.write_all(&data[..data.len() / 2]).unwrap();
+            } else {
+                pending.write_all(&data).unwrap();
+                pending.sync_all().unwrap();
+            }
+        }
+        // Deliberately skip Rust test teardown and return from the subprocess.
+        std::process::exit(91);
+    }
+
     #[test]
     fn child_read() {
         if let Some(root) = std::env::var_os("ATTO_CACHE_TEST_CHILD_ROOT") {
