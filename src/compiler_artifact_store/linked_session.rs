@@ -755,20 +755,18 @@ mod tests {
             .is_err()
         );
         let (rebuilt, exe) = s
-            .build_executable(A, &next, next_master, true, |objects| {
-                link(objects, false)
-            })
+            .build_executable(A, &next, next_master, true, |objects| link(objects, false))
             .unwrap();
         assert_eq!((rebuilt.compiled, rebuilt.reused), (3, 0));
         execute(&exe, 42);
         let (warm, exe) = s
-            .build_executable(A, &next, next_master, false, |objects| {
-                link(objects, false)
-            })
+            .build_executable(A, &next, next_master, false, |objects| link(objects, false))
             .unwrap();
         assert_eq!((warm.compiled, warm.reused), (0, 3));
         execute(&exe, 42);
-        println!("LINK_AUTHORITY_LEASE_PASS native_executions=4 blocked_rotations=2 stale_rejections=2");
+        println!(
+            "LINK_AUTHORITY_LEASE_PASS native_executions=4 blocked_rotations=2 stale_rejections=2"
+        );
     }
 
     #[test]
@@ -779,9 +777,7 @@ mod tests {
         let s = open(&t.0);
         let old_pin = pin();
         let next_master = [9; 32];
-        let next_pin = sha256(
-            &compiler_cache_ledger::record(SCOPE, 2, next_master).unwrap(),
-        );
+        let next_pin = sha256(&compiler_cache_ledger::record(SCOPE, 2, next_master).unwrap());
         let authority_path = t.0.join("authority");
         let rotate = || {
             Authority::open(&authority_path)?.rotate(
@@ -843,9 +839,7 @@ mod tests {
         assert_eq!((cold.compiled, cold.reused), (3, 0));
         execute(&executable, 42);
         let (warm, executable) = s
-            .build_executable(REVERSED, &next_pin, next_master, false, |o| {
-                link(o, false)
-            })
+            .build_executable(REVERSED, &next_pin, next_master, false, |o| link(o, false))
             .unwrap();
         assert_eq!((warm.compiled, warm.reused), (0, 3));
         assert_eq!(cold.objects, warm.objects);
