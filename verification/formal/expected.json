@@ -232,6 +232,20 @@
       "sat"
     ]
   },
+  "linked-publication-outcomes-v1.smt2": {
+    "blob": "30e25e92dab60c555d68393061e53680b66b5636",
+    "unsat": 3,
+    "sat": 4,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
   "mailbox-lifecycle-v1.smt2": {
     "blob": "ac1d323eae625024ba36403b15f337c68754d4fb",
     "unsat": 9,
