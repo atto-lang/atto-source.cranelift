@@ -214,6 +214,24 @@
       "sat"
     ]
   },
+  "linked-publication-crash-v1.smt2": {
+    "blob": "8364549987c92f3bca7eee13838e96c3d0b6bf31",
+    "unsat": 6,
+    "sat": 5,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
   "mailbox-lifecycle-v1.smt2": {
     "blob": "ac1d323eae625024ba36403b15f337c68754d4fb",
     "unsat": 9,
