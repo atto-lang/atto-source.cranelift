@@ -728,7 +728,7 @@ mod tests {
                 linker_called = true;
                 // Independent open-file description in a second thread.
                 std::thread::scope(|scope| {
-                    let result = scope.spawn(&rotate).join().unwrap();
+                    let result = scope.spawn(rotate).join().unwrap();
                     assert_eq!(result.unwrap_err().kind(), ErrorKind::WouldBlock);
                 });
                 link(objects, false)
