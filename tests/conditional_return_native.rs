@@ -101,17 +101,49 @@ fn chosen_operand_fault_is_not_suppressed() {
 
 #[test]
 fn captured_scalar_frames_use_latest_slots_and_lazy_suffix() {
-    for (source,args,expected) in [
-        ("pub fnc main(x:int): int { ^? x-41; return?=42 x+1; return 7; }",&["41"][..],42),
-        ("pub fnc main(x:int): int { val a=x+1; val b=a+1; ^? a-42; return?=[43,99] b; return 7; }",&["41"],43),
-        ("pub fnc main(x:int): int { val a=x+1; ^? a-42; return?=0 a; ^ a+1; }",&["41"],43),
-        ("pub fnc main(): int { val a=42; ^? a; ^? 1/0; return 7; }",&[],42),
-        ("pub fnc main(): int { val a=7; const b=35; ^? a-7; return a+b; }",&[],42),
-        ("pub fnc main(): int { val a=1;val b=2;val c=3;val d=4;val e=5;val f=6;val g=7; ^? a-1; return a+b+c+d+e+f+g; }",&[],28),
+    for (source, args, expected) in [
+        (
+            "pub fnc main(x:int): int { ^? x-41; return?=42 x+1; return 7; }",
+            &["41"][..],
+            42,
+        ),
+        (
+            "pub fnc main(x:int): int { val a=x+1; val b=a+1; ^? a-42; return?=[43,99] b; return 7; }",
+            &["41"],
+            43,
+        ),
+        (
+            "pub fnc main(x:int): int { val a=x+1; ^? a-42; return?=0 a; ^ a+1; }",
+            &["41"],
+            43,
+        ),
+        (
+            "pub fnc main(): int { val a=42; ^? a; ^? 1/0; return 7; }",
+            &[],
+            42,
+        ),
+        (
+            "pub fnc main(): int { val a=7; const b=35; ^? a-7; return a+b; }",
+            &[],
+            42,
+        ),
+        (
+            "pub fnc main(): int { val a=1;val b=2;val c=3;val d=4;val e=5;val f=6;val g=7; ^? a-1; return a+b+c+d+e+f+g; }",
+            &[],
+            28,
+        ),
     ] {
-        let result = invoke_source("run",source,args);
-        assert!(result.status.success(),"{source}: {}",String::from_utf8_lossy(&result.stderr));
-        assert_eq!(result.stdout, format!("{expected}\n").into_bytes(),"{source}");
+        let result = invoke_source("run", source, args);
+        assert!(
+            result.status.success(),
+            "{source}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(
+            result.stdout,
+            format!("{expected}\n").into_bytes(),
+            "{source}"
+        );
         assert!(result.stderr.is_empty());
     }
 }
