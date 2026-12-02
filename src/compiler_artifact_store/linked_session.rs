@@ -701,6 +701,77 @@ mod tests {
     }
 
     #[test]
+    fn link_qualified_build_holds_authority_lease() {
+        let t = temp();
+        initialize(&t.0);
+        let s = open(&t.0);
+        let authority = Authority::open(&t.0.join("authority")).unwrap();
+        let old = pin();
+        let next_master = [8; 32];
+        let next = sha256(&compiler_cache_ledger::record(SCOPE, 2, next_master).unwrap());
+        for cold in [true, false] {
+            let (build, exe) = s
+                .build_executable(A, &old, MASTER, cold, |objects| {
+                    assert_eq!(
+                        authority
+                            .rotate(SCOPE, &old, MASTER, 2, next_master, &next)
+                            .unwrap_err()
+                            .kind(),
+                        std::io::ErrorKind::WouldBlock
+                    );
+                    link(objects, false)
+                })
+                .unwrap();
+            assert_eq!(
+                (build.compiled, build.reused),
+                if cold { (3, 0) } else { (0, 3) }
+            );
+            execute(&exe, 42);
+        }
+        let mut rotated = false;
+        for _ in 0..100 {
+            match authority.rotate(SCOPE, &old, MASTER, 2, next_master, &next) {
+                Ok(()) => {
+                    rotated = true;
+                    break;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(e) => panic!("unexpected authority rotation failure: {e}"),
+            }
+        }
+        assert!(rotated);
+        assert!(
+            s.build_executable(A, &old, MASTER, false, |_| {
+                panic!("stale pin reached linker")
+            })
+            .is_err()
+        );
+        assert!(
+            s.build_executable(A, &next, next_master, false, |_| {
+                panic!("old receipt reached linker")
+            })
+            .is_err()
+        );
+        let (rebuilt, exe) = s
+            .build_executable(A, &next, next_master, true, |objects| {
+                link(objects, false)
+            })
+            .unwrap();
+        assert_eq!((rebuilt.compiled, rebuilt.reused), (3, 0));
+        execute(&exe, 42);
+        let (warm, exe) = s
+            .build_executable(A, &next, next_master, false, |objects| {
+                link(objects, false)
+            })
+            .unwrap();
+        assert_eq!((warm.compiled, warm.reused), (0, 3));
+        execute(&exe, 42);
+        println!("LINK_AUTHORITY_LEASE_PASS native_executions=4 blocked_rotations=2 stale_rejections=2");
+    }
+
+    #[test]
     fn link_qualified_publication_and_native_failure() {
         let t = temp();
         initialize(&t.0);
