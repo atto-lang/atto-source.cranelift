@@ -120,9 +120,16 @@ fn unsupported_ownership_actor_and_decimal_source_never_emits_ir() {
         "1.5",
         "1__0",
         "1 ^ 2",
-        "1 ^^ 2",
+        "1 ^ ^ 2",
+        "1 ^/* split */^ 2",
         "unknown_scalar",
     ] {
         refuse(expression);
     }
+}
+
+#[test]
+fn canonical_integer_xor_native_values() {
+    accept("1 ^^ 2", 3);
+    accept("-1 ^^ 0", -1);
 }

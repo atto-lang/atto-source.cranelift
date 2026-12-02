@@ -793,10 +793,41 @@ fn native_i64_checked_runtime_overflow_matrix() {
 }
 
 #[test]
+fn canonical_infix_xor_matches_named_native_operation() {
+    for (expression, expected) in [
+        ("7 ^^ 3", "4\n"),
+        ("12^^10", "6\n"),
+        ("-9223372036854775808 ^^ 9223372036854775807", "-1\n"),
+        ("2 + 3 * 4 ^^ 5", "11\n"),
+        ("12 ^^ 256 ashr 8", "13\n"),
+        ("12 ^^ 10 ^^ 3", "5\n"),
+        ("(12 ^^ 10) + 1", "7\n"),
+        ("7 ^^ 3 as int", "4\n"),
+    ] {
+        fixture(&format!("fnc main():int{{return {expression};}}"), &[], true, expected);
+    }
+    fixture("fnc main(x:int,y:int):int{return x^^y;}", &["-1", "0"], true, "-1\n");
+    for expression in [
+        "(9223372036854775807 + 1) ^^ 0",
+        "0 ^^ (9223372036854775807 + 1)",
+        "(9223372036854775807 + 1) ^^ (1 / 0)",
+    ] {
+        fixture_diagnostic(&format!("fnc main():int{{return {expression};}}"), &[], "i64 arithmetic overflow");
+    }
+}
+
+#[test]
 fn syntax_rejections_produce_no_guest_stdout() {
     for source in [
         "fnc main():int{return 4^1;}",
-        "fnc main():int{return 4^^1;}",
+        "fnc main():int{return 4^ ^1;}",
+        "fnc main():int{return 4^/* split */^1;}",
+        "fnc main():int{return 4^^^1;}",
+        "fnc main():int{return true^^false;}",
+        "fnc main():int{^^ 4;}",
+        "fnc main():int{return 4 ^^ 1.0;}",
+        "fnc main(^^:int):int{return ^^;}",
+        "fnc main():int{const ^^ = 1; return ^^;}",
         "fnc main():int{return 4.0;}",
         "fnc main():float{return 4;}",
         "fnc main():int{return Integer.pow(3);}",
@@ -806,6 +837,35 @@ fn syntax_rejections_produce_no_guest_stdout() {
     ] {
         fixture(source, &[], false, "");
     }
+}
+
+#[test]
+fn canonical_scalar_caret_return_and_infix_xor() {
+    for (source, expected) in [
+        ("fnc main():int{^ 42;}", "42\n"),
+        ("fnc main():int{^ (12 ^^ 10);}", "6\n"),
+        ("fnc main():int{return 4^^1;}", "5\n"),
+        ("fnc main():int{return 5 ^^ 1+2*3;}", "2\n"),
+        ("fnc main():int{return 5 ^^ 256 ashr 8;}", "4\n"),
+        ("fnc main():int{return 256 ashr 8 ^^ 5;}", "4\n"),
+        ("fnc main():int{return 5 ^^ 3 ^^ 6;}", "0\n"),
+        ("fnc main():int{return -9223372036854775808 ^^ 9223372036854775807;}", "-1\n"),
+        ("fnc main():int{return 9223372036854775807 ^^ -1;}", "-9223372036854775808\n"),
+        ("fnc main():int{^ seq! (1, 42);}", "42\n"),
+    ] {
+        fixture(source, &[], true, expected);
+    }
+    fixture("fnc main(x:int,y:int):int{^ x ^^ y;}", &["12", "10"], true, "6\n");
+    fixture_diagnostic(
+        "fnc main(x:int):int{^ (x+1) ^^ (1/0);}",
+        &["9223372036854775807"],
+        "i64 arithmetic overflow",
+    );
+    fixture_diagnostic(
+        "fnc main(x:int):int{^ (1/0) ^^ (x+1);}",
+        &["9223372036854775807"],
+        "integer divisor zero",
+    );
 }
 
 #[test]
@@ -1360,7 +1420,7 @@ fn native_java_v1_reserved_parameter_gate_and_scalar_controls() {
 fn odb1_native_signed_shift8_scalar_gate() {
     // Real native JIT guest checks of the ODB1 scalar byte extraction floor.
     // DOES NOT establish WAL List/Result/actor/module support.
-    let source = "fnc main(x:int):int{return x>>8;}";
+    let source = "fnc main(x:int):int{return x ashr 8;}";
     for (operand, expected) in [
         ("0", "0\n"),
         ("255", "0\n"),
@@ -1369,19 +1429,26 @@ fn odb1_native_signed_shift8_scalar_gate() {
         ("2147483647", "8388607\n"),
         ("-1", "-1\n"),
         ("-256", "-1\n"),
+        ("-257", "-2\n"),
+        ("9223372036854775807", "36028797018963967\n"),
         ("-9223372036854775808", "-36028797018963968\n"),
     ] {
         fixture(source, &[operand], true, expected);
     }
-    fixture("fnc main(x:int):int{return x+1>>8;}", &["255"], true, "1\n");
     fixture(
-        "fnc main(x:int):int{return x+1>>8;}",
+        "fnc main(x:int):int{return x+1 ashr 8;}",
+        &["255"],
+        true,
+        "1\n",
+    );
+    fixture(
+        "fnc main(x:int):int{return x+1 ashr 8;}",
         &["9223372036854775807"],
         false,
         "",
     );
     fixture(
-        "fnc main(x:int):int{return x>>8>>8;}",
+        "fnc main(x:int):int{return x ashr 8 ashr 8;}",
         &["65536"],
         true,
         "1\n",
@@ -1389,15 +1456,48 @@ fn odb1_native_signed_shift8_scalar_gate() {
     // No silent lowering of any other shift, dynamic count, float division,
     // unsigned shift or module/ADT heap features.
     for invalid in [
-        "fnc main(x:int):int{return x>>7;}",
-        "fnc main(x:int,y:int):int{return x>>y;}",
-        "fnc main(x:int):int{return x>>8+1;}",
+        "fnc main(x:int):int{return x ashr 7;}",
+        "fnc main(x:int):int{return x ashr 64;}",
+        "fnc main(x:int):int{return x>>8;}",
+        "fnc main(x:int):int{return x > > 8;}",
+        "fnc main(x:int,y:int):int{return x ashr y;}",
+        "fnc main(x:int):int{return x ashr 8+1;}",
+        "fnc main(x:int):int{return x ashr -8;}",
         "fnc main(x:int):int{return x>>>8;}",
         "fnc main(x:int):int{return x>8;}",
         "fnc main(x:int):int{return x<<8;}",
         "define module wal_frame as pub fnc main():int{return 256>>8;} end",
     ] {
-        fixture(invalid, &["256"], false, "");
+        let args: &[&str] = if invalid.contains("y:int") {
+            &["256", "8"]
+        } else if invalid.starts_with("define module") {
+            &[]
+        } else {
+            &["256"]
+        };
+        fixture(invalid, args, false, "");
+        let sequence = NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "orescranelift-shift-ir-{}-{sequence}.atto",
+            std::process::id()
+        ));
+        write_fixture_source(&path, invalid).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_orescranelift"))
+            .arg("ir")
+            .arg(&path)
+            .output()
+            .unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(output.status.code(), Some(1), "{invalid}");
+        assert!(
+            output.stdout.is_empty(),
+            "invalid shift emitted CLIF: {invalid}"
+        );
+        let diagnostic = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            diagnostic.starts_with("orescranelift: ") && !diagnostic.contains("panicked at"),
+            "{invalid}: {diagnostic}"
+        );
     }
 }
 

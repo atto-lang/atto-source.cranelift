@@ -425,6 +425,25 @@
     "unsat": 4,
     "sat": 3
   },
+  "scalar-xor-algebra-v1.smt2": {
+    "blob": "48345c488baa876c7558ec7362b2c9704a9a2ceb",
+    "unsat": 9,
+    "sat": 3,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
   "scoped-task-ssa-v1.smt2": {
     "blob": "ef41194a6d22f1796068265f2085636f1645cdd7",
     "unsat": 9,
@@ -439,6 +458,25 @@
       "unsat",
       "unsat",
       "unsat",
+      "sat"
+    ]
+  },
+  "signed-ashr8-v1.smt2": {
+    "blob": "54ebd32cfd48c67546129bcfd0f8ef62c584301b",
+    "unsat": 8,
+    "sat": 4,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat",
       "sat"
     ]
   },
