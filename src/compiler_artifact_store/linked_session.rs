@@ -755,20 +755,96 @@ mod tests {
             .is_err()
         );
         let (rebuilt, exe) = s
-            .build_executable(A, &next, next_master, true, |objects| {
-                link(objects, false)
-            })
+            .build_executable(A, &next, next_master, true, |objects| link(objects, false))
             .unwrap();
         assert_eq!((rebuilt.compiled, rebuilt.reused), (3, 0));
         execute(&exe, 42);
         let (warm, exe) = s
-            .build_executable(A, &next, next_master, false, |objects| {
-                link(objects, false)
-            })
+            .build_executable(A, &next, next_master, false, |objects| link(objects, false))
             .unwrap();
         assert_eq!((warm.compiled, warm.reused), (0, 3));
         execute(&exe, 42);
-        println!("LINK_AUTHORITY_LEASE_PASS native_executions=4 blocked_rotations=2 stale_rejections=2");
+        println!(
+            "LINK_AUTHORITY_LEASE_PASS native_executions=4 blocked_rotations=2 stale_rejections=2"
+        );
+    }
+
+    #[test]
+    fn linked_build_lease_fences_authority_rotation() {
+        use std::io::ErrorKind;
+        let t = temp();
+        initialize(&t.0);
+        let s = open(&t.0);
+        let old_pin = pin();
+        let next_master = [9; 32];
+        let next_pin = sha256(&compiler_cache_ledger::record(SCOPE, 2, next_master).unwrap());
+        let authority_path = t.0.join("authority");
+        let rotate = || {
+            Authority::open(&authority_path)?.rotate(
+                SCOPE,
+                &old_pin,
+                MASTER,
+                2,
+                next_master,
+                &next_pin,
+            )
+        };
+        let mut linker_called = false;
+        let (first, executable) = s
+            .build_executable(A, &old_pin, MASTER, false, |objects| {
+                linker_called = true;
+                // Independent open-file description in a second thread.
+                std::thread::scope(|scope| {
+                    let result = scope.spawn(rotate).join().unwrap();
+                    assert_eq!(result.unwrap_err().kind(), ErrorKind::WouldBlock);
+                });
+                link(objects, false)
+            })
+            .unwrap();
+        assert!(linker_called);
+        assert_eq!((first.compiled, first.reused), (3, 0));
+        execute(&executable, 42);
+
+        // Other parallel test subprocesses may briefly inherit an open
+        // description before exec. Retry only lock contention.
+        let mut rotated = false;
+        for _ in 0..100 {
+            match rotate() {
+                Ok(()) => {
+                    rotated = true;
+                    break;
+                }
+                Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(e) => panic!("authority rotation: {e}"),
+            }
+        }
+        assert!(rotated, "authority lease not released after publication");
+        assert!(
+            s.build_executable(A, &old_pin, MASTER, false, |_| {
+                panic!("obsolete authority must not invoke linker")
+            })
+            .is_err()
+        );
+        assert!(
+            s.build_executable(A, &next_pin, next_master, false, |_| {
+                panic!("obsolete receipt must not invoke linker")
+            })
+            .is_err()
+        );
+        let (cold, executable) = s
+            .build_executable(A, &next_pin, next_master, true, |o| link(o, false))
+            .unwrap();
+        assert_eq!((cold.compiled, cold.reused), (3, 0));
+        execute(&executable, 42);
+        let (warm, executable) = s
+            .build_executable(REVERSED, &next_pin, next_master, false, |o| link(o, false))
+            .unwrap();
+        assert_eq!((warm.compiled, warm.reused), (0, 3));
+        assert_eq!(cold.objects, warm.objects);
+        execute(&executable, 42);
+        println!("LINKED_LEASE_PASS rotations=1 denied=3 native=3 reuse=3");
     }
 
     #[test]
