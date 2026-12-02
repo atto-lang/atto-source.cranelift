@@ -2376,62 +2376,87 @@ impl<'a> Parser<'a> {
     }
 
     fn conditional_tail(&mut self) -> Result<Expr, String> {
-        // The nested isolated helper frames below contain only the evaluated
-        // operand. Reject outer captures until a typed remapping proof exists.
-        if !self.parameters.is_empty()
-            || !self.bindings.is_empty()
-            || !self.local_initializers.is_empty()
-            || !self.named_aggregate_locals.is_empty()
-        {
-            return Err("E_CONDITIONAL_PROFILE: closed scalar main required".into());
+        // Only the existing typed scalar environment may cross the
+        // isolated helper frame. Aggregate/owned/task writeback remains gated.
+        if !self.named_aggregate_locals.is_empty() {
+            return Err("E_CONDITIONAL_PROFILE: scalar captures required".into());
         }
         self.conditional_ternary = true;
-        let mut gates = Vec::new();
-        while let Token::ConditionalReturn(explicit) = self.current {
-            if gates.len() >= 16 {
-                return Err("E_CONDITIONAL_LIMIT: return tail limit".into());
-            }
-            self.next()?;
-            let mut selectors = Vec::new();
-            if explicit {
-                let list = self.take(Token::Punct(b'['))?;
-                loop {
-                    if selectors.len() >= 64 {
-                        return Err("E_CONDITIONAL_LIMIT: selector limit".into());
-                    }
-                    let selector = self.conditional_selector()?;
-                    if selectors.contains(&selector) {
-                        return Err("E_CONDITIONAL_SELECTOR: duplicate literal".into());
-                    }
-                    selectors.push(selector);
-                    if !list || self.take(Token::Punct(b']'))? {
-                        break;
-                    }
-                    self.expect(Token::Punct(b','))?;
-                }
-            }
-            let operand = self.conditional_int_operand(0)?;
-            self.expect(Token::Punct(b';'))?;
-            gates.push((operand, selectors));
-        }
-        self.expect(Token::Word("return"))?;
-        let mut result = self.conditional_int_operand(0)?;
-        self.expect(Token::Punct(b';'))?;
+        let parsed = self.conditional_tail_gate(0);
         self.conditional_ternary = false;
-        // Existing ScopedCall lowering evaluates its single argument once
-        // and captures it in local 0. Existing Choose lowering emits lazy
-        // CFG branches, so fallback gates are never evaluated on approval.
-        for (operand, selectors) in gates.into_iter().rev() {
-            let test = self.approval_predicate(&selectors)?;
-            let approved = self.node(Expr::Local(0))?;
-            let body = self.node(Expr::Choose(
-                Box::new(test),
-                Box::new(approved),
-                Box::new(result),
-            ))?;
-            result = self.node(Expr::ScopedCall(vec![operand], vec![], Box::new(body)))?;
+        parsed
+    }
+
+    fn conditional_tail_gate(&mut self, count: usize) -> Result<Expr, String> {
+        let Token::ConditionalReturn(explicit) = self.current else {
+            if !self.take(Token::Word("return"))? {
+                self.expect(Token::Punct(b'^'))?;
+            }
+            let result = self.conditional_int_operand(0)?;
+            self.expect(Token::Punct(b';'))?;
+            return Ok(result);
+        };
+        if count >= 16 {
+            return Err("E_CONDITIONAL_LIMIT: return tail limit".into());
         }
-        Ok(result)
+        self.next()?;
+        let mut selectors = Vec::new();
+        if explicit {
+            let list = self.take(Token::Punct(b'['))?;
+            loop {
+                if selectors.len() >= 64 {
+                    return Err("E_CONDITIONAL_LIMIT: selector limit".into());
+                }
+                let selector = self.conditional_selector()?;
+                if selectors.contains(&selector) {
+                    return Err("E_CONDITIONAL_SELECTOR: duplicate literal".into());
+                }
+                selectors.push(selector);
+                if !list || self.take(Token::Punct(b']'))? {
+                    break;
+                }
+                self.expect(Token::Punct(b','))?;
+            }
+        }
+        let operand = self.conditional_int_operand(0)?;
+        self.expect(Token::Punct(b';'))?;
+        // Argument 0 is the evaluated operand. Other arguments are immutable
+        // SSA reads of the newest visible lexical scalar versions. Reparse the
+        // continuation in that isolated slot environment; never reuse outer
+        // numeric slot indices in the inner frame. Scalar constants stay
+        // compile-time bindings and do not consume capture slots.
+        let mut args = vec![operand];
+        let mut bindings = Vec::new();
+        for (index, name) in self.parameters.clone().into_iter().enumerate() {
+            if self.bindings.iter().any(|(bound, _, _)| bound == &name) {
+                continue;
+            }
+            bindings.push((name, None, args.len()));
+            args.push(self.node(Expr::Param(index))?);
+        }
+        for (name, constant, slot) in self.bindings.clone() {
+            if constant.is_some() {
+                bindings.push((name, constant, 0));
+            } else {
+                bindings.push((name, None, args.len()));
+                args.push(self.node(Expr::Local(slot))?);
+            }
+        }
+        if args.len() > 8 {
+            return Err("E_CONDITIONAL_CAPTURE_LIMIT: seven scalar captures plus operand".into());
+        }
+        let old_params = std::mem::take(&mut self.parameters);
+        let old_bindings = std::mem::replace(&mut self.bindings, bindings);
+        let continuation = self.conditional_tail_gate(count + 1);
+        self.parameters = old_params;
+        self.bindings = old_bindings;
+        let result = continuation?;
+        let test = self.approval_predicate(&selectors)?;
+        let approved = self.node(Expr::Local(0))?;
+        let body = self.node(Expr::Choose(
+            Box::new(test), Box::new(approved), Box::new(result),
+        ))?;
+        self.node(Expr::ScopedCall(args, vec![], Box::new(body)))
     }
 
     // Stage-0 can export only the compiled scalar main. No package linker or
