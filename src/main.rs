@@ -371,6 +371,27 @@ fn run() -> Result<(), String> {
         return Err("source exceeds 1 MiB limit".into());
     }
     let source = std::str::from_utf8(&bytes).map_err(|_| "source is not valid UTF-8")?;
+    // Text is only a dispatch hint. Complete typed admission is required;
+    // failed candidates retain existing unsupported-feature diagnostics.
+    if source.contains("Result") && source.contains("trap")
+        && let Ok(program) = frontend::parse_numeric_trap(source)
+    {
+        return match mode.as_str() {
+            "check" => Ok(()),
+            "ir" => {
+                print!("{}", backend::render_numeric_trap_ir(&program)?);
+                Ok(())
+            }
+            "run" => {
+                match backend::run_numeric_trap(&program, &values)? {
+                    backend::NumericTrapResult::Ok(value) => println!("Ok({value})"),
+                    backend::NumericTrapResult::Err(code) => println!("Err({code})"),
+                }
+                Ok(())
+            }
+            _ => Err("E_NUMERIC_RESULT_MODE: tagged object/trace/isolate ABI not admitted".into()),
+        };
+    }
     if frontend::native_readonly::selected(source) {
         if !values.is_empty() || path.extension().and_then(|x| x.to_str()) != Some("atto") {
             return Err("E_NATIVE_READONLY: expected .atto and zero runtime arguments".into());

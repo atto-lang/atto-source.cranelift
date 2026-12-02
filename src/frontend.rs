@@ -365,6 +365,7 @@ struct Parser<'a> {
     mutex_scan: bool,
     strict_fixed_arrays: bool,
     closed_option_profile: bool,
+    numeric_trap_profile: bool,
     reusable_slot_profile: bool,
     point_placement_profile: bool,
     bindings: Vec<(String, Option<i64>, usize)>,
@@ -456,6 +457,7 @@ impl<'a> Parser<'a> {
             mutex_scan,
             strict_fixed_arrays: false,
             closed_option_profile: false,
+            numeric_trap_profile: false,
             reusable_slot_profile: false,
             point_placement_profile: false,
             bindings: Vec::new(),
@@ -792,7 +794,7 @@ impl<'a> Parser<'a> {
             {
                 return Err("OWNERSHIP_BANG_BACKEND_UNSUPPORTED: typed ownership and checked-handle native JIT lowering required".into());
             }
-            if self.closed_option_profile
+            if (self.closed_option_profile || self.numeric_trap_profile)
                 && self.current == Token::Word("trap")
                 && b.get(self.pos) == Some(&b'!')
                 && !comparison
@@ -872,6 +874,7 @@ impl<'a> Parser<'a> {
             // Option/Result payloads or classify guest trap control effects.
             // Refuse these reserved constructs before AST/native codegen.
             if !self.closed_option_profile
+                && !(self.numeric_trap_profile && matches!(self.current, Token::Word("Result" | "trap")))
                 && matches!(
                     self.current,
                     Token::Word("Option")
@@ -4408,6 +4411,93 @@ fn requests_measure_prelude(text: &str) -> Result<bool, String> {
         p.next()?;
     }
     Ok(false)
+}
+
+// A distinct typed admission token: this Program must not enter the scalar
+// output ABI. Only the complete isolated grammar may construct it.
+pub(crate) struct NumericTrapProgram(Program);
+impl NumericTrapProgram {
+    pub(crate) fn inner(&self) -> &Program {
+        &self.0
+    }
+}
+
+pub(crate) fn parse_numeric_trap(text: &str) -> Result<NumericTrapProgram, String> {
+    validate_source_envelope(text)?;
+    let mut p = Parser::new(text)?;
+    p.numeric_trap_profile = true;
+    p.take(Token::Word("pub"))?;
+    p.expect(Token::Word("fnc"))?;
+    p.expect(Token::Word("main"))?;
+    p.expect(Token::Punct(b'('))?;
+    if !p.take(Token::Punct(b')'))? {
+        loop {
+            let type_first = p.take(Token::Word("int"))?;
+            let name = p.name()?;
+            if is_java_v1_reserved_parameter_name(&name)
+                || matches!(name.as_str(), "int" | "Integer" | "Error" | "Result" | "trap!" | "main" | "seq" | "sync" | "ashr" | "io" | "stdio" | "print")
+                || p.parameters.contains(&name)
+                || p.parameters.len() == MAX_PARAMS
+            {
+                return Err("E_NUMERIC_RESULT_PROFILE: invalid or duplicate parameter".into());
+            }
+            if !type_first {
+                p.expect(Token::Punct(b':'))?;
+                p.expect(Token::Word("int"))?;
+            }
+            p.parameters.push(name);
+            if !p.take(Token::Punct(b','))? {
+                break;
+            }
+        }
+        p.expect(Token::Punct(b')'))?;
+    }
+    p.expect(Token::Punct(b':'))?;
+    p.expect(Token::Word("Result"))?;
+    p.expect(Token::Punct(b'<'))?;
+    p.expect(Token::Word("int"))?;
+    p.expect(Token::Punct(b','))?;
+    p.expect(Token::Word("Error"))?;
+    p.expect(Token::Punct(b'>'))?;
+    p.expect(Token::Punct(b'{'))?;
+    if !p.take(Token::Word("return"))? {
+        p.expect(Token::Punct(b'^'))?;
+    }
+    if !p.take(Token::Word("trap"))? {
+        p.expect(Token::Word("trap!"))?;
+    }
+    p.expect(Token::Punct(b'('))?;
+    let result = p.expr(0, 0)?;
+    p.expect(Token::Punct(b')'))?;
+    p.expect(Token::Punct(b';'))?;
+    p.expect(Token::Punct(b'}'))?;
+    p.expect(Token::End)?;
+    validate_ast_depth(&result)?;
+    // Admit only the signed arithmetic subtree whose native status mapping
+    // is already qualified. No task, loop, call, local, or extra error kind.
+    let mut work = vec![&result];
+    while let Some(expr) = work.pop() {
+        match expr {
+            Expr::Literal(_) | Expr::Param(_) => {}
+            Expr::Neg(x) | Expr::ShiftRight8(x) => work.push(x),
+            Expr::Add(x,y) | Expr::Sub(x,y) | Expr::Mul(x,y) | Expr::Div(x,y)
+            | Expr::BitXor(x,y) | Expr::BitAnd(x,y) | Expr::BitOr(x,y)
+            | Expr::NamedRem(x,y) | Expr::NamedMod(x,y) => {
+                work.push(x);
+                work.push(y);
+            }
+            _ => return Err("E_NUMERIC_RESULT_PROFILE: unsupported trap operand".into()),
+        }
+    }
+    if !p.local_initializers.is_empty() || !p.bindings.is_empty() {
+        return Err("E_NUMERIC_RESULT_PROFILE: local effects are unsupported".into());
+    }
+    Ok(NumericTrapProgram(Program {
+        parameters: p.parameters,
+        locals: Vec::new(),
+        result,
+        trace_steps: Vec::new(),
+    }))
 }
 
 pub fn parse(text: &str) -> Result<Program, String> {
