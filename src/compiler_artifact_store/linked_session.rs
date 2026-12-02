@@ -513,6 +513,35 @@ mod tests {
         println!("CLIF_PERSIST_LINKED|restart=3/3|edit=1/2|guest=42/43");
     }
     #[test]
+    fn generation_exact_size_and_count_boundaries() {
+        let mut entries = Entries::new();
+        for i in 0_u8..3 {
+            entries.insert(vec![i], vec![i; OBJECT_LIMIT]);
+        }
+        let header = MAGIC.len() + 4;
+        let remaining = LIMIT - header - 4 * 9 - 3 * OBJECT_LIMIT;
+        assert!(remaining > 0 && remaining < OBJECT_LIMIT);
+        entries.insert(vec![3], vec![3; remaining]);
+        let bytes = encode(&entries).unwrap();
+        assert_eq!(bytes.len(), LIMIT);
+        assert_eq!(decode(&bytes).unwrap(), entries);
+        entries.get_mut(&vec![3]).unwrap().push(3);
+        assert!(encode(&entries).is_none());
+        let mut oversized = bytes;
+        oversized.push(0);
+        assert!(decode(&oversized).is_err());
+
+        let mut small = Entries::new();
+        for i in 0_u8..16 {
+            small.insert(vec![i], vec![i]);
+        }
+        assert_eq!(decode(&encode(&small).unwrap()).unwrap(), small);
+        small.insert(vec![16], vec![16]);
+        assert!(encode(&small).is_none());
+        println!("GENERATION_BOUNDARY_PASS exact_bytes=4194304 max_entries=16");
+    }
+
+    #[test]
     fn generation_bounds_and_canonical_keys() {
         let e = Entries::from([(vec![1], vec![2]), (vec![3], vec![4])]);
         let bytes = encode(&e).unwrap();
