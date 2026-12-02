@@ -350,6 +350,50 @@ mod tests {
         println!("CACHE_STORE_RUST|authenticated-but-public-mode-rejected");
     }
     #[test]
+    fn concurrent_publishers_preserve_complete_pinned_images() {
+        use std::sync::Barrier;
+        let t = Temp::new();
+        let store = ArtifactStore::open(&t.0).unwrap();
+        let initial = receipt::seal(&KEY, PAYLOAD, &SECRET).unwrap();
+        after_fork(|| store.publish(&KEY, &initial, &SECRET)).unwrap();
+        let mut previous = initial;
+        for round in 0_u8..16 {
+            let left = vec![round; 4096];
+            let right = vec![round + 64; 4096];
+            let a = receipt::seal(&KEY, &left, &SECRET).unwrap();
+            let b = receipt::seal(&KEY, &right, &SECRET).unwrap();
+            let pinned = File::open(t.0.join(slot(&KEY))).unwrap();
+            let start = Barrier::new(2);
+            std::thread::scope(|scope| {
+                let first = scope.spawn(|| {
+                    let writer = ArtifactStore::open(&t.0).unwrap();
+                    start.wait();
+                    after_fork(|| writer.publish(&KEY, &a, &SECRET)).unwrap();
+                });
+                let second = scope.spawn(|| {
+                    let writer = ArtifactStore::open(&t.0).unwrap();
+                    start.wait();
+                    after_fork(|| writer.publish(&KEY, &b, &SECRET)).unwrap();
+                });
+                first.join().unwrap();
+                second.join().unwrap();
+            });
+            let mut old = Vec::new();
+            pinned
+                .take((previous.len() + 1) as u64)
+                .read_to_end(&mut old)
+                .unwrap();
+            assert_eq!(old, previous, "previous open image changed");
+            let current = store.load(&KEY, &SECRET).unwrap().unwrap();
+            assert!(current == left || current == right);
+            previous = if current == left { a } else { b };
+            assert_eq!(fs::read(t.0.join(slot(&KEY))).unwrap(), previous);
+            assert!(!t.0.join(PENDING).exists());
+        }
+        println!("CACHE_CONCURRENT_PASS rounds=16 publications=32 pinned_images=16");
+    }
+
+    #[test]
     fn root_swap_and_writer_lock() {
         let t = Temp::new();
         let real = t.0.join("real");
