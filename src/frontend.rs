@@ -627,6 +627,13 @@ impl<'a> Parser<'a> {
             self.current = Token::ConditionalReturn(explicit);
             return Ok(());
         }
+        // A double caret is one contiguous token. Never join split carets
+        // across trivia, and do not reinterpret conditional-return markers.
+        if self.input[start..].starts_with("^^") {
+            self.pos += 2;
+            self.current = Token::Word("^^");
+            return Ok(());
+        }
         let first = b[self.pos];
         self.pos += 1;
         // Ordinary caret fallback is admitted only inside this scalar
@@ -2212,11 +2219,18 @@ impl<'a> Parser<'a> {
                 continue;
             }
             let (l_bp, r_bp, op) = match self.current {
-                Token::Punct(b'+') => (1, 2, b'+'),
-                Token::Punct(b'-') => (1, 2, b'-'),
-                Token::Punct(b'*') => (3, 4, b'*'),
-                Token::Punct(b'/') => (3, 4, b'/'),
-                Token::Word("ashr") if !self.unsigned_scalar => (0, 1, b'>'),
+                Token::Punct(b'+') => (2, 3, b'+'),
+                Token::Punct(b'-') => (2, 3, b'-'),
+                Token::Punct(b'*') => (4, 5, b'*'),
+                Token::Punct(b'/') => (4, 5, b'/'),
+                Token::Word("ashr") if !self.unsigned_scalar => (1, 2, b'>'),
+                Token::Word("^^")
+                    if !self.unsigned_scalar
+                        && !self.strict_fixed_arrays
+                        && !self.attached_scalar_values =>
+                {
+                    (0, 1, b'^')
+                }
                 _ => break,
             };
             if l_bp < min_bp {
@@ -2229,6 +2243,7 @@ impl<'a> Parser<'a> {
                 b'-' => Expr::Sub(Box::new(lhs), Box::new(rhs)),
                 b'*' => Expr::Mul(Box::new(lhs), Box::new(rhs)),
                 b'/' => Expr::Div(Box::new(lhs), Box::new(rhs)),
+                b'^' => Expr::BitXor(Box::new(lhs), Box::new(rhs)),
                 b'>' => {
                     if rhs != Expr::Literal(8) {
                         return Err("stage-0 only supports signed ashr 8 with literal count".into());
@@ -5199,8 +5214,8 @@ end"#;
     }
     #[test]
     fn removed_remainder_operator_is_rejected_before_lowering() {
-        // The language contract removed %, ^ and ^^. The tokenizer must
-        // reject all forms of % rather than accepting a restricted subset.
+        // The language contract removed %. The tokenizer must reject all
+        // forms rather than accepting a restricted subset.
         for source in [
             "fnc main():int{return -7%3;}",
             "fnc main():int{return 7%-3;}",
