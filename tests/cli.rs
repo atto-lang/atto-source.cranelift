@@ -2427,7 +2427,6 @@ fn checked_division_jit_cli_values_and_traps() {
     fixture("fnc main():int{return seq(1/0,42);}", &[], false, "");
 }
 
- 
 // Static effect safety regression, not a claim of marked-callable support.
 // Reject before native execution, including unreachable expression forms.
 #[test]
