@@ -129,6 +129,20 @@
       "sat"
     ]
   },
+  "linked-aot-byte-framing-v1.smt2": {
+    "blob": "568c8c83881c0c529a7e3fa5c3b243c001bd872d",
+    "unsat": 4,
+    "sat": 3,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "unsat",
+      "sat",
+      "unsat"
+    ]
+  },
   "linked-aot-checked-memory.smt2": {
     "blob": "b2d8eb53f026d55c5942084a87a2549e9ec338ea",
     "unsat": 5,
