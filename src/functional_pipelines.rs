@@ -9,6 +9,13 @@ include!("functional_pipelines_core.rs");
 use crate::frontend::{Expr, Program, validate_ast_depth};
 use std::collections::HashMap;
 
+/// Distinguish real tuple/named source syntax from synthetic binding IR.
+/// This wrapper belongs to the executable frontend, not the AOT library.
+pub(crate) fn parse_cli_linked_native(source: &str) -> Result<(Vec<Fn>, bool), String> {
+    validate_source_envelope(source)?;
+    Parser::new(source, LINKED_MAX_ARITY)?.parse_with_source_route()
+}
+
 impl Raw {
     fn requires_tuple_lowering(&self) -> bool {
         match self {
@@ -238,6 +245,7 @@ pub(crate) fn parse_generic_identity(source: &str) -> Result<Option<Program>, St
         tokens,
         at: 0,
         max_arity: 1,
+        source_tuple_or_named: false,
     };
     let mut functions = Vec::new();
     let mut formals = HashMap::<String, (String, String)>::new();
@@ -298,6 +306,7 @@ pub(crate) fn parse_generic_identity(source: &str) -> Result<Option<Program>, St
                 tokens: normalized,
                 at: 0,
                 max_arity: 1,
+                source_tuple_or_named: false,
             };
             let result = expression.expr(0, 0, None)?;
             if expression.peek() != "<eof>" {
@@ -410,6 +419,7 @@ pub(crate) fn parse_named_recursive(source: &str) -> Result<Option<Vec<Fn>>, Str
         tokens,
         at: 0,
         max_arity: 1,
+        source_tuple_or_named: false,
     };
     p.need("pub")?;
     p.need("fnc")?;
