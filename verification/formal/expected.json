@@ -129,6 +129,20 @@
       "sat"
     ]
   },
+  "linked-aot-byte-framing-v1.smt2": {
+    "blob": "568c8c83881c0c529a7e3fa5c3b243c001bd872d",
+    "unsat": 4,
+    "sat": 3,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "unsat",
+      "sat",
+      "unsat"
+    ]
+  },
   "linked-aot-checked-memory.smt2": {
     "blob": "b2d8eb53f026d55c5942084a87a2549e9ec338ea",
     "unsat": 5,
@@ -158,6 +172,20 @@
       "sat"
     ]
   },
+  "linked-aot-generation-size-v1.smt2": {
+    "blob": "8dc9ce69947377b73e6d97139b09b3da3d14d5cb",
+    "unsat": 4,
+    "sat": 3,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
   "linked-aot-link-publication.smt2": {
     "blob": "db80feffb2a43644b6b7b8dd7495c19c9b347937",
     "unsat": 5,
@@ -182,6 +210,38 @@
       "unsat",
       "unsat",
       "unsat",
+      "sat",
+      "sat"
+    ]
+  },
+  "linked-publication-crash-v1.smt2": {
+    "blob": "8364549987c92f3bca7eee13838e96c3d0b6bf31",
+    "unsat": 6,
+    "sat": 5,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
+  "linked-publication-outcomes-v1.smt2": {
+    "blob": "30e25e92dab60c555d68393061e53680b66b5636",
+    "unsat": 3,
+    "sat": 4,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
       "sat",
       "sat"
     ]
