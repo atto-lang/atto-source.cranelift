@@ -629,6 +629,12 @@ impl<'a> Parser<'a> {
         }
         let first = b[self.pos];
         self.pos += 1;
+        // Ordinary caret fallback is admitted only inside this scalar
+        // conditional tail; split conditional markers are still rejected.
+        if first == b'^' && self.conditional_ternary && b.get(self.pos) != Some(&b'^') {
+            self.current = Token::Punct(b'^');
+            return Ok(());
+        }
         // Stage-0 cannot bind injected state lifetimes or borrow authority.
         // Surface a deliberate diagnostic before any source can be compiled.
         // Inspect only lexed source, so comment text cannot trigger admission.
@@ -2454,7 +2460,9 @@ impl<'a> Parser<'a> {
         let test = self.approval_predicate(&selectors)?;
         let approved = self.node(Expr::Local(0))?;
         let body = self.node(Expr::Choose(
-            Box::new(test), Box::new(approved), Box::new(result),
+            Box::new(test),
+            Box::new(approved),
+            Box::new(result),
         ))?;
         self.node(Expr::ScopedCall(args, vec![], Box::new(body)))
     }
