@@ -57,6 +57,11 @@
       "sat"
     ]
   },
+  "conditional-selector-lazy-cost-v1.smt2": {
+    "blob": "dd1b3ecdb59deec3be619f2966ffde77ecbbadc2",
+    "unsat": 192,
+    "sat": 4
+  },
   "conditional-selector-membership-v1.smt2": {
     "blob": "2de3897ca63f60945398c268a6542d958246a48c",
     "unsat": 64,
