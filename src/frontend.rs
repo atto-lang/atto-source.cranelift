@@ -223,6 +223,7 @@ enum Token<'a> {
     Quoted(&'a str),
     Punct(u8),
     UnicodeNot,
+    IntegerXor,
     ConditionalReturn(bool), // true means contiguous ?=
     End,
 }
@@ -627,17 +628,19 @@ impl<'a> Parser<'a> {
             self.current = Token::ConditionalReturn(explicit);
             return Ok(());
         }
+        // A double caret is one contiguous token. Never join split carets
+        // across trivia, and do not reinterpret conditional-return markers.
+        if self.input[start..].starts_with("^^") {
+            self.pos += 2;
+            self.current = Token::IntegerXor;
+            return Ok(());
+        }
         let first = b[self.pos];
         self.pos += 1;
-        // Contiguous double caret is a distinct signed integer operator.
-        // Single caret is consumed only at admitted statement-return positions.
+        // Single caret is admitted only at explicit return positions.
+        // Infix single caret remains a controlled scalar rejection.
         if first == b'^' {
-            if b.get(self.pos) == Some(&b'^') {
-                self.pos += 1;
-                self.current = Token::Word("^^");
-            } else {
-                self.current = Token::Punct(b'^');
-            }
+            self.current = Token::Punct(b'^');
             return Ok(());
         }
         // Stage-0 cannot bind injected state lifetimes or borrow authority.
@@ -2222,7 +2225,16 @@ impl<'a> Parser<'a> {
                 Token::Punct(b'*') => (4, 5, b'*'),
                 Token::Punct(b'/') => (4, 5, b'/'),
                 Token::Word("ashr") if !self.unsigned_scalar => (1, 2, b'>'),
-                Token::Word("^^") if !self.unsigned_scalar => (0, 1, b'^'),
+                Token::IntegerXor
+                    if !self.unsigned_scalar
+                        && !self.strict_fixed_arrays
+                        && !self.attached_scalar_values =>
+                {
+                    (0, 1, b'^')
+                }
+                Token::Punct(b'^') => {
+                    return Err(format!("invalid character at byte {}", self.pos - 1));
+                }
                 _ => break,
             };
             if l_bp < min_bp {
@@ -5208,8 +5220,8 @@ end"#;
     }
     #[test]
     fn removed_remainder_operator_is_rejected_before_lowering() {
-        // The language contract removed %. The tokenizer must reject
-        // all forms of % rather than accepting a restricted subset.
+        // The language contract removed %. The tokenizer must reject all
+        // forms rather than accepting a restricted subset.
         for source in [
             "fnc main():int{return -7%3;}",
             "fnc main():int{return 7%-3;}",

@@ -136,7 +136,6 @@ fn portable_shared_scalar_negatives_fail_closed_without_guest_stdout() {
     let fixture = Fixture::new();
     for (id, expr) in [
         ("forbidden-caret", "7 ^ 3"),
-        ("forbidden-double-caret", "7 ^^ 3"),
         ("forbidden-remainder", "7 % 3"),
         ("i64-overflow-literal", "9223372036854775808"),
         ("negative-i64-underflow-literal", "-9223372036854775809"),
@@ -153,4 +152,16 @@ fn portable_shared_scalar_negatives_fail_closed_without_guest_stdout() {
             "{id} did not produce a compiler-owned diagnostic"
         );
     }
+}
+
+// The frozen v1 rejection predates canonical integer XOR. Preserve the
+// original manifest bytes and execute the current, explicitly divergent case.
+#[test]
+fn historical_double_caret_now_executes_canonical_xor() {
+    assert_manifest_case("forbidden-double-caret", "7 ^^ 3", None);
+    let fixture = Fixture::new();
+    let result = run_source(&fixture, "forbidden-double-caret", "7 ^^ 3");
+    assert!(result.status.success());
+    assert_eq!(result.stdout, b"4\n");
+    assert!(result.stderr.is_empty());
 }

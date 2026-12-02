@@ -196,7 +196,6 @@ fn scalar_v3_compiler_rejects_invalid_sources() {
     for (id, expression) in [
         ("removed-percent-new", "11 % 4"),
         ("removed-caret-new", "11 ^ 4"),
-        ("removed-double-caret-new", "11 ^^ 4"),
         ("positive-outside-signed-range", "9223372036854775808 + 1"),
         ("negative-outside-signed-range", "-9223372036854775809"),
     ] {
@@ -235,4 +234,13 @@ fn scalar_v3_checked_overflow_fails_closed() {
             String::from_utf8_lossy(&output.stderr)
         );
     }
+}
+
+#[test]
+fn historical_v3_xor_denial_is_superseded_by_current_semantics() {
+    let fixture = Fixture::new();
+    let output = run_one(&fixture, "removed-double-caret-new", "11 ^^ 4");
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"15\n");
+    assert!(output.stderr.is_empty());
 }

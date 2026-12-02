@@ -793,14 +793,41 @@ fn native_i64_checked_runtime_overflow_matrix() {
 }
 
 #[test]
+fn canonical_infix_xor_matches_named_native_operation() {
+    for (expression, expected) in [
+        ("7 ^^ 3", "4\n"),
+        ("12^^10", "6\n"),
+        ("-9223372036854775808 ^^ 9223372036854775807", "-1\n"),
+        ("2 + 3 * 4 ^^ 5", "11\n"),
+        ("12 ^^ 256 ashr 8", "13\n"),
+        ("12 ^^ 10 ^^ 3", "5\n"),
+        ("(12 ^^ 10) + 1", "7\n"),
+        ("7 ^^ 3 as int", "4\n"),
+    ] {
+        fixture(&format!("fnc main():int{{return {expression};}}"), &[], true, expected);
+    }
+    fixture("fnc main(x:int,y:int):int{return x^^y;}", &["-1", "0"], true, "-1\n");
+    for expression in [
+        "(9223372036854775807 + 1) ^^ 0",
+        "0 ^^ (9223372036854775807 + 1)",
+        "(9223372036854775807 + 1) ^^ (1 / 0)",
+    ] {
+        fixture_diagnostic(&format!("fnc main():int{{return {expression};}}"), &[], "i64 arithmetic overflow");
+    }
+}
+
+#[test]
 fn syntax_rejections_produce_no_guest_stdout() {
     for source in [
         "fnc main():int{return 4^1;}",
-        "fnc main():int{return 4 ^ ^ 1;}",
+        "fnc main():int{return 4^ ^1;}",
+        "fnc main():int{return 4^/* split */^1;}",
         "fnc main():int{return 4^^^1;}",
+        "fnc main():int{return true^^false;}",
         "fnc main():int{^^ 4;}",
-        "fnc main():int{return true ^^ false;}",
         "fnc main():int{return 4 ^^ 1.0;}",
+        "fnc main(^^:int):int{return ^^;}",
+        "fnc main():int{const ^^ = 1; return ^^;}",
         "fnc main():int{return 4.0;}",
         "fnc main():float{return 4;}",
         "fnc main():int{return Integer.pow(3);}",
