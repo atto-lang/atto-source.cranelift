@@ -824,6 +824,8 @@ fn syntax_rejections_produce_no_guest_stdout() {
         "fnc main():int{return 4^/* split */^1;}",
         "fnc main():int{return 4^^^1;}",
         "fnc main():int{return true^^false;}",
+        "fnc main(^^:int):int{return ^^;}",
+        "fnc main():int{const ^^ = 1; return ^^;}",
         "fnc main():int{return 4.0;}",
         "fnc main():float{return 4;}",
         "fnc main():int{return Integer.pow(3);}",

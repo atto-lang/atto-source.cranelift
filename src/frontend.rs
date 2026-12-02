@@ -223,6 +223,7 @@ enum Token<'a> {
     Quoted(&'a str),
     Punct(u8),
     UnicodeNot,
+    IntegerXor,
     ConditionalReturn(bool), // true means contiguous ?=
     End,
 }
@@ -631,7 +632,7 @@ impl<'a> Parser<'a> {
         // across trivia, and do not reinterpret conditional-return markers.
         if self.input[start..].starts_with("^^") {
             self.pos += 2;
-            self.current = Token::Word("^^");
+            self.current = Token::IntegerXor;
             return Ok(());
         }
         let first = b[self.pos];
@@ -2224,7 +2225,7 @@ impl<'a> Parser<'a> {
                 Token::Punct(b'*') => (4, 5, b'*'),
                 Token::Punct(b'/') => (4, 5, b'/'),
                 Token::Word("ashr") if !self.unsigned_scalar => (1, 2, b'>'),
-                Token::Word("^^")
+                Token::IntegerXor
                     if !self.unsigned_scalar
                         && !self.strict_fixed_arrays
                         && !self.attached_scalar_values =>
