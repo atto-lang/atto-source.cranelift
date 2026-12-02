@@ -1070,9 +1070,8 @@ mod selector_membership_refinement_tests {
                 .collect::<Vec<_>>()
                 .join(",");
             for marker in ["^?=", "return?="] {
-                let source = format!(
-                    "fnc choose(int x): int {{ {marker}[{list}] attempt(x); ^ 17; }}"
-                );
+                let source =
+                    format!("fnc choose(int x): int {{ {marker}[{list}] attempt(x); ^ 17; }}");
                 let funcs = Parser::new(&source, LINKED_MAX_ARITY)
                     .unwrap()
                     .parse()
@@ -1091,7 +1090,10 @@ mod selector_membership_refinement_tests {
                     panic!("missing conditional branch");
                 };
                 let depth = inspect(condition, saved, expected);
-                assert_eq!(depth, usize::BITS as usize - (length - 1).leading_zeros() as usize);
+                assert_eq!(
+                    depth,
+                    usize::BITS as usize - (length - 1).leading_zeros() as usize
+                );
                 assert!(matches!(yes.as_ref(), Raw::Name(name) if name == saved));
                 assert!(matches!(no.as_ref(), Raw::Literal(17)));
             }
