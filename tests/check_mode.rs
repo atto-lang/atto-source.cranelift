@@ -134,7 +134,38 @@ fn index_facts_cli_checked_chain_and_ordinary_ir_stability() {
     );
     assert!(facts.stderr.is_empty());
     let jsonl = std::str::from_utf8(&facts.stdout).unwrap();
-    assert_eq!(jsonl.lines().count(), 6);
+    let rows: Vec<_> = jsonl.lines().collect();
+    assert_eq!(rows.len(), 11);
+    for (kind, count) in [
+        ("unit", 1),
+        ("function", 3),
+        ("binding", 2),
+        ("ref", 3),
+        ("flow", 2),
+    ] {
+        let marker = format!(r#""kind":"{kind}""#);
+        assert_eq!(
+            rows.iter().filter(|row| row.contains(&marker)).count(),
+            count
+        );
+    }
+    for (id, reads) in [("increment/1", 1), ("twice/1", 2)] {
+        let owner = format!(r#""fn":"{id}""#);
+        let binding = format!(r#""binding":"{id}#input@0""#);
+        assert_eq!(
+            rows.iter()
+                .filter(|row| row.contains(&owner) && row.contains(&binding))
+                .count(),
+            reads
+        );
+        let edge = format!(r#""dst":"{id}#return","src":"{id}#input@0","rel":"DERIVED_FROM""#);
+        assert_eq!(rows.iter().filter(|row| row.contains(&edge)).count(), 1);
+    }
+    assert!(
+        rows.iter()
+            .any(|row| { row.contains(r#""id":"main/0""#) && row.contains("body-not-exported") })
+    );
+    assert!(!rows.iter().any(|row| row.contains(r#""fn":"main/0""#)));
     assert!(jsonl.contains(
         r#""source_sha256":"0f1e58f6498709a43f27e086211ab9cf9290ea8b01ec2c7678326669c1472ea6""#
     ));

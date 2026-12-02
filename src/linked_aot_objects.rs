@@ -532,6 +532,31 @@ mod tests {
         let mut session = LinkedObjectSession::default();
         for (source, expected, status) in [
             (
+                "pub fnc main(): int { let int x = 40; let int x = x + 2; ^ x; }",
+                42,
+                0,
+            ),
+            (
+                "pub fnc main(): int { const int x = 1; let int x = x + 2; set x = 42; return x; }",
+                42,
+                0,
+            ),
+            (
+                "fnc f(int x): int { let int x = x + 2; ^ x; } pub fnc main(): int { ^ f(40); }",
+                42,
+                0,
+            ),
+            (
+                "pub fnc main(): int { let int x = 9223372036854775807; let int x = x + 1; ^ 42; }",
+                -99,
+                1,
+            ),
+            (
+                "pub fnc main(): int { let int x = 40; if true then ^ x + 2; fi ^ 0; }",
+                42,
+                0,
+            ),
+            (
                 "pub fnc main(): int { let int x = 40; set x = x + 2; return x; }",
                 42,
                 0,
@@ -610,7 +635,7 @@ mod tests {
                 "E_PIPE_PARSE",
             ),
             (
-                "pub fnc main(): int { let int x = 1; let int x = 42; return x; }",
+                "pub fnc main(): int { const int x = 1; const int x = 42; return x; }",
                 "E_LINK_DUP_LOCAL",
             ),
         ] {
@@ -620,7 +645,7 @@ mod tests {
                 .expect("unexpected admission");
             assert!(e.contains(diagnostic), "{source}: {e}");
         }
-        println!("LINEAR_INT_SET_PASS native_executions=12 rejections=10");
+        println!("LINEAR_INT_SET_PASS native_executions=22 rejections=10");
     }
 
     #[test]
@@ -686,6 +711,61 @@ mod tests {
             );
         }
         println!("ORDERED_INT_BINDINGS_CHECKED_PASS native_executions=4 rejections=7");
+    }
+
+    #[test]
+    fn canonical_vrtl_scalar_policy_native_cold_warm() {
+        let fixtures = [
+            (
+                include_str!("../tests/fixtures/vrtl_admission.atto"),
+                "vrtl_fixture",
+                3,
+            ),
+            (
+                include_str!("../tests/vrtl-policy/clock.atto"),
+                "virtual_clock_fixture",
+                5,
+            ),
+            (
+                include_str!("../tests/vrtl-policy/restart.atto"),
+                "restart_budget_fixture",
+                3,
+            ),
+            (
+                include_str!("../tests/vrtl-ordered-bindings/compute.atto"),
+                "vrtl_compute_fixture",
+                5,
+            ),
+            (
+                include_str!("../tests/vrtl-bounded-dsp/dsp-canonical.atto"),
+                "vrtl_dsp_fixture",
+                7,
+            ),
+        ];
+        for (fixture, entry, objects) in fixtures {
+            let source = format!("{fixture}\npub fnc main(): int {{ return {entry}(); }}");
+            let mut session = LinkedObjectSession::default();
+            let cold = session
+                .build(&source, true)
+                .unwrap_or_else(|e| panic!("{entry}: {e}"));
+            assert_eq!((cold.compiled, cold.reused), (objects, 0));
+            assert!(cold.objects.iter().all(|o| o.starts_with(b"\x7fELF")));
+            run(&cold, 42, 0);
+            let warm = session.build(&source, false).unwrap();
+            assert_eq!((warm.compiled, warm.reused), (0, objects));
+            assert_eq!(cold.objects, warm.objects);
+            run(&warm, 42, 0);
+        }
+        println!("VRTL_CANONICAL_NATIVE_PASS fixtures=5 native_executions=10");
+    }
+
+    #[test]
+    fn historical_bare_assignment_dsp_is_not_canonical() {
+        let source = format!(
+            "{}\npub fnc main(): int {{ return vrtl_dsp_fixture(); }}",
+            include_str!("../tests/vrtl-policy/dsp.atto")
+        );
+        assert!(LinkedObjectSession::default().build(&source, true).is_err());
     }
 
     #[test]

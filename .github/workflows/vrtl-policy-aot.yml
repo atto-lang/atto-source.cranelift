@@ -1,0 +1,74 @@
+name: Canonical virtual hardware scalar AOT and DSP formal parity
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'tests/fixtures/vrtl_admission.atto'
+      - 'tests/vrtl-policy/**'
+      - 'tests/vrtl-ordered-bindings/**'
+      - 'tests/vrtl-bounded-dsp/**'
+      - 'verification/formal/**'
+      - '.github/workflows/vrtl-policy-aot.yml'
+  workflow_dispatch:
+permissions: {contents: read}
+jobs:
+  parity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify source and execute native scalar policy fixtures
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git hash-object tests/fixtures/vrtl_admission.atto)" = 87cbbdcabc55fb25ffda29c54519769fd7f0a339
+          test "$(git hash-object tests/vrtl-policy/clock.atto)" = 283459214b3d0dfcf4ebfed7972693de96736bd5
+          test "$(git hash-object tests/vrtl-policy/restart.atto)" = 78c5a8202cbd360bbd18959bf86bcc47a47097f3
+          test "$(git hash-object tests/vrtl-policy/dsp.atto)" = db4f9b451b28dfe5bfb3383febd05d37999dc0db
+          test "$(git hash-object tests/vrtl-ordered-bindings/compute.atto)" = 41d2d2996afd7da02b57ddccb6c80ab5baf4b462
+          test "$(git hash-object tests/vrtl-bounded-dsp/dsp-canonical.atto)" = 82383c52ee509a95df805c33d498d3dc2f4b6a7c
+          cargo test --locked --lib canonical_vrtl_scalar_policy_native_cold_warm -- --nocapture | tee "$RUNNER_TEMP/vrtl-policy.log"
+          grep -F 'VRTL_CANONICAL_NATIVE_PASS fixtures=5 native_executions=10' "$RUNNER_TEMP/vrtl-policy.log"
+          grep -F 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/vrtl-policy.log"
+          cargo test --locked --lib historical_bare_assignment_dsp_is_not_canonical -- --nocapture | tee "$RUNNER_TEMP/vrtl-legacy.log"
+          grep -F 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/vrtl-legacy.log"
+          cargo build --locked --bin orescranelift
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          cp tests/fixtures/vrtl_admission.atto "$work/main.atto"
+          printf '\npub fnc main(): int { return vrtl_fixture(); }\n' >> "$work/main.atto"
+          timeout 10s target/debug/orescranelift run "$work/main.atto" > "$work/out" 2> "$work/err"
+          printf '42\n' > "$work/expected"
+          cmp "$work/expected" "$work/out"
+          test ! -s "$work/err"
+      - name: Execute exact shared abstract DSP models
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y z3
+          z3 --version
+          check_model() {
+            local path="$1" actual
+            test "$(git hash-object "$path")" = "$2"
+            actual="$(timeout 60 z3 -smt2 "$path")"
+            test "$(printf '%s\n' "$actual" | paste -sd ' ' -)" = "$3"
+            echo "DSP_MODEL_PASS|$path|$3"
+          }
+          check_model verification/formal/dsp-greedy-quotient-v1.smt2 942ad4e229d2c0cbd827b9b6060bda75f880b360 'unsat unsat unsat unsat sat sat'
+          check_model verification/formal/dsp-rolling-bounds-v1.smt2 8a8884b6bc73621d711434463faec9ffc422abd7 'unsat unsat unsat unsat unsat sat sat'
+          check_model verification/formal/dsp-product-comparison-v1.smt2 678a308d5d7e6f9fd8892e09ef9dba3a750b3aad 'unsat unsat unsat unsat sat sat'
+          check_model verification/formal/dsp-signed-bits-v1.smt2 ed654e30386c31f45295578ff618f1cb6917f8a5 'unsat unsat unsat unsat unsat unsat sat sat'
+          check_model tests/vrtl-policy/dsp-quotient-step.smt2 c075e13345ca29a74dc037218605c06580b2d1c3 'unsat sat sat unsat unsat unsat'
+          echo 'DSP_ABSTRACT_PARITY_PASS models=5 unsat=23 sat=10'
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
+          test -z "$(git status --porcelain --untracked-files=all)"

@@ -1,0 +1,35 @@
+// Portable scalar virtual time (nonnegative signed i64).
+// -1 indicates rejected input. Trusted scheduler owns pending events and sequence IDs.
+pub fnc virtual_clock_advance(int now, int next): int {
+    if now < 0 || next < now then return -1; fi
+    return next;
+}
+pub fnc virtual_clock_due(int now, int deadline): bool {
+    return now >= 0 && deadline >= 0 && deadline <= now;
+}
+// 0 equal, 1 first precedes second, 2 second precedes first; -1 invalid.
+// Tie-break by positive insertion sequence. No subtraction or wraparound.
+pub fnc virtual_clock_order(int a, int sa, int b, int sb): int {
+    if a < 0 || b < 0 || sa < 1 || sb < 1 then return -1; fi
+    if a < b then return 1; fi
+    if a > b then return 2; fi
+    if sa < sb then return 1; fi
+    if sa > sb then return 2; fi
+    return 0;
+}
+pub fnc virtual_clock_fixture(): int {
+    if virtual_clock_advance(0,0) neq 0 then return 1; fi
+    if virtual_clock_advance(5,4) neq -1 then return 2; fi
+    if virtual_clock_advance(-1,0) neq -1 then return 3; fi
+    if virtual_clock_advance(0,9223372036854775807) neq 9223372036854775807 then return 4; fi
+    if !virtual_clock_due(5,5) then return 5; fi
+    if virtual_clock_due(5,6) then return 6; fi
+    if virtual_clock_due(5,-1) then return 7; fi
+    if virtual_clock_order(4,9,5,1) neq 1 then return 8; fi
+    if virtual_clock_order(5,1,4,9) neq 2 then return 9; fi
+    if virtual_clock_order(5,1,5,2) neq 1 then return 10; fi
+    if virtual_clock_order(5,2,5,1) neq 2 then return 11; fi
+    if virtual_clock_order(5,1,5,1) neq 0 then return 12; fi
+    if virtual_clock_order(0,0,0,1) neq -1 then return 13; fi
+    return 42;
+}
