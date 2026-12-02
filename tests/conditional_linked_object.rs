@@ -120,7 +120,14 @@ fn conditional_linked_object_observes_no_heap_calls() {
     for opt in ["-O0", "-O2"] {
         for hook in 0..=5 {
             let link = Command::new("cc")
-                .args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-fno-builtin", opt])
+                .args([
+                    "-std=c11",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    "-fno-builtin",
+                    opt,
+                ])
                 .args(["-DSTATUS=0", "-DEXPECTED=42", "-DCALLS=1"])
                 .arg(format!("-DCONTROL_HOOK={hook}"))
                 .arg(wrap)
@@ -163,15 +170,30 @@ fn conditional_linked_object_observes_no_heap_calls() {
         let names = String::from_utf8(symbols.stdout).unwrap();
         assert!(
             !names.lines().any(|line| {
-                ["malloc", "calloc", "realloc", "aligned_alloc", "free", "GC_", "atto_alloc"]
-                    .iter()
-                    .any(|name| line.contains(name))
+                [
+                    "malloc",
+                    "calloc",
+                    "realloc",
+                    "aligned_alloc",
+                    "free",
+                    "GC_",
+                    "atto_alloc",
+                ]
+                .iter()
+                .any(|name| line.contains(name))
             }),
             "{names}"
         );
         for opt in ["-O0", "-O2"] {
             let link = Command::new("cc")
-                .args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-fno-builtin", opt])
+                .args([
+                    "-std=c11",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    "-fno-builtin",
+                    opt,
+                ])
                 .arg(wrap)
                 .arg(format!("-DSTATUS={status}"))
                 .arg(format!("-DEXPECTED={expected}"))
