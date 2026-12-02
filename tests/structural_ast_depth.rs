@@ -115,7 +115,7 @@ fn unary_shift_and_intrinsic_wrappers_consume_structural_depth() {
     for (prefix, suffix, expected_stdout) in [
         ("-(", ")", "-127\n"),
         ("Integer.rem(", ",5)", "2\n"),
-        ("", " >> 8", "0\n"),
+        ("", " ashr 8", "0\n"),
     ] {
         for extension in ["atto", "ores"] {
             let admitted = format!("fnc main():int{{return {prefix}{inside_limit}{suffix};}}");
