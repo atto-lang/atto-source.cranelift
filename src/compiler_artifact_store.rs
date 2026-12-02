@@ -248,7 +248,7 @@ mod tests {
         let store = ArtifactStore::open(&t.0).unwrap();
         let data = receipt::seal(&KEY, PAYLOAD, &SECRET).unwrap();
         assert!(store.load(&KEY, &SECRET).unwrap().is_none());
-        store.publish(&KEY, &data, &SECRET).unwrap();
+        after_fork(|| store.publish(&KEY, &data, &SECRET)).unwrap();
         let status = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -277,22 +277,90 @@ mod tests {
         fs::write(&path, &wrong_slot).unwrap();
         assert!(store.load(&KEY, &SECRET).is_err());
         fs::write(t.0.join(PENDING), b"partial").unwrap();
-        store.publish(&KEY, &data, &SECRET).unwrap();
+        after_fork(|| store.publish(&KEY, &data, &SECRET)).unwrap();
         assert!(!t.0.join(PENDING).exists());
         assert_eq!(store.load(&KEY, &SECRET).unwrap().unwrap(), PAYLOAD);
         let mut other = KEY;
         other[31] ^= 1;
-        store
-            .publish(
-                &other,
-                &receipt::seal(&other, b"other", &SECRET).unwrap(),
-                &SECRET,
-            )
-            .unwrap();
+        let other_data = receipt::seal(&other, b"other", &SECRET).unwrap();
+        after_fork(|| store.publish(&other, &other_data, &SECRET)).unwrap();
         assert!(store.load(&KEY, &SECRET).unwrap().is_none());
         assert_eq!(store.load(&other, &SECRET).unwrap().unwrap(), b"other");
         println!("CACHE_STORE_RUST|second-process|forgery|interrupted-writer|eviction");
     }
+    // These subprocess controls simulate interruption before rename and
+    // termination after a successful production publication. They do not
+    // simulate power loss or a failure of the filesystem's sync operation.
+    #[test]
+    fn interrupted_child_publication_recovers_complete_generation() {
+        let t = Temp::new();
+        let store = ArtifactStore::open(&t.0).unwrap();
+        let old = receipt::seal(&KEY, PAYLOAD, &SECRET).unwrap();
+        let next = receipt::seal(&KEY, b"next-generation", &SECRET).unwrap();
+        let exe = std::env::current_exe().unwrap();
+        for stage in ["partial", "synced", "published"] {
+            after_fork(|| store.publish(&KEY, &old, &SECRET)).unwrap();
+            let status = Command::new(&exe)
+                .args([
+                    "--exact",
+                    "compiler_artifact_store::tests::interrupted_publication_child",
+                ])
+                .env("ATTO_CACHE_INTERRUPTED_ROOT", &t.0)
+                .env("ATTO_CACHE_INTERRUPTED_STAGE", stage)
+                .status()
+                .unwrap();
+            assert_eq!(status.code(), Some(91), "child stage {stage}");
+            if stage == "published" {
+                assert_eq!(
+                    store.load(&KEY, &SECRET).unwrap().unwrap(),
+                    b"next-generation"
+                );
+                assert!(!t.0.join(PENDING).exists());
+            } else {
+                assert_eq!(store.load(&KEY, &SECRET).unwrap().unwrap(), PAYLOAD);
+                assert!(t.0.join(PENDING).exists());
+            }
+            after_fork(|| store.publish(&KEY, &next, &SECRET)).unwrap();
+            assert_eq!(
+                store.load(&KEY, &SECRET).unwrap().unwrap(),
+                b"next-generation"
+            );
+            assert!(!t.0.join(PENDING).exists());
+        }
+        println!("CACHE_CHILD_EXIT_PASS stages=3 pre_rename=2 after_publish=1");
+    }
+
+    #[test]
+    fn interrupted_publication_child() {
+        let Some(root) = std::env::var_os("ATTO_CACHE_INTERRUPTED_ROOT") else {
+            return;
+        };
+        let stage = std::env::var("ATTO_CACHE_INTERRUPTED_STAGE").unwrap();
+        let store = ArtifactStore::open(Path::new(&root)).unwrap();
+        let data = receipt::seal(&KEY, b"next-generation", &SECRET).unwrap();
+        if stage == "published" {
+            after_fork(|| store.publish(&KEY, &data, &SECRET)).unwrap();
+        } else {
+            assert!(matches!(stage.as_str(), "partial" | "synced"));
+            let root = store.root.directory();
+            let mut pending = open_child(
+                root,
+                PENDING,
+                O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+                0o600,
+            )
+            .unwrap();
+            if stage == "partial" {
+                pending.write_all(&data[..data.len() / 2]).unwrap();
+            } else {
+                pending.write_all(&data).unwrap();
+                pending.sync_all().unwrap();
+            }
+        }
+        // Deliberately skip Rust test teardown and return from the subprocess.
+        std::process::exit(91);
+    }
+
     #[test]
     fn child_read() {
         if let Some(root) = std::env::var_os("ATTO_CACHE_TEST_CHILD_ROOT") {
@@ -349,6 +417,50 @@ mod tests {
         assert_eq!(store.load(&KEY, &SECRET).unwrap().unwrap(), PAYLOAD);
         println!("CACHE_STORE_RUST|authenticated-but-public-mode-rejected");
     }
+    #[test]
+    fn concurrent_publishers_preserve_complete_pinned_images() {
+        use std::sync::Barrier;
+        let t = Temp::new();
+        let store = ArtifactStore::open(&t.0).unwrap();
+        let initial = receipt::seal(&KEY, PAYLOAD, &SECRET).unwrap();
+        after_fork(|| store.publish(&KEY, &initial, &SECRET)).unwrap();
+        let mut previous = initial;
+        for round in 0_u8..16 {
+            let left = vec![round; 4096];
+            let right = vec![round + 64; 4096];
+            let a = receipt::seal(&KEY, &left, &SECRET).unwrap();
+            let b = receipt::seal(&KEY, &right, &SECRET).unwrap();
+            let pinned = File::open(t.0.join(slot(&KEY))).unwrap();
+            let start = Barrier::new(2);
+            std::thread::scope(|scope| {
+                let first = scope.spawn(|| {
+                    start.wait();
+                    let writer = ArtifactStore::open(&t.0).unwrap();
+                    after_fork(|| writer.publish(&KEY, &a, &SECRET)).unwrap();
+                });
+                let second = scope.spawn(|| {
+                    start.wait();
+                    let writer = ArtifactStore::open(&t.0).unwrap();
+                    after_fork(|| writer.publish(&KEY, &b, &SECRET)).unwrap();
+                });
+                first.join().unwrap();
+                second.join().unwrap();
+            });
+            let mut old = Vec::new();
+            pinned
+                .take((previous.len() + 1) as u64)
+                .read_to_end(&mut old)
+                .unwrap();
+            assert_eq!(old, previous, "previous open image changed");
+            let current = store.load(&KEY, &SECRET).unwrap().unwrap();
+            assert!(current == left || current == right);
+            previous = if current == left { a } else { b };
+            assert_eq!(fs::read(t.0.join(slot(&KEY))).unwrap(), previous);
+            assert!(!t.0.join(PENDING).exists());
+        }
+        println!("CACHE_CONCURRENT_PASS rounds=16 publications=32 pinned_images=16");
+    }
+
     #[test]
     fn root_swap_and_writer_lock() {
         let t = Temp::new();

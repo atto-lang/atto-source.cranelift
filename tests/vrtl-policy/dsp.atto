@@ -1,0 +1,68 @@
+// Atto production scalar primitives for a trailing moving-average window.
+// Caller owns the FIFO and supplies the actual oldest sample.
+// Invalid input sentinel is outside both valid result domains.
+pub fnc vrtl_dsp_sample(int x): bool {
+    return x >= -32768 && x <= 32767;
+}
+pub fnc vrtl_dsp_append(int sum, int count, int sample): int {
+    if count < 0 || count >= 65536 || !vrtl_dsp_sample(sample) then return -9223372036854775807; fi
+    if sum < count * -32768 || sum > count * 32767 then return -9223372036854775807; fi
+    return sum + sample;
+}
+pub fnc vrtl_dsp_replace(int sum, int count, int oldest, int sample): int {
+    if count < 1 || count > 65536 || !vrtl_dsp_sample(oldest) || !vrtl_dsp_sample(sample) then
+        return -9223372036854775807;
+    fi
+    if sum < count * -32768 || sum > count * 32767 then return -9223372036854775807; fi
+    val remaining = sum - oldest;
+    if remaining < (count - 1) * -32768 || remaining > (count - 1) * 32767 then
+        return -9223372036854775807;
+    fi
+    return remaining + sample;
+}
+// Called only with 0 <= magnitude <= 2147483648, 1 <= count <= 65536.
+// Fixed 16-bit quotient construction avoids variable division in bootstrap compilers.
+// Public function is defensive as well: never multiply an unbounded count.
+pub fnc vrtl_dsp_quotient(int magnitude, int count): int {
+    if count < 1 || count > 65536 then return -9223372036854775807; fi
+    if magnitude < 0 || magnitude > count * 32768 then return -9223372036854775807; fi
+    let int q = 0;
+    if (q + 32768) * count <= magnitude then q = q + 32768; fi
+    if (q + 16384) * count <= magnitude then q = q + 16384; fi
+    if (q + 8192) * count <= magnitude then q = q + 8192; fi
+    if (q + 4096) * count <= magnitude then q = q + 4096; fi
+    if (q + 2048) * count <= magnitude then q = q + 2048; fi
+    if (q + 1024) * count <= magnitude then q = q + 1024; fi
+    if (q + 512) * count <= magnitude then q = q + 512; fi
+    if (q + 256) * count <= magnitude then q = q + 256; fi
+    if (q + 128) * count <= magnitude then q = q + 128; fi
+    if (q + 64) * count <= magnitude then q = q + 64; fi
+    if (q + 32) * count <= magnitude then q = q + 32; fi
+    if (q + 16) * count <= magnitude then q = q + 16; fi
+    if (q + 8) * count <= magnitude then q = q + 8; fi
+    if (q + 4) * count <= magnitude then q = q + 4; fi
+    if (q + 2) * count <= magnitude then q = q + 2; fi
+    if (q + 1) * count <= magnitude then q = q + 1; fi
+    return q;
+}
+pub fnc vrtl_dsp_average(int sum, int count): int {
+    if count < 1 || count > 65536 then return -9223372036854775807; fi
+    if sum < count * -32768 || sum > count * 32767 then return -9223372036854775807; fi
+    if sum < 0 then return 0 - vrtl_dsp_quotient(0 - sum, count); fi
+    return vrtl_dsp_quotient(sum, count);
+}
+pub fnc vrtl_dsp_fixture(): int {
+    if vrtl_dsp_average(vrtl_dsp_append(0, 0, -4), 1) != -4 then return 1; fi
+    if vrtl_dsp_average(vrtl_dsp_append(-4, 1, 1), 2) != -1 then return 2; fi
+    if vrtl_dsp_average(vrtl_dsp_append(-3, 2, 5), 3) != 0 then return 3; fi
+    if vrtl_dsp_average(vrtl_dsp_replace(2, 3, -4, -3), 3) != 1 then return 4; fi
+    if vrtl_dsp_average(vrtl_dsp_replace(3, 3, 1, 9), 3) != 3 then return 5; fi
+    if vrtl_dsp_average(-2147483648, 65536) != -32768 then return 6; fi
+    if vrtl_dsp_average(0, 0) != -9223372036854775807 then return 7; fi
+    if vrtl_dsp_replace(32767, 1, -32768, 0) != -9223372036854775807 then return 8; fi
+    if vrtl_dsp_append(9223372036854775807, 1, 1) != -9223372036854775807 then return 9; fi
+    if vrtl_dsp_average(2147418112, 65536) != 32767 then return 10; fi
+    if vrtl_dsp_average(-1, 65536) != 0 then return 11; fi
+    if vrtl_dsp_average(-65537, 2) != -9223372036854775807 then return 12; fi
+    return 42;
+}

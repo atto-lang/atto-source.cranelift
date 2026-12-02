@@ -92,6 +92,7 @@ fn raw(out: &mut Vec<u8>, e: &Raw) {
         Raw::Add(a, b) => binary(out, 15, a, b),
         Raw::Sub(a, b) => binary(out, 16, a, b),
         Raw::Mul(a, b) => binary(out, 17, a, b),
+        Raw::Div(a, b) => binary(out, 22, a, b),
         Raw::Call(n, a) => {
             out.push(18);
             text(out, n);
@@ -512,6 +513,35 @@ mod tests {
         println!("CLIF_PERSIST_LINKED|restart=3/3|edit=1/2|guest=42/43");
     }
     #[test]
+    fn generation_exact_size_and_count_boundaries() {
+        let mut entries = Entries::new();
+        for i in 0_u8..3 {
+            entries.insert(vec![i], vec![i; OBJECT_LIMIT]);
+        }
+        let header = MAGIC.len() + 4;
+        let remaining = LIMIT - header - 4 * 9 - 3 * OBJECT_LIMIT;
+        assert!(remaining > 0 && remaining < OBJECT_LIMIT);
+        entries.insert(vec![3], vec![3; remaining]);
+        let bytes = encode(&entries).unwrap();
+        assert_eq!(bytes.len(), LIMIT);
+        assert_eq!(decode(&bytes).unwrap(), entries);
+        entries.get_mut(&vec![3]).unwrap().push(3);
+        assert!(encode(&entries).is_none());
+        let mut oversized = bytes;
+        oversized.push(0);
+        assert!(decode(&oversized).is_err());
+
+        let mut small = Entries::new();
+        for i in 0_u8..16 {
+            small.insert(vec![i], vec![i]);
+        }
+        assert_eq!(decode(&encode(&small).unwrap()).unwrap(), small);
+        small.insert(vec![16], vec![16]);
+        assert!(encode(&small).is_none());
+        println!("GENERATION_BOUNDARY_PASS exact_bytes=4194304 max_entries=16");
+    }
+
+    #[test]
     fn generation_bounds_and_canonical_keys() {
         let e = Entries::from([(vec![1], vec![2]), (vec![3], vec![4])]);
         let bytes = encode(&e).unwrap();
@@ -570,6 +600,253 @@ mod tests {
         fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).unwrap();
         assert_eq!(Command::new(bin).status().unwrap().code(), Some(expected));
     }
+    // Exercise the actual production raw encoder, not a duplicate encoder.
+    // These are structural shapes, not claims of source-language admission.
+    #[test]
+    fn partition_raw_bounded_prefix_free_encoding() {
+        let names = ["a", "ab", "b", "bc", "", "é", "e\u{301}", "α"];
+        let mut leaves = vec![
+            Raw::Literal(0),
+            Raw::Literal(-1),
+            Raw::Literal(i64::MAX),
+            Raw::Literal(i64::MIN),
+            Raw::Bool(false),
+            Raw::Bool(true),
+            Raw::Tuple(vec![]),
+        ];
+        leaves.extend(names.iter().map(|n| Raw::Name((*n).into())));
+        type Binary = fn(Box<Raw>, Box<Raw>) -> Raw;
+        let binary: [Binary; 14] = [
+            Raw::Eq,
+            Raw::Ne,
+            Raw::BitAnd,
+            Raw::Lt,
+            Raw::Le,
+            Raw::Gt,
+            Raw::Ge,
+            Raw::And,
+            Raw::Or,
+            Raw::Xor,
+            Raw::Add,
+            Raw::Sub,
+            Raw::Mul,
+            Raw::Div,
+        ];
+        let mut encoded = std::collections::BTreeSet::new();
+        let mut tags = std::collections::BTreeSet::new();
+        let mut insert = |e: Raw| {
+            let mut bytes = Vec::new();
+            raw(&mut bytes, &e);
+            tags.insert(bytes[0]);
+            assert!(encoded.insert(bytes), "bounded raw encoding collision");
+        };
+        for a in &leaves {
+            insert(a.clone());
+            insert(Raw::Not(Box::new(a.clone())));
+            insert(Raw::Tuple(vec![a.clone()]));
+            for n in names {
+                insert(Raw::Call(n.into(), vec![a.clone()]));
+                insert(Raw::NamedActual(n.into(), Box::new(a.clone())));
+            }
+            for b in &leaves {
+                for op in binary {
+                    insert(op(Box::new(a.clone()), Box::new(b.clone())));
+                }
+                insert(Raw::Tuple(vec![a.clone(), b.clone()]));
+                for label in [None, Some(String::new())] {
+                    insert(Raw::TuplePattern(
+                        vec![a.clone()],
+                        vec![label],
+                        Box::new(b.clone()),
+                    ));
+                }
+                for c in &leaves {
+                    insert(Raw::If(
+                        Box::new(a.clone()),
+                        Box::new(b.clone()),
+                        Box::new(c.clone()),
+                    ));
+                }
+            }
+        }
+        assert_eq!(encoded.len(), 7485);
+        assert_eq!(tags, (0_u8..=22).collect());
+        // In lexicographic order, any strict prefix must prefix its immediate
+        // successor, so checking adjacent distinct keys suffices for this set.
+        for (a, b) in encoded.iter().zip(encoded.iter().skip(1)) {
+            assert!(!b.starts_with(a), "ambiguous bounded raw prefix");
+        }
+        println!("RAW_ENCODING_PASS cases=7485 tags=23 adjacent_prefix_checks=7484");
+    }
+
+    #[test]
+    fn partition_raw_division_has_distinct_append_only_tag() {
+        let literal = |v: i64| Box::new(Raw::Literal(v));
+        let serialize = |e: &Raw| {
+            let mut out = Vec::new();
+            raw(&mut out, e);
+            out
+        };
+        let d = serialize(&Raw::Div(literal(84), literal(2)));
+        let m = serialize(&Raw::Mul(literal(84), literal(2)));
+        assert_eq!(d[0], 22);
+        assert_eq!(m[0], 17);
+        assert_eq!(&d[1..], &m[1..]);
+        assert_ne!(d, serialize(&Raw::Div(literal(2), literal(84))));
+        let mut expected = vec![22, 0];
+        expected.extend_from_slice(&84_i64.to_be_bytes());
+        expected.push(0);
+        expected.extend_from_slice(&2_i64.to_be_bytes());
+        assert_eq!(d, expected);
+    }
+
+    #[test]
+    fn link_qualified_build_holds_authority_lease() {
+        let t = temp();
+        initialize(&t.0);
+        let s = open(&t.0);
+        let authority = Authority::open(&t.0.join("authority")).unwrap();
+        let old = pin();
+        let next_master = [8; 32];
+        let next = sha256(&compiler_cache_ledger::record(SCOPE, 2, next_master).unwrap());
+        for cold in [true, false] {
+            let (build, exe) = s
+                .build_executable(A, &old, MASTER, cold, |objects| {
+                    assert_eq!(
+                        authority
+                            .rotate(SCOPE, &old, MASTER, 2, next_master, &next)
+                            .unwrap_err()
+                            .kind(),
+                        std::io::ErrorKind::WouldBlock
+                    );
+                    link(objects, false)
+                })
+                .unwrap();
+            assert_eq!(
+                (build.compiled, build.reused),
+                if cold { (3, 0) } else { (0, 3) }
+            );
+            execute(&exe, 42);
+        }
+        let mut rotated = false;
+        for _ in 0..100 {
+            match authority.rotate(SCOPE, &old, MASTER, 2, next_master, &next) {
+                Ok(()) => {
+                    rotated = true;
+                    break;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(e) => panic!("unexpected authority rotation failure: {e}"),
+            }
+        }
+        assert!(rotated);
+        assert!(
+            s.build_executable(A, &old, MASTER, false, |_| {
+                panic!("stale pin reached linker")
+            })
+            .is_err()
+        );
+        assert!(
+            s.build_executable(A, &next, next_master, false, |_| {
+                panic!("old receipt reached linker")
+            })
+            .is_err()
+        );
+        let (rebuilt, exe) = s
+            .build_executable(A, &next, next_master, true, |objects| link(objects, false))
+            .unwrap();
+        assert_eq!((rebuilt.compiled, rebuilt.reused), (3, 0));
+        execute(&exe, 42);
+        let (warm, exe) = s
+            .build_executable(A, &next, next_master, false, |objects| link(objects, false))
+            .unwrap();
+        assert_eq!((warm.compiled, warm.reused), (0, 3));
+        execute(&exe, 42);
+        println!(
+            "LINK_AUTHORITY_LEASE_PASS native_executions=4 blocked_rotations=2 stale_rejections=2"
+        );
+    }
+
+    #[test]
+    fn linked_build_lease_fences_authority_rotation() {
+        use std::io::ErrorKind;
+        let t = temp();
+        initialize(&t.0);
+        let s = open(&t.0);
+        let old_pin = pin();
+        let next_master = [9; 32];
+        let next_pin = sha256(&compiler_cache_ledger::record(SCOPE, 2, next_master).unwrap());
+        let authority_path = t.0.join("authority");
+        let rotate = || {
+            Authority::open(&authority_path)?.rotate(
+                SCOPE,
+                &old_pin,
+                MASTER,
+                2,
+                next_master,
+                &next_pin,
+            )
+        };
+        let mut linker_called = false;
+        let (first, executable) = s
+            .build_executable(A, &old_pin, MASTER, false, |objects| {
+                linker_called = true;
+                // Independent open-file description in a second thread.
+                std::thread::scope(|scope| {
+                    let result = scope.spawn(rotate).join().unwrap();
+                    assert_eq!(result.unwrap_err().kind(), ErrorKind::WouldBlock);
+                });
+                link(objects, false)
+            })
+            .unwrap();
+        assert!(linker_called);
+        assert_eq!((first.compiled, first.reused), (3, 0));
+        execute(&executable, 42);
+
+        // Other parallel test subprocesses may briefly inherit an open
+        // description before exec. Retry only lock contention.
+        let mut rotated = false;
+        for _ in 0..100 {
+            match rotate() {
+                Ok(()) => {
+                    rotated = true;
+                    break;
+                }
+                Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(e) => panic!("authority rotation: {e}"),
+            }
+        }
+        assert!(rotated, "authority lease not released after publication");
+        assert!(
+            s.build_executable(A, &old_pin, MASTER, false, |_| {
+                panic!("obsolete authority must not invoke linker")
+            })
+            .is_err()
+        );
+        assert!(
+            s.build_executable(A, &next_pin, next_master, false, |_| {
+                panic!("obsolete receipt must not invoke linker")
+            })
+            .is_err()
+        );
+        let (cold, executable) = s
+            .build_executable(A, &next_pin, next_master, true, |o| link(o, false))
+            .unwrap();
+        assert_eq!((cold.compiled, cold.reused), (3, 0));
+        execute(&executable, 42);
+        let (warm, executable) = s
+            .build_executable(REVERSED, &next_pin, next_master, false, |o| link(o, false))
+            .unwrap();
+        assert_eq!((warm.compiled, warm.reused), (0, 3));
+        assert_eq!(cold.objects, warm.objects);
+        execute(&executable, 42);
+        println!("LINKED_LEASE_PASS rotations=1 denied=3 native=3 reuse=3");
+    }
+
     #[test]
     fn link_qualified_publication_and_native_failure() {
         let t = temp();

@@ -1,0 +1,37 @@
+name: Linked native linear integer set
+on:
+  pull_request:
+    paths:
+      - 'src/functional_pipelines_core.rs'
+      - 'src/linked_native_core.rs'
+      - 'src/linked_aot_objects.rs'
+      - '.github/workflows/linear-int-set.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Execute exact host-library SSA rebindings
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          cargo test --locked --lib linear_int_set -- --nocapture --test-threads=1 | tee "$log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed;' "$log"
+          grep -F 'LINEAR_INT_SET_PASS native_executions=22 rejections=10' "$log"
+          cargo test --locked --lib
+          cargo test --locked --bin orescranelift
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
+          test -z "$(git status --porcelain --untracked-files=all)"

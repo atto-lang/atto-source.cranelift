@@ -48,8 +48,8 @@ fn prepare(program: &[ScalarFn]) -> Result<Prepared, String> {
     let mut clif = String::new();
 
     for function in program {
-        let id = ids[&function.name];
-        let ctx = prepare_function(&mut module, program, function, &ids, &signatures)?;
+        let id=ids[&function.name];
+        let ctx=prepare_function(&mut module,program,function,&ids,&signatures)?;
         clif.push_str(&format!("; linked function {}\n", function.name));
         clif.push_str(&ctx.func.display().to_string());
         clif.push('\n');
@@ -137,17 +137,14 @@ mod tests {
             }
             source.push_str("pub fnc main():int{return f0(0)+f1(0)+f2(0);}");
             let program = parse_linked_native(&source, &[]).expect("closed scalar declarations");
-            let expected =
-                (0..3).try_fold(0i64, |sum, node| value(edges, node, 0).map(|v| sum + v));
+            let expected = (0..3).try_fold(0i64, |sum, node| {
+                value(edges, node, 0).map(|v| sum + v)
+            });
             let actual = validate(&program);
             match expected {
                 Some(want) => {
                     actual.expect("acyclic graph");
-                    assert_eq!(
-                        compile(&program).unwrap().run(&[]),
-                        Ok(want),
-                        "edges={edges}"
-                    );
+                    assert_eq!(compile(&program).unwrap().run(&[]), Ok(want), "edges={edges}");
                     accepted += 1;
                 }
                 None => {

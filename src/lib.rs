@@ -13,6 +13,10 @@ mod compiler_cache_key_policy;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod compiler_cache_ledger;
 pub mod frontend;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub mod incremental_native;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub mod incremental_object;
 pub mod isolate;
 pub mod sha256;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -32,3 +36,11 @@ mod linked_native;
 pub use compiler_artifact_store::linked_session::PersistentLinkedSession;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub use linked_native::aot_objects::{LinkedObjectSession, ObjectBuild};
+
+// The linked AOT test module is compiled in both the binary and library
+// test roots. Give it the same CFG projection and digest implementation
+// without exporting a new production library API.
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+extern crate self as orescranelift;
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+mod index_scalar_cfg;

@@ -9,7 +9,12 @@ include!("functional_pipelines_core.rs");
 use crate::frontend::{Expr, Program, validate_ast_depth};
 use std::collections::HashMap;
 
-const MAX_EXPANSION: usize = 2048;
+/// Distinguish real tuple/named source syntax from synthetic binding IR.
+/// This wrapper belongs to the executable frontend, not the AOT library.
+pub(crate) fn parse_cli_linked_native(source: &str) -> Result<(Vec<Fn>, bool), String> {
+    validate_source_envelope(source)?;
+    Parser::new(source, LINKED_MAX_ARITY)?.parse_with_source_route()
+}
 
 impl Raw {
     fn requires_tuple_lowering(&self) -> bool {
@@ -20,6 +25,7 @@ impl Raw {
             Self::Add(a, b)
             | Self::Sub(a, b)
             | Self::Mul(a, b)
+            | Self::Div(a, b)
             | Self::Eq(a, b)
             | Self::Ne(a, b)
             | Self::BitAnd(a, b)
@@ -56,6 +62,7 @@ fn has_named_boolean_call(expr: &Raw) -> bool {
         Raw::Add(a, b)
         | Raw::Sub(a, b)
         | Raw::Mul(a, b)
+        | Raw::Div(a, b)
         | Raw::Eq(a, b)
         | Raw::Ne(a, b)
         | Raw::BitAnd(a, b)
@@ -82,7 +89,6 @@ pub(crate) fn requires_named_boolean_lowering(functions: &[Fn]) -> bool {
         has_named_boolean_call(&f.result) || f.locals.iter().any(|(_, v)| has_named_boolean_call(v))
     })
 }
-
 
 struct Lower<'a> {
     functions: &'a HashMap<String, Fn>,
@@ -143,6 +149,7 @@ impl Lower<'_> {
                 Box::new(self.lowered(a, env, used, order, depth + 1)?),
                 Box::new(self.lowered(b, env, used, order, depth + 1)?),
             ),
+            Raw::Div(_, _) => return Err("E_PIPE_DIV_REQUIRES_LINKED_NATIVE".into()),
             Raw::Call(name, args) => {
                 let mut params = Vec::new();
                 for arg in args {
@@ -241,6 +248,7 @@ pub(crate) fn parse_generic_identity(source: &str) -> Result<Option<Program>, St
         tokens,
         at: 0,
         max_arity: 1,
+        source_tuple_or_named: false,
     };
     let mut functions = Vec::new();
     let mut formals = HashMap::<String, (String, String)>::new();
@@ -301,6 +309,7 @@ pub(crate) fn parse_generic_identity(source: &str) -> Result<Option<Program>, St
                 tokens: normalized,
                 at: 0,
                 max_arity: 1,
+                source_tuple_or_named: false,
             };
             let result = expression.expr(0, 0, None)?;
             if expression.peek() != "<eof>" {
@@ -369,7 +378,6 @@ pub(crate) fn parse_generic_identity(source: &str) -> Result<Option<Program>, St
     }
 }
 
-
 /// Admit only a closed scalar expression, and rewrite its lexical self
 /// identity before the ordinary native call-graph checker sees the body.
 fn close_named(
@@ -414,6 +422,7 @@ pub(crate) fn parse_named_recursive(source: &str) -> Result<Option<Vec<Fn>>, Str
         tokens,
         at: 0,
         max_arity: 1,
+        source_tuple_or_named: false,
     };
     p.need("pub")?;
     p.need("fnc")?;
@@ -556,7 +565,6 @@ pub(crate) fn parse_named_recursive(source: &str) -> Result<Option<Vec<Fn>>, Str
         },
     ]))
 }
-
 
 fn compile_functions(functions: Vec<Fn>) -> Result<Program, String> {
     if functions.len() > 16 {
