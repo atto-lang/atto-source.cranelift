@@ -172,6 +172,20 @@
       "sat"
     ]
   },
+  "linked-aot-generation-size-v1.smt2": {
+    "blob": "8dc9ce69947377b73e6d97139b09b3da3d14d5cb",
+    "unsat": 4,
+    "sat": 3,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
   "linked-aot-link-publication.smt2": {
     "blob": "db80feffb2a43644b6b7b8dd7495c19c9b347937",
     "unsat": 5,
