@@ -357,3 +357,27 @@ fn set_parameter_and_checked_compound_versions() {
         refuses(source, &["40"], diagnostic);
     }
 }
+
+#[test]
+fn synthetic_linked_bindings_do_not_change_primary_scalar_dispatch() {
+    accepts(
+        "fnc main(x:int):int{int a=x+2;return a;}",
+        &["40"],
+        "42\n",
+    );
+    refuses(
+        "fnc main():int{int a=a;return a;}",
+        &[],
+        "unbound",
+    );
+    refuses(
+        "fnc main():int{int unused=9223372036854775807+1;return 42;}",
+        &[],
+        "E_CONST_OVERFLOW",
+    );
+    // A real tuple pipeline still needs the linked native route.
+    let out = guest("fnc main():int{return (20,22) |> |(a,b)| -> a+b;}", "atto", &[]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(out.stdout, b"42\n");
+    assert!(out.stderr.is_empty());
+}

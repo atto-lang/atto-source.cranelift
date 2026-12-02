@@ -370,6 +370,43 @@ mod tests {
         println!("CLIF_CHECKED_MEMORY|failed_link=preserved|hit_validated=pass|guest=42/43");
     }
     #[test]
+    fn linear_int_set_native_and_rejections() {
+        let mut session = LinkedObjectSession::default();
+        for (source, expected, status) in [
+            ("pub fnc main(): int { let int x = 40; set x = x + 2; return x; }", 42, 0),
+            ("pub fnc main(): int { const int a = 19; int b = 2; let int x = a; set x = x + b; set x = x + x; return x; }", 42, 0),
+            ("pub fnc main(): int { let int x = 40; if true then return x + 2; fi set x = 9223372036854775807 + 1; return x; }", 42, 0),
+            ("pub fnc main(): int { let int x = 40; if false then return x + 2; fi set x = 9223372036854775807 + 1; return x; }", -99, 1),
+            ("pub fnc main(): int { let int x = 1; set x = 9223372036854775807 + 1; return 42; }", -99, 1),
+            ("pub fnc main(): int { let int x = 40; set x = x + 1; if x neq 41 then return 1; fi set x = x + 1; return x; }", 42, 0),
+        ] {
+            let cold = session.build(source, true).unwrap_or_else(|e| panic!("{source}: {e}"));
+            assert!(cold.objects.iter().all(|o| o.starts_with(b"\x7fELF")));
+            run(&cold, expected, status);
+            let warm = session.build(source, false).unwrap();
+            assert_eq!(warm.compiled, 0);
+            assert_eq!(warm.objects, cold.objects);
+            run(&warm, expected, status);
+        }
+        for (source, diagnostic) in [
+            ("pub fnc main(): int { const int x = 1; set x = 42; return x; }", "E_IMMUTABLE"),
+            ("pub fnc main(): int { int x = 1; set x = 42; return x; }", "E_IMMUTABLE"),
+            ("pub fnc main(): int { val x = 1; set x = 42; return x; }", "E_IMMUTABLE"),
+            ("fnc f(int x): int { set x = 42; return x; } pub fnc main(): int { return f(1); }", "E_IMMUTABLE"),
+            ("pub fnc main(): int { set x = 42; return 42; }", "E_UNBOUND"),
+            ("pub fnc main(): int { let int x = 1; set x = true; return x; }", "E_LINK_PATTERN_ELEMENT_TYPE"),
+            ("pub fnc main(): int { let int x = true; return 42; }", "E_LINK_PATTERN_ELEMENT_TYPE"),
+            ("pub fnc main(): int { let int x = 1; x = 42; return x; }", "E_PIPE_PARSE"),
+            ("pub fnc main(): int { let int x = 1; if true then set x = 42; return x; fi return x; }", "E_PIPE_PARSE"),
+            ("pub fnc main(): int { let int x = 1; let int x = 42; return x; }", "E_LINK_DUP_LOCAL"),
+        ] {
+            let e = session.build(source, true).err().expect("unexpected admission");
+            assert!(e.contains(diagnostic), "{source}: {e}");
+        }
+        println!("LINEAR_INT_SET_PASS native_executions=12 rejections=10");
+    }
+
+    #[test]
     fn ordered_int_bindings_compute_fixture() {
         let source = format!("{}\npub fnc main(): int {{ return vrtl_compute_fixture(); }}\n",
             include_str!("../tests/vrtl-ordered-bindings/compute.atto"));
