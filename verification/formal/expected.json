@@ -57,6 +57,11 @@
       "sat"
     ]
   },
+  "conditional-selector-membership-v1.smt2": {
+    "blob": "2de3897ca63f60945398c268a6542d958246a48c",
+    "unsat": 64,
+    "sat": 4
+  },
   "continuation-fence-v1.smt2": {
     "blob": "3920576ff7d12bbbf55991000995aedc1c8368b8",
     "unsat": 9,
