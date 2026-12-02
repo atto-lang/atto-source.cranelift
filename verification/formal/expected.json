@@ -57,6 +57,27 @@
       "sat"
     ]
   },
+  "conditional-selector-evaluation-order-v1.smt2": {
+    "blob": "750850249830bf7c9855c3c68c05f18959b432cd",
+    "unsat": 10,
+    "sat": 4,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
   "conditional-selector-membership-v1.smt2": {
     "blob": "2de3897ca63f60945398c268a6542d958246a48c",
     "unsat": 64,
