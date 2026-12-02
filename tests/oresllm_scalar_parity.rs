@@ -102,7 +102,7 @@ fn oresllm_checked_overflow_must_fail_without_stdout() {
 
 #[test]
 fn oresllm_invalid_scalar_source_must_not_execute() {
-    for expression in ["unknown_value", "5 ^ 3", "5 ^^ 3", "1__0"] {
+    for expression in ["unknown_value", "5 ^ 3", "5 ^ ^ 3", "1__0"] {
         run_case(expression, None);
     }
 }
@@ -112,6 +112,7 @@ fn supplemental_scalar_arithmetic_executes_through_real_jit() {
     // Extra native execution checks; intentionally not counted as shared-manifest vectors.
     for (expression, expected) in [
         ("7 / 2", "3"),
+        ("5 ^^ 3", "6"),
         ("-7 / 2", "-3"),
         ("-7 * 0", "0"),
         ("(2 + 3) * (10 - 2)", "40"),

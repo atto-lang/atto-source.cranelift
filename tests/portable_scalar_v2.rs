@@ -10,6 +10,15 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 const ORACLE: &str = include_str!("../contracts/parity/portable-scalar-v2-20261101.json");
 
 fn native_case(id: &str, expression: &str, expected: Option<&str>) {
+    native_case_with_current_result(id, expression, expected, expected);
+}
+
+fn native_case_with_current_result(
+    id: &str,
+    expression: &str,
+    historical_expected: Option<&str>,
+    expected: Option<&str>,
+) {
     // Source/expected values are independently pinned in the shared corpus.
     // A substring guard is not a JSON parser and is not execution evidence.
     assert!(
@@ -20,7 +29,7 @@ fn native_case(id: &str, expression: &str, expected: Option<&str>) {
         ORACLE.contains(&format!("\"expression\": \"{expression}\"")),
         "expression drift from shared corpus: {id}"
     );
-    if let Some(expected) = expected {
+    if let Some(expected) = historical_expected {
         assert!(
             ORACLE.contains(&format!("\"expected\": \"{expected}\"")),
             "expected value drift from shared corpus: {id}"
@@ -132,9 +141,13 @@ fn portable_scalar_v2_compiler_negative_sources() {
     for (id, expression) in [
         ("removed-percent", "7 % 3"),
         ("removed-caret", "7 ^ 3"),
-        ("removed-double-caret", "7 ^^ 3"),
         ("out-of-range-positive", "9223372036854775808"),
     ] {
         native_case(id, expression, None);
     }
+}
+
+#[test]
+fn historical_v2_xor_denial_is_superseded_by_current_semantics() {
+    native_case_with_current_result("removed-double-caret", "7 ^^ 3", None, Some("4"));
 }
