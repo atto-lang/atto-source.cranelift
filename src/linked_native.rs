@@ -9,3 +9,7 @@
 
 include!("linked_native_core.rs");
 include!("linked_native_jit.rs");
+
+#[path = "linked_native_object.rs"]
+mod closed_object;
+pub(crate) use closed_object::emit_closed_object;

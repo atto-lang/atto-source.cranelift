@@ -16,6 +16,27 @@ pub(crate) fn parse_cli_linked_native(source: &str) -> Result<(Vec<Fn>, bool), S
     Parser::new(source, LINKED_MAX_ARITY)?.parse_with_source_route()
 }
 
+// Select only the bounded closed multi-function conditional-return profile.
+// Lexical tokens (not substring counts) distinguish the actual markers from
+// comments. Once selected, parse/validate/emit errors must not fall back.
+pub(crate) fn parse_cli_conditional_linked_native(source: &str) -> Result<Option<Vec<Fn>>, String> {
+    validate_source_envelope(source)?;
+    let tokens = match lex(source) {
+        Ok(tokens) => tokens,
+        Err(_) => return Ok(None),
+    };
+    if !tokens.iter().any(|t| matches!(t.as_str(), "^?" | "return?" | "^?=" | "return?="))
+        || tokens.iter().filter(|t| t.as_str() == "fnc").count() < 2
+    {
+        return Ok(None);
+    }
+    let functions = Parser::new(source, LINKED_MAX_ARITY)?.parse()?;
+    if functions.len() < 2 {
+        return Err("E_LINK_CONDITIONAL_GRAPH".into());
+    }
+    Ok(Some(functions))
+}
+
 impl Raw {
     fn requires_tuple_lowering(&self) -> bool {
         match self {

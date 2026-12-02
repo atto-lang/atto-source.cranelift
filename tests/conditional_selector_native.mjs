@@ -19,6 +19,9 @@ function execute(c,expected,status){
   assert.equal(emitted.status,0,emitted.stderr.toString());
   assert.equal(emitted.stderr.length,0,c.id);
   assert.ok(emitted.stdout.length,c.id);
+  const repeat=invoke(compiler,['emit-object',source]);
+  assert.equal(repeat.status,0,repeat.stderr.toString());
+  assert.deepEqual(repeat.stdout,emitted.stdout,c.id+' deterministic object');
   writeFileSync(object,emitted.stdout);
   const value=BigInt(expected);
   const literal=value===-(1n<<63n)?'INT64_MIN':'('+value.toString()+'LL)';

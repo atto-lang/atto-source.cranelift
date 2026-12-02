@@ -471,6 +471,15 @@ fn run() -> Result<(), String> {
             .write_all(&object)
             .map_err(|e| e.to_string());
     }
+    // This is a closed, validated scalar graph, not the imported-module
+    // cache/JIT lane. The entire object is built before any bytes are written.
+    if mode == "emit-object"
+        && path.extension().and_then(|ext| ext.to_str()) == Some("atto")
+        && let Some(functions) = functional_pipelines::parse_cli_conditional_linked_native(source)?
+    {
+        let object = linked_native::emit_closed_object(&functions)?;
+        return std::io::stdout().lock().write_all(&object).map_err(|e| e.to_string());
+    }
     let generic_program = functional_pipelines::parse_generic_identity(source)?;
     if generic_program.is_some() && !matches!(mode.as_str(), "check" | "ir" | "run" | "emit-object")
     {
