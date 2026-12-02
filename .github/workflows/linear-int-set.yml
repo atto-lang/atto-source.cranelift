@@ -29,7 +29,7 @@ jobs:
           trap 'rm -f "$log"' EXIT
           cargo test --locked --lib linear_int_set -- --nocapture --test-threads=1 | tee "$log"
           grep -Eq '^test result: ok\. 1 passed; 0 failed;' "$log"
-          grep -F 'LINEAR_INT_SET_PASS native_executions=12 rejections=10' "$log"
+          grep -F 'LINEAR_INT_SET_PASS native_executions=22 rejections=10' "$log"
           cargo test --locked --lib
           cargo test --locked --bin orescranelift
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"

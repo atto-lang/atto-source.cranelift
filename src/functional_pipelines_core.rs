@@ -701,7 +701,9 @@ impl Parser {
                     self.need("int")?;
                 }
                 let name = self.name()?;
-                if visible.iter().any(|(n, _)| n == &name) {
+                // A let introduces a new lexical binding, while an immutable
+                // declaration cannot duplicate an existing binding in this scope.
+                if !mutable && visible.iter().any(|(n, _)| n == &name) {
                     return Err("E_LINK_DUP_LOCAL".into());
                 }
                 self.need("=")?;
@@ -812,7 +814,9 @@ impl Parser {
             });
         }
         if !self.eat("if") {
-            self.need("return")?;
+            if !self.eat("return") {
+                self.need("^")?;
+            }
             let value = self.expr(0, 0, None)?;
             self.need(";")?;
             return Ok(ReturnFlow::Return(value));

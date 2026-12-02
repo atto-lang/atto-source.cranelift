@@ -40,4 +40,13 @@ jobs:
           EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD_SHA"
       - name: Run actual scalar JIT guest rejection suite
-        run: cargo test --locked --test cli unsupported_suspension_and_critical_syntax_fail_closed_before_jit -- --exact
+        shell: bash
+        run: |
+          set -euo pipefail
+          for case in unsupported_suspension_and_critical_syntax_fail_closed_before_jit unmarked_explicit_await_never_executes_as_scalar_identity; do
+            log="$(mktemp)"
+            cargo test --locked --test cli "$case" -- --exact --nocapture | tee "$log"
+            grep -F "test $case ... ok" "$log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed;' "$log"
+            rm -f "$log"
+          done

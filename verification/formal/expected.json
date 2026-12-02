@@ -62,6 +62,87 @@
     "unsat": 9,
     "sat": 3
   },
+  "dsp-greedy-quotient-v1.smt2": {
+    "blob": "942ad4e229d2c0cbd827b9b6060bda75f880b360",
+    "unsat": 4,
+    "sat": 2,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat"
+    ]
+  },
+  "dsp-product-comparison-v1.smt2": {
+    "blob": "678a308d5d7e6f9fd8892e09ef9dba3a750b3aad",
+    "unsat": 4,
+    "sat": 2,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat"
+    ]
+  },
+  "dsp-rolling-bounds-v1.smt2": {
+    "blob": "8a8884b6bc73621d711434463faec9ffc422abd7",
+    "unsat": 5,
+    "sat": 2,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat"
+    ]
+  },
+  "dsp-signed-bits-v1.smt2": {
+    "blob": "ed654e30386c31f45295578ff618f1cb6917f8a5",
+    "unsat": 6,
+    "sat": 2,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat"
+    ]
+  },
+  "incremental-object-session.smt2": {
+    "blob": "2abd9ba58ad70316ae927a1ad25ea85e65684e91",
+    "unsat": 4,
+    "sat": 1,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat"
+    ]
+  },
+  "linked-aot-byte-framing-v1.smt2": {
+    "blob": "568c8c83881c0c529a7e3fa5c3b243c001bd872d",
+    "unsat": 4,
+    "sat": 3,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "unsat",
+      "sat",
+      "unsat"
+    ]
+  },
   "linked-aot-checked-memory.smt2": {
     "blob": "b2d8eb53f026d55c5942084a87a2549e9ec338ea",
     "unsat": 5,
@@ -72,6 +153,35 @@
       "unsat",
       "unsat",
       "unsat",
+      "sat",
+      "sat"
+    ]
+  },
+  "linked-aot-full-direct-abi-v1.smt2": {
+    "blob": "b9add13e511d4829c72a447d97ba2fdf61afb9ad",
+    "unsat": 6,
+    "sat": 2,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat"
+    ]
+  },
+  "linked-aot-generation-size-v1.smt2": {
+    "blob": "8dc9ce69947377b73e6d97139b09b3da3d14d5cb",
+    "unsat": 4,
+    "sat": 3,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
       "sat",
       "sat"
     ]
@@ -91,6 +201,51 @@
     "unsat": 3,
     "sat": 2
   },
+  "linked-int-shadow-v1.smt2": {
+    "blob": "0d6b1e44b85ac976f7b117154187f69d8d20e3b5",
+    "unsat": 4,
+    "sat": 2,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat"
+    ]
+  },
+  "linked-publication-crash-v1.smt2": {
+    "blob": "8364549987c92f3bca7eee13838e96c3d0b6bf31",
+    "unsat": 6,
+    "sat": 5,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
+  "linked-publication-outcomes-v1.smt2": {
+    "blob": "30e25e92dab60c555d68393061e53680b66b5636",
+    "unsat": 3,
+    "sat": 4,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
   "mailbox-lifecycle-v1.smt2": {
     "blob": "ac1d323eae625024ba36403b15f337c68754d4fb",
     "unsat": 9,
@@ -106,6 +261,19 @@
     "unsat": 7,
     "sat": 5
   },
+  "readonly-receipt-rank-v1.smt2": {
+    "blob": "22e1bb159291441b7139ea2f2afc74114cb970e3",
+    "unsat": 4,
+    "sat": 2,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat"
+    ]
+  },
   "receipt-gate-v1.smt2": {
     "blob": "fe0b7ba828d5857f3afb8e88c701a4a12b6219e3",
     "unsat": 8,
@@ -120,6 +288,18 @@
     "blob": "ef41194a6d22f1796068265f2085636f1645cdd7",
     "unsat": 9,
     "sat": 5
+  },
+  "semantic-native-object-reuse.smt2": {
+    "blob": "ab4b2c58e8f14470080b137793ca522e21b4a6e3",
+    "unsat": 4,
+    "sat": 1,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat"
+    ]
   },
   "ssa-slot-transfer-v1.smt2": {
     "blob": "3eb1125ca67aea06d86aa89c70a360776c049797",

@@ -1,5 +1,5 @@
 //! Stage-0 Cranelift is scalar-only. Never compile unsupported async/actor
-//! syntax into a scalar JIT value or silently interpret `await` as a no-op.
+//! syntax into a scalar JIT value or native object, or interpret `await` as a no-op.
 //! These are actual CLI source->parser->backend admission tests, not a
 //! continuation implementation or a proof of LLVM actor-runtime parity.
 use std::path::PathBuf;
@@ -7,15 +7,21 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
+const MODES: [&str; 3] = ["run", "ir", "emit-object"];
 struct Fixture(PathBuf);
 impl Fixture {
     fn new(source: &str) -> Self {
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "orescranelift-continuation-denial-{}-{}.ores",
-            std::process::id(),
-            n
-        ));
+        // On macOS the temporary directory can have a symlinked ancestor. Use
+        // the actual directory so admission reaches the no-follow frontend.
+        let path = std::env::temp_dir()
+            .canonicalize()
+            .expect("resolve fixture directory")
+            .join(format!(
+                "orescranelift-continuation-denial-{}-{}.atto",
+                std::process::id(),
+                n
+            ));
         std::fs::write(&path, source).expect("write isolated source fixture");
         Self(path)
     }
@@ -35,7 +41,7 @@ fn run(mode: &str, source: &str) -> std::process::Output {
 }
 
 #[test]
-fn unsupported_continuations_fail_closed_in_both_jit_and_ir_modes() {
+fn unsupported_continuations_fail_closed_in_jit_ir_and_native_object_modes() {
     // Keep this list deliberately broader than the currently implemented
     // scalar grammar. These must remain unsupported until fully checked
     // suspension frames, actor ownership and scheduler lowering exist.
@@ -43,6 +49,14 @@ fn unsupported_continuations_fail_closed_in_both_jit_and_ir_modes() {
         "pub async fnc main():int{return 42;}",
         "fnc main():int{return await 42;}",
         "fnc main():int{return (await 1);}",
+        "pub suspends fnc main():int { await sleep(1ms); return 42; }",
+        "fnc main():int { readch pipe; return 42; }",
+        "fnc main():int { writech pipe, 42; return 42; }",
+        "fnc main():int { pipe << 42; return 42; }",
+        "fnc main():int { pipe >> val value; return 42; }",
+        "async gen* values():AsyncIterator<int> { yield 42; return; } fnc main():int { return 42; }",
+        "fnc main():int { critical gate { return 42; } return 0; }",
+        "fnc main():int { rt cooperate; return 42; }",
         "fnc main():int{return spawn Worker();}",
         "fnc main():int{return trap worker.send(1);}",
         "fnc main():int{return rt borrow x;}",
@@ -54,7 +68,7 @@ fn unsupported_continuations_fail_closed_in_both_jit_and_ir_modes() {
         "fnc main():int{return actor.get_done();}",
     ];
     for (i, source) in UNSUPPORTED.iter().enumerate() {
-        for mode in ["run", "ir"] {
+        for mode in MODES {
             let out = run(mode, source);
             assert_eq!(
                 out.status.code(),
@@ -63,7 +77,7 @@ fn unsupported_continuations_fail_closed_in_both_jit_and_ir_modes() {
             );
             assert!(
                 out.stdout.is_empty(),
-                "case {i} {mode}: emitted CLIF IR or guest value"
+                "case {i} {mode}: emitted an artifact or guest value"
             );
             let err = String::from_utf8_lossy(&out.stderr);
             assert!(
@@ -88,6 +102,11 @@ fn awaited_words_inside_comments_do_not_block_scalar_guest_execution() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(out.stdout, b"42\n");
+    let object = run("emit-object", source);
+    assert!(
+        object.status.success() && !object.stdout.is_empty(),
+        "{object:?}"
+    );
 }
 
 #[test]
@@ -99,7 +118,7 @@ fn exact_mixed_counted_sources_and_contextual_headers_fail_closed() {
         include_str!("fixtures/select-source-v2/counted-mixed-zero.atto"),
     ];
     for source in sources {
-        for mode in ["run", "ir"] {
+        for mode in MODES {
             let out = run(mode, source);
             assert_eq!(
                 out.status.code(),
@@ -119,7 +138,7 @@ fn exact_mixed_counted_sources_and_contextual_headers_fail_closed() {
             let source = format!(
                 "fnc main():int{{return {prefix}{header} over when readch c: int n -> {{ return n; }} end;}}"
             );
-            for mode in ["run", "ir"] {
+            for mode in MODES {
                 let out = run(mode, &source);
                 assert_eq!(out.status.code(), Some(1), "{source}: {mode}");
                 assert!(out.stdout.is_empty(), "{source}: {mode}: artifact");

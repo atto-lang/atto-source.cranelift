@@ -1,0 +1,32 @@
+name: Linked cache publication abstract interleavings
+on:
+  pull_request:
+    paths:
+      - 'verification/formal/linked-publication-interleavings-v1.mjs'
+      - 'src/compiler_artifact_store.rs'
+      - 'src/compiler_artifact_store/authority.rs'
+      - '.github/workflows/linked-publication-interleavings-v1.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  model:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
+      - name: Execute exact abstract model
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          git log -1 --format='%H %T'
+          test "$(git hash-object verification/formal/linked-publication-interleavings-v1.mjs)" = 2f3c34b568014fbe888d525fcf398e76f1fae296
+          node verification/formal/linked-publication-interleavings-v1.mjs
