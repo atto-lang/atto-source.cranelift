@@ -1161,7 +1161,12 @@ fn has_unsupported_actor_surface(text: &str, detect_pipe: bool) -> bool {
 // This bounded, iterative traversal rejects an oversized constructed AST.
 fn validate_ast_depth(root: &Expr) -> Result<(), String> {
     let mut pending: Vec<(&Expr, usize)> = vec![(root, 1)];
+    let mut nodes = 0;
     while let Some((expr, level)) = pending.pop() {
+        nodes += 1;
+        if nodes > MAX_NODES {
+            return Err("expression node budget exceeded".into());
+        }
         if level > MAX_DEPTH {
             return Err("expression depth budget exceeded".into());
         }
@@ -1202,6 +1207,38 @@ fn validate_numeric_trap(root: &Expr) -> Result<(), String> {
             | Expr::Div(left, right) | Expr::BitXor(left, right)
             | Expr::BitAnd(left, right) | Expr::BitOr(left, right)
             | Expr::NamedRem(left, right) | Expr::NamedMod(left, right) => {
+                pending.push(left);
+                pending.push(right);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Public Program values may be constructed or mutated after parsing.
+/// Revalidate the bounded scalar and tagged-result admission before lowering.
+pub(crate) fn validate_codegen_program(program: &Program) -> Result<(), String> {
+    let arity = program.parameters.len();
+    if arity > MAX_PARAMS {
+        return Err("too many scalar parameters".into());
+    }
+    validate_ast_depth(&program.result)?;
+    if program.trapped_numeric {
+        validate_numeric_trap(&program.result)?;
+    }
+    let mut pending = vec![&program.result];
+    while let Some(expr) = pending.pop() {
+        match expr {
+            Expr::Param(index) if *index >= arity => {
+                return Err("scalar parameter index outside declared arity".into());
+            }
+            Expr::Literal(_) | Expr::Param(_) => {}
+            Expr::Neg(inner) | Expr::ShiftRight8(inner) => pending.push(inner),
+            Expr::Add(left, right) | Expr::Sub(left, right) | Expr::Mul(left, right)
+            | Expr::Div(left, right) | Expr::BitXor(left, right)
+            | Expr::BitAnd(left, right) | Expr::BitOr(left, right)
+            | Expr::NamedRem(left, right) | Expr::NamedMod(left, right)
+            | Expr::NamedPow(left, right) => {
                 pending.push(left);
                 pending.push(right);
             }

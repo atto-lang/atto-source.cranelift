@@ -284,20 +284,27 @@ fn validate_ir(
 }
 
 fn prepare_ir(source: &Program) -> Result<(JITModule, cranelift_codegen::Context, cranelift_module::FuncId), String> {
+    crate::frontend::validate_codegen_program(source)?;
     let builder = JITBuilder::new(default_libcall_names()).map_err(|e| e.to_string())?;
     let mut module = JITModule::new(builder);
     let mut sig = module.make_signature();
-    // Stable internal entry ABI: four i64 values + output pointer -> i32 status.
-    // 0 succeeds; 1 is checked overflow, 2 divisor zero, 3 negative exponent.
-    // All failures leave output unchanged.
+    // Four i64 inputs and a typed-by-entry output pointer -> i32 status.
+    // Scalar: one output slot; nonzero status preserves it.
+    // Numeric Result: three slots; captured ordinary errors return status zero.
+    // Escaping failures preserve output for both entry kinds.
     for _ in 0..4 {
         sig.params.push(AbiParam::new(types::I64));
     }
     sig.params
         .push(AbiParam::new(module.target_config().pointer_type()));
     sig.returns.push(AbiParam::new(types::I32));
+    let entry_name = if source.trapped_numeric {
+        "oreslang_numeric_result_entry"
+    } else {
+        "oreslang_scalar_entry"
+    };
     let id = module
-        .declare_function("oreslang_scalar_entry", Linkage::Local, &sig)
+        .declare_function(entry_name, Linkage::Local, &sig)
         .map_err(|e| e.to_string())?;
     let mut ctx = module.make_context();
     ctx.func.signature = sig;
@@ -485,6 +492,73 @@ mod verification_tests {
         }
         assert_eq!(compiled.run(&[4, 2, 0, 0, 0]), Err("too many runtime arguments".into()));
         assert_eq!(compiled.run(&[4, 2]), Ok(42), "failed admission cannot corrupt native state");
+    }
+
+    #[test]
+    fn constructed_program_is_revalidated_before_ir_or_jit() {
+        fn reject(program: &Program, reason: &str) {
+            assert!(render_ir(program).unwrap_err().contains(reason));
+            match compile(program) {
+                Err(error) => assert!(error.contains(reason), "{error}"),
+                Ok(_) => panic!("invalid constructed program was compiled"),
+            }
+        }
+        let mut p = crate::frontend::parse("fnc main(a:int):int{return a;}").unwrap();
+        p.result = Expr::Param(1);
+        reject(&p, "outside declared arity");
+        p.result = Expr::Param(usize::MAX);
+        reject(&p, "outside declared arity");
+        p.result = Expr::Literal(1);
+        p.parameters = vec!["x".into(); 5];
+        reject(&p, "too many scalar parameters");
+
+        let mut p = crate::frontend::parse("fnc main():int{return Integer.pow(2,3);}").unwrap();
+        p.trapped_numeric = true;
+        reject(&p, "E_NUMERIC_TRAP_UNSUPPORTED");
+
+        let mut p = crate::frontend::parse("fnc main():int{return 1;}").unwrap();
+        for _ in 0..129 {
+            p.result = Expr::Neg(Box::new(p.result));
+        }
+        reject(&p, "depth budget");
+
+        fn balanced(depth: u32) -> Expr {
+            if depth == 0 {
+                Expr::Literal(0)
+            } else {
+                Expr::Add(Box::new(balanced(depth - 1)), Box::new(balanced(depth - 1)))
+            }
+        }
+        p.result = balanced(12);
+        reject(&p, "node budget");
+    }
+
+    #[test]
+    fn native_output_layout_canaries_and_entry_kind() {
+        type Entry = unsafe extern "C" fn(i64, i64, i64, i64, *mut i64) -> i32;
+        const CANARY: i64 = 0x1122_3344_5566_7788;
+        for (source, tagged, args, expected_status, expected) in [
+            ("fnc main(a:int,b:int):int{return a/b;}", false, [84,2], 0, [42,CANARY,CANARY]),
+            ("fnc main(a:int,b:int):int{return a/b;}", false, [84,0], 2, [CANARY,CANARY,CANARY]),
+            ("fnc main(a:int,b:int):Result<int,Error>{return trap! (a/b);}", true, [-7,3], 0, [0,-2,0]),
+            ("fnc main(a:int,b:int):Result<int,Error>{return trap! (a/b);}", true, [84,0], 0, [1,0,DIVISION_BY_ZERO]),
+            ("fnc main(a:int,b:int):Result<int,Error>{return trap! (a/b);}", true, [i64::MIN,-1], 0, [1,0,ARITHMETIC_OVERFLOW]),
+        ] {
+            let program = crate::frontend::parse(source).unwrap();
+            let compiled = compile(&program).unwrap();
+            let entry: Entry = unsafe {
+                std::mem::transmute(compiled.module.get_finalized_function(compiled.id))
+            };
+            let mut words = [CANARY; 5];
+            let status = unsafe { entry(args[0],args[1],0,0,words[1..4].as_mut_ptr()) };
+            assert_eq!(status, expected_status, "{source}");
+            assert_eq!(words, [CANARY,expected[0],expected[1],expected[2],CANARY], "{source}");
+            if tagged {
+                assert!(compiled.run(&args).is_err());
+            } else {
+                assert!(compiled.run_numeric_result(&args).is_err());
+            }
+        }
     }
 
     #[test]
