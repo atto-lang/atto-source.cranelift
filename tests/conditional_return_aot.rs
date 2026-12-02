@@ -53,11 +53,19 @@ fn conditional_aot_terminal_value_fault_and_atomic_output() {
         cases.push((body, 0, if terminal == 16 { 7 } else { 42 }));
     }
     cases.extend([
-        ("val a=42; ^? a; ^? 1/0; return 7;".to_owned(),0,42),
-        ("val a=7; const b=35; ^? a-7; return a+b;".to_owned(),0,42),
-        ("val a=7; val b=a+35; return?=[0,42] a-7; return b;".to_owned(),0,0),
-        ("val a=7; val b=a+35; return?=[1,42] a; ^? b; return a;".to_owned(),0,42),
-        ("val a=7; ^? a-7; return 1/0;".to_owned(),2,0),
+        ("val a=42; ^? a; ^? 1/0; return 7;".to_owned(), 0, 42),
+        ("val a=7; const b=35; ^? a-7; return a+b;".to_owned(), 0, 42),
+        (
+            "val a=7; val b=a+35; return?=[0,42] a-7; return b;".to_owned(),
+            0,
+            0,
+        ),
+        (
+            "val a=7; val b=a+35; return?=[1,42] a; ^? b; return a;".to_owned(),
+            0,
+            42,
+        ),
+        ("val a=7; ^? a-7; return 1/0;".to_owned(), 2, 0),
     ]);
     for (index, (body, status, value)) in cases.iter().enumerate() {
         fs::write(&src, format!("pub fnc main(): int {{ {body} }}")).unwrap();
