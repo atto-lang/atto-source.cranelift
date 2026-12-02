@@ -1,0 +1,117 @@
+{
+  "schemaVersion": 1,
+  "feature": "conditional-return-v1-boundaries",
+  "status": "test-target-not-backend-receipt",
+  "cases": [
+    {
+      "id": "ordinary-ternary",
+      "source": "pub fnc main(): int { return true ? 42 : 7; }\n",
+      "expect": "accept",
+      "expectedReturn": 42
+    },
+    {
+      "id": "long-prefix-ternary",
+      "source": "pub fnc main(): int { return? true ? 42 : 0; return 7; }\n",
+      "expect": "accept",
+      "expectedReturn": 42
+    },
+    {
+      "id": "short-prefix-fallthrough",
+      "source": "pub fnc main(): int { ^? false ? 99 : 0; return 42; }\n",
+      "expect": "accept",
+      "expectedReturn": 42
+    },
+    {
+      "id": "explicit-long-ternary",
+      "source": "pub fnc main(): int { return?=[42,99] true ? 42 : 0; return 7; }\n",
+      "expect": "accept",
+      "expectedReturn": 42
+    },
+    {
+      "id": "explicit-zero-ternary",
+      "source": "pub fnc main(): int { ^?=0 false ? 42 : 0; return 7; }\n",
+      "expect": "accept",
+      "expectedReturn": 0
+    },
+    {
+      "id": "adjacent-inner-ternary",
+      "source": "pub fnc main(): int { ^? true?42:0; return 7; }\n",
+      "expect": "accept",
+      "expectedReturn": 42
+    },
+    {
+      "id": "comment-after-marker",
+      "source": "pub fnc main(): int { ^?/* comment */ true ? 42 : 0; return 7; }\n",
+      "expect": "accept",
+      "expectedReturn": 42
+    },
+    {
+      "id": "nested-ternary",
+      "source": "pub fnc main(): int { return? false ? 9 : true ? 42 : 0; return 7; }\n",
+      "expect": "accept",
+      "expectedReturn": 42
+    },
+    {
+      "id": "explicit-reject-fallthrough",
+      "source": "pub fnc main(): int { return?=[1,42] false ? 42 : 7; return 42; }\n",
+      "expect": "accept",
+      "expectedReturn": 42
+    },
+    {
+      "id": "ordinary-zero-return",
+      "source": "pub fnc main(): int { return true ? 0 : 42; }\n",
+      "expect": "accept",
+      "expectedReturn": 0
+    },
+    {
+      "id": "comment-gap-long",
+      "source": "pub fnc main(): int { return /* gap */ ? true ? 42 : 0; return 1; }\n",
+      "expect": "reject"
+    },
+    {
+      "id": "comment-gap-short",
+      "source": "pub fnc main(): int { ^/* gap */? true ? 42 : 0; return 1; }\n",
+      "expect": "reject"
+    },
+    {
+      "id": "newline-gap-long",
+      "source": "pub fnc main(): int { return\n? true ? 42 : 0; return 1; }\n",
+      "expect": "reject"
+    },
+    {
+      "id": "tab-gap-short",
+      "source": "pub fnc main(): int { ^\t? true ? 42 : 0; return 1; }\n",
+      "expect": "reject"
+    },
+    {
+      "id": "equals-gap-long",
+      "source": "pub fnc main(): int { return? /* gap */ =42 42; return 1; }\n",
+      "expect": "reject"
+    },
+    {
+      "id": "equals-gap-short",
+      "source": "pub fnc main(): int { ^?/* gap */=42 42; return 1; }\n",
+      "expect": "reject"
+    },
+    {
+      "id": "missing-ternary-else",
+      "source": "pub fnc main(): int { ^? true ? 42; return 1; }\n",
+      "expect": "reject"
+    },
+    {
+      "id": "ternary-type-mismatch",
+      "source": "pub fnc main(): int { return? true ? 42 : false; return 1; }\n",
+      "expect": "reject"
+    },
+    {
+      "id": "expression-position-long",
+      "source": "pub fnc main(): int { val x = return? 42; return x; }\n",
+      "expect": "reject"
+    },
+    {
+      "id": "mixed-selector-scalar",
+      "source": "pub fnc main(): int { ^?= [1,true] true ? 42 : 0; return 1; }\n",
+      "expect": "reject"
+    }
+  ]
+}
