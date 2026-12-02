@@ -49,7 +49,8 @@ fn source_ordered_seq_and_scoped_shorthand_generate_actual_native_jit_values() {
         "seq! (1, 2) + 40",
         "seq! (1, Integer.bitAnd(7,3), 42)",
         "seq! (1, Integer.rem(8,3), 42)",
-        "seq! (1, 7 >> 8, 42)",
+        "seq! (1, 7 ashr 8, 42)",
+        "seq! (1, -257 ashr 8, 42)",
         "seq! (1, /* comma,is inert */ 42)",
         "seq! (1, // comma, in comment\n 42)",
         "seq! (1, 2) as int + 40",
@@ -133,6 +134,8 @@ fn malformed_seq_and_unlowered_effects_fail_before_ir_or_jit() {
         "seq! (1, rt take x)",
         "seq! (1, \"a,b\")",
         "seq! (1, await x)",
+        "seq! (1, 7 >> 8, 42)",
+        "seq! (1, 7 ashr 64, 42)",
     ]
     .iter()
     .map(|value| program(value))

@@ -1360,7 +1360,7 @@ fn native_java_v1_reserved_parameter_gate_and_scalar_controls() {
 fn odb1_native_signed_shift8_scalar_gate() {
     // Real native JIT guest checks of the ODB1 scalar byte extraction floor.
     // DOES NOT establish WAL List/Result/actor/module support.
-    let source = "fnc main(x:int):int{return x>>8;}";
+    let source = "fnc main(x:int):int{return x ashr 8;}";
     for (operand, expected) in [
         ("0", "0\n"),
         ("255", "0\n"),
@@ -1369,19 +1369,26 @@ fn odb1_native_signed_shift8_scalar_gate() {
         ("2147483647", "8388607\n"),
         ("-1", "-1\n"),
         ("-256", "-1\n"),
+        ("-257", "-2\n"),
+        ("9223372036854775807", "36028797018963967\n"),
         ("-9223372036854775808", "-36028797018963968\n"),
     ] {
         fixture(source, &[operand], true, expected);
     }
-    fixture("fnc main(x:int):int{return x+1>>8;}", &["255"], true, "1\n");
     fixture(
-        "fnc main(x:int):int{return x+1>>8;}",
+        "fnc main(x:int):int{return x+1 ashr 8;}",
+        &["255"],
+        true,
+        "1\n",
+    );
+    fixture(
+        "fnc main(x:int):int{return x+1 ashr 8;}",
         &["9223372036854775807"],
         false,
         "",
     );
     fixture(
-        "fnc main(x:int):int{return x>>8>>8;}",
+        "fnc main(x:int):int{return x ashr 8 ashr 8;}",
         &["65536"],
         true,
         "1\n",
@@ -1389,15 +1396,48 @@ fn odb1_native_signed_shift8_scalar_gate() {
     // No silent lowering of any other shift, dynamic count, float division,
     // unsigned shift or module/ADT heap features.
     for invalid in [
-        "fnc main(x:int):int{return x>>7;}",
-        "fnc main(x:int,y:int):int{return x>>y;}",
-        "fnc main(x:int):int{return x>>8+1;}",
+        "fnc main(x:int):int{return x ashr 7;}",
+        "fnc main(x:int):int{return x ashr 64;}",
+        "fnc main(x:int):int{return x>>8;}",
+        "fnc main(x:int):int{return x > > 8;}",
+        "fnc main(x:int,y:int):int{return x ashr y;}",
+        "fnc main(x:int):int{return x ashr 8+1;}",
+        "fnc main(x:int):int{return x ashr -8;}",
         "fnc main(x:int):int{return x>>>8;}",
         "fnc main(x:int):int{return x>8;}",
         "fnc main(x:int):int{return x<<8;}",
         "define module wal_frame as pub fnc main():int{return 256>>8;} end",
     ] {
-        fixture(invalid, &["256"], false, "");
+        let args: &[&str] = if invalid.contains("y:int") {
+            &["256", "8"]
+        } else if invalid.starts_with("define module") {
+            &[]
+        } else {
+            &["256"]
+        };
+        fixture(invalid, args, false, "");
+        let sequence = NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "orescranelift-shift-ir-{}-{sequence}.atto",
+            std::process::id()
+        ));
+        write_fixture_source(&path, invalid).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_orescranelift"))
+            .arg("ir")
+            .arg(&path)
+            .output()
+            .unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(output.status.code(), Some(1), "{invalid}");
+        assert!(
+            output.stdout.is_empty(),
+            "invalid shift emitted CLIF: {invalid}"
+        );
+        let diagnostic = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            diagnostic.starts_with("orescranelift: ") && !diagnostic.contains("panicked at"),
+            "{invalid}: {diagnostic}"
+        );
     }
 }
 

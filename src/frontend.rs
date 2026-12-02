@@ -2216,16 +2216,13 @@ impl<'a> Parser<'a> {
                 Token::Punct(b'-') => (1, 2, b'-'),
                 Token::Punct(b'*') => (3, 4, b'*'),
                 Token::Punct(b'/') => (3, 4, b'/'),
-                Token::Punct(b'>') if !self.unsigned_scalar => (0, 1, b'>'),
+                Token::Word("ashr") if !self.unsigned_scalar => (0, 1, b'>'),
                 _ => break,
             };
             if l_bp < min_bp {
                 break;
             }
             self.next()?;
-            if op == b'>' {
-                self.expect(Token::Punct(b'>'))?;
-            }
             let rhs = self.expr(r_bp, depth + 1)?;
             lhs = self.node(match op {
                 b'+' => Expr::Add(Box::new(lhs), Box::new(rhs)),
@@ -2234,7 +2231,7 @@ impl<'a> Parser<'a> {
                 b'/' => Expr::Div(Box::new(lhs), Box::new(rhs)),
                 b'>' => {
                     if rhs != Expr::Literal(8) {
-                        return Err("stage-0 only supports signed >> 8 with literal count".into());
+                        return Err("stage-0 only supports signed ashr 8 with literal count".into());
                     }
                     Expr::ShiftRight8(Box::new(lhs))
                 }
@@ -5367,7 +5364,7 @@ end"#;
 
     #[test]
     fn odb1_checked_arithmetic_right_shift_by_eight() {
-        let p = parse("fnc main(x:int):int{return x>>8;}").unwrap();
+        let p = parse("fnc main(x:int):int{return x ashr 8;}").unwrap();
         for (n, expected) in [
             (0_i64, 0_i64),
             (255, 0),
@@ -5380,16 +5377,19 @@ end"#;
         ] {
             assert_eq!(eval(&p.result, &[n]), Ok(expected));
         }
-        let add_before_shift = parse("fnc main(x:int):int{return x+1>>8;}").unwrap();
+        let add_before_shift = parse("fnc main(x:int):int{return x+1 ashr 8;}").unwrap();
         assert_eq!(eval(&add_before_shift.result, &[255]), Ok(1));
         assert!(eval(&add_before_shift.result, &[i64::MAX]).is_err());
-        let chained = parse("fnc main(x:int):int{return x>>8>>8;}").unwrap();
+        let chained = parse("fnc main(x:int):int{return x ashr 8 ashr 8;}").unwrap();
         assert_eq!(eval(&chained.result, &[65536]), Ok(1));
         for invalid in [
-            "fnc main(x:int):int{return x>>7;}",
-            "fnc main(x:int,y:int):int{return x>>y;}",
-            "fnc main(x:int):int{return x>>8+1;}",
-            "fnc main(x:int):int{return x>>-8;}",
+            "fnc main(x:int):int{return x ashr 7;}",
+            "fnc main(x:int):int{return x ashr 64;}",
+            "fnc main(x:int):int{return x>>8;}",
+            "fnc main(x:int):int{return x > > 8;}",
+            "fnc main(x:int,y:int):int{return x ashr y;}",
+            "fnc main(x:int):int{return x ashr 8+1;}",
+            "fnc main(x:int):int{return x ashr -8;}",
             "fnc main(x:int):int{return x>>>8;}",
             "fnc main(x:int):int{return x>8;}",
             "fnc main(x:int):int{return x<<8;}",

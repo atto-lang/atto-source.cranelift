@@ -420,6 +420,25 @@
       "sat"
     ]
   },
+  "signed-ashr8-v1.smt2": {
+    "blob": "54ebd32cfd48c67546129bcfd0f8ef62c584301b",
+    "unsat": 8,
+    "sat": 4,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
   "ssa-slot-transfer-v1.smt2": {
     "blob": "3eb1125ca67aea06d86aa89c70a360776c049797",
     "unsat": 8,
