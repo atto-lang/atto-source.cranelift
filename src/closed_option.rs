@@ -421,3 +421,67 @@ pub(super) fn parse(text: &str) -> Result<Program, String> {
         trace_steps: vec![],
     })
 }
+
+#[cfg(test)]
+mod status_projection_tests {
+    use super::*;
+
+    fn source(init: &str, spelling: &str, query: &str, yes: &str, no: &str) -> String {
+        format!("pub fnc main(int n):int {{ val Option<int> item = {init}; return ({spelling} item).{query}() ? {yes} : {no}; }}")
+    }
+
+    #[test]
+    fn closed_option_status_queries_reach_real_native_scalar_compiler() {
+        for spelling in ["trap!", "trap"] {
+            for query in ["is_ok", "is_err"] {
+                for (init, present) in [("Some(n)", true), ("None", false)] {
+                    let text = source(init, spelling, query, "42", "7");
+                    let p = crate::frontend::parse(&text).expect("typed status query");
+                    assert!(p.locals.is_empty());
+                    assert!(p.trace_steps.is_empty());
+                    let expected = if present == (query == "is_ok") {42} else {7};
+                    let native = crate::backend::compile(&p).expect("native status query");
+                    for arg in [i64::MIN, -1, 0, 1, i64::MAX] {
+                        assert_eq!(native.run(&[arg]), Ok(expected));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn initializer_and_selected_arm_faults_remain_terminal() {
+        let conditional = source("n eq 0 ? None : Some(42 / n)", "trap!", "is_ok", "42", "7");
+        let compiled = crate::backend::compile(&crate::frontend::parse(&conditional).unwrap()).unwrap();
+        assert_eq!(compiled.run(&[0]), Ok(7));
+        assert_eq!(compiled.run(&[1]), Ok(42));
+        let payload_fault = source("Some(n + 1)", "trap!", "is_ok", "42", "7");
+        let compiled = crate::backend::compile(&crate::frontend::parse(&payload_fault).unwrap()).unwrap();
+        assert_eq!(compiled.run(&[i64::MAX]), Err("i64 arithmetic overflow".into()));
+        let lazy = source("None", "trap", "is_ok", "1 / 0", "42");
+        assert_eq!(crate::backend::compile(&crate::frontend::parse(&lazy).unwrap()).unwrap().run(&[0]), Ok(42));
+        let selected_fault = source("None", "trap!", "is_err", "1 / 0", "42");
+        assert!(crate::backend::compile(&crate::frontend::parse(&selected_fault).unwrap()).unwrap().run(&[0]).is_err());
+    }
+
+    #[test]
+    fn incomplete_and_out_of_profile_programs_do_not_admit() {
+        let valid = source("Some(n)", "trap!", "is_ok", "42", "7");
+        for bad in [
+            valid.replace("trap! item", "trap! other"),
+            valid.replace("is_ok()", "is_ok(1)"),
+            valid.replace("is_ok()", "unwrap()"),
+            valid.replace("Option<int>", "Option<bool>"),
+            valid.replace("val Option", "let Option"),
+            valid.replace("Some(n)", "Some(unknown())"),
+            valid.replace("42 : 7", "42 : unknown()"),
+            valid.replace("Some(n)", "Some(n); defer unknown()"),
+            valid.replace("Some(n)", "Some(n); val int extra = 1"),
+            valid.replace("val Option<int> item = Some(n)", "val Result<int,int> item = Ok(n)"),
+            valid.clone() + " fnc extra():int { return 1; }",
+        ] {
+            assert!(parse(&bad).is_err(), "closed profile admitted {bad}");
+            assert!(crate::frontend::parse(&bad).is_err(), "source entry admitted {bad}");
+        }
+    }
+}
