@@ -60,5 +60,10 @@ impl Reader<'_>{
 }
 pub(crate) fn parse(source:&str)->Result<Plan,String>{
  if source.len()>65536||source.bytes().any(|b|b>=127||(b<32&&!matches!(b,b'\t'|b'\r'|b'\n'|b'\x0b'|b'\x0c'))){return Err(bad())}
- Reader{p:Parser::new(source)?}.parse()
+ // This private reader alone may lex Array; its closed grammar must still
+ // consume and validate every token before native lowering. The ordinary
+ // scalar parser and its safe-collection gate remain unchanged.
+ let mut p=Parser::new(source)?;
+ p.strict_fixed_arrays=true;
+ Reader{p}.parse()
 }
