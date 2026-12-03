@@ -1,9 +1,5 @@
-// Parser-only test crate intentionally imports a subset of the production frontend.
-// Production binary retains its independent strict dead-code gate.
-#[allow(dead_code)]
-#[path = "../src/frontend.rs"]
-mod frontend;
-use frontend::parse;
+// Exercise the actual compiler library, not a duplicated frontend module.
+use orescranelift::frontend::parse;
 
 const MAIN: &str = "fnc main(): int { return 42; }";
 
