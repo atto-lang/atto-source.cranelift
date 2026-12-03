@@ -192,6 +192,7 @@ struct Parser<'a> {
     parameters: Vec<String>,
     numeric_result_context: bool,
     closed_result_boundary: bool,
+    prefix_binding: Option<(String, usize, Expr)>,
 }
 
 // Shared block-comment cursor for the scalar lexer and contextual lookahead.
@@ -239,6 +240,7 @@ impl<'a> Parser<'a> {
             parameters: Vec::new(),
             numeric_result_context: false,
             closed_result_boundary: false,
+            prefix_binding: None,
         };
         p.next()?;
         Ok(p)
@@ -485,14 +487,20 @@ impl<'a> Parser<'a> {
         } else if first == b'!' {
             // Bang invocation is not a runtime scalar call.
             return Err("CRANELIFT_MACRO_EXPANDER_REQUIRED: bang invocation requires compile-time macro expansion before AOT/CLIF; no runtime/JIT fallback".into());
+        } else if b.get(start..start.saturating_add(3)) == Some("•".as_bytes()) {
+            self.pos = start + 3;
+            self.current = Token::Word("•");
         } else if (first == b'|' && b.get(self.pos) == Some(&b'|'))
             || (first == b'=' && b.get(self.pos) == Some(&b'>'))
         {
             self.pos += 1;
             self.current = Token::Word(&self.input[start..self.pos]);
         } else if b"()+-*/{}[];:,>.^".contains(&first)
+            || (self.closed_result_boundary && b"|=".contains(&first))
             || (first == b'<' && (self.numeric_result_context
-                || (self.closed_result_boundary && self.current == Token::Word("as")))) {
+                || (self.closed_result_boundary && self.current == Token::Word("as"))
+                || self.current == Token::Punct(b'(')
+                || (self.closed_result_boundary && self.current == Token::Punct(b'=')))) {
 
             self.current = Token::Punct(first);
         } else {
@@ -598,6 +606,140 @@ impl<'a> Parser<'a> {
         Ok(body)
     }
 
+    // Prefix lambdas are capture-free, checked scalar expressions. Literal
+    // arguments are intentional: substitution cannot duplicate effects or
+    // discard a trapping argument. Computed arguments need ordered SSA lets.
+    fn prefix_lambda(&mut self, depth: usize) -> Result<(usize, Expr), String> {
+        let previous = std::mem::replace(&mut self.closed_result_boundary, true);
+        let result = self.prefix_lambda_inner(depth);
+        self.closed_result_boundary = previous;
+        result
+    }
+    fn prefix_lambda_inner(&mut self, depth: usize) -> Result<(usize, Expr), String> {
+        if depth > MAX_DEPTH { return Err("expression depth budget exceeded".into()); }
+        if self.take(Token::Punct(b'<'))? {
+            self.expect(Token::Word("int"))?;
+            self.expect(Token::Punct(b'>'))?;
+        } else {
+            self.expect(Token::Word("int"))?;
+            self.expect(Token::Word("•"))?;
+        }
+        let mut params = Vec::new();
+        if !self.take(Token::Word("||"))? {
+            self.expect(Token::Punct(b'|'))?;
+            loop {
+                let type_first = self.take(Token::Word("int"))?;
+                let name = self.name()?;
+                if !name.as_bytes().first().is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+                    || is_java_v1_reserved_parameter_name(&name)
+                    || matches!(name.as_str(), "_" | "self" | "arguments" | "Integer" | "int" | "bool" | "true" | "false" | "main" | "const" | "let" | "val" | "return" | "fnc" | "as" | "rt" | "io" | "stdio" | "print" | "critical" | "await" | "suspends")
+                    || params.contains(&name) || params.len() >= MAX_PARAMS {
+                    return Err("invalid or duplicate lambda parameter".into());
+                }
+                if !type_first {
+                    self.expect(Token::Punct(b':'))?;
+                    self.expect(Token::Word("int"))?;
+                }
+                params.push(name);
+                if !self.take(Token::Punct(b','))? { break; }
+            }
+            self.expect(Token::Punct(b'|'))?;
+        }
+        if self.current != Token::Punct(b'-') || self.input.as_bytes().get(self.pos) != Some(&b'>') {
+            return Err("expected contiguous lambda body arrow".into());
+        }
+        self.expect(Token::Punct(b'-'))?;
+        self.expect(Token::Punct(b'>'))?;
+        let braced = self.take(Token::Punct(b'{'))?;
+        if braced { self.expect(Token::Word("return"))?; }
+        let arity = params.len();
+        let outer = std::mem::replace(&mut self.parameters, params);
+        let saved = self.prefix_binding.take();
+        let body = self.expr(0, depth + 1);
+        self.prefix_binding = saved;
+        self.parameters = outer;
+        let body = body?;
+        if braced {
+            self.expect(Token::Punct(b';'))?;
+            self.expect(Token::Punct(b'}'))?;
+        }
+        if self.current == Token::Word("as") && self.next_significant_is(b'<') {
+            return Err("duplicate lambda result annotation".into());
+        }
+        Self::check_prefix_body(&body)?;
+        Ok((arity, body))
+    }
+    fn check_prefix_body(body: &Expr) -> Result<(), String> {
+        match body {
+            Expr::Literal(_) | Expr::Param(_) => Ok(()),
+            Expr::Neg(a) => Self::check_prefix_body(a),
+            Expr::Add(a,b) | Expr::Sub(a,b) | Expr::Mul(a,b) => {
+                Self::check_prefix_body(a)?;
+                Self::check_prefix_body(b)
+            }
+            _ => Err("prefix lambda requires checked scalar arithmetic".into()),
+        }
+    }
+    fn prefix_literal(&mut self) -> Result<i64, String> {
+        let negative = self.take(Token::Punct(b'-'))?;
+        let Token::Number(n) = self.current else {
+            return Err("prefix lambda requires signed literal arguments".into());
+        };
+        let digits = integer_digits(n)?;
+        let value = if negative && digits == "9223372036854775808" {
+            i64::MIN
+        } else {
+            let v = digits.parse::<i64>().map_err(|_| "i64 literal out of range")?;
+            if negative { -v } else { v }
+        };
+        self.next()?;
+        Ok(value)
+    }
+    fn instantiate_prefix(&mut self, body: &Expr, args: &[i64], depth: usize) -> Result<Expr, String> {
+        if depth > MAX_DEPTH { return Err("expression depth budget exceeded".into()); }
+        let result = match body {
+            Expr::Literal(v) => Expr::Literal(*v),
+            Expr::Param(i) => Expr::Literal(*args.get(*i).ok_or("invalid lambda parameter slot")?),
+            Expr::Neg(a) => Expr::Neg(Box::new(self.instantiate_prefix(a,args,depth+1)?)),
+            Expr::Add(a,b) => Expr::Add(Box::new(self.instantiate_prefix(a,args,depth+1)?),Box::new(self.instantiate_prefix(b,args,depth+1)?)),
+            Expr::Sub(a,b) => Expr::Sub(Box::new(self.instantiate_prefix(a,args,depth+1)?),Box::new(self.instantiate_prefix(b,args,depth+1)?)),
+            Expr::Mul(a,b) => Expr::Mul(Box::new(self.instantiate_prefix(a,args,depth+1)?),Box::new(self.instantiate_prefix(b,args,depth+1)?)),
+            _ => return Err("unsupported prefix lambda body".into()),
+        };
+        self.node(result)
+    }
+    fn prefix_invoke(&mut self, arity: usize, body: &Expr, depth: usize) -> Result<Expr, String> {
+        self.expect(Token::Punct(b'('))?;
+        let mut args = Vec::new();
+        for i in 0..arity {
+            if i != 0 { self.expect(Token::Punct(b','))?; }
+            args.push(self.prefix_literal()?);
+        }
+        self.expect(Token::Punct(b')'))?;
+        self.instantiate_prefix(body, &args, depth)
+    }
+    fn prefix_const_binding(&mut self) -> Result<(), String> {
+        let previous = std::mem::replace(&mut self.closed_result_boundary, true);
+        let result = self.prefix_const_inner();
+        self.closed_result_boundary = previous;
+        result
+    }
+    fn prefix_const_inner(&mut self) -> Result<(), String> {
+        self.expect(Token::Word("const"))?;
+        let name = self.name()?;
+        if !name.as_bytes().first().is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+            || is_java_v1_reserved_parameter_name(&name)
+            || matches!(name.as_str(), "_" | "main" | "Integer" | "int" | "return" | "const" | "val" | "let" | "as")
+            || self.parameters.contains(&name) {
+            return Err("invalid callable binding".into());
+        }
+        self.expect(Token::Punct(b'='))?;
+        let (arity, body) = self.prefix_lambda_inner(0)?;
+        self.expect(Token::Punct(b';'))?;
+        self.prefix_binding = Some((name, arity, body));
+        Ok(())
+    }
+
     fn atom(&mut self, depth: usize) -> Result<Expr, String> {
         if depth > MAX_DEPTH {
             return Err("expression depth budget exceeded".into());
@@ -620,6 +762,12 @@ impl<'a> Parser<'a> {
             if self.current == Token::Word("||") {
                 return self.closed_nullary(depth + 1).map_err(|error|
                     format!("E_CLOSED_NULLARY: {error}"));
+            }
+            if self.current == Token::Punct(b'<')
+                || (matches!(self.current, Token::Word(_)) && self.next_significant_is(0xe2)) {
+                let (arity, body) = self.prefix_lambda(depth + 1)?;
+                self.expect(Token::Punct(b')'))?;
+                return self.prefix_invoke(arity, &body, depth + 1);
             }
             let e = self.expr(0, depth + 1)?;
             self.expect(Token::Punct(b')'))?;
@@ -689,6 +837,12 @@ impl<'a> Parser<'a> {
                 Err("process print is outside the Cranelift stage-0 scalar profile; no implicit console fallback is permitted".into())
             }
             Token::Word(s) => {
+                if self.prefix_binding.as_ref().is_some_and(|(name, _, _)| name == s) {
+                    let binding = self.prefix_binding.take().expect("checked binding");
+                    let result = self.next().and_then(|()| self.prefix_invoke(binding.1, &binding.2, depth+1));
+                    self.prefix_binding = Some(binding);
+                    return result;
+                }
                 let index = self
                     .parameters
                     .iter()
@@ -1021,6 +1175,9 @@ impl<'a> Parser<'a> {
                 "E_CRITICAL_UNSUPPORTED: no critical admission or suspension in scalar stage-0"
                     .into(),
             );
+        }
+        if !trapped_numeric && self.current == Token::Word("const") {
+            self.prefix_const_binding().map_err(|e| format!("E_PREFIX_LAMBDA: {e}"))?;
         }
         // Statement-leading caret and keyword return are the same scalar
         // exit operation. A single infix caret is never a binary XOR.
