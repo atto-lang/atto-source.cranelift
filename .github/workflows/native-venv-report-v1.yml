@@ -1,0 +1,40 @@
+name: Native venv report reference
+on:
+  push:
+    paths: ['verification/venv_backend_report_v1.rs', '.github/workflows/native-venv-report-v1.yml']
+  pull_request:
+    paths: ['verification/venv_backend_report_v1.rs', '.github/workflows/native-venv-report-v1.yml']
+permissions:
+  contents: read
+jobs:
+  wire:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Verify reference and fetch immutable public corpus
+        shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          git rev-parse 'HEAD^{tree}'
+          test "$(git hash-object verification/venv_backend_report_v1.rs)" = a80a3b4f688f01c6b1dbe55ee0e397f754b473ba
+          mkdir "$RUNNER_TEMP/corpus"
+          cd "$RUNNER_TEMP/corpus"
+          git init -q
+          env -u GH_TOKEN -u GITHUB_TOKEN GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_TERMINAL_PROMPT=0 git -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-platform-conformance.git 05a98eda2205fe32a7fe36f1b9ecea58966f3a52
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 05a98eda2205fe32a7fe36f1b9ecea58966f3a52
+          test "$(git rev-parse 'HEAD^{tree}')" = 02141f8c54c59c3619881055e8607cf860dc9c95
+      - name: Run Rust 1.78 debug and optimized native references
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.78.0 --profile minimal
+          rustc +1.78.0 --edition=2021 -D warnings verification/venv_backend_report_v1.rs -o "$RUNNER_TEMP/probe"
+          "$RUNNER_TEMP/probe" "$RUNNER_TEMP/corpus/fixtures/venv_backend_report_v1"
+          rustc +1.78.0 --edition=2021 -O -D warnings verification/venv_backend_report_v1.rs -o "$RUNNER_TEMP/probe"
+          "$RUNNER_TEMP/probe" "$RUNNER_TEMP/corpus/fixtures/venv_backend_report_v1"
