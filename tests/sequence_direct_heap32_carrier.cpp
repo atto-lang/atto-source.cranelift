@@ -2,7 +2,7 @@
 // the actual exported entry point; external input and exhaustion use runner.
 #define main shared_carrier_main
 #define atto_sequence_run atto_test_dispatch
-#include "sequence_direct_heap32_carrier.cpp"
+#include <sequence_direct_heap32_carrier.cpp>
 #undef atto_sequence_run
 #undef main
 extern "C" int atto_sequence_run(std::int64_t);
