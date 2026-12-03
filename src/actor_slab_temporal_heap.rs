@@ -71,6 +71,12 @@ impl TemporalHeap {
         s.active+=1;
         Ok(Lease{state:self.state.clone(),index:i,handle:h.clone(),mode})
     }
+    /// Host-only lexical scope. The body cannot move or forget the owned lease.
+    /// Unwinding drops the lease; aborting panics/process termination do not run Drop.
+    pub fn with_loan<R>(&self,h:&ScopedHandle32,mode:Mode,body:impl for<'a> FnOnce(LoanView<'a>)->R)->Result<R,Error>{
+        let mut lease=self.acquire(h,mode)?;
+        Ok(body(LoanView{lease:&mut lease}))
+    }
     pub fn destroy(&self,h:&ScopedHandle32)->Result<(),Error>{
         let mut s=lock(&self.state)?;
         if !s.open{return Err(Error::Closed)}
@@ -101,6 +107,12 @@ impl Lease {
         s.slab.bytes_mut(r,extent)?[offset]=value;Ok(())
     }
 }
+/// Restricted lexical view, deliberately not an owned Lease or raw pointer.
+pub struct LoanView<'a>{lease:&'a mut Lease}
+impl LoanView<'_>{
+    pub fn read(&self,offset:usize)->Result<u8,Error>{self.lease.read(offset)}
+    pub fn write(&mut self,offset:usize,value:u8)->Result<(),Error>{self.lease.write(offset,value)}
+}
 impl Drop for Lease {
     fn drop(&mut self){
         if let Ok(mut s)=lock(&self.state){
@@ -130,6 +142,30 @@ mod tests {
         drop(r);a.destroy(&z).unwrap();let n=a.allocate(1).unwrap();assert!(a.acquire(&x,Mode::Read).is_err());
         let r=a.acquire(&n,Mode::Read).unwrap();assert_eq!(r.read(0).unwrap(),0);
         drop(a);assert_eq!(r.read(0).unwrap(),0);
+    }
+    #[test] fn lexical_cleanup_normal_and_unwind(){
+        use std::panic::{catch_unwind,AssertUnwindSafe};
+        for i in 0..128u8{
+            let h=heap();let a=h.allocate(4).unwrap();let b=h.allocate(4).unwrap();
+            assert_eq!(h.with_loan(&a,Mode::Write,|mut v|{v.write(0,i).unwrap();7}).unwrap(),7);
+            assert_eq!(h.counts().unwrap(),(true,2,0));
+            assert_eq!(h.with_loan(&a,Mode::Read,|v|v.read(0)).unwrap(),Ok(i));
+            let result=catch_unwind(AssertUnwindSafe(||{
+                h.with_loan(&a,Mode::Write,|v|{
+                    assert!(h.with_loan(&a,Mode::Read,|_|panic!("conflict admitted")).is_err());
+                    assert_eq!(h.counts().unwrap(),(true,2,1));
+                    h.with_loan(&b,Mode::Read,|w|{
+                        h.stop().unwrap();
+                        assert_eq!(h.counts().unwrap(),(false,2,2));
+                        assert_eq!(v.read(0).unwrap(),i);assert_eq!(w.read(0).unwrap(),0);
+                        std::panic::panic_any(i);
+                    }).unwrap();
+                }).unwrap();
+            }));
+            assert_eq!(result.unwrap_err().downcast::<u8>().map(|x|*x).unwrap(),i);
+            assert_eq!(h.counts().unwrap(),(false,0,0));
+        }
+        println!("TEMPORAL_LEXICAL_CLEANUP_PASS nested_stop_unwind=128");
     }
     #[test] fn concurrent_stop(){
         for _ in 0..100 {
