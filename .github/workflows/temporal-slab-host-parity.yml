@@ -1,0 +1,34 @@
+name: Shared temporal slab host parity
+on:
+  pull_request:
+    paths:
+      - 'src/actor_slab_heap.rs'
+      - 'src/actor_slab_temporal_heap.rs'
+      - 'verification/actor-slab-temporal-standalone.rs'
+      - 'tests/fixtures/actor_slab_heap_golden_v1.txt'
+      - 'tests/fixtures/actor_slab_heap_golden_v3.txt'
+      - 'src/lib.rs'
+      - '.github/workflows/temporal-slab-host-parity.yml'
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object src/actor_slab_heap.rs)" = 64592e2fe3322a223a27c9c0bbeb81c10cf7492a
+          test "$(git hash-object src/actor_slab_temporal_heap.rs)" = b212c4a88d306eed590e25763864b9adcbd8b540
+          test "$(git hash-object verification/actor-slab-temporal-standalone.rs)" = f8ecc05b78631b4ba798af65351dc0e102bd6edf
+          test "$(git hash-object tests/fixtures/actor_slab_heap_golden_v1.txt)" = 13f1c83d17f94ffeb5383f88f6c87d1db31c734a
+          test "$(git hash-object tests/fixtures/actor_slab_heap_golden_v3.txt)" = b0a2bf8f00f0117550fc50084da4e0f4b58d5af5
+          rustc --edition=2024 --test -O verification/actor-slab-temporal-standalone.rs -o "$RUNNER_TEMP/temporal"
+          timeout 180 "$RUNNER_TEMP/temporal" --nocapture
+          git diff --exit-code HEAD --
