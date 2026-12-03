@@ -68,7 +68,10 @@ mod tests{
         let b=temporal_identity_plan_v2(2,&[n(AcquireW(0),&[e(1,Normal),e(2,Exception)]),n(Read(0),&[e(3,Normal)]),n(Pure,&[e(3,Normal)]),n(Write(0),&[])]).unwrap();
         assert!(b[1].omit&&!b[3].omit);
         let c=temporal_identity_plan_v2(2,&[n(AcquireW(0),&[e(1,Normal)]),n(Read(0),&[e(2,Normal),e(2,Exception)]),n(Read(0),&[e(1,Normal)])]).unwrap();
-        assert!(!c[1].omit&&!c[2].omit);
+        // The checked read at node 2 re-establishes read authority on its normal edge.
+        assert!(c[1].omit&&!c[2].omit);
+        let lost=temporal_identity_plan_v2(2,&[n(AcquireW(0),&[e(1,Normal)]),n(Read(0),&[e(2,Normal),e(2,Exception)]),n(Pure,&[e(1,Normal)])]).unwrap();
+        assert!(!lost[1].omit);
         let d=temporal_identity_plan_v2(8,&[n(AcquireW(7),&[e(1,Normal)]),n(Read(7),&[]),n(Write(7),&[])]).unwrap();
         assert_eq!(d[1].facts,Some(49152));assert!(d[1].omit&&d[2].facts.is_none());
         assert_eq!(temporal_identity_plan_v2(0,&[n(Pure,&[])]),Err(Error::Input));
@@ -109,7 +112,7 @@ mod tests{
                 }
             }}
         }
-        assert_eq!(graphs,50176);assert!(omitted>0&&retained>0&&exception_edges>0);
+        assert_eq!((graphs,states,checks,omitted,retained,exception_edges),(50176,768384,218880,1344,217536,779328));
         println!("TEMPORAL_IDENTITY_V2_PASS graphs={graphs} states={states} checks={checks} omitted={omitted} retained={retained} exceptionEdges={exception_edges}");
     }
 }
