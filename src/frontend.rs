@@ -191,6 +191,7 @@ struct Parser<'a> {
     nodes: usize,
     parameters: Vec<String>,
     numeric_result_context: bool,
+    closed_result_boundary: bool,
 }
 
 // Shared block-comment cursor for the scalar lexer and contextual lookahead.
@@ -237,6 +238,7 @@ impl<'a> Parser<'a> {
             nodes: 0,
             parameters: Vec::new(),
             numeric_result_context: false,
+            closed_result_boundary: false,
         };
         p.next()?;
         Ok(p)
@@ -245,6 +247,10 @@ impl<'a> Parser<'a> {
     /// True when the next significant byte (after whitespace and line
     /// comments) opens a block. Used for contextual `task`/`nb` blocks.
     fn next_opens_block(&self) -> bool {
+        self.next_significant_is(b'{')
+    }
+
+    fn next_significant_is(&self, expected: u8) -> bool {
         let b = self.input.as_bytes();
         let mut at = self.pos;
         loop {
@@ -267,7 +273,7 @@ impl<'a> Parser<'a> {
                 };
                 continue;
             }
-            return b.get(at) == Some(&b'{');
+            return b.get(at) == Some(&expected);
         }
     }
 
@@ -485,7 +491,8 @@ impl<'a> Parser<'a> {
             self.pos += 1;
             self.current = Token::Word(&self.input[start..self.pos]);
         } else if b"()+-*/{}[];:,>.^".contains(&first)
-            || (self.numeric_result_context && first == b'<') {
+            || (first == b'<' && (self.numeric_result_context
+                || (self.closed_result_boundary && self.current == Token::Word("as")))) {
 
             self.current = Token::Punct(first);
         } else {
@@ -529,17 +536,27 @@ impl<'a> Parser<'a> {
     // Closed, immediately invoked nullary scalar only. Static inlining
     // preserves checked arithmetic and never grants an escaping closure ABI.
     fn closed_nullary(&mut self, depth: usize) -> Result<Expr, String> {
+        let previous = std::mem::replace(&mut self.closed_result_boundary, true);
+        let result = self.closed_nullary_inner(depth);
+        self.closed_result_boundary = previous;
+        result
+    }
+
+    fn closed_nullary_inner(&mut self, depth: usize) -> Result<Expr, String> {
         if depth > MAX_DEPTH {
             return Err("expression depth budget exceeded".into());
         }
         self.expect(Token::Word("||"))?;
+        let mut annotated = false;
         if self.take(Token::Punct(b'('))? {
+            annotated = true;
             if !self.take(Token::Punct(b':'))? {
                 self.expect(Token::Word("=>"))?;
             }
             self.expect(Token::Word("int"))?;
             self.expect(Token::Punct(b')'))?;
         } else if self.take(Token::Punct(b':'))? || self.take(Token::Word("=>"))? {
+            annotated = true;
             self.expect(Token::Word("int"))?;
         }
         if self.current != Token::Punct(b'-')
@@ -562,6 +579,18 @@ impl<'a> Parser<'a> {
         if braced {
             self.expect(Token::Punct(b';'))?;
             self.expect(Token::Punct(b'}'))?;
+        }
+        if self.current == Token::Word("as") && self.next_significant_is(b'<') {
+            if annotated {
+                return Err("duplicate lambda result annotation".into());
+            }
+            self.expect(Token::Word("as"))?;
+            self.expect(Token::Punct(b'<'))?;
+            self.expect(Token::Word("int"))?;
+            self.expect(Token::Punct(b'>'))?;
+            if self.current == Token::Word("as") && self.next_significant_is(b'<') {
+                return Err("duplicate lambda result annotation".into());
+            }
         }
         self.expect(Token::Punct(b')'))?;
         self.expect(Token::Punct(b'('))?;
@@ -683,6 +712,14 @@ impl<'a> Parser<'a> {
             // continue to reject before executable code is generated.
             // Bind more tightly than multiplication, without changing the
             // underlying i64 value or using an unchecked reinterpretation.
+            // Propagate the angle-result boundary through all arithmetic
+            // precedence levels. A nested group still requires its own ')',
+            // so an inner angle ascription cannot escape to the outer body.
+            if self.closed_result_boundary && self.current == Token::Word("as")
+                && self.next_significant_is(b'<')
+            {
+                break;
+            }
             if self.current == Token::Word("as") && min_bp <= 5 {
                 self.next()?;
                 if !self.take(Token::Word("int"))? {
