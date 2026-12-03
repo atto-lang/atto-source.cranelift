@@ -7,7 +7,7 @@ use cranelift_frontend::{FunctionBuilder,FunctionBuilderContext};
 use cranelift_module::{Linkage,Module,default_libcall_names};
 use cranelift_object::{ObjectBuilder,ObjectModule};
 
-pub(crate) fn emit(source:&str)->Result<Vec<u8>,String>{
+pub(crate) fn emit(source:&str,heap32:bool)->Result<Vec<u8>,String>{
  if !cfg!(all(target_os="linux",target_arch="x86_64")){return Err("E_SEQUENCE_TARGET".into())}
  let p=sequence_native::parse(source)?;
  let mut flags=settings::builder();flags.set("is_pic","true").map_err(|e|e.to_string())?;
@@ -17,15 +17,34 @@ pub(crate) fn emit(source:&str)->Result<Vec<u8>,String>{
  let print=m.declare_function("atto_sequence_print_i64",Linkage::Import,&print_sig).map_err(|e|e.to_string())?;
  let mut run_sig=m.make_signature();run_sig.params.push(AbiParam::new(types::I64));run_sig.returns.push(AbiParam::new(types::I32));
  let run=m.declare_function("atto_sequence_run",Linkage::Export,&run_sig).map_err(|e|e.to_string())?;
+ let ptr=m.target_config().pointer_type();
+ let heap_functions=if heap32 {
+  let mut acquire_sig=m.make_signature();acquire_sig.params.push(AbiParam::new(types::I64));acquire_sig.returns.push(AbiParam::new(ptr));
+  let mut release_sig=m.make_signature();release_sig.params.push(AbiParam::new(ptr));
+  Some((m.declare_function("atto_sequence_heap32_acquire",Linkage::Import,&acquire_sig).map_err(|e|e.to_string())?,
+   m.declare_function("atto_sequence_heap32_release",Linkage::Import,&release_sig).map_err(|e|e.to_string())?))
+ }else{None};
  let mut ctx=m.make_context();ctx.func.signature=run_sig;
  let printer=m.declare_func_in_func(print,&mut ctx.func);
- let ptr=m.target_config().pointer_type();
+ let heap_functions=heap_functions.map(|(a,r)|(m.declare_func_in_func(a,&mut ctx.func),m.declare_func_in_func(r,&mut ctx.func)));
  {
   let mut fb=FunctionBuilderContext::new();let mut b=FunctionBuilder::new(&mut ctx.func,&mut fb);
   let entry=b.create_block();let denied=b.create_block();b.append_block_params_for_function_params(entry);b.switch_to_block(entry);
   let selected=b.block_params(entry)[0];
-  let cells:Vec<_>=p.cells.iter().map(|_|b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot,8,3))).collect();
-  for (slot,v) in cells.iter().zip(&p.cells){let value=b.ins().iconst(types::I64,*v);b.ins().stack_store(ptr,value,*slot,0);}
+  let heap=if let Some((acquire,release))=heap_functions {
+   let bytes=b.ins().iconst(types::I64,(p.cells.len()*8) as i64);
+   let call=b.ins().call(acquire,&[bytes]);let addr=b.inst_results(call)[0];
+   let missing=b.ins().icmp_imm_s(IntCC::Equal,addr,0);
+   let exhausted=b.create_block();let init=b.create_block();
+   b.ins().brif(missing,exhausted,&[],init,&[]);
+   b.switch_to_block(exhausted);let err=b.ins().iconst(types::I32,12);b.ins().return_(&[err]);
+   b.switch_to_block(init);Some((addr,release))
+  }else{None};
+  let cells:Vec<_>=p.cells.iter().enumerate().map(|(i,_)|{
+   if let Some((addr,_))=heap {b.ins().iadd_imm(addr,(i*8) as i64)}
+   else {let slot=b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot,8,3));b.ins().stack_addr(ptr,slot,0)}
+  }).collect();
+  for (addr,v) in cells.iter().zip(&p.cells){let value=b.ins().iconst(types::I64,*v);b.ins().store(cranelift_codegen::ir::MemFlagsData::new(),value,*addr,0);}
   for op in &p.ops{
    let (index,write)=match *op{Op::Read(i)=>(i,None),Op::Write(i,v)=>(i,Some(v))};
    let raw=match index{Index::Local=>selected,Index::Literal(v)=>b.ins().iconst(types::I64,v)};
@@ -38,14 +57,17 @@ pub(crate) fn emit(source:&str)->Result<Vec<u8>,String>{
     let eq=b.ins().icmp_imm_s(IntCC::Equal,raw,i as i64);
     let action=b.create_block();let next=b.create_block();
     b.ins().brif(eq,action,&[],next,&[]);b.switch_to_block(action);
-    if let Some(v)=write{let value=b.ins().iconst(types::I64,v);b.ins().stack_store(ptr,value,*slot,0);}
-    else{let addr=b.ins().stack_addr(ptr,*slot,0);let value=b.ins().load(types::I64,cranelift_codegen::ir::MemFlagsData::new(),addr,0);b.ins().call(printer,&[value]);}
+    if let Some(v)=write{let value=b.ins().iconst(types::I64,v);b.ins().store(cranelift_codegen::ir::MemFlagsData::new(),value,*slot,0);}
+    else{let value=b.ins().load(types::I64,cranelift_codegen::ir::MemFlagsData::new(),*slot,0);b.ins().call(printer,&[value]);}
     b.ins().jump(done,&[]);b.switch_to_block(next);
    }
    b.ins().jump(denied,&[]);b.switch_to_block(done);
   }
+  if let Some((addr,release))=heap{b.ins().call(release,&[addr]);}
   let ok=b.ins().iconst(types::I32,0);b.ins().return_(&[ok]);
-  b.switch_to_block(denied);let err=b.ins().iconst(types::I32,10);b.ins().return_(&[err]);
+  b.switch_to_block(denied);
+  if let Some((addr,release))=heap{b.ins().call(release,&[addr]);}
+  let err=b.ins().iconst(types::I32,10);b.ins().return_(&[err]);
   b.seal_all_blocks();b.finalize(m.target_config());
  }
  cranelift_codegen::verify_function(&ctx.func,m.isa()).map_err(|e|e.to_string())?;
