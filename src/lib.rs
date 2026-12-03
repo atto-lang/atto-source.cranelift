@@ -4,6 +4,8 @@
 //! No guest access, automatic registry trust or default CLI cache activation.
 
 pub mod backend;
+/// Host-only serialized task polling meter; no guest checkpoint lowering.
+pub mod host_cooperation_gate;
 pub mod compiler_artifact_receipt;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod compiler_artifact_store;
