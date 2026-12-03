@@ -8,6 +8,9 @@ pub mod backend;
 pub mod host_cooperation_gate;
 /// Bounded lifetime host solver; not guest admission.
 pub mod lifetime_regions_v1;
+/// Pinned Rust host allocator substrate; not guest integration.
+pub mod actor_slab_heap;
+pub mod actor_slab_temporal_heap;
 pub mod compiler_artifact_receipt;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod compiler_artifact_store;
