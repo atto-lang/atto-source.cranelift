@@ -1,0 +1,24 @@
+name: Index loan range geometry
+on:
+  pull_request:
+    paths:
+      - 'src/index_loan_ranges_v1.rs'
+      - '.github/workflows/index-loan-range-geometry.yml'
+permissions:
+  contents: read
+jobs:
+  geometry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          test "$(git hash-object src/index_loan_ranges_v1.rs)" = 'ee4ff3a5996e0cc0f1955bddf1f4bd65017e5a4f'
+          rustc --edition=2021 --test -O -D warnings src/index_loan_ranges_v1.rs -o "$RUNNER_TEMP/range-proof"
+          "$RUNNER_TEMP/range-proof" --nocapture
+          rustc --edition=2021 --test -C overflow-checks=yes -D warnings src/index_loan_ranges_v1.rs -o "$RUNNER_TEMP/range-checked"
+          "$RUNNER_TEMP/range-checked" --nocapture

@@ -1,0 +1,150 @@
+//! Trusted host-only temporal adapter. No raw pointer/borrow escapes, all accesses
+//! re-resolve under one mutex because slab growth may relocate backing storage.
+use crate::actor_slab_heap::{ActorSlabHeap, Config, ScopedHandle32, SlabError};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Error { Slab(SlabError), Closed, Authority, Draining, Conflict, Bounds, LoanCap, Poisoned }
+impl From<SlabError> for Error { fn from(e:SlabError)->Self { Self::Slab(e) } }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mode { Read, Write }
+struct Slot { handle: ScopedHandle32, extent:usize, readers:usize, writer:bool, draining:bool }
+struct State { slab:ActorSlabHeap, slots:Vec<Option<Slot>>, open:bool, active:usize, cap:usize }
+impl State {
+    fn index(&self,h:&ScopedHandle32)->Result<usize,Error>{
+        self.slab.resolve_scoped_handle(h)?;
+        let i=((h.word() & ((1u32 << self.slab.handle_slot_bits())-1))-1) as usize;
+        let s=self.slots.get(i).and_then(Option::as_ref).ok_or(Error::Authority)?;
+        if s.handle.word()!=h.word(){return Err(Error::Authority)}
+        Ok(i)
+    }
+    fn settle(&mut self,i:usize)->Result<(),Error>{
+        if let Some(s)=&self.slots[i] {
+            if s.draining && s.readers==0 && !s.writer {
+                self.slab.free_scoped_handle(&s.handle)?;
+                self.slots[i]=None;
+            }
+        }
+        if !self.open && self.slots.iter().all(Option::is_none){self.slab.retire()}
+        Ok(())
+    }
+    fn stop(&mut self)->Result<(),Error>{
+        self.open=false;
+        for i in 0..self.slots.len(){
+            if let Some(s)=&mut self.slots[i]{s.draining=true;}
+            self.settle(i)?;
+        }
+        Ok(())
+    }
+}
+pub struct TemporalHeap { state:Arc<Mutex<State>> }
+pub struct Lease { state:Arc<Mutex<State>>, index:usize, handle:ScopedHandle32, mode:Mode }
+fn lock(s:&Mutex<State>)->Result<MutexGuard<'_,State>,Error>{s.lock().map_err(|_|Error::Poisoned)}
+impl TemporalHeap {
+    pub fn new(config:Config,slot_cap:usize,loan_cap:usize)->Result<Self,Error>{
+        if config.handle_capacity==0 || config.handle_capacity as usize>slot_cap || loan_cap==0 {
+            return Err(Error::Slab(SlabError::InvalidConfig));
+        }
+        let mut slots=Vec::new();
+        slots.try_reserve_exact(config.handle_capacity as usize).map_err(|_|Error::Slab(SlabError::OutOfMemory))?;
+        slots.resize_with(config.handle_capacity as usize,||None);
+        Ok(Self{state:Arc::new(Mutex::new(State{slab:ActorSlabHeap::new(config)?,slots,open:true,active:0,cap:loan_cap}))})
+    }
+    pub fn allocate(&self,bytes:usize)->Result<ScopedHandle32,Error>{
+        let mut s=lock(&self.state)?;
+        if !s.open{return Err(Error::Closed)}
+        let h=s.slab.allocate_scoped_handle(bytes,8)?;
+        let i=((h.word() & ((1u32 << s.slab.handle_slot_bits())-1))-1) as usize;
+        assert!(s.slots[i].is_none(),"allocator returned occupied slot");
+        s.slots[i]=Some(Slot{handle:h.clone(),extent:bytes,readers:0,writer:false,draining:false});
+        Ok(h)
+    }
+    pub fn acquire(&self,h:&ScopedHandle32,mode:Mode)->Result<Lease,Error>{
+        let mut s=lock(&self.state)?;
+        if !s.open{return Err(Error::Closed)}
+        let i=s.index(h)?;
+        if s.active>=s.cap{return Err(Error::LoanCap)}
+        let slot=s.slots[i].as_mut().ok_or(Error::Authority)?;
+        if slot.draining{return Err(Error::Draining)}
+        if slot.writer || (mode==Mode::Write && slot.readers!=0){return Err(Error::Conflict)}
+        if mode==Mode::Write{slot.writer=true}else{slot.readers+=1}
+        s.active+=1;
+        Ok(Lease{state:self.state.clone(),index:i,handle:h.clone(),mode})
+    }
+    pub fn destroy(&self,h:&ScopedHandle32)->Result<(),Error>{
+        let mut s=lock(&self.state)?;
+        if !s.open{return Err(Error::Closed)}
+        let i=s.index(h)?;
+        let slot=s.slots[i].as_mut().ok_or(Error::Authority)?;
+        if slot.draining{return Err(Error::Draining)}
+        slot.draining=true;
+        s.settle(i)
+    }
+    pub fn stop(&self)->Result<(),Error>{lock(&self.state)?.stop()}
+    pub fn counts(&self)->Result<(bool,usize,usize),Error>{let s=lock(&self.state)?;Ok((s.open,s.slab.stats().live_objects,s.active))}
+}
+impl Drop for TemporalHeap { fn drop(&mut self){let _=self.stop();} }
+impl Lease {
+    pub fn read(&self,offset:usize)->Result<u8,Error>{
+        let s=lock(&self.state)?;
+        let slot=s.slots[self.index].as_ref().ok_or(Error::Authority)?;
+        if offset>=slot.extent{return Err(Error::Bounds)}
+        let r=s.slab.resolve_scoped_handle(&self.handle)?;
+        Ok(s.slab.bytes(r,slot.extent)?[offset])
+    }
+    pub fn write(&mut self,offset:usize,value:u8)->Result<(),Error>{
+        if self.mode!=Mode::Write{return Err(Error::Authority)}
+        let mut s=lock(&self.state)?;
+        let extent=s.slots[self.index].as_ref().ok_or(Error::Authority)?.extent;
+        if offset>=extent{return Err(Error::Bounds)}
+        let r=s.slab.resolve_scoped_handle(&self.handle)?;
+        s.slab.bytes_mut(r,extent)?[offset]=value;Ok(())
+    }
+}
+impl Drop for Lease {
+    fn drop(&mut self){
+        if let Ok(mut s)=lock(&self.state){
+            let slot=s.slots[self.index].as_mut().expect("pinned slot");
+            if self.mode==Mode::Write{slot.writer=false}else{slot.readers-=1}
+            s.active-=1;
+            if s.settle(self.index).is_err(){s.open=false;}
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Barrier;
+    fn heap()->TemporalHeap {
+        let mut c=Config::new(65536,65536);c.commit_granule=4096;c.handle_capacity=2;c.handle_generation_bits=2;
+        TemporalHeap::new(c,2,2).unwrap()
+    }
+    #[test] fn authority_and_relocation(){
+        let a=heap();let b=heap();let x=a.allocate(1).unwrap();let y=b.allocate(1).unwrap();
+        assert_eq!(x.word(),y.word());assert!(a.acquire(&y,Mode::Read).is_err());
+        let mut w=a.acquire(&x,Mode::Write).unwrap();w.write(0,42).unwrap();
+        assert_eq!(w.write(1,1),Err(Error::Bounds));assert!(a.acquire(&x,Mode::Read).is_err());
+        let z=a.allocate(8192).unwrap();assert_eq!(w.read(0).unwrap(),42);drop(w);
+        let r=a.acquire(&x,Mode::Read).unwrap();a.destroy(&x).unwrap();
+        assert!(a.acquire(&x,Mode::Read).is_err());assert_eq!(r.read(0).unwrap(),42);
+        drop(r);a.destroy(&z).unwrap();let n=a.allocate(1).unwrap();assert!(a.acquire(&x,Mode::Read).is_err());
+        let r=a.acquire(&n,Mode::Read).unwrap();assert_eq!(r.read(0).unwrap(),0);
+        drop(a);assert_eq!(r.read(0).unwrap(),0);
+    }
+    #[test] fn concurrent_stop(){
+        for _ in 0..100 {
+            let h=heap();let x=h.allocate(1).unwrap();let _y=h.allocate(1).unwrap();
+            let mut w=h.acquire(&x,Mode::Write).unwrap();w.write(0,9).unwrap();drop(w);
+            let pinned=Barrier::new(3);let stopped=Barrier::new(3);let first=Barrier::new(2);let last=Barrier::new(2);
+            std::thread::scope(|scope|{
+                scope.spawn(||{let r=h.acquire(&x,Mode::Read).unwrap();pinned.wait();stopped.wait();assert_eq!(r.read(0).unwrap(),9);drop(r);first.wait();});
+                scope.spawn(||{let r=h.acquire(&x,Mode::Read).unwrap();pinned.wait();stopped.wait();assert_eq!(r.read(0).unwrap(),9);last.wait();drop(r);});
+                pinned.wait();assert!(h.acquire(&x,Mode::Write).is_err());h.stop().unwrap();
+                assert_eq!(h.counts().unwrap(),(false,1,2));stopped.wait();first.wait();
+                assert_eq!(h.counts().unwrap(),(false,1,1));last.wait();
+            });
+            assert_eq!(h.counts().unwrap(),(false,0,0));assert!(h.acquire(&x,Mode::Read).is_err());
+        }
+        println!("RUST_TEMPORAL_PASS dual_reader_stop=100");
+    }
+}
