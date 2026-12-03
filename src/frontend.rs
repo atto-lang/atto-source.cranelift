@@ -6713,3 +6713,77 @@ mod canonical_stdout_scalar_admission_tests {
 #[path = "frontend/native_readonly.rs"]
 pub(crate) mod native_readonly;
 pub(crate) mod sequence_native;
+
+// Closed hosted literal profile; existing pure scalar admission is unchanged.
+pub(crate) fn hosted_stdio_plan(source: &str) -> Result<(Vec<Vec<u8>>, i64), String> {
+    fn deny() -> String { "E_HOSTED_STDIO_PROFILE: unsupported literal record or envelope".into() }
+    fn expect(p: &mut Parser<'_>, t: Token<'_>) -> Result<(),String> {
+        if p.current != t { return Err(deny()); }
+        p.next()
+    }
+    fn integer(p: &mut Parser<'_>) -> Result<i64,String> {
+        let neg=p.take(Token::Punct(b'-'))?;
+        let Token::Number(raw)=p.current else {return Err(deny())};
+        if raw.len()>64 || raw.starts_with('_') || raw.ends_with('_') || raw.contains("__") ||
+            !raw.bytes().all(|b| b.is_ascii_digit()||b==b'_') {return Err(deny())}
+        let digits=raw.replace('_',"");
+        let text=if neg {format!("-{digits}")}else{digits};
+        let n=text.parse::<i64>().map_err(|_|deny())?;
+        p.next()?;Ok(n)
+    }
+    fn value(p:&mut Parser<'_>)->Result<String,String>{
+        match p.current {
+            Token::Word("true")=>{p.next()?;Ok("true".into())}
+            Token::Word("false")=>{p.next()?;Ok("false".into())}
+            Token::Quoted(raw)=>{
+                if !raw.starts_with('"')||!raw.ends_with('"')||raw.len()<2{return Err(deny())}
+                let mut chars=raw[1..raw.len()-1].chars();let mut out=String::new();
+                while let Some(ch)=chars.next(){
+                    if ch.is_control(){return Err(deny())}
+                    if ch!='\\'{out.push(ch);continue}
+                    match chars.next(){
+                        Some('n')=>out.push('\n'),Some('r')=>out.push('\r'),Some('t')=>out.push('\t'),
+                        Some('\\')=>out.push('\\'),Some('"')=>out.push('"'),
+                        Some('u')=>{
+                            let mut n=0u32;for _ in 0..4{n=n*16+chars.next().and_then(|c|c.to_digit(16)).ok_or_else(deny)?;}
+                            out.push(char::from_u32(n).ok_or_else(deny)?);
+                        }
+                        _=>return Err(deny())
+                    }
+                }
+                p.next()?;Ok(out)
+            }
+            _=>Ok(integer(p)?.to_string())
+        }
+    }
+    if source.len()>16384{return Err(deny())}
+    let mut p=Parser::new(source)?;
+    p.take(Token::Word("pub"))?;
+    for t in [Token::Word("fnc"),Token::Word("main"),Token::Punct(b'('),Token::Punct(b')'),Token::Punct(b':'),Token::Word("int"),Token::Punct(b'{')]{expect(&mut p,t)?}
+    let mut records=Vec::new();let mut total=0usize;
+    while p.take(Token::Word("stdio"))? {
+        expect(&mut p,Token::Punct(b'.'))?;
+        let (space,lf)=match p.current{Token::Word("print")=>(false,false),Token::Word("println")=>(false,true),Token::Word("log")=>(true,true),_=>return Err(deny())};
+        p.next()?;expect(&mut p,Token::Punct(b'('))?;
+        let mut record=String::new();let mut count=0;
+        if !p.take(Token::Punct(b')'))?{
+            loop{
+                if count==32{return Err(deny())}
+                if count>0&&space{record.push(' ')}
+                record.push_str(&value(&mut p)?);count+=1;
+                if !p.take(Token::Punct(b','))?{break}
+            }
+            expect(&mut p,Token::Punct(b')'))?;
+        }
+        expect(&mut p,Token::Punct(b';'))?;
+        if lf{record.push('\n')}
+        total=total.checked_add(record.len()).ok_or_else(deny)?;
+        if total>16384||records.len()>=256{return Err(deny())}
+        if !record.is_empty(){records.push(record.into_bytes())}
+    }
+    expect(&mut p,Token::Word("return"))?;
+    let result=integer(&mut p)?;
+    expect(&mut p,Token::Punct(b';'))?;expect(&mut p,Token::Punct(b'}'))?;
+    if p.current!=Token::End||!(0..=63).contains(&result){return Err(deny())}
+    Ok((records,result))
+}

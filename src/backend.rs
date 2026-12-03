@@ -2629,3 +2629,47 @@ mod scoped_call_optimizer_contract {
         println!("SCOPED_NATIVE_OPT_FRAME_PASS levels=3 checks={checks}");
     }
 }
+
+/// Native object, explicit linked host provider; never JIT fallback.
+pub fn emit_hosted_stdio_object(source: &str) -> Result<Vec<u8>,String> {
+    let (records,result)=crate::frontend::hosted_stdio_plan(source)?;
+    let mut flags=settings::builder();
+    flags.set("is_pic","true").map_err(|e|e.to_string())?;
+    let isa=cranelift_native::builder().map_err(|e|e.to_string())?
+        .finish(settings::Flags::new(flags)).map_err(|e|e.to_string())?;
+    let builder=ObjectBuilder::new(isa,"atto_hosted_stdio",default_libcall_names()).map_err(|e|e.to_string())?;
+    let mut module=ObjectModule::new(builder);
+    let ptr=module.target_config().pointer_type();
+    let mut sink_sig=module.make_signature();
+    sink_sig.params.extend([AbiParam::new(ptr),AbiParam::new(ptr)]);
+    sink_sig.returns.push(AbiParam::new(types::I32));
+    let sink=module.declare_function("atto_host_stdout_record",Linkage::Import,&sink_sig).map_err(|e|e.to_string())?;
+    let mut sig=module.make_signature();sig.returns.push(AbiParam::new(types::I64));
+    let id=module.declare_function("atto_guest_main",Linkage::Export,&sig).map_err(|e|e.to_string())?;
+    let mut ctx=module.make_context();ctx.func.signature=sig;
+    let sink=module.declare_func_in_func(sink,&mut ctx.func);
+    let mut data_refs=Vec::new();
+    for bytes in records {
+        let len=bytes.len();
+        let id=module.declare_anonymous_data(false,false).map_err(|e|e.to_string())?;
+        let mut data=DataDescription::new();data.define(bytes.into_boxed_slice());
+        module.define_data(id,&data).map_err(|e|e.to_string())?;
+        data_refs.push((module.declare_data_in_func(id,&mut ctx.func),len));
+    }
+    let mut fb=FunctionBuilderContext::new();let mut b=FunctionBuilder::new(&mut ctx.func,&mut fb);
+    let entry=b.create_block();b.switch_to_block(entry);
+    for (data,len) in data_refs {
+        let address=b.ins().global_value(ptr,data);let n=b.ins().iconst(ptr,len as i64);
+        let call=b.ins().call(sink,&[address,n]);let status=b.inst_results(call)[0];
+        let failed=b.ins().icmp_imm_s(IntCC::NotEqual,status,0);
+        let reject=b.create_block();let next=b.create_block();
+        b.ins().brif(failed,reject,&[],next,&[]);
+        b.switch_to_block(reject);let error=b.ins().iconst(types::I64,74);b.ins().return_(&[error]);
+        b.switch_to_block(next);
+    }
+    let value=b.ins().iconst(types::I64,result);b.ins().return_(&[value]);
+    b.seal_all_blocks();b.finalize(module.target_config());
+    validate_ir(&ctx.func,module.isa())?;
+    module.define_function(id,&mut ctx).map_err(|e|e.to_string())?;
+    module.finish().emit().map_err(|e|e.to_string())
+}
