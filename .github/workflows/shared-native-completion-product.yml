@@ -1,0 +1,30 @@
+name: Shared native completion actual lifecycle
+on:
+  pull_request:
+    paths: ['tests/native_completion_product.rs','src/select_continuation_fence.rs','.github/workflows/shared-native-completion-product.yml']
+permissions:
+  contents: read
+jobs:
+  product:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact source and execute common projection
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object src/select_continuation_fence.rs)" = 56d16598786ebc270be5cd027f9dcdcbbcc6f530
+          test "$(git hash-object tests/native_completion_product.rs)" = 13d9601b0f1d385504eaf2f96de43b22940445f9
+          rustc --edition=2021 --test -O tests/native_completion_product.rs -o "$RUNNER_TEMP/product"
+          "$RUNNER_TEMP/product" native_completion_product --nocapture
+          "$RUNNER_TEMP/product" select_continuation_fence::tests --quiet
+          git diff --exit-code HEAD --
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
