@@ -2425,3 +2425,129 @@ mod bounded_literal_mask_tests {
         assert!(bounded_literal_mask(&group(2, &(0..65).collect::<Vec<i64>>())).is_none());
     }
 }
+
+
+#[cfg(test)]
+mod scoped_call_optimizer_contract {
+    use super::*;
+
+    // These tests drive the production prepare_ir and Cranelift optimizer,
+    // not a host model of CLIF or an optimized C linking shim.
+    fn optimized(source: &Program, level: &str) -> Compiled {
+        let mut flags = settings::builder();
+        flags.set("opt_level", level).unwrap();
+        flags.set("is_pic", "true").unwrap();
+        let isa = cranelift_native::builder().unwrap()
+            .finish(settings::Flags::new(flags)).unwrap();
+        let mut builder = JITBuilder::with_isa(isa, default_libcall_names());
+        builder.symbol(telemetry::BEGIN, telemetry::begin as *const u8);
+        builder.symbol(telemetry::END, telemetry::end as *const u8);
+        let mut module = JITModule::new(builder);
+        let (mut ctx, id) = prepare_ir(source, &mut module, Linkage::Local, false).unwrap();
+        let clif = ctx.func.display().to_string();
+        module.define_function(id, &mut ctx).unwrap();
+        module.clear_context(&mut ctx);
+        module.finalize_definitions().unwrap();
+        Compiled { module, id, arity: source.parameters.len(), clif }
+    }
+
+    fn observe(guest: &Compiled, args: [i64; 4], expected: Result<i64, i32>) {
+        type Entry = unsafe extern "C" fn(i64, i64, i64, i64, *mut i64) -> i32;
+        // Trusted, verifier-admitted code only. The module outlives this call;
+        // the middle word is the aligned output and the neighbors are canaries.
+        let entry: Entry = unsafe { std::mem::transmute(guest.module.get_finalized_function(guest.id)) };
+        let mut out = [0x1234, -731, 0x5678];
+        let status = unsafe { entry(args[0], args[1], args[2], args[3], out[1..2].as_mut_ptr()) };
+        let (want_status, want_value) = match expected {
+            Ok(v) => (0, v), Err(code) => (code, -731),
+        };
+        assert_eq!((status,out), (want_status,[0x1234,want_value,0x5678]), "args={args:?}");
+    }
+    const LEVELS: [&str; 3] = ["none","speed","speed_and_size"];
+    fn program(result: Expr) -> Program {
+        Program { parameters: vec!["a".into(),"b".into()], locals: vec![], result, trace_steps: vec![] }
+    }
+    fn bin(op: usize, a: Expr, b: Expr) -> Expr {
+        let (a,b)=(Box::new(a),Box::new(b));
+        match op { 0=>Expr::Add(a,b),1=>Expr::Sub(a,b),2=>Expr::Mul(a,b),_=>unreachable!() }
+    }
+    fn call(args: Vec<Expr>, body: Expr) -> Expr {
+        Expr::ScopedCall(args,vec![],Box::new(body))
+    }
+    fn oracle(op: usize,a:i64,b:i64) -> Result<i64,i32> {
+        let (a,b)=(i128::from(a),i128::from(b));
+        i64::try_from(match op {0=>a+b,1=>a-b,2=>a*b,_=>unreachable!()}).map_err(|_|1)
+    }
+
+    #[test]
+    fn actual_optimizer_scoped_arithmetic_against_wide_oracle() {
+        let edges=[i64::MIN,i64::MIN+1,-3037000500,-2,-1,0,1,2,3037000500,i64::MAX-1,i64::MAX];
+        let mut comparisons=0usize;
+        for level in LEVELS {
+            for op in 0..3 {
+                let p=program(call(vec![Expr::Param(0),Expr::Param(1)],bin(op,Expr::Local(0),Expr::Local(1))));
+                let guest=optimized(&p,level);
+                assert!(guest.clif.contains(["sadd_overflow","ssub_overflow","smul_overflow"][op]));
+                for a in -128i64..=127 { for b in -128i64..=127 {
+                    observe(&guest,[a,b,0,0],oracle(op,a,b)); comparisons+=1;
+                }}
+                for a in edges { for b in edges {
+                    observe(&guest,[a,b,0,0],oracle(op,a,b)); comparisons+=1;
+                }}
+                let mut state=0x8ef0_d572_1a67_c931u64;
+                let mut next=|| {
+                    state ^= state << 13; state ^= state >> 7; state ^= state << 17; state as i64
+                };
+                for _ in 0..4096 {
+                    let a=next();let b=next();
+                    observe(&guest,[a,b,0,0],oracle(op,a,b));comparisons+=1;
+                }
+            }
+        }
+        assert_eq!(comparisons,627_777);
+        println!("SCOPED_NATIVE_OPT_ARITHMETIC_PASS levels=3 comparisons={comparisons}");
+    }
+
+    #[test]
+    fn actual_optimizer_preserves_capture_frame_and_ordered_failure() {
+        let add=|| bin(0,Expr::Param(0),Expr::Literal(1));
+        let div=|| Expr::Div(Box::new(Expr::Literal(1)),Box::new(Expr::Param(1)));
+        let mut checks=0usize;
+        for level in LEVELS {
+            // Distinct fault statuses expose reordering or deletion even when
+            // both arguments are discarded by the body.
+            let a=optimized(&program(call(vec![add(),div()],Expr::Literal(42))),level);
+            let b=optimized(&program(call(vec![div(),add()],Expr::Literal(42))),level);
+            for (args,x,y) in [
+                ([i64::MAX,0,0,0],Err(1),Err(2)),
+                ([i64::MAX,1,0,0],Err(1),Err(1)),
+                ([0,0,0,0],Err(2),Err(2)),
+                ([0,1,0,0],Ok(42),Ok(42)),
+            ]{observe(&a,args,x);observe(&b,args,y);checks+=2;}
+            let frame=program(Expr::ScopedCall(
+                vec![Expr::Param(1),Expr::Param(0)],
+                vec![bin(1,Expr::Local(0),Expr::Local(1))],
+                Box::new(Expr::Local(2)),
+            ));
+            let guest=optimized(&frame,level);
+            observe(&guest,[4,21,0,0],Ok(17));checks+=1;
+            observe(&guest,[-1,i64::MAX,0,0],Err(1));checks+=1;
+            let reassoc=program(bin(1,
+                bin(0,call(vec![Expr::Param(0)],Expr::Local(0)),call(vec![Expr::Param(1)],Expr::Local(0))),
+                call(vec![Expr::Param(1)],Expr::Local(0))));
+            let guest=optimized(&reassoc,level);
+            observe(&guest,[i64::MAX,1,0,0],Err(1));checks+=1;
+            observe(&guest,[41,1,0,0],Ok(41));checks+=1;
+            // Actual frontend-produced capture, shadow and repeated-call frames.
+            for source in [
+                "pub fnc main(): int { const x = 99; const f = <int> |int x| -> x+2; return f(40); }",
+                "pub fnc main(): int { const offset = 2; const f = int • |int x| -> x+offset; return f(17)+f(21); }",
+            ]{
+                let p=crate::frontend::parse(source).unwrap();
+                observe(&optimized(&p,level),[0;4],Ok(42));checks+=1;
+            }
+        }
+        assert_eq!(checks,42);
+        println!("SCOPED_NATIVE_OPT_FRAME_PASS levels=3 checks={checks}");
+    }
+}

@@ -4410,8 +4410,245 @@ fn requests_measure_prelude(text: &str) -> Result<bool, String> {
     Ok(false)
 }
 
+// Token-authenticated selection: only standalone main with initial const
+// bindings and a leading result head. Ordinary source keeps its parser.
+fn leading_lambda_ahead(text: &str) -> Result<bool, String> {
+    let mut p = Parser::new(text)?;
+    for token in [Token::Word("pub"),Token::Word("fnc"),Token::Word("main"),
+        Token::Punct(b'('),Token::Punct(b')'),Token::Punct(b':'),
+        Token::Word("int"),Token::Punct(b'{')] {
+        if !p.take(token)? { return Ok(false); }
+    }
+    for _ in 0..=8 {
+        if !p.take(Token::Word("const"))? || !matches!(p.current,Token::Word(_)) { return Ok(false); }
+        p.next()?;
+        if !p.take(Token::Punct(b'='))? { return Ok(false); }
+        if p.current == Token::Punct(b'<') { return Ok(true); }
+        if p.take(Token::Word("int"))? { return Ok(p.current == Token::Word("•")); }
+        p.take(Token::Punct(b'-'))?;
+        if !matches!(p.current,Token::Number(_)) { return Ok(false); }
+        p.next()?;
+        if !p.take(Token::Punct(b';'))? { return Ok(false); }
+    }
+    Ok(false)
+}
+
+fn parse_leading_scalar_lambda(text: &str) -> Result<Program,String> {
+    const ERR: &str = "E_LEADING_LAMBDA_PROFILE";
+    type Scope = std::collections::BTreeMap<String,usize>;
+    fn binding(p:&mut Parser<'_>)->Result<String,String>{
+        let Token::Word(n)=p.current else { return Err(ERR.into()); };
+        if !n.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+            || !n.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_')
+            || is_java_v1_reserved_parameter_name(n)
+            || matches!(n,"main"|"int"|"bool"|"boolean"|"self"|"arguments"|"set"|"match"|"end"|"const"|"val"|"let"|"return"|"fnc"|"pub"|"true"|"false"|"ref"|"deref"|"unref") {
+            return Err(ERR.into());
+        }
+        p.name()
+    }
+    fn literal(p:&mut Parser<'_>,negative:bool)->Result<Expr,String>{
+        let Token::Number(n)=p.current else { return Err(ERR.into()); };
+        let digits=integer_digits(n)?;
+        let value=if negative { format!("-{digits}").parse::<i64>() } else { digits.parse::<i64>() }
+            .map_err(|_|ERR.to_owned())?;
+        p.next()?;
+        p.node(Expr::Literal(value))
+    }
+    fn scalar(p:&mut Parser<'_>,scope:&Scope,budget:&mut usize,min:u8,depth:usize)->Result<Expr,String>{
+        *budget+=1;
+        if *budget>128||depth>16{return Err(ERR.into());}
+        let mut left=if p.take(Token::Punct(b'('))? {
+            let v=scalar(p,scope,budget,0,depth+1)?;
+            p.expect(Token::Punct(b')'))?;v
+        }else if p.take(Token::Punct(b'-'))? {
+            if matches!(p.current,Token::Number(n) if integer_digits(n).is_ok_and(|s|s.parse::<u64>().ok()==Some(1u64<<63))) {
+                literal(p,true)?
+            }else{
+                let v=scalar(p,scope,budget,30,depth+1)?;
+                p.node(Expr::Neg(Box::new(v)))?
+            }
+        }else if matches!(p.current,Token::Number(_)){literal(p,false)?}
+        else{
+            let n=binding(p)?;
+            p.node(Expr::Local(*scope.get(&n).ok_or(ERR)?))?
+        };
+        loop{
+            let (op,prec)=match p.current{
+                Token::Punct(b'*')=>(b'*',20),
+                Token::Punct(b'+')=>(b'+',10),
+                Token::Punct(b'-')=>(b'-',10),
+                _=>return Ok(left)
+            };
+            if prec<min{return Ok(left);}
+            *budget+=1;if *budget>128{return Err(ERR.into());}
+            p.next()?;
+            let right=scalar(p,scope,budget,prec+1,depth+1)?;
+            left=p.node(match op{
+                b'*'=>Expr::Mul(Box::new(left),Box::new(right)),
+                b'+'=>Expr::Add(Box::new(left),Box::new(right)),
+                _=>Expr::Sub(Box::new(left),Box::new(right))
+            })?;
+        }
+    }
+    let mut p=Parser::new(text)?;
+    for token in [Token::Word("pub"),Token::Word("fnc"),Token::Word("main"),
+        Token::Punct(b'('),Token::Punct(b')'),Token::Punct(b':'),
+        Token::Word("int"),Token::Punct(b'{')] { p.expect(token)?; }
+    let mut locals=Vec::new();
+    let mut captures=Vec::<(String,usize)>::new();
+    let callable=loop{
+        p.expect(Token::Word("const"))?;
+        let n=binding(&mut p)?;
+        if captures.iter().any(|(name,_)|name==&n){return Err(ERR.into());}
+        p.expect(Token::Punct(b'='))?;
+        if p.take(Token::Punct(b'<'))?{
+            p.expect(Token::Word("int"))?;p.expect(Token::Punct(b'>'))?;break n;
+        }
+        if p.take(Token::Word("int"))?{p.expect(Token::Word("•"))?;break n;}
+        if captures.len()>=8{return Err(ERR.into());}
+        let negative=p.take(Token::Punct(b'-'))?;
+        let value=literal(&mut p,negative)?;
+        p.expect(Token::Punct(b';'))?;
+        captures.push((n,locals.len()));locals.push(value);
+    };
+    let mut scope=Scope::new();
+    let mut arity=0;
+    let pipe_end=p.pos;
+    p.expect(Token::Punct(b'|'))?;
+    if p.current==Token::Punct(b'|')&&p.pos==pipe_end+1{
+        p.next()?;
+    }else{
+        loop{
+            let n=if p.take(Token::Word("int"))?{binding(&mut p)?}
+                else{let n=binding(&mut p)?;p.expect(Token::Punct(b':'))?;p.expect(Token::Word("int"))?;n};
+            if arity>=8||scope.insert(n,arity).is_some(){return Err(ERR.into());}
+            arity+=1;
+            if !p.take(Token::Punct(b','))?{break;}
+        }
+        p.expect(Token::Punct(b'|'))?;
+    }
+    // Canonical scalar lexer splits ->; require adjacent source bytes.
+    let dash_end=p.pos;
+    p.expect(Token::Punct(b'-'))?;
+    if p.current!=Token::Punct(b'>')||p.pos!=dash_end+1{return Err(ERR.into());}
+    p.next()?;
+    let block=p.take(Token::Punct(b'{'))?;
+    if block{p.expect(Token::Word("return"))?;}
+    let mut hidden=Vec::new();
+    for (n,index) in captures{
+        if !scope.contains_key(&n){
+            let slot=arity+hidden.len();
+            if slot>=8{return Err(ERR.into());}
+            scope.insert(n,slot);
+            hidden.push(p.node(Expr::Local(index))?);
+        }
+    }
+    let body=scalar(&mut p,&scope,&mut 0,0,0)?;
+    if block{p.expect(Token::Punct(b';'))?;p.expect(Token::Punct(b'}'))?;}
+    p.expect(Token::Punct(b';'))?;
+    p.expect(Token::Word("return"))?;
+    // Compose direct scoped calls without substituting argument expressions:
+    // the native frame emitter evaluates even unused arguments before entry.
+    struct Terminal<'a> {
+        callable: &'a str,
+        arity: usize,
+        hidden: &'a [Expr],
+        body: &'a Expr,
+        budget: usize,
+        calls: usize,
+    }
+    impl Terminal<'_> {
+        fn parse(&mut self,p:&mut Parser<'_>,min:u8,depth:usize)->Result<Expr,String>{
+            self.budget+=1;
+            if self.budget>128||depth>16{return Err(ERR.into());}
+            let mut left=if p.take(Token::Punct(b'('))? {
+                let value=self.parse(p,0,depth+1)?;
+                p.expect(Token::Punct(b')'))?;
+                value
+            }else{
+                if binding(p)?!=self.callable{return Err(ERR.into());}
+                self.calls+=1;
+                if self.calls>16{return Err(ERR.into());}
+                p.expect(Token::Punct(b'('))?;
+                let mut args=Vec::new();
+                for i in 0..self.arity{
+                    if i!=0{p.expect(Token::Punct(b','))?;}
+                    args.push(scalar(p,&Scope::new(),&mut self.budget,0,0)?);
+                }
+                p.expect(Token::Punct(b')'))?;
+                args.extend_from_slice(self.hidden);
+                p.node(Expr::ScopedCall(args,vec![],Box::new(self.body.clone())))?
+            };
+            loop{
+                let (op,prec)=match p.current{
+                    Token::Punct(b'*')=>(b'*',20),
+                    Token::Punct(b'+')=>(b'+',10),
+                    Token::Punct(b'-')=>(b'-',10),
+                    _=>return Ok(left)
+                };
+                if prec<min{return Ok(left);}
+                self.budget+=1;
+                if self.budget>128{return Err(ERR.into());}
+                p.next()?;
+                let right=self.parse(p,prec+1,depth+1)?;
+                left=p.node(match op{
+                    b'*'=>Expr::Mul(Box::new(left),Box::new(right)),
+                    b'+'=>Expr::Add(Box::new(left),Box::new(right)),
+                    _=>Expr::Sub(Box::new(left),Box::new(right))
+                })?;
+            }
+        }
+    }
+    let result=Terminal{callable:&callable,arity,hidden:&hidden,body:&body,budget:0,calls:0}.parse(&mut p,0,0)?;
+    p.expect(Token::Punct(b';'))?;
+    p.expect(Token::Punct(b'}'))?;p.expect(Token::End)?;
+    validate_ast_depth(&result)?;
+    Ok(Program{parameters:vec![],locals,result,trace_steps:vec![]})
+}
+
+#[cfg(test)]
+mod leading_scalar_lambda_tests {
+    use super::*;
+    #[test]
+    fn typed_scalar_frame_and_shadowing(){
+        let p=parse("pub fnc main(): int { const offset = 2; const f = int • |int x| -> x + offset; return f(40); }").unwrap();
+        assert_eq!(p.locals,vec![Expr::Literal(2)]);
+        assert_eq!(p.result,Expr::ScopedCall(vec![Expr::Literal(40),Expr::Local(0)],vec![],Box::new(Expr::Add(Box::new(Expr::Local(0)),Box::new(Expr::Local(1))))));
+        let p=parse("pub fnc main(): int { const x = 99; const f = <int> |int x| -> x; return f(42); }").unwrap();
+        assert_eq!(p.result,Expr::ScopedCall(vec![Expr::Literal(42)],vec![],Box::new(Expr::Local(0))));
+    }
+    #[test]
+    fn repeated_calls_and_unused_argument_arithmetic_keep_scoped_frames(){
+        for prefix in ["<int>","int •"]{
+            let program=parse(&format!("pub fnc main(): int {{ const f = {prefix} |int x| -> x; return f(3)+f(2)*f(13); }}")).unwrap();
+            let frame=|n|Expr::ScopedCall(vec![Expr::Literal(n)],vec![],Box::new(Expr::Local(0)));
+            assert_eq!(program.result,Expr::Add(Box::new(frame(3)),Box::new(Expr::Mul(Box::new(frame(2)),Box::new(frame(13))))));
+            let program=parse(&format!("pub fnc main(): int {{ const f = {prefix} |int x,int y| -> x; return f(42,9223372036854775807+1); }}")).unwrap();
+            assert_eq!(program.result,Expr::ScopedCall(vec![Expr::Literal(42),Expr::Add(Box::new(Expr::Literal(i64::MAX)),Box::new(Expr::Literal(1)))],vec![],Box::new(Expr::Local(0))));
+            for terminal in ["f(1)+other(2)","f(1)+f()","f(f(1))","f(1)+f(true)"]{
+                assert!(parse(&format!("pub fnc main(): int {{ const f = {prefix} |int x| -> x; return {terminal}; }}")).is_err(),"{terminal}");
+            }
+        }
+    }
+    #[test]
+    fn malformed_and_escaping_heads_are_denied(){
+        for s in [
+            "const f = <int> x -> x; return f(42);",
+            "const f = int • |int x| : int -> x; return f(42);",
+            "const f = <int> |int x| -> x; return f;",
+            "const f = <int> |int x| -> x; return f();",
+            "const f = <int> |int x| -> x+missing; return f(42);",
+            "const f = <int> |int x| - > x; return f(42);",
+            "const f = <int> | | -> 42; return f();"
+        ]{assert!(parse(&format!("pub fnc main(): int {{ {s} }}")).is_err(),"{s}");}
+    }
+}
+
 pub fn parse(text: &str) -> Result<Program, String> {
     validate_source_envelope(text)?;
+    if (text.contains('<') || text.contains('•')) && leading_lambda_ahead(text).unwrap_or(false) {
+        return parse_leading_scalar_lambda(text);
+    }
     if requests_measure_prelude(text).unwrap_or(false) {
         let expanded = format!("{MEASURE_SOURCE}\n{text}");
         validate_source_envelope(&expanded)?;
