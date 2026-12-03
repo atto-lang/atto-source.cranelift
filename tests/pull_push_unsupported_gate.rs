@@ -1,9 +1,7 @@
 //! Cranelift scalar JIT cannot lower actor subscriptions, channels or
 //! async. Unsupported source must fail parsing; no silent scalar fallback.
-// This parser-only test imports a subset of the production frontend.
-#[allow(dead_code)]
-#[path = "../src/frontend.rs"]
-mod frontend;
+// Exercise the production frontend through the compiler library.
+use orescranelift::frontend;
 
 #[test]
 fn pull_push_remains_fail_closed_until_native_lowering_exists() {
