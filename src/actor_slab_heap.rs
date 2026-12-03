@@ -674,10 +674,10 @@ impl ActorSlabHeap {
             u32::from_le_bytes([m[at + 4], m[at + 5], m[at + 6], m[at + 7]]),
         )
     }
-    fn write_entry(&mut self, slot: u32, word: u32, gen: u32) {
+    fn write_entry(&mut self, slot: u32, word: u32, generation: u32) {
         let at = self.handle_base + slot as usize * 8;
         self.mem[at..at + 4].copy_from_slice(&word.to_le_bytes());
-        self.mem[at + 4..at + 8].copy_from_slice(&gen.to_le_bytes());
+        self.mem[at + 4..at + 8].copy_from_slice(&generation.to_le_bytes());
     }
 
     pub fn allocate_handle(&mut self, bytes: usize, align: usize) -> Result<Handle32, SlabError> {
@@ -689,15 +689,15 @@ impl ActorSlabHeap {
         }
         let obj = self.allocate(bytes, align)?;
         let slot = self.free_slot_head - 1;
-        let (next, gen) = self.entry(slot);
+        let (next, generation) = self.entry(slot);
         self.free_slot_head = next;
         if next == NONE {
             self.free_slot_tail = NONE;
         }
         let (page, block, _, large) = self.locate(obj).expect("fresh allocation must resolve");
         self.set_handle_owned(page, if large { 0 } else { block }, true);
-        self.write_entry(slot, obj.word(), gen | HANDLE_LIVE);
-        Ok(Handle32((gen << self.slot_bits) | (slot + 1)))
+        self.write_entry(slot, obj.word(), generation | HANDLE_LIVE);
+        Ok(Handle32((generation << self.slot_bits) | (slot + 1)))
     }
 
     pub fn allocate_scoped_handle(&mut self, bytes: usize, align: usize) -> Result<ScopedHandle32, SlabError> {
@@ -723,8 +723,8 @@ impl ActorSlabHeap {
         if self.handle_capacity == 0 || slot1 == 0 || slot1 > self.handle_capacity {
             return Err(SlabError::InvalidRef);
         }
-        let (word, gen) = self.entry(slot1 - 1);
-        if gen & HANDLE_LIVE == 0 || (h.0 >> self.slot_bits) != (gen & !HANDLE_LIVE) {
+        let (word, generation) = self.entry(slot1 - 1);
+        if generation & HANDLE_LIVE == 0 || (h.0 >> self.slot_bits) != (generation & !HANDLE_LIVE) {
             return Err(SlabError::StaleHandle);
         }
         let r = Ref32::from_word(word).ok_or(SlabError::StaleHandle)?;
@@ -739,15 +739,15 @@ impl ActorSlabHeap {
         let r = self.resolve_handle(h)?;
         self.free_internal(r, true)?;
         let slot = (h.0 & ((1u32 << self.slot_bits) - 1)) - 1;
-        let (_, gen) = self.entry(slot);
-        let gen = gen & !HANDLE_LIVE;
-        if gen == self.max_gen {
+        let (_, generation) = self.entry(slot);
+        let generation = generation & !HANDLE_LIVE;
+        if generation == self.max_gen {
             self.write_entry(slot, NONE, 0); // quarantine: never wrap, never reuse
             self.quarantined += 1;
             self.stats.quarantined_handles = self.quarantined;
             return Ok(());
         }
-        self.write_entry(slot, NONE, gen + 1);
+        self.write_entry(slot, NONE, generation + 1);
         if self.free_slot_tail != NONE {
             let tail = self.free_slot_tail - 1;
             let (_, tail_gen) = self.entry(tail);
@@ -1016,9 +1016,9 @@ mod tests {
                     _ => unreachable!(),
                 }
                 let mut first = None;
-                for gen in 1..=3 {
+                for generation in 1..=3 {
                     for slot in 1..=2 {
-                        let word = gen * 4 + slot;
+                        let word = generation * 4 + slot;
                         let actual = heap.resolve_handle(Handle32(word));
                         if retired {
                             assert_eq!(actual, Err(SlabError::Retired));
