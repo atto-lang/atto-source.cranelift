@@ -493,6 +493,23 @@ fn run() -> Result<(), String> {
             .write_all(&object)
             .map_err(|e| e.to_string());
     }
+    // Closed public-helper translation units can use the existing checked
+    // native call ABI without a JIT or a source-to-source rewrite. Require a
+    // complete parsed graph containing main; library-only and imported
+    // modules retain their original admission paths. Once selected, typed
+    // validation or object emission failure is authoritative.
+    if mode == "emit-object"
+        && path.extension().and_then(|ext| ext.to_str()) == Some("atto")
+        && let Ok((functions, _)) = functional_pipelines::parse_cli_linked_native(source)
+        && functions.iter().any(|f| f.name == "main")
+        && functions.iter().any(|f| f.public && f.name != "main")
+    {
+        let object = linked_native::emit_closed_object(&functions)?;
+        return std::io::stdout()
+            .lock()
+            .write_all(&object)
+            .map_err(|e| e.to_string());
+    }
     let generic_program = functional_pipelines::parse_generic_identity(source)?;
     if generic_program.is_some() && !matches!(mode.as_str(), "check" | "ir" | "run" | "emit-object")
     {
