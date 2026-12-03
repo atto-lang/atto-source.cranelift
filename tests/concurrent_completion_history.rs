@@ -3,8 +3,8 @@
 #[path = "../src/select_continuation_fence.rs"]
 mod fence;
 use fence::{Execution, Fence};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Barrier;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 #[derive(Clone, Copy, Debug)]
@@ -302,5 +302,7 @@ fn concurrent_completion_history() {
         }
     }
     assert!(overlaps > 0);
-    println!("CRANELIFT_CONCURRENT_HISTORY_PASS histories=3072 operations=9216 overlapping_pairs={overlaps} mutation_controls=3 positive_controls=1");
+    println!(
+        "CRANELIFT_CONCURRENT_HISTORY_PASS histories=3072 operations=9216 overlapping_pairs={overlaps} mutation_controls=3 positive_controls=1"
+    );
 }
