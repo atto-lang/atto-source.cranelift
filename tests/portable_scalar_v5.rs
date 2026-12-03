@@ -606,3 +606,95 @@ fn postfix_nullary_rejections_are_before_native_ir() {
         }
     }
 }
+
+#[test]
+fn leading_scalar_lambda_result_spellings_preserve_native_execution_and_ir() {
+    let fixture = Fixture::new();
+    for (i, (body, expected)) in [
+        ("|int x| -> x * 2; return f(21);", "42"),
+        ("|x: int| -> x - 3; return f(20);", "17"),
+        ("|int x,y: int| -> x-y; return f(20,3);", "17"),
+        ("|| -> 31; return f();", "31"),
+        ("|int x| -> { return x * 2; }; return f(9);", "18"),
+        ("|int x| -> x*2; return f(10)+f(11);", "42"),
+    ].into_iter().enumerate() {
+        let mut baseline = None;
+        for (j, prefix) in ["<int>", "int •"].into_iter().enumerate() {
+            let path = fixture.0.join(format!("prefix-stored-{i}-{j}.atto"));
+            fs::write(&path, format!("pub fnc main():int{{const f = {prefix} {body}}}")).unwrap();
+            for mode in ["run", "ir"] {
+                let out = Command::new(env!("CARGO_BIN_EXE_orescranelift"))
+                    .arg(mode).arg(&path).output().unwrap();
+                assert_eq!(out.status.code(), Some(0), "{body}: {:?}", out.stderr);
+                assert!(out.stderr.is_empty());
+                if mode == "run" {
+                    assert_eq!(out.stdout, format!("{expected}\n").as_bytes());
+                } else if let Some(ref first) = baseline {
+                    assert_eq!(&out.stdout, first, "prefix changed native IR");
+                } else {
+                    assert!(String::from_utf8_lossy(&out.stdout).contains("function"));
+                    baseline = Some(out.stdout);
+                }
+            }
+        }
+    }
+    for (i, (expr, expected)) in [
+        ("(<int> |int x| -> x*2)(21)", "42"),
+        ("(int • |int x| -> x*2)(13)", "26"),
+        ("(<int> || -> 31)()", "31"),
+        ("(int • || -> { return 19; })()", "19"),
+    ].into_iter().enumerate() {
+        let path = fixture.0.join(format!("prefix-immediate-{i}.atto"));
+        fs::write(&path, format!("pub fnc main():int{{return {expr};}}")).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_orescranelift"))
+            .arg("run").arg(&path).output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{expr}: {:?}", out.stderr);
+        assert_eq!(out.stdout, format!("{expected}\n").as_bytes());
+        assert!(out.stderr.is_empty());
+    }
+}
+
+#[test]
+fn leading_scalar_lambda_rejects_unsupported_profiles_before_ir() {
+    let fixture = Fixture::new();
+    for (i, source) in [
+        "pub fnc main():int{const f = <bool> |int x| -> x; return f(42);}",
+        "pub fnc main():int{const f = bool • |int x| -> x; return f(42);}",
+        "pub fnc main():int{const f = <int> |int x| -> true; return f(42);}",
+        "pub fnc main(x:int):int{const f = int • || -> x; return f();}",
+        "pub fnc main():int{const f = int • |int x| : int -> x; return f(42);}",
+        "pub fnc main():int{const f = <int> |int x| -> x as <int>; return f(42);}",
+        "pub fnc main():int{const f = <int> |int x| -> x; return f();}",
+        "pub fnc main():int{const f = int • |int x| -> x; return f(40+2);}",
+        "pub fnc main():int{const f = int • |int x| -> x; return f;}",
+        "pub fnc main():int{const f = <int> |int x,int x| -> x; return f(1,2);}",
+        "pub fnc main():int{const f = <int> || -> {}; return f();}",
+        "pub fnc main():int{const f = int • (int x) -> x; return f(42);}",
+        "pub fnc main():int{const f = <int> || -> 42; return (|| -> f())();}",
+        "pub fnc main():int{const f = <int> || -> 42; return (int • || -> f())();}",
+        "pub fnc main():int{return (<int> || -> 42)(1);}",
+        "pub fnc main():int{return (int • || -> 42);}",
+    ].into_iter().enumerate() {
+        let path = fixture.0.join(format!("prefix-denied-{i}.atto"));
+        fs::write(&path, source).unwrap();
+        for mode in ["run", "ir"] {
+            let out = Command::new(env!("CARGO_BIN_EXE_orescranelift"))
+                .arg(mode).arg(&path).output().unwrap();
+            assert_eq!(out.status.code(), Some(1), "{source}: {:?}", out.stderr);
+            assert!(out.stdout.is_empty(), "{source}");
+            assert!(!out.stderr.is_empty(), "{source}");
+        }
+    }
+}
+
+#[test]
+fn leading_scalar_lambda_retains_checked_overflow() {
+    let fixture = Fixture::new();
+    let path = fixture.0.join("prefix-overflow.atto");
+    fs::write(&path, "pub fnc main():int{const f = int • |int x| -> x+1; return f(9223372036854775807);}").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_orescranelift"))
+        .arg("run").arg(&path).output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    assert_eq!(out.stderr, b"orescranelift: i64 arithmetic overflow\n");
+}
