@@ -581,7 +581,9 @@ impl<'a> Parser<'a> {
         // Unbind caller parameters even for nested invocations. An error
         // must not leave the surrounding parser with the wrong environment.
         let outer = std::mem::take(&mut self.parameters);
+        let saved_binding = self.prefix_binding.take();
         let body = self.expr(0, depth + 1);
+        self.prefix_binding = saved_binding;
         self.parameters = outer;
         let body = body?;
         if braced {
@@ -666,6 +668,7 @@ impl<'a> Parser<'a> {
         if self.current == Token::Word("as") && self.next_significant_is(b'<') {
             return Err("duplicate lambda result annotation".into());
         }
+        validate_ast_depth(&body)?;
         Self::check_prefix_body(&body)?;
         Ok((arity, body))
     }
