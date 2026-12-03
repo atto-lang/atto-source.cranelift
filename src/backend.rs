@@ -1825,6 +1825,84 @@ mod scoped_helper_frame_tests {
             assert!(validate_guest_expr(&bad, 2, 1, &mut 0).is_err());
         }
     }
+
+    // Directly exercise the production pre-codegen verifier. The oracle
+    // constructs the visible slot set in append order, independently of
+    // the validator's arithmetic bounds. No compiler capability promotion.
+    #[test]
+    fn scoped_frame_boundary_inventory_matches_visible_slot_sets() {
+        let mut checks = 0usize;
+        let check = |args: Vec<Expr>, inits: Vec<Expr>, body: Expr, expected: bool| {
+            let expr = Expr::ScopedCall(args, inits, Box::new(body));
+            assert_eq!(
+                validate_guest_expr(&expr, 4, 3, &mut 0).is_ok(),
+                expected,
+                "{expr:?}"
+            );
+        };
+        for arity in 0..=9 {
+            for local_count in 0..=65 {
+                let args = vec![Expr::Literal(0); arity];
+                let inits = vec![Expr::Literal(0); local_count];
+                let admitted = arity <= 8 && arity + local_count <= 64;
+                check(args.clone(), inits.clone(), Expr::Literal(0), admitted);
+                checks += 1;
+                if !admitted {
+                    continue;
+                }
+                let mut visible: Vec<usize> = (0..arity).collect();
+                for pos in 0..local_count {
+                    let next_slot = visible.len();
+                    for index in [0, next_slot.saturating_sub(1), next_slot, 64] {
+                        let mut candidate = inits.clone();
+                        candidate[pos] = Expr::Local(index);
+                        check(
+                            args.clone(),
+                            candidate,
+                            Expr::Literal(0),
+                            visible.contains(&index),
+                        );
+                        checks += 1;
+                    }
+                    let mut candidate = inits.clone();
+                    candidate[pos] = Expr::Param(0);
+                    check(args.clone(), candidate, Expr::Literal(0), false);
+                    checks += 1;
+                    visible.push(next_slot);
+                }
+                for index in 0..=64 {
+                    check(
+                        args.clone(),
+                        inits.clone(),
+                        Expr::Local(index),
+                        visible.contains(&index),
+                    );
+                    checks += 1;
+                }
+                for index in 0..=3 {
+                    check(args.clone(), inits.clone(), Expr::Param(index), false);
+                    checks += 1;
+                }
+                if arity > 0 {
+                    for index in 0..=4 {
+                        let mut candidate = args.clone();
+                        candidate[0] = Expr::Local(index);
+                        check(candidate, inits.clone(), Expr::Literal(0), index < 4);
+                        checks += 1;
+                    }
+                    for index in 0..=3 {
+                        let mut candidate = args.clone();
+                        candidate[0] = Expr::Param(index);
+                        check(candidate, inits.clone(), Expr::Literal(0), index < 3);
+                        checks += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(checks, 125397);
+        println!("SCOPED_FRAME_VISIBLE_SLOT_ORACLE_PASS checks={checks}");
+    }
+
 }
 
 // Native object only. No JIT allocation or guest storage capability.
