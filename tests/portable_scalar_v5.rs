@@ -536,3 +536,73 @@ fn closed_nullary_postfix_result_rejects_wrong_scope_and_duplicate_types() {
     assert_eq!(output.status.code(), Some(1));
     assert!(output.stdout.is_empty());
 }
+
+
+#[test]
+fn postfix_nullary_result_preserves_checked_native_execution_and_scope() {
+    let fixture = Fixture::new();
+    for (i, (baseline, postfix, expected)) in [
+        ("20 - 3", "20 - 3 as <int>", "17"),
+        ("3 + 2 * 13", "3 + 2 * 13 as /* type */ <int>", "29"),
+        ("{ return (3 + 2) * 13; }", "{ return (3 + 2) * 13; } as <int>", "65"),
+    ].into_iter().enumerate() {
+        let mut ir = None;
+        for (style, body) in [baseline, postfix].into_iter().enumerate() {
+            let path = fixture.0.join(format!("postfix-{i}-{style}.atto"));
+            fs::write(&path, format!("pub fnc main():int{{return (|| -> {body})();}}")).unwrap();
+            for mode in ["run", "ir"] {
+                let out = Command::new(env!("CARGO_BIN_EXE_orescranelift"))
+                    .arg(mode).arg(&path).output().unwrap();
+                assert_eq!(out.status.code(), Some(0), "{body}: {:?}", out.stderr);
+                assert!(out.stderr.is_empty());
+                if mode == "run" {
+                    assert_eq!(out.stdout, format!("{expected}\n").as_bytes());
+                } else if let Some(ref first) = ir {
+                    assert_eq!(&out.stdout, first, "postfix changed native IR");
+                } else {
+                    ir = Some(out.stdout);
+                }
+            }
+        }
+    }
+    let scope = fixture.0.join("postfix-scope.atto");
+    fs::write(&scope, "pub fnc main(x:int):int{return (|| -> 7 as <int>)() + x;}").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_orescranelift"))
+        .arg("run").arg(&scope).arg("35").output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{:?}", out.stderr);
+    assert_eq!(out.stdout, b"42\n");
+    assert!(out.stderr.is_empty());
+
+    let overflow = fixture.0.join("postfix-overflow.atto");
+    fs::write(&overflow, "pub fnc main():int{return (|| -> 9223372036854775807 + 1 as <int>)();}").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_orescranelift"))
+        .arg("run").arg(&overflow).output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    assert_eq!(out.stderr, b"orescranelift: i64 arithmetic overflow\n");
+}
+
+#[test]
+fn postfix_nullary_rejections_are_before_native_ir() {
+    let fixture = Fixture::new();
+    for (i, source) in [
+        "pub fnc main():int{return (|| -> 42 as <bool>)();}",
+        "pub fnc main():int{return (|| (: int) -> 42 as <int>)();}",
+        "pub fnc main():int{return (|| -> 42 as <int> as <int>)();}",
+        "pub fnc main():int{return (|| -> (42 as <int>))();}",
+        "pub fnc main():int{return (|| -> 42 as <int)();}",
+        "pub fnc main():int{return (|| -> { return; } as <int>)();}",
+        "pub fnc main(x:int):int{return (|| -> x as <int>)();}",
+    ].into_iter().enumerate() {
+        let path = fixture.0.join(format!("postfix-denied-{i}.atto"));
+        fs::write(&path, source).unwrap();
+        for mode in ["run", "ir"] {
+            let out = Command::new(env!("CARGO_BIN_EXE_orescranelift"))
+                .arg(mode).arg(&path).output().unwrap();
+            assert_eq!(out.status.code(), Some(1), "{source}");
+            assert!(out.stdout.is_empty(), "{source}");
+            assert!(String::from_utf8_lossy(&out.stderr).contains("E_CLOSED_NULLARY:"),
+                "{source}: {:?}", out.stderr);
+        }
+    }
+}
