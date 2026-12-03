@@ -1,0 +1,22 @@
+name: Temporal identity and exception CFG analysis
+on:
+  pull_request:
+    paths: ['src/temporal_identity_plan_v2.rs','src/lib.rs','.github/workflows/temporal-identity-plan-v2.yml']
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          rustc --edition=2024 --test -O src/temporal_identity_plan_v2.rs -o "$RUNNER_TEMP/plan"
+          timeout 180 "$RUNNER_TEMP/plan" --nocapture
+          git diff --exit-code HEAD --
