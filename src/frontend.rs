@@ -479,6 +479,11 @@ impl<'a> Parser<'a> {
         } else if first == b'!' {
             // Bang invocation is not a runtime scalar call.
             return Err("CRANELIFT_MACRO_EXPANDER_REQUIRED: bang invocation requires compile-time macro expansion before AOT/CLIF; no runtime/JIT fallback".into());
+        } else if (first == b'|' && b.get(self.pos) == Some(&b'|'))
+            || (first == b'=' && b.get(self.pos) == Some(&b'>'))
+        {
+            self.pos += 1;
+            self.current = Token::Word(&self.input[start..self.pos]);
         } else if b"()+-*/{}[];:,>.^".contains(&first)
             || (self.numeric_result_context && first == b'<') {
 
@@ -521,6 +526,49 @@ impl<'a> Parser<'a> {
         }
         Ok(x)
     }
+    // Closed, immediately invoked nullary scalar only. Static inlining
+    // preserves checked arithmetic and never grants an escaping closure ABI.
+    fn closed_nullary(&mut self, depth: usize) -> Result<Expr, String> {
+        if depth > MAX_DEPTH {
+            return Err("expression depth budget exceeded".into());
+        }
+        self.expect(Token::Word("||"))?;
+        if self.take(Token::Punct(b'('))? {
+            if !self.take(Token::Punct(b':'))? {
+                self.expect(Token::Word("=>"))?;
+            }
+            self.expect(Token::Word("int"))?;
+            self.expect(Token::Punct(b')'))?;
+        } else if self.take(Token::Punct(b':'))? || self.take(Token::Word("=>"))? {
+            self.expect(Token::Word("int"))?;
+        }
+        if self.current != Token::Punct(b'-')
+            || self.input.as_bytes().get(self.pos) != Some(&b'>')
+        {
+            return Err("expected contiguous body arrow after nullary result clause".into());
+        }
+        self.expect(Token::Punct(b'-'))?;
+        self.expect(Token::Punct(b'>'))?;
+        let braced = self.take(Token::Punct(b'{'))?;
+        if braced {
+            self.expect(Token::Word("return"))?;
+        }
+        // Unbind caller parameters even for nested invocations. An error
+        // must not leave the surrounding parser with the wrong environment.
+        let outer = std::mem::take(&mut self.parameters);
+        let body = self.expr(0, depth + 1);
+        self.parameters = outer;
+        let body = body?;
+        if braced {
+            self.expect(Token::Punct(b';'))?;
+            self.expect(Token::Punct(b'}'))?;
+        }
+        self.expect(Token::Punct(b')'))?;
+        self.expect(Token::Punct(b'('))?;
+        self.expect(Token::Punct(b')'))?;
+        Ok(body)
+    }
+
     fn atom(&mut self, depth: usize) -> Result<Expr, String> {
         if depth > MAX_DEPTH {
             return Err("expression depth budget exceeded".into());
@@ -540,6 +588,10 @@ impl<'a> Parser<'a> {
             return self.atom(depth + 1);
         }
         if self.take(Token::Punct(b'('))? {
+            if self.current == Token::Word("||") {
+                return self.closed_nullary(depth + 1).map_err(|error|
+                    format!("E_CLOSED_NULLARY: {error}"));
+            }
             let e = self.expr(0, depth + 1)?;
             self.expect(Token::Punct(b')'))?;
             return Ok(e);
