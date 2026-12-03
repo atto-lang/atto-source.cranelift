@@ -219,6 +219,13 @@ fn run() -> Result<(), String> {
     let mode = argv.next().ok_or(
         "usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-contextual-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object|emit-sequence-object <file.atto|file.ores> [i64 args...] or hotload-capabilities",
     )?.into_string().map_err(|_| "invalid command mode encoding")?;
+    if mode == "--venv-compiler-facts-v1" {
+        if argv.next().is_some() { return Err("--venv-compiler-facts-v1 must be used alone".into()); }
+        let mut out = std::io::stdout().lock();
+        writeln!(out, "atto-compiler-facts-v1\nbackend=cranelift\nversion={}\ncompiler_host_arch={}\ncompiler_host_os={}\noutput_family=scalar-jit-and-object-subset\nsource_commit=unverified\nartifact_sha256=unverified\nruntime_abi=unverified\nmemory_abi=unverified\nmemory_enforcement=unverified\nguest_aot=unverified\nguest_zero_gc=unverified\ncompiler_execution=not-authorized",
+            env!("CARGO_PKG_VERSION"), std::env::consts::ARCH, std::env::consts::OS).and_then(|_| out.flush()).map_err(|e| e.to_string())?;
+        return Ok(());
+    }
     // Host-only declaration facts use the same bounded file admission as the
     // ordinary compiler, without creating executable code.
     if mode == "--index-facts-v1" || mode == "--index-call-graph-v1" || mode == "--index-cfg-v1" {
