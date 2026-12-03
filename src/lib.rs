@@ -6,6 +6,8 @@
 pub mod backend;
 /// Host-only serialized task polling meter; no guest checkpoint lowering.
 pub mod host_cooperation_gate;
+/// Bounded lifetime host solver; not guest admission.
+pub mod lifetime_regions_v1;
 pub mod compiler_artifact_receipt;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod compiler_artifact_store;
