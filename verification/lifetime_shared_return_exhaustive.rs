@@ -65,3 +65,39 @@ fn every_three_binder_two_input_signature() {
     assert!(accepted>0&&infeasible>0&&unproven>0&&coincident_masks>0);
     println!("shared-return cases={cases} accepted={accepted} infeasible={infeasible} unproven={unproven} coincident-mask-denials={coincident_masks}");
 }
+
+#[test]
+fn full_width_origin_chain_and_admission_limits() {
+    let slots: Vec<usize> = (0..64).collect();
+    let chain: Vec<_> = (0..63).map(|i|(i,i+1)).collect();
+    let reverse: Vec<_> = chain.iter().rev().copied().collect();
+    let cut: Vec<_> = chain.iter().enumerate().filter(|(i,_)|*i!=31).map(|(_,e)|*e).collect();
+    let mut args=[InputLoanRegion{required:0,allowed:u64::MAX};64];
+    let sig=SharedReturnSignature{binders:64,input_binders:&slots,result_binder:63,result_origins:&slots,outlives:&chain};
+    let mut cases=0;
+    for p in 0..64 {
+        let uses=1u64<<p;
+        for e in [&chain[..],&reverse[..]] {
+            let s=SharedReturnSignature{outlives:e,..sig};
+            assert_eq!(instantiate_shared_return(64,&s,&args,uses),Ok(InstantiatedSharedReturn{regions:vec![uses;64],original_parameter_slots:u64::MAX}));
+            cases+=1;
+        }
+        let broken=SharedReturnSignature{outlives:&cut,..sig};
+        assert_eq!(instantiate_shared_return(64,&broken,&args,uses),Err(CallLifetimeError::UnprovenOrigin));cases+=1;
+        args[0].allowed=u64::MAX^uses;
+        assert_eq!(instantiate_shared_return(64,&sig,&args,uses),Err(CallLifetimeError::Region(RegionError::Infeasible)));cases+=1;
+        args[0].allowed=u64::MAX;
+    }
+    let mut dense: Vec<_> = (0..64).flat_map(|a|(0..64).map(move |b|(a,b))).collect();
+    assert_eq!(dense.len(),4096);
+    let s=SharedReturnSignature{outlives:&dense,..sig};
+    assert_eq!(instantiate_shared_return(64,&s,&args,u64::MAX),Ok(InstantiatedSharedReturn{regions:vec![u64::MAX;64],original_parameter_slots:u64::MAX}));cases+=1;
+    dense.push((0,0));
+    let oversized=SharedReturnSignature{outlives:&dense,..sig};
+    assert_eq!(instantiate_shared_return(64,&oversized,&args,u64::MAX),Err(CallLifetimeError::Region(RegionError::InvalidInput)));cases+=1;
+    let mut duplicate=slots.clone();duplicate[63]=0;
+    let malformed=SharedReturnSignature{result_origins:&duplicate,..sig};
+    assert_eq!(instantiate_shared_return(64,&malformed,&args,u64::MAX),Err(CallLifetimeError::Region(RegionError::InvalidInput)));cases+=1;
+    assert_eq!(cases,259);
+    println!("SHARED_RETURN_FULL_WIDTH_PASS cases=259 accepted=129 unproven=64 infeasible=64 malformed=2");
+}
