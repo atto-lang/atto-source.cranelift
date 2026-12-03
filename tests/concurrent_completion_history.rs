@@ -36,7 +36,7 @@ impl State {
     fn new(held: bool) -> Self {
         Self {
             pending: [!held, true],
-            running: usize::from(held),
+            running: held as usize,
             generation: 1,
             closed: false,
         }
@@ -188,7 +188,15 @@ fn history(held: bool, ops: [Op; 3], round: usize) -> usize {
                     Ready => f.retirement_ready(),
                 };
                 let end = clock.fetch_add(1, Ordering::SeqCst);
-                (Event { op, begin, end, result }, claim)
+                (
+                    Event {
+                        op,
+                        begin,
+                        end,
+                        result,
+                    },
+                    claim,
+                )
             }));
         }
         workers
@@ -201,7 +209,7 @@ fn history(held: bool, ops: [Op; 3], round: usize) -> usize {
     let ready = f.retirement_ready();
     assert_eq!(
         running,
-        usize::from(original.is_some()) + outputs.iter().filter(|o| o.1.is_some()).count()
+        original.is_some() as usize + outputs.iter().filter(|o| o.1.is_some()).count()
     );
     // Probe pending identities with actual cancellation after all concurrent calls.
     let pending = [tickets[0].close(), tickets[1].close()];
@@ -230,7 +238,12 @@ fn history(held: bool, ops: [Op; 3], round: usize) -> usize {
     overlaps
 }
 fn event(op: Op, begin: usize, end: usize, result: bool) -> Event {
-    Event { op, begin, end, result }
+    Event {
+        op,
+        begin,
+        end,
+        result,
+    }
 }
 #[test]
 fn concurrent_completion_history() {
@@ -243,23 +256,44 @@ fn concurrent_completion_history() {
     };
     assert!(!linearizable(
         initial,
-        &[event(Claim(0), 0, 4, true), event(Cancel(0), 1, 5, true), event(Close, 2, 3, true)],
+        &[
+            event(Claim(0), 0, 4, true),
+            event(Cancel(0), 1, 5, true),
+            event(Close, 2, 3, true),
+        ],
         final_state,
     ));
     assert!(!linearizable(
         initial,
-        &[event(Close, 0, 1, true), event(Claim(0), 2, 3, true), event(Cancel(1), 4, 5, false)],
+        &[
+            event(Close, 0, 1, true),
+            event(Claim(0), 2, 3, true),
+            event(Cancel(1), 4, 5, false),
+        ],
         final_state,
     ));
     assert!(linearizable(
         initial,
-        &[event(Claim(0), 0, 1, true), event(Close, 2, 3, true), event(Cancel(1), 4, 5, false)],
+        &[
+            event(Claim(0), 0, 1, true),
+            event(Close, 2, 3, true),
+            event(Cancel(1), 4, 5, false),
+        ],
         final_state,
     ));
     assert!(!linearizable(
         State::new(true),
-        &[event(Close, 0, 1, true), event(Ready, 2, 3, true), event(Release, 4, 5, true)],
-        Observation { pending: [false; 2], running: 0, ready: true, close: false },
+        &[
+            event(Close, 0, 1, true),
+            event(Ready, 2, 3, true),
+            event(Release, 4, 5, true),
+        ],
+        Observation {
+            pending: [false; 2],
+            running: 0,
+            ready: true,
+            close: false,
+        },
     ));
     let mut overlaps = 0;
     for (held, ops) in SCENARIOS {
