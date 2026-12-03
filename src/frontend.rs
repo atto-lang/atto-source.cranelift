@@ -6284,3 +6284,4 @@ mod canonical_stdout_scalar_admission_tests {
 
 #[path = "frontend/native_readonly.rs"]
 pub(crate) mod native_readonly;
+pub(crate) mod sequence_native;
