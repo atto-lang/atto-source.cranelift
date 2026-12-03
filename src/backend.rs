@@ -2659,7 +2659,7 @@ pub fn emit_hosted_stdio_object(source: &str) -> Result<Vec<u8>,String> {
     let mut fb=FunctionBuilderContext::new();let mut b=FunctionBuilder::new(&mut ctx.func,&mut fb);
     let entry=b.create_block();b.switch_to_block(entry);
     for (data,len) in data_refs {
-        let address=b.ins().global_value(ptr,data);let n=b.ins().iconst(ptr,len as i64);
+        let address=b.ins().symbol_value(ptr,data);let n=b.ins().iconst(ptr,len as i64);
         let call=b.ins().call(sink,&[address,n]);let status=b.inst_results(call)[0];
         let failed=b.ins().icmp_imm_s(IntCC::NotEqual,status,0);
         let reject=b.create_block();let next=b.create_block();
