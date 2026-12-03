@@ -4547,20 +4547,61 @@ fn parse_leading_scalar_lambda(text: &str) -> Result<Program,String> {
     if block{p.expect(Token::Punct(b';'))?;p.expect(Token::Punct(b'}'))?;}
     p.expect(Token::Punct(b';'))?;
     p.expect(Token::Word("return"))?;
-    if binding(&mut p)?!=callable{return Err(ERR.into());}
-    p.expect(Token::Punct(b'('))?;
-    let mut args=Vec::new();
-    let mut budget=0;
-    for i in 0..arity{
-        if i!=0{p.expect(Token::Punct(b','))?;}
-        args.push(scalar(&mut p,&Scope::new(),&mut budget,0,0)?);
+    // Compose direct scoped calls without substituting argument expressions:
+    // the native frame emitter evaluates even unused arguments before entry.
+    struct Terminal<'a> {
+        callable: &'a str,
+        arity: usize,
+        hidden: &'a [Expr],
+        body: &'a Expr,
+        budget: usize,
+        calls: usize,
     }
-    p.expect(Token::Punct(b')'))?;p.expect(Token::Punct(b';'))?;
+    impl Terminal<'_> {
+        fn parse(&mut self,p:&mut Parser<'_>,min:u8,depth:usize)->Result<Expr,String>{
+            self.budget+=1;
+            if self.budget>128||depth>16{return Err(ERR.into());}
+            let mut left=if p.take(Token::Punct(b'('))? {
+                let value=self.parse(p,0,depth+1)?;
+                p.expect(Token::Punct(b')'))?;
+                value
+            }else{
+                if binding(p)?!=self.callable{return Err(ERR.into());}
+                self.calls+=1;
+                if self.calls>16{return Err(ERR.into());}
+                p.expect(Token::Punct(b'('))?;
+                let mut args=Vec::new();
+                for i in 0..self.arity{
+                    if i!=0{p.expect(Token::Punct(b','))?;}
+                    args.push(scalar(p,&Scope::new(),&mut self.budget,0,0)?);
+                }
+                p.expect(Token::Punct(b')'))?;
+                args.extend_from_slice(self.hidden);
+                p.node(Expr::ScopedCall(args,vec![],Box::new(self.body.clone())))?
+            };
+            loop{
+                let (op,prec)=match p.current{
+                    Token::Punct(b'*')=>(b'*',20),
+                    Token::Punct(b'+')=>(b'+',10),
+                    Token::Punct(b'-')=>(b'-',10),
+                    _=>return Ok(left)
+                };
+                if prec<min{return Ok(left);}
+                self.budget+=1;
+                if self.budget>128{return Err(ERR.into());}
+                p.next()?;
+                let right=self.parse(p,prec+1,depth+1)?;
+                left=p.node(match op{
+                    b'*'=>Expr::Mul(Box::new(left),Box::new(right)),
+                    b'+'=>Expr::Add(Box::new(left),Box::new(right)),
+                    _=>Expr::Sub(Box::new(left),Box::new(right))
+                })?;
+            }
+        }
+    }
+    let result=Terminal{callable:&callable,arity,hidden:&hidden,body:&body,budget:0,calls:0}.parse(&mut p,0,0)?;
+    p.expect(Token::Punct(b';'))?;
     p.expect(Token::Punct(b'}'))?;p.expect(Token::End)?;
-    args.extend(hidden);
-    // The existing scoped-frame verifier and native emitter own slot
-    // validation and eager left-to-right argument evaluation.
-    let result=p.node(Expr::ScopedCall(args,vec![],Box::new(body)))?;
     validate_ast_depth(&result)?;
     Ok(Program{parameters:vec![],locals,result,trace_steps:vec![]})
 }
@@ -4575,6 +4616,19 @@ mod leading_scalar_lambda_tests {
         assert_eq!(p.result,Expr::ScopedCall(vec![Expr::Literal(40),Expr::Local(0)],vec![],Box::new(Expr::Add(Box::new(Expr::Local(0)),Box::new(Expr::Local(1))))));
         let p=parse("pub fnc main(): int { const x = 99; const f = <int> |int x| -> x; return f(42); }").unwrap();
         assert_eq!(p.result,Expr::ScopedCall(vec![Expr::Literal(42)],vec![],Box::new(Expr::Local(0))));
+    }
+    #[test]
+    fn repeated_calls_and_unused_argument_arithmetic_keep_scoped_frames(){
+        for prefix in ["<int>","int •"]{
+            let program=parse(&format!("pub fnc main(): int {{ const f = {prefix} |int x| -> x; return f(3)+f(2)*f(13); }}")).unwrap();
+            let frame=|n|Expr::ScopedCall(vec![Expr::Literal(n)],vec![],Box::new(Expr::Local(0)));
+            assert_eq!(program.result,Expr::Add(Box::new(frame(3)),Box::new(Expr::Mul(Box::new(frame(2)),Box::new(frame(13))))));
+            let program=parse(&format!("pub fnc main(): int {{ const f = {prefix} |int x,int y| -> x; return f(42,9223372036854775807+1); }}")).unwrap();
+            assert_eq!(program.result,Expr::ScopedCall(vec![Expr::Literal(42),Expr::Add(Box::new(Expr::Literal(i64::MAX)),Box::new(Expr::Literal(1)))],vec![],Box::new(Expr::Local(0))));
+            for terminal in ["f(1)+other(2)","f(1)+f()","f(f(1))","f(1)+f(true)"]{
+                assert!(parse(&format!("pub fnc main(): int {{ const f = {prefix} |int x| -> x; return {terminal}; }}")).is_err(),"{terminal}");
+            }
+        }
     }
     #[test]
     fn malformed_and_escaping_heads_are_denied(){
