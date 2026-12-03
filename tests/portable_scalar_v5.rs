@@ -463,3 +463,76 @@ fn closed_nullary_rejects_escaping_capture_and_bad_result_before_ir() {
         }
     }
 }
+
+
+#[test]
+fn closed_nullary_postfix_result_preserves_whole_body_native_ir() {
+    let fixture = Fixture::new();
+    for (i, (body, expected)) in [
+        ("20 - 3", "17"),
+        ("3 + 2 * 13", "29"),
+        ("(3 + 2) * 13", "65"),
+        ("80 - (50 - 8)", "38"),
+    ].into_iter().enumerate() {
+        let mut baseline = None;
+        for (j, expression) in [
+            format!("(|| (: int) -> {body})()"),
+            format!("(|| -> {body} as <int>)()"),
+            format!("(|| -> {{ return {body}; }} as <int>)()"),
+            format!("(|| -> {body} as /* result */ <int>)()"),
+        ].into_iter().enumerate() {
+            let path = fixture.0.join(format!("postfix-{i}-{j}.atto"));
+            fs::write(&path, format!("pub fnc main():int{{return {expression};}}")).unwrap();
+            for mode in ["run", "ir"] {
+                let output = Command::new(env!("CARGO_BIN_EXE_orescranelift"))
+                    .arg(mode).arg(&path).output().unwrap();
+                assert_eq!(output.status.code(), Some(0), "{expression}: {}", String::from_utf8_lossy(&output.stderr));
+                assert!(output.stderr.is_empty());
+                if mode == "run" {
+                    assert_eq!(String::from_utf8_lossy(&output.stdout), format!("{expected}\n"));
+                } else {
+                    assert!(String::from_utf8_lossy(&output.stdout).contains("function"));
+                    if let Some(ref first) = baseline {
+                        assert_eq!(&output.stdout, first, "{expression}: result constraint changed native IR");
+                    } else {
+                        baseline = Some(output.stdout);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn closed_nullary_postfix_result_rejects_wrong_scope_and_duplicate_types() {
+    let fixture = Fixture::new();
+    for (i, expression) in [
+        "(|| -> 42 as <bool>)()",
+        "(|| -> 42 as <int)()",
+        "(|| (: int) -> 42 as <int>)()",
+        "(|| -> 42 as <int> as <int>)()",
+        "(|| -> { return 42; } as <bool>)()",
+        "(|| -> { return; } as <int>)()",
+        "(|| -> (40 as <int>) + 2)()",
+        "(|| -> { return 42 as <int>; })()",
+        "(|| -> 42 as <int>)(1)",
+        "(|| -> 42 as <int>)",
+    ].into_iter().enumerate() {
+        let path = fixture.0.join(format!("postfix-reject-{i}.atto"));
+        fs::write(&path, format!("pub fnc main():int{{return {expression};}}")).unwrap();
+        for mode in ["run", "ir"] {
+            let output = Command::new(env!("CARGO_BIN_EXE_orescranelift"))
+                .arg(mode).arg(&path).output().unwrap();
+            assert_eq!(output.status.code(), Some(1), "{expression}");
+            assert!(output.stdout.is_empty(), "{expression}");
+            assert!(String::from_utf8_lossy(&output.stderr).contains("E_CLOSED_NULLARY:"), "{expression}: {}", String::from_utf8_lossy(&output.stderr));
+        }
+    }
+    // The contextual lexer gate must not leak beyond the immediate call.
+    let path = fixture.0.join("postfix-leak.atto");
+    fs::write(&path, "pub fnc main():int{return (|| -> 42 as <int>)() as <int>;}").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_orescranelift"))
+        .arg("ir").arg(&path).output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+}
