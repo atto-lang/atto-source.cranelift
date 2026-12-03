@@ -1,0 +1,26 @@
+name: Standalone linked scalar AOT object
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'verification/standalone-linked-scalar-aot.sh'
+      - '.github/workflows/standalone-linked-scalar-aot.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact head
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED"
+      - run: cargo build --locked --release --bin orescranelift
+      - run: bash verification/standalone-linked-scalar-aot.sh "$PWD/target/release/orescranelift"
