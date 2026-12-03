@@ -396,3 +396,70 @@ fn unsupported_compound_xor_and_boolean_caret_never_emit_native_ir() {
             "{body} missing compiler diagnostic");
     }
 }
+
+
+#[test]
+fn closed_nullary_result_clauses_run_through_native_jit() {
+    let fixture = Fixture::new();
+    for (i, (body, expected)) in [
+        ("20 - 3", "17"),
+        ("3 + 2 * 13", "29"),
+        ("(3 + 2) * 13", "65"),
+    ].into_iter().enumerate() {
+        let mut baseline = None;
+        for (style, clause) in ["", ": int", "=> int", "(: int)", "(=> int)"].into_iter().enumerate() {
+            let path = fixture.0.join(format!("nullary-{i}-{style}.atto"));
+            fs::write(&path, format!("pub fnc main():int{{return (|| {clause} -> {body})();}}\n")).unwrap();
+            for mode in ["run", "ir"] {
+                let output = Command::new(env!("CARGO_BIN_EXE_orescranelift"))
+                    .arg(mode).arg(&path).output().expect("execute compiler");
+                assert_eq!(output.status.code(), Some(0), "{clause}: {}", String::from_utf8_lossy(&output.stderr));
+                assert!(output.stderr.is_empty());
+                if mode == "run" {
+                    assert_eq!(String::from_utf8_lossy(&output.stdout), format!("{expected}\n"));
+                } else {
+                    assert!(String::from_utf8_lossy(&output.stdout).contains("function"));
+                    if let Some(ref first) = baseline {
+                        assert_eq!(&output.stdout, first, "annotation changed native IR");
+                    } else {
+                        baseline = Some(output.stdout);
+                    }
+                }
+            }
+        }
+    }
+    let path = fixture.0.join("closed-block.atto");
+    fs::write(&path, "pub fnc main():int{return (|| (=> int) -> { return 41 + 1; })();}").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_orescranelift"))
+        .arg("run").arg(&path).output().unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"42\n");
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn closed_nullary_rejects_escaping_capture_and_bad_result_before_ir() {
+    let fixture = Fixture::new();
+    for (i, source) in [
+        "pub fnc main(x:int):int{return (|| (: int) -> x)();}",
+        "pub fnc main():int{return (|| (: bool) -> 42)();}",
+        "pub fnc main():int{return (|| (: ) -> 42)();}",
+        "pub fnc main():int{return (|| (=> int -> 42)();}",
+        "pub fnc main():int{return (|| (: int) => int -> 42)();}",
+        "pub fnc main():int{return (|| (: int) -> true)();}",
+        "pub fnc main():int{return (|| (: int) -> { return; })();}",
+        "pub fnc main():int{return (|| (: int) -> 42)(1);}",
+        "pub fnc main():int{return (|| (: int) -> 42);}",
+        "pub fnc main():int{return (|| (: int) - > 42)();}",
+    ].into_iter().enumerate() {
+        let path = fixture.0.join(format!("nullary-reject-{i}.atto"));
+        fs::write(&path, source).unwrap();
+        for mode in ["run", "ir"] {
+            let output = Command::new(env!("CARGO_BIN_EXE_orescranelift"))
+                .arg(mode).arg(&path).output().unwrap();
+            assert_eq!(output.status.code(), Some(1), "{source}");
+            assert!(output.stdout.is_empty(), "{source}");
+            assert!(String::from_utf8_lossy(&output.stderr).contains("E_CLOSED_NULLARY:"), "{source}: {}", String::from_utf8_lossy(&output.stderr));
+        }
+    }
+}
