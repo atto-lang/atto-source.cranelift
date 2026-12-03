@@ -1,0 +1,39 @@
+name: Host cooperation partition parity
+on:
+  pull_request:
+    paths:
+      - 'src/host_cooperation_gate.rs'
+      - 'formal/HostCooperationPartition.smt2'
+      - 'src/lib.rs'
+      - '.github/workflows/host-cooperation-partition.yml'
+permissions:
+  contents: read
+jobs:
+  parity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Exact host gate tests and arithmetic reference
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/HostCooperationPartition.smt2)" = 2834b3ac9a685b74c89c5f3bf409f3cfcf61b581
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          timeout 60s z3 -smt2 formal/HostCooperationPartition.smt2 | tee "$RUNNER_TEMP/proof"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat sat sat sat sat | diff -u - "$RUNNER_TEMP/proof"
+          for opt in 0 2; do
+            rustc --edition=2021 --test -D warnings -C overflow-checks=yes -C opt-level="$opt" src/host_cooperation_gate.rs -o "$RUNNER_TEMP/coop"
+            "$RUNNER_TEMP/coop" --nocapture | tee "$RUNNER_TEMP/result"
+            grep -F 'HOST_COOPERATION_PARTITION_PASS cases=16256 transitions=18726912' "$RUNNER_TEMP/result"
+            grep -F '4 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/result"
+          done
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
