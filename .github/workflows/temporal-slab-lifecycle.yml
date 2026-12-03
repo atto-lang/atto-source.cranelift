@@ -1,0 +1,26 @@
+name: Concrete temporal slab lifecycle model
+on:
+  pull_request:
+    paths:
+      - 'src/actor_slab_heap.rs'
+      - 'src/actor_slab_temporal_heap.rs'
+      - 'verification/actor-slab-temporal-lifecycle.rs'
+      - '.github/workflows/temporal-slab-lifecycle.yml'
+permissions:
+  contents: read
+jobs:
+  concrete:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          rustc --edition=2024 --test -O verification/actor-slab-temporal-lifecycle.rs -o "$RUNNER_TEMP/lifecycle"
+          timeout 180 "$RUNNER_TEMP/lifecycle" --nocapture
+          git diff --exit-code HEAD --
