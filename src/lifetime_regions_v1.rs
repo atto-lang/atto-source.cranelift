@@ -115,3 +115,164 @@ mod tests {
         println!("512 seeded full-width reachability systems; reversed edge ordering and upper-bound negative controls");
     }
 }
+
+
+/// Typed signature facts from a trusted body verifier. This API does not
+/// establish those facts itself and must not consume raw guest/index metadata.
+#[derive(Debug)]
+pub struct SharedReturnSignature<'a> {
+    pub binders: usize,
+    pub input_binders: &'a [usize],
+    pub result_binder: usize,
+    /// Complete possible original parameter slots, independent of region equality.
+    pub result_origins: &'a [usize],
+    pub outlives: &'a [(usize, usize)],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InputLoanRegion {
+    pub required: u64,
+    pub allowed: u64,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct InstantiatedSharedReturn {
+    pub regions: Vec<u64>,
+    pub original_parameter_slots: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CallLifetimeError {
+    Region(RegionError),
+    UnprovenOrigin,
+}
+
+/// Fresh per-call inference for shared returned loans only. The signature must
+/// justify every origin for every substitution; coincident caller masks are
+/// never evidence for a missing universal bound. No unique/mutable, static,
+/// actor or suspension authority is modeled by this interface.
+pub fn instantiate_shared_return(
+    points: u32,
+    sig: &SharedReturnSignature<'_>,
+    inputs: &[InputLoanRegion],
+    result_uses: u64,
+) -> Result<InstantiatedSharedReturn, CallLifetimeError> {
+    let invalid = CallLifetimeError::Region(RegionError::InvalidInput);
+    if !(1..=64).contains(&points) || !(1..=64).contains(&sig.binders)
+        || inputs.is_empty() || inputs.len() > 64 || inputs.len() != sig.input_binders.len()
+        || sig.result_binder >= sig.binders || sig.result_origins.is_empty()
+        || sig.result_origins.len() > inputs.len() || sig.outlives.len() > 4096
+        || sig.input_binders.iter().any(|&x| x >= sig.binders)
+        || sig.result_origins.iter().any(|&x| x >= inputs.len())
+        || sig.outlives.iter().any(|&(a,b)| a >= sig.binders || b >= sig.binders) {
+        return Err(invalid);
+    }
+    let mask = u64::MAX >> (64 - points);
+    if result_uses & !mask != 0 || inputs.iter().any(|x| (x.required | x.allowed) & !mask != 0) {
+        return Err(invalid);
+    }
+    // Reverse traversal from result: precisely the binders that universally
+    // outlive it under declared constraints, independent of caller masks.
+    let mut reaches_result = 1u64 << sig.result_binder;
+    for _ in 0..sig.binders {
+        let prior = reaches_result;
+        for &(a,b) in sig.outlives {
+            if reaches_result & (1u64 << b) != 0 { reaches_result |= 1u64 << a; }
+        }
+        if reaches_result == prior { break; }
+    }
+    let mut origins = 0u64;
+    for &slot in sig.result_origins {
+        let bit = 1u64 << slot;
+        if origins & bit != 0 { return Err(invalid); }
+        origins |= bit;
+    }
+    // Validate the complete origin list before any semantic rejection. An
+    // unrelated early slot must not hide a later duplicate malformed slot.
+    for &slot in sig.result_origins {
+        if reaches_result & (1u64 << sig.input_binders[slot]) == 0 {
+            return Err(CallLifetimeError::UnprovenOrigin);
+        }
+    }
+    // A binder shared by multiple input positions must satisfy all of them.
+    let mut lower = vec![0; sig.binders];
+    let mut upper = vec![mask; sig.binders];
+    for (&binder, input) in sig.input_binders.iter().zip(inputs) {
+        lower[binder] |= input.required;
+        upper[binder] &= input.allowed;
+    }
+    lower[sig.result_binder] |= result_uses;
+    let regions = solve(points, &lower, &upper, sig.outlives).map_err(CallLifetimeError::Region)?;
+    Ok(InstantiatedSharedReturn { regions, original_parameter_slots: origins })
+}
+
+#[cfg(test)]
+mod call_tests {
+    use super::*;
+    fn loan(required: u64, allowed: u64) -> InputLoanRegion {
+        InputLoanRegion { required, allowed }
+    }
+    #[test]
+    fn same_binder_intersection_and_independent_origin() {
+        let same = SharedReturnSignature { binders: 1, input_binders: &[0,0],
+            result_binder: 0, result_origins: &[0,1], outlives: &[] };
+        let args = [loan(1,0b1111),loan(1,0b0011)];
+        assert_eq!(instantiate_shared_return(4,&same,&args,0b0010),
+            Ok(InstantiatedSharedReturn { regions: vec![3], original_parameter_slots: 3 }));
+        assert_eq!(instantiate_shared_return(4,&same,&args,0b0100),
+            Err(CallLifetimeError::Region(RegionError::Infeasible)));
+        let first = SharedReturnSignature { binders: 2, input_binders: &[0,1],
+            result_binder: 0, result_origins: &[0], outlives: &[] };
+        assert_eq!(instantiate_shared_return(4,&first,&args,0b0100),
+            Ok(InstantiatedSharedReturn { regions: vec![5,1], original_parameter_slots: 1 }));
+        let wrong = SharedReturnSignature { result_origins: &[1], ..first };
+        assert_eq!(instantiate_shared_return(4,&wrong,&[loan(1,15),loan(1,15)],2),
+            Err(CallLifetimeError::UnprovenOrigin));
+    }
+    #[test]
+    fn transitive_bounds_alpha_renaming_and_fresh_calls() {
+        let signature = SharedReturnSignature { binders: 3, input_binders: &[0],
+            result_binder: 2, result_origins: &[0], outlives: &[(0,1),(1,2)] };
+        let renamed = SharedReturnSignature { binders: 3, input_binders: &[2],
+            result_binder: 1, result_origins: &[0], outlives: &[(2,0),(0,1)] };
+        for point in 0..64 {
+            let bit = 1u64 << point;
+            let a = instantiate_shared_return(64,&signature,&[loan(bit,bit)],bit).unwrap();
+            let b = instantiate_shared_return(64,&renamed,&[loan(bit,bit)],bit).unwrap();
+            assert_eq!(a.regions,vec![bit;3]);
+            assert_eq!(a,b);
+        }
+        let reverse = SharedReturnSignature { outlives: &[(2,1),(1,0)], ..signature };
+        assert_eq!(instantiate_shared_return(4,&reverse,&[loan(1,15)],2),
+            Err(CallLifetimeError::UnprovenOrigin));
+    }
+    #[test]
+    fn malformed_and_unsupported_origin_facts_fail_closed() {
+        let sig = SharedReturnSignature { binders: 1, input_binders: &[0,0],
+            result_binder: 0, result_origins: &[1,1], outlives: &[] };
+        let args = [loan(1,1),loan(1,1)];
+        assert_eq!(instantiate_shared_return(1,&sig,&args,1),
+            Err(CallLifetimeError::Region(RegionError::InvalidInput)));
+        let sig = SharedReturnSignature { result_origins: &[], ..sig };
+        assert_eq!(instantiate_shared_return(1,&sig,&args,1),
+            Err(CallLifetimeError::Region(RegionError::InvalidInput)));
+        let sig = SharedReturnSignature { result_origins: &[0], ..sig };
+        assert_eq!(instantiate_shared_return(1,&sig,&args,2),
+            Err(CallLifetimeError::Region(RegionError::InvalidInput)));
+    }
+}
+
+#[cfg(test)]
+mod malformed_precedence_tests {
+    use super::*;
+    #[test]
+    fn duplicate_after_unproven_origin_is_always_invalid() {
+        let inputs=[InputLoanRegion{required:0,allowed:1};2];
+        for origins in [&[0usize,0][..],&[1usize,1][..]] {
+            let sig=SharedReturnSignature{binders:2,input_binders:&[1,1],
+                result_binder:0,result_origins:origins,outlives:&[]};
+            assert_eq!(instantiate_shared_return(1,&sig,&inputs,0),
+                Err(CallLifetimeError::Region(RegionError::InvalidInput)));
+        }
+    }
+}

@@ -217,7 +217,7 @@ fn run() -> Result<(), String> {
     let mut argv = std::env::args_os();
     let _ = argv.next();
     let mode = argv.next().ok_or(
-        "usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-contextual-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object|emit-sequence-object <file.atto|file.ores> [i64 args...] or hotload-capabilities",
+        "usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-contextual-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object|emit-sequence-object|emit-sequence-heap32-object-v1 <file.atto|file.ores> [i64 args...] or hotload-capabilities",
     )?.into_string().map_err(|_| "invalid command mode encoding")?;
     if mode == "--venv-compiler-facts-v1" {
         if argv.next().is_some() { return Err("--venv-compiler-facts-v1 must be used alone".into()); }
@@ -334,8 +334,9 @@ fn run() -> Result<(), String> {
             | "emit-durable-scalar-object"
             | "emit-counted-static-ready-object"
             | "emit-sequence-object"
+            | "emit-sequence-heap32-object-v1"
     ) {
-        return Err("usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-contextual-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object|emit-sequence-object <file.atto|file.ores> [i64 args...] or hotload-capabilities".into());
+        return Err("usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-contextual-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object|emit-sequence-object|emit-sequence-heap32-object-v1 <file.atto|file.ores> [i64 args...] or hotload-capabilities".into());
     }
     let path = std::path::PathBuf::from(argv.next().ok_or("missing source file")?);
     // The stage-0 JIT ABI takes at most four i64 arguments. Reject surplus
@@ -354,6 +355,7 @@ fn run() -> Result<(), String> {
             | "emit-durable-counter-object"
             | "emit-durable-scalar-object"
             | "emit-sequence-object"
+            | "emit-sequence-heap32-object-v1"
     ) && !supplied.is_empty()
     {
         return Err("ir/check mode does not accept runtime arguments".into());
@@ -381,11 +383,11 @@ fn run() -> Result<(), String> {
         return Err("source exceeds 1 MiB limit".into());
     }
     let source = std::str::from_utf8(&bytes).map_err(|_| "source is not valid UTF-8")?;
-    if mode == "emit-sequence-object" {
+    if mode == "emit-sequence-object" || mode == "emit-sequence-heap32-object-v1" {
         if !values.is_empty() || path.extension().and_then(|x| x.to_str()) != Some("atto") {
             return Err("E_SEQUENCE_PROFILE: expected .atto and no arguments".into());
         }
-        let object=sequence_native::emit(source)?;
+        let object=sequence_native::emit(source,mode == "emit-sequence-heap32-object-v1")?;
         return std::io::stdout().lock().write_all(&object).map_err(|e|e.to_string());
     }
     if frontend::native_readonly::selected(source) {
@@ -542,6 +544,12 @@ fn run() -> Result<(), String> {
                 && (functions.len() > 1
                     || functional_pipelines::requires_named_boolean_lowering(&functions))))
     {
+        // Closed standalone graphs may use the same fully validated object
+        // emitter as conditional-return graphs. Imported graphs remain separate.
+        if mode == "emit-object" {
+            let object = linked_native::emit_closed_object(&functions)?;
+            return std::io::stdout().lock().write_all(&object).map_err(|e| e.to_string());
+        }
         // Tuple patterns require native SSA temporaries, including discards.
         return run_linked_native(&mode, &values, &functions);
     }

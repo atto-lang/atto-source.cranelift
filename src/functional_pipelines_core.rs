@@ -649,7 +649,10 @@ impl Parser {
         Ok(lhs)
     }
     fn body(&mut self, locals: &mut Vec<(String, Raw)>, params: &[String]) -> Result<Raw, String> {
-        while self.eat("val") {
+        // Typed val belongs to the checked binding path below. Untyped
+        // legacy val retains its existing local representation.
+        while self.peek() == "val" && self.tokens.get(self.at + 1).is_some_and(|t| t != "int") {
+            self.need("val")?;
             let n = self.name()?;
             self.need("=")?;
             let value = self.expr(0, 0, None)?;
@@ -697,7 +700,9 @@ impl Parser {
                     // This restricted binding IR infers only int; its typed
                     // checker rejects any non-int initializer.
                     self.eat("int");
-                } else if !self.eat("val") {
+                } else if self.eat("val") {
+                    self.eat("int");
+                } else {
                     self.need("int")?;
                 }
                 let name = self.name()?;
