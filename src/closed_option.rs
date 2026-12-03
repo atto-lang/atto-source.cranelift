@@ -1,4 +1,4 @@
-//! Restricted nonescaping Option<int> / Result<int,int> + trap! + exhaustive scalar match.
+//! Restricted nonescaping sums: exhaustive scalar match or direct Option status query.
 //! No nominal Error allocation, general ADT ABI, or host evaluation.
 //! The unobservable tag/error envelope is erased only after full typed admission.
 use super::{
@@ -239,6 +239,51 @@ fn lower_variant(p: &mut Parser<'_>, variant: Variant, fallback: Expr) -> Result
     }
 }
 
+// A status-only projection consumes the tag, but must not erase evaluation
+// of the initializer's payload. The selected scalar branch runs afterwards.
+fn lower_status_variant(p: &mut Parser<'_>, variant: Variant, wants_ok: bool,
+    yes: Expr, no: Expr) -> Result<Expr, String> {
+    let selected = if variant.is_success() == wants_ok { yes } else { no };
+    match variant {
+        Variant::Success(value) => p.node(Expr::Seq(vec![*value, selected])),
+        Variant::Failure(None) => Ok(selected),
+        Variant::Failure(Some(_)) => Err("E_CLOSED_OPTION_STATUS_KIND".into()),
+    }
+}
+
+fn parse_status_return(p: &mut Parser<'_>, binding: &str, option: OptionValue)
+    -> Result<Expr, String> {
+    p.expect(Token::Punct(b'('))?;
+    if !p.take(Token::Word("trap"))? {
+        p.expect(Token::Word("trap!"))?;
+    }
+    if p.name()? != binding { return Err("E_CLOSED_OPTION_SUBJECT".into()); }
+    p.expect(Token::Punct(b')'))?;
+    p.expect(Token::Punct(b'.'))?;
+    let wants_ok = if p.take(Token::Word("is_ok"))? { true } else {
+        p.expect(Token::Word("is_err"))?; false
+    };
+    p.expect(Token::Punct(b'('))?;
+    p.expect(Token::Punct(b')'))?;
+    p.expect(Token::Punct(b'?'))?;
+    let yes = scalar(p, 0, 0)?;
+    p.expect(Token::Punct(b':'))?;
+    let no = scalar(p, 0, 0)?;
+    p.expect(Token::Punct(b';'))?;
+    p.expect(Token::Punct(b'}'))?;
+    p.expect(Token::End)?;
+    validate_ast_depth(&yes)?;
+    validate_ast_depth(&no)?;
+    match option {
+        OptionValue::Closed(value) => lower_status_variant(p, value, wants_ok, yes, no),
+        OptionValue::Conditional(cond, some, other) => {
+            let first = lower_status_variant(p, some, wants_ok, yes.clone(), no.clone())?;
+            let second = lower_status_variant(p, other, wants_ok, yes, no)?;
+            p.node(Expr::Choose(cond, Box::new(first), Box::new(second)))
+        }
+    }
+}
+
 pub(super) fn parse(text: &str) -> Result<Program, String> {
     // Original shared lexer controls all source envelope and authority checks.
     // Mode switch happens only after the first token; no other parser uses it.
@@ -303,6 +348,16 @@ pub(super) fn parse(text: &str) -> Result<Program, String> {
     };
     p.expect(Token::Punct(b';'))?;
     p.expect(Token::Word("return"))?;
+    if p.current == Token::Punct(b'(') {
+        // Direct local Option only; no existing Result or nominal Error ABI.
+        if is_result || declared.is_some() {
+            return Err("E_CLOSED_OPTION_STATUS_KIND".into());
+        }
+        let result = parse_status_return(&mut p, &binding, option)?;
+        validate_ast_depth(&result)?;
+        return Ok(Program { parameters: p.parameters, locals: vec![],
+            result, trace_steps: vec![] });
+    }
     p.expect(Token::Word("trap!"))?;
     if p.name()? != binding {
         return Err("E_CLOSED_OPTION_SUBJECT".into());
