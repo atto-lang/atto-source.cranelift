@@ -537,18 +537,11 @@ fn run() -> Result<(), String> {
                 && (functions.len() > 1
                     || functional_pipelines::requires_named_boolean_lowering(&functions))))
     {
-        // Standalone closed graphs can use the existing validated AOT object
-        // emitter. Imported graphs and named recursive dispatch remain on
-        // their separate admission paths. Never fall back to JIT or inlining.
+        // Closed standalone graphs may use the same fully validated object
+        // emitter as conditional-return graphs. Imported graphs remain separate.
         if mode == "emit-object" {
-            if !values.is_empty() {
-                return Err("runtime argument count mismatch".into());
-            }
             let object = linked_native::emit_closed_object(&functions)?;
-            return std::io::stdout()
-                .lock()
-                .write_all(&object)
-                .map_err(|e| e.to_string());
+            return std::io::stdout().lock().write_all(&object).map_err(|e| e.to_string());
         }
         // Tuple patterns require native SSA temporaries, including discards.
         return run_linked_native(&mode, &values, &functions);
