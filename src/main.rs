@@ -537,6 +537,12 @@ fn run() -> Result<(), String> {
                 && (functions.len() > 1
                     || functional_pipelines::requires_named_boolean_lowering(&functions))))
     {
+        // Closed standalone graphs may use the same fully validated object
+        // emitter as conditional-return graphs. Imported graphs remain separate.
+        if mode == "emit-object" {
+            let object = linked_native::emit_closed_object(&functions)?;
+            return std::io::stdout().lock().write_all(&object).map_err(|e| e.to_string());
+        }
         // Tuple patterns require native SSA temporaries, including discards.
         return run_linked_native(&mode, &values, &functions);
     }
