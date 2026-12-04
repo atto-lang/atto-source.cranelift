@@ -1,0 +1,36 @@
+name: Exact typed proxy receipt history reference
+on:
+  pull_request:
+    paths:
+      - 'src/proxy_receipt_gate_v1.rs'
+      - 'tests/proxy_receipt_history_reference.rs'
+      - '.github/workflows/proxy-receipt-history-reference.yml'
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify and execute exact host source
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object src/proxy_receipt_gate_v1.rs)" = 2f71b140d7f666ee49fb452d6e735a99bdd04f0b
+          test "$(git hash-object tests/proxy_receipt_history_reference.rs)" = f3ff17ba403e56b267d1adea35434bef12466ce8
+          rustc --version
+          for opt in 0 3; do
+            rustc --edition=2021 --test -D warnings -C opt-level="$opt" -C overflow-checks=yes tests/proxy_receipt_history_reference.rs -o "$RUNNER_TEMP/history"
+            timeout 120s "$RUNNER_TEMP/history" --nocapture | tee "$RUNNER_TEMP/history.log"
+            grep -Fx 'CRANELIFT_HOST_PROXY_REFERENCE_PASS states=19 edges=1824 accepted=45 identity_denied=1672 triples=77824 serializations=466944 transitions=1400832 invalid_expected=72' "$RUNNER_TEMP/history.log"
+          done
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'

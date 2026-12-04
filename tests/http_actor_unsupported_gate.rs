@@ -1,7 +1,6 @@
 //! Compiler-negative admission gate, not an HTTP runtime certificate.
-#[allow(dead_code)]
-#[path = "../src/frontend.rs"]
-mod frontend;
+// Exercise the real compiler library, not a second path-included frontend.
+use orescranelift::frontend;
 
 #[test]
 fn canonical_http_actor_declarations_fail_closed_until_transport_lowering_exists() {

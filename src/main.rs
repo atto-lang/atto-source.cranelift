@@ -5,6 +5,7 @@ mod backend;
 mod counted_static_ready;
 pub mod critical_gate;
 mod frontend;
+mod sequence_native;
 // Internal analysis only; no guest parking lowering.
 mod functional_pipelines;
 mod index_declarations_v1;
@@ -216,7 +217,7 @@ fn run() -> Result<(), String> {
     let mut argv = std::env::args_os();
     let _ = argv.next();
     let mode = argv.next().ok_or(
-        "usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-contextual-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object <file.atto|file.ores> [i64 args...] or hotload-capabilities",
+        "usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-contextual-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object|emit-sequence-object|emit-sequence-heap32-object-v1 <file.atto|file.ores> [i64 args...] or hotload-capabilities",
     )?.into_string().map_err(|_| "invalid command mode encoding")?;
     // Host-only declaration facts use the same bounded file admission as the
     // ordinary compiler, without creating executable code.
@@ -306,6 +307,16 @@ fn run() -> Result<(), String> {
         );
         return Ok(());
     }
+    if mode == "emit-hosted-stdio-object-v1" {
+        let path=std::path::PathBuf::from(argv.next().ok_or("missing source file")?);
+        if argv.next().is_some()||path.extension().and_then(|x|x.to_str())!=Some("atto"){return Err("E_HOSTED_STDIO_PROFILE: expected .atto and no args".into())}
+        let mut bytes=Vec::new();
+        open_source_file(&path)?.take(16385).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
+        if bytes.len()>16384{return Err("E_HOSTED_STDIO_PROFILE: source budget".into())}
+        let source=std::str::from_utf8(&bytes).map_err(|_|"invalid UTF-8")?;
+        let object=backend::emit_hosted_stdio_object(source)?;
+        return std::io::stdout().lock().write_all(&object).map_err(|e|e.to_string());
+    }
     // AOT may never silently fall back to the in-process stage-0 JIT.
     if mode == "aot" || mode == "full-aot" {
         return Err("full AOT executable linking is not implemented by the Cranelift scalar backend; refusing JIT fallback".into());
@@ -325,8 +336,10 @@ fn run() -> Result<(), String> {
             | "emit-durable-counter-object"
             | "emit-durable-scalar-object"
             | "emit-counted-static-ready-object"
+            | "emit-sequence-object"
+            | "emit-sequence-heap32-object-v1"
     ) {
-        return Err("usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-contextual-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object <file.atto|file.ores> [i64 args...] or hotload-capabilities".into());
+        return Err("usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-contextual-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object|emit-sequence-object|emit-sequence-heap32-object-v1 <file.atto|file.ores> [i64 args...] or hotload-capabilities".into());
     }
     let path = std::path::PathBuf::from(argv.next().ok_or("missing source file")?);
     // The stage-0 JIT ABI takes at most four i64 arguments. Reject surplus
@@ -344,6 +357,8 @@ fn run() -> Result<(), String> {
             | "emit-contextual-object"
             | "emit-durable-counter-object"
             | "emit-durable-scalar-object"
+            | "emit-sequence-object"
+            | "emit-sequence-heap32-object-v1"
     ) && !supplied.is_empty()
     {
         return Err("ir/check mode does not accept runtime arguments".into());
@@ -371,6 +386,13 @@ fn run() -> Result<(), String> {
         return Err("source exceeds 1 MiB limit".into());
     }
     let source = std::str::from_utf8(&bytes).map_err(|_| "source is not valid UTF-8")?;
+    if mode == "emit-sequence-object" || mode == "emit-sequence-heap32-object-v1" {
+        if !values.is_empty() || path.extension().and_then(|x| x.to_str()) != Some("atto") {
+            return Err("E_SEQUENCE_PROFILE: expected .atto and no arguments".into());
+        }
+        let object=sequence_native::emit(source,mode == "emit-sequence-heap32-object-v1")?;
+        return std::io::stdout().lock().write_all(&object).map_err(|e|e.to_string());
+    }
     if frontend::native_readonly::selected(source) {
         if !values.is_empty() || path.extension().and_then(|x| x.to_str()) != Some("atto") {
             return Err("E_NATIVE_READONLY: expected .atto and zero runtime arguments".into());
@@ -514,10 +536,19 @@ fn run() -> Result<(), String> {
     // Any linked-native validation failure is returned by run_linked_native;
     // it may never fall back to an inliner or a different semantic profile.
     // Keep explicit pipe/inline-arrow syntax on the existing pure pipeline lane.
+    // Retain bounded scalar admission diagnostics only if all existing
+    // fallback lanes reject. This is diagnostic-only: never grant admission,
+    // suppress successful fallback, or raise a parser resource limit.
+    let mut standalone_budget_error = None;
     if generic_program.is_none()
         && path.extension().and_then(|ext| ext.to_str()) == Some("atto")
         && let Ok((functions, source_tuple_or_named)) =
-            functional_pipelines::parse_cli_linked_native(source)
+            functional_pipelines::parse_cli_linked_native(source).map_err(|reason| {
+                if matches!(reason.as_str(), "E_PIPE_SOURCE_LIMIT" | "E_PIPE_TOKEN_LIMIT" | "E_PIPE_FUNCTION_LIMIT") {
+                    standalone_budget_error = Some(reason.clone());
+                }
+                reason
+            })
         && ((source_tuple_or_named && functional_pipelines::requires_tuple_lowering(&functions))
             || (!source.contains("|>")
                 && !source.contains("<|")
@@ -525,6 +556,16 @@ fn run() -> Result<(), String> {
                 && (functions.len() > 1
                     || functional_pipelines::requires_named_boolean_lowering(&functions))))
     {
+        // Closed standalone graphs may use the same fully validated object
+        // emitter as conditional-return graphs. Imported graphs remain separate.
+        if mode == "emit-object" {
+            // Preserve the source-level tuple/named actual admission boundary.
+            if source_tuple_or_named && functional_pipelines::requires_tuple_lowering(&functions) {
+                return Err("E_LINK_MODE_UNSUPPORTED: tuple/named actual AOT is not qualified".into());
+            }
+            let object = linked_native::emit_closed_object(&functions)?;
+            return std::io::stdout().lock().write_all(&object).map_err(|e| e.to_string());
+        }
         // Tuple patterns require native SSA temporaries, including discards.
         return run_linked_native(&mode, &values, &functions);
     }
@@ -563,7 +604,12 @@ fn run() -> Result<(), String> {
                 functional_pipelines::parse(source)
                     .map_err(|reason| format!("{reason} (stage-0: {original})"))?
             }
-            Err(original) => return Err(original),
+            Err(original) => {
+                return Err(match standalone_budget_error {
+                    Some(reason) => format!("{reason} (stage-0: {original})"),
+                    None => original,
+                });
+            }
         }
     };
     // Parser-only admission: never create a JIT module, write CLIF or execute.

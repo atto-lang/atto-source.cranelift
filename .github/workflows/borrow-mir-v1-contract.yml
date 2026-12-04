@@ -34,7 +34,7 @@ jobs:
           git rev-parse "HEAD^{tree}" > target/borrow-mir-v1-evidence/root-tree.txt
           printf "status=HOST_ONLY\n" > target/borrow-mir-v1-evidence/status.txt
           test "$(git rev-parse HEAD:contracts/borrow-mir-v1/semantic-cases.json)" = "b7bfa0fed6092ff28c8b407661d84fbb277797d1"
-          test "$(git rev-parse HEAD:tests/borrow-mir-v1-contract.test.mjs)" = "209e146b481b4ed9b08da3ac190427f8e9151a30"
+          test "$(git rev-parse HEAD:tests/borrow-mir-v1-contract.test.mjs)" = "ea54ac8c9d823a103c19b47773980ac5c52512df"
           test "$(git rev-parse HEAD:contracts/borrow-mir-v1/README.md)" = "f8424da5071be6449270a630f7414c787740bae8"
           test "$(git rev-parse HEAD:contracts/borrow-mir-v1/semantic-cases.json)" = "$(git hash-object --no-filters contracts/borrow-mir-v1/semantic-cases.json)"
           test "$(git rev-parse HEAD:tests/borrow-mir-v1-contract.test.mjs)" = "$(git hash-object --no-filters tests/borrow-mir-v1-contract.test.mjs)"
