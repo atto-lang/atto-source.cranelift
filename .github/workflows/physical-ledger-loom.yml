@@ -1,0 +1,26 @@
+name: Concrete reservation ledger Loom
+on:
+  pull_request:
+    paths:
+      - 'src/physical_reservation_ledger_v1.rs'
+      - 'verification/loom-ledger/**'
+      - '.github/workflows/physical-ledger-loom.yml'
+permissions:
+  contents: read
+jobs:
+  loom:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          cd verification/loom-ledger
+          test "$(sha256sum Cargo.lock | cut -d' ' -f1)" = f7ff113741c0683ccd47039ff404b84ed2e285b7b0b058f7a5044409f72c7b3a
+          cargo test --locked --release -- --nocapture
+          git diff --exit-code HEAD --
