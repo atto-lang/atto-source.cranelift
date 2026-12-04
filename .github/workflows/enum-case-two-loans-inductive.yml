@@ -1,0 +1,33 @@
+name: Inductive two-slot enum case loan reference
+on:
+  pull_request:
+    paths:
+      - 'formal/enum-case-two-loans-inductive.smt2'
+      - '.github/workflows/enum-case-two-loans-inductive.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inductive-reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install Z3
+        run: sudo apt-get update && sudo apt-get install -y z3
+      - name: Exact inductive obligations and nonvacuity witnesses
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/enum-case-two-loans-inductive.smt2)" = 1f1ca06f2a25d9cd35d9693f89aeadf13da8071d
+          z3 -version
+          z3 -smt2 formal/enum-case-two-loans-inductive.smt2 | tee "$RUNNER_TEMP/results"
+          { for i in {1..10}; do echo unsat; done; for i in {1..9}; do echo sat; done; } > "$RUNNER_TEMP/expected"
+          diff -u "$RUNNER_TEMP/expected" "$RUNNER_TEMP/results"
+          test -z "$(git status --porcelain)"
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'
