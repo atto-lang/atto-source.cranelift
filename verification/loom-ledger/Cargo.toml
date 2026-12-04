@@ -1,0 +1,14 @@
+[package]
+name = "atto-physical-ledger-loom"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[features]
+default = ["loom"]
+loom = []
+
+[dependencies]
+loom = "=0.7.2"

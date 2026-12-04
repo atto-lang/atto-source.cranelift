@@ -4,6 +4,7 @@ on:
     paths:
       - 'src/actor_slab_heap.rs'
       - 'verification/actor-slab-kani.rs'
+      - 'verification/kani-slab/**'
       - 'verification/check-actor-slab-kani.sh'
       - '.github/workflows/actor-slab-kani.yml'
 permissions:
