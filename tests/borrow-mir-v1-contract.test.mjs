@@ -425,3 +425,142 @@ test('protocol helpers preserve core two-reader, exclusive-writer and post-loan 
   assert.equal(semantics(accept.graph), 'accept');
   assert.throws(() => semantics(reject.graph), /E_BORROW_CONFLICT/);
 });
+
+test('bounded exhaustive protocol loan ordering agrees with independent interval oracle', () => {
+  const ops = [
+    {op:'Borrow', owner:1, loan:10, kind:'Shared'},
+    {op:'Borrow', owner:1, loan:11, kind:'Shared'},
+    {op:'Borrow', owner:1, loan:12, kind:'Mutable'},
+    {op:'EndBorrow', loan:10}, {op:'EndBorrow', loan:11},
+    {op:'EndBorrow', loan:12}, {op:'Move', from:1, into:2}
+  ];
+  let checked=0, accepted=0;
+  function visit(order, remaining) {
+    if (remaining.length) {
+      for (let i=0;i<remaining.length;i++)
+        visit([...order,remaining[i]],remaining.filter((_,j)=>i!==j));
+      return;
+    }
+    // Independent interval constraints: opens precede closes, the writer
+    // cannot overlap either reader, and ownership transfer follows all closes.
+    const p=ops.map((_,i)=>order.indexOf(i));
+    const expected=p[0]<p[3]&&p[1]<p[4]&&p[2]<p[5]&&
+      (p[3]<p[2]||p[5]<p[0])&&(p[4]<p[2]||p[5]<p[1])&&
+      p[3]<p[6]&&p[4]<p[6]&&p[5]<p[6];
+    const graph={entry:0,blocks:[{id:0,ops:[
+      {op:'Init',owner:1,copy:false,send:false},
+      ...order.map(i=>ops[i]),{op:'Read',owner:2},{op:'Return'}
+    ],successors:[]}]};
+    let observed=false;
+    try { observed=semantics(graph)==='accept'; }
+    catch(e) { assert.match(e.message,/^E_(?:BORROW_CONFLICT|UNKNOWN_LOAN|USE_AFTER_MOVE_OR_DROP|LOAN_ESCAPE)$/); }
+    assert.equal(observed,expected,order.join(','));
+    checked++;if(observed)accepted++;
+  }
+  visit([],ops.map((_,i)=>i));
+  assert.equal(checked,5040);assert.equal(accepted,14);
+  console.log('BORROW_PROTOCOL_ORDER_MODEL_PASS schedules=5040 accepted=14 rejected=5026 scope=HOST_ONLY');
+});
+
+test('diamond CFG, suspension and captures agree with independent finite-state oracle', () => {
+  // One initial owner, optional initial loan, and branch-local fresh loan IDs.
+  // The oracle uses an explicit owner bit and three loan slots, not model maps.
+  // A join is admitted only when both paths are legal and their states agree.
+  const modes=['none','Shared','Mutable'];
+  const actions=['nop','read','write','suspend','end','through','captureCopy',
+    'captureMove','drop','localShared','localMutable','openShared','openMutable','escape'];
+  const tails=['nop','read','write','suspend','end','through','captureCopy','captureMove','drop'];
+  function events(action, id) {
+    const owner=1;
+    const borrow=(loan,kind)=>({op:'Borrow',owner,loan,kind});
+    const end=loan=>({op:'EndBorrow',loan});
+    switch(action) {
+      case 'nop': return [];
+      case 'read': return [{op:'Read',owner}];
+      case 'write': return [{op:'Write',owner}];
+      case 'suspend': return [{op:'Suspend'}];
+      case 'end': return [end(10)];
+      case 'through': return [{op:'WriteThrough',owner,loan:10}];
+      case 'captureCopy': return [{op:'TaskCaptureCopy',owner}];
+      case 'captureMove': return [{op:'TaskCaptureMove',owner}];
+      case 'drop': return [{op:'Drop',owner}];
+      case 'localShared': return [borrow(id,'Shared'),end(id)];
+      case 'localMutable': return [borrow(id,'Mutable'),end(id)];
+      case 'openShared': return [borrow(id,'Shared')];
+      case 'openMutable': return [borrow(id,'Mutable')];
+      case 'escape': return [{op:'ActorHopBorrow',owner}];
+      default: assert.ok(false,action);
+    }
+  }
+  function step(state, action, slot, copy, send) {
+    const a=state.slice();
+    const any=a.slice(1).some(x=>x!==0), writer=a.slice(1).includes(2);
+    const alive=a[0]===1;
+    switch(action) {
+      case 'nop': return a;
+      case 'read': return alive&&!writer?a:null;
+      case 'write': return alive&&!any?a:null;
+      case 'suspend': return !any?a:null;
+      case 'end': if(!a[1])return null;a[1]=0;return a;
+      case 'through': return alive&&a[1]===2?a:null;
+      case 'captureCopy': return alive&&copy&&send&&!writer?a:null;
+      case 'captureMove': if(!alive||!send||any)return null;a[0]=0;return a;
+      case 'drop': if(!alive||any)return null;a[0]=0;return a;
+      case 'localShared': return alive&&!writer?a:null;
+      case 'localMutable': return alive&&!any?a:null;
+      case 'openShared': if(!alive||writer)return null;a[slot]=1;return a;
+      case 'openMutable': if(!alive||any)return null;a[slot]=2;return a;
+      case 'escape': return null;
+      default: assert.ok(false,action);
+    }
+  }
+  let checked=0, accepted=0, replayed=0;
+  const diagnostics=new Set(['E_BORROW_CONFLICT','E_UNKNOWN_LOAN','E_MUT_LOAN_REQUIRED',
+    'E_USE_AFTER_MOVE_OR_DROP','E_SUSPEND_WITH_LIVE_LOAN','E_TASK_CAPTURE_PROOF',
+    'E_ACTOR_BORROW_ESCAPE','E_CFG_JOIN_UNPROVEN','E_LOAN_ESCAPE']);
+  function run(graph) {
+    try {return semantics(graph)==='accept';}
+    catch(e){assert.ok(diagnostics.has(e.message),e.message);return false;}
+  }
+  for(const mode of modes)for(const copy of [false,true])for(const send of [false,true])
+    for(const left of actions)for(const right of actions)for(const tail of tails) {
+      const initial=[1,modes.indexOf(mode),0,0];
+      const a=step(initial,left,2,copy,send), b=step(initial,right,3,copy,send);
+      const equal=a!==null&&b!==null&&a.every((v,i)=>v===b[i]);
+      const end=equal?step(a,tail,2,copy,send):null;
+      const expected=end!==null&&end.slice(1).every(v=>v===0);
+      const entry=[{op:'Init',owner:1,copy,send}];
+      if(mode!=='none')entry.push({op:'Borrow',owner:1,loan:10,kind:mode});
+      const graph={entry:0,blocks:[
+        {id:0,ops:entry,successors:[1,2]},
+        {id:1,ops:events(left,11),successors:[3]},
+        {id:2,ops:events(right,12),successors:[3]},
+        {id:3,ops:[...events(tail,13),{op:'Return'}],successors:[]}
+      ]};
+      const label=[mode,copy,send,left,right,tail].join('/');
+      assert.equal(run(graph),expected,label);
+      // Reverse both input block order and outgoing successor order. Neither
+      // may turn an invalid path into a valid universal join.
+      const reordered={entry:0,blocks:graph.blocks.slice().reverse().map(block=>({
+        ...block,successors:block.successors.slice().reverse()
+      }))};
+      assert.equal(run(reordered),expected,label+'/reordered');
+      checked++;replayed++;if(expected)accepted++;
+    }
+  assert.equal(checked,21168);assert.equal(replayed,checked);
+  assert.ok(accepted>0&&accepted<checked);
+  // Explicit mutation witnesses: ignoring either predecessor would wrongly
+  // admit a dropped owner or a live branch-local loan at the join.
+  const diamond=(left,right,tail)=>({entry:0,blocks:[
+    {id:0,ops:[{op:'Init',owner:1,copy:true,send:true}],successors:[1,2]},
+    {id:1,ops:events(left,11),successors:[3]},
+    {id:2,ops:events(right,12),successors:[3]},
+    {id:3,ops:[...events(tail,13),{op:'Return'}],successors:[]}
+  ]});
+  assert.equal(semantics(diamond('localShared','nop','suspend')),'accept');
+  assert.throws(()=>semantics(diamond('drop','nop','nop')), /E_CFG_JOIN_UNPROVEN/);
+  assert.throws(()=>semantics(diamond('openShared','nop','nop')), /E_CFG_JOIN_UNPROVEN/);
+  assert.throws(()=>semantics(diamond('escape','nop','nop')), /E_ACTOR_BORROW_ESCAPE/);
+  console.log('BORROW_DIAMOND_MODEL_PASS cases='+checked+' reordered='+replayed+
+    ' accepted='+accepted+' rejected='+(checked-accepted)+' scope=HOST_ONLY');
+});
