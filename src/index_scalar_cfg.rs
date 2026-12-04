@@ -368,6 +368,24 @@ mod tests {
         assert!(out.contains(r#""id":"b3","params":[{"id":3,"type":"int"}]"#));
     }
     #[test]
+    fn canonical_prefix_conditional_has_typed_lazy_join() {
+        for flag in ["true","false"] {
+            let src=format!("fnc pick(bool enabled,int a,int b): int {{ return if enabled then a else b fi; }} fnc main(): int {{ return pick({flag},42,7); }}");
+            let out=emit(&src,"src/branch.atto").unwrap();
+            assert_eq!(out,emit(&src,"src/branch.atto").unwrap());
+            assert_eq!(out.matches(r#""op":"branch""#).count(),1);
+            assert!(out.contains(r#""params":["bool","int","int"]"#));
+            assert!(out.contains(r#""op":"Call","target":"pick""#));
+        }
+        for bad in [
+            "fnc main():int{return if true then 42 else 7;}",
+            "fnc main():int{return if true then 42 fi;}",
+            "fnc main():int{return if 1 then 42 else 7 fi;}",
+            "fnc main():int{return if true then 42 else false fi;}",
+            "fnc main():int{return if true then 42 else missing fi;}",
+        ] { assert!(emit(bad,"src/invalid.atto").is_err(),"{bad}"); }
+    }
+    #[test]
     fn cfg_and_declarations_share_lossless_unit_identity() {
         for unit in ["logical".to_string(), "main.ores".to_string(), "src/日本😀".to_string(),
                      "src/é".to_string(), "src/e\u{301}".to_string(), "x".repeat(4096), "é".repeat(600)] {
