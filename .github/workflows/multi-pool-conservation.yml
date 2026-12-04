@@ -1,0 +1,59 @@
+name: Multi-pool conservation
+on:
+  pull_request:
+    paths: ['formal/MultiPoolConservation.smt2', '.github/workflows/multi-pool-conservation.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install solver
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends z3
+      - name: Check exact model and negative controls
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/MultiPoolConservation.smt2)" = 2eec03f636f7a82736cc265b12da7601c0a1c9ff
+          z3 --version
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess
+          model = Path("formal/MultiPoolConservation.smt2").read_text()
+          def solve(source):
+              r = subprocess.run(["z3","-in","-smt2"], input=source, text=True, capture_output=True, timeout=60, check=True)
+              if r.stderr or any(x not in ("sat","unsat") for x in r.stdout.splitlines()):
+                  raise SystemExit("unexpected solver diagnostics")
+              out=r.stdout.splitlines()
+              if len(out)!=14:
+                  raise SystemExit("incorrect solver transcript length")
+              return out
+          if solve(model)!=["unsat"]*10+["sat"]*4:
+              raise SystemExit("incorrect baseline")
+          print("MULTI_POOL_BASELINE_PASS 10 UNSAT 4 SAT")
+          mutations=[
+              ("omit_second_capacity","(<= y (- (select cap j) (select used j)))","true",7),
+              ("omit_second_release","(<= y (select used j))","true",8),
+              ("allow_alias","(distinct i j)","true",9),
+              ("drop_second_update","(store (store used i (+ (select used i) delta1)) j (+ (select used j) delta2))","(store used i (+ (select used i) delta1))",5),
+              ("ignore_denial","delta2)) used))","delta2)) (store used i (+ (select used i) 1))))",3),
+          ]
+          # Replace definitions only; leave query predicates intact.
+          for name, old, new, query in mutations:
+              first = model.index(old)
+              changed = model[:first] + model[first:].replace(old,new,1)
+              if changed == model or solve(changed)[query-1] != "sat":
+                  raise SystemExit("undetected mutation: "+name)
+              print("MULTI_POOL_MUTANT_DETECTED "+name)
+          PY
+          test -z "$(git status --porcelain --untracked-files=all)"
