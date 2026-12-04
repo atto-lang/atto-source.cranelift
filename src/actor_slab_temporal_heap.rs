@@ -186,7 +186,11 @@ mod tests {
                                 assert!(admit);
                                 if inner==Mode::Write{y.write(0,23).unwrap();}
                                 match action {1=>h.destroy(target).unwrap(),2=>h.stop().unwrap(),_=>{}}
-                                assert_eq!(h.counts().unwrap(),(action!=2,2,2));
+                                // STOP immediately reclaims the unpinned other
+                                // object when both active leases name a. Both
+                                // lease identities must still remain live.
+                                let pinned_objects=if action==2&&same{1}else{2};
+                                assert_eq!(h.counts().unwrap(),(action!=2,pinned_objects,2));
                                 assert_eq!(x.read(0).unwrap(),if outer==Mode::Write{19}else{0});
                                 assert_eq!(y.read(0).unwrap(),if inner==Mode::Write{23}else{0});
                                 if unwind{std::panic::panic_any(123u32);}
