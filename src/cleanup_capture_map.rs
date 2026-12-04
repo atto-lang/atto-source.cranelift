@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Checked scalar cleanup capture ordinals, independent of physical frame slots.
 //! Host arithmetic only; does not authorize dispatch or resource destruction.
 pub const fn prefix(count: usize) -> Option<u64> {
@@ -77,10 +78,23 @@ mod tests {
         for cap in [65, usize::MAX] {
             assert_eq!(prefix(cap), None);
             compare(cap, 0);
+            compare(cap, 1);
             compare(cap, u64::MAX);
-            cases += 2;
+            cases += 3;
         }
-        assert_eq!(cases, 1_253_541);
+        assert_eq!(cases, 1_253_543);
         println!("CRANELIFT_CAPTURE_MAP_PARITY cases={cases}");
     }
+
+    #[test]
+    fn full_width_and_reverse_drop_do_not_wrap() {
+        assert_eq!(prefix(64), Some(u64::MAX));
+        assert_eq!(next_init(64, u64::MAX), None);
+        assert_eq!(next_drop(64, u64::MAX), Some(63));
+        assert_eq!(next_drop(0, 0), None);
+        assert_eq!(next_init(64, 0), Some(0));
+        assert_eq!(next_init(64, 0b101), None);
+        assert_eq!(next_drop(64, 0b101), None);
+    }
+
 }
