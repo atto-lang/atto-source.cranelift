@@ -1,0 +1,29 @@
+name: Frame retirement obligation ticket proof
+on:
+  pull_request:
+    paths:
+      - formal/FrameRetirementObligations.smt2
+      - .github/workflows/frame-retirement-obligations.yml
+  push:
+    branches: [main]
+    paths:
+      - formal/FrameRetirementObligations.smt2
+      - .github/workflows/frame-retirement-obligations.yml
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check inductive ticket model
+        run: |
+          set -euo pipefail
+          test "$(git hash-object formal/FrameRetirementObligations.smt2)" = 2424ca6a7b38bd579e9ec95820155974077c4fb8
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          timeout 60s z3 formal/FrameRetirementObligations.smt2 | tee "$RUNNER_TEMP/proof.log"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat | diff - "$RUNNER_TEMP/proof.log"
