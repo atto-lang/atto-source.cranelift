@@ -165,6 +165,7 @@ enum ReturnFlow {
     Bind {
         name: String,
         init: Raw,
+        immutable_decl: bool,
         tail: Box<ReturnFlow>,
     },
     If {
@@ -235,7 +236,7 @@ fn lower_return_flow<'a>(
             spend_flow_budget(budget, raw_nodes(value))?;
             Ok(value.clone())
         }
-        ReturnFlow::Bind { name, init, tail } => {
+        ReturnFlow::Bind { name, init, tail, .. } => {
             // Reuse the existing checked once-only integer binding IR. The
             // initializer is evaluated only on the path reaching this node.
             spend_flow_budget(budget, 1 + raw_nodes(init))?;
@@ -648,7 +649,7 @@ impl Parser {
         }
         Ok(lhs)
     }
-    fn body(&mut self, locals: &mut Vec<(String, Raw)>, params: &[String]) -> Result<Raw, String> {
+    fn body(&mut self, locals: &mut Vec<(String, Raw)>, params: &[String], index_bindings: &mut Option<Vec<String>>) -> Result<Raw, String> {
         // Typed val belongs to the checked binding path below. Untyped
         // legacy val retains its existing local representation.
         while self.peek() == "val" && self.tokens.get(self.at + 1).is_some_and(|t| t != "int") {
@@ -674,6 +675,26 @@ impl Parser {
             return Err("E_PIPE_PARSE expected return".into());
         }
         self.need("}")?;
+        // Keep only source-proven immutable declaration identities. The
+        // lowered TuplePattern also represents sets and synthetic bindings.
+        // Do not infer immutable provenance from its shape alone.
+        if locals.is_empty() {
+            let mut names = Vec::new();
+            let mut current = &flow;
+            loop {
+                match current {
+                    ReturnFlow::Bind { name, immutable_decl: true, tail, .. } => {
+                        names.push(name.clone());
+                        current = tail;
+                    }
+                    ReturnFlow::Return(_) => {
+                        *index_bindings = Some(names);
+                        break;
+                    }
+                    _ => break,
+                }
+            }
+        }
         let mut budget = MAX_EXPANSION;
         lower_return_flow(Some(&flow), Vec::new(), &mut budget, 0)
     }
@@ -726,6 +747,7 @@ impl Parser {
                 return Ok(ReturnFlow::Bind {
                     name,
                     init,
+                    immutable_decl: !mutable,
                     tail: Box::new(tail),
                 });
             }
@@ -746,6 +768,7 @@ impl Parser {
                 return Ok(ReturnFlow::Bind {
                     name,
                     init,
+                    immutable_decl: false,
                     tail: Box::new(tail),
                 });
             }
@@ -822,6 +845,7 @@ impl Parser {
             return Ok(ReturnFlow::Bind {
                 name,
                 init,
+                immutable_decl: false,
                 tail: Box::new(ReturnFlow::If {
                     condition,
                     yes: Box::new(ReturnFlow::Return(read)),
@@ -883,6 +907,7 @@ impl Parser {
             return Ok(ReturnFlow::Bind {
                 name,
                 init,
+                immutable_decl: false,
                 tail: Box::new(tail),
             });
         }
@@ -923,8 +948,12 @@ impl Parser {
         self.parse_with_source_route()
             .map(|(functions, _)| functions)
     }
-    fn parse_with_source_route(mut self) -> Result<(Vec<Fn>, bool), String> {
+    fn parse_with_source_route(self) -> Result<(Vec<Fn>, bool), String> {
+        self.parse_with_index_metadata().map(|(functions, route, _)| (functions, route))
+    }
+    fn parse_with_index_metadata(mut self) -> Result<(Vec<Fn>, bool, Vec<Option<Vec<String>>>), String> {
         let mut fns = Vec::new();
+        let mut index_metadata = Vec::new();
         while self.peek() != "<eof>" {
             let public = self.eat("pub");
             self.need("fnc")?;
@@ -965,11 +994,12 @@ impl Parser {
             }
             let return_type = self.scalar_type()?;
             let mut locals = Vec::new();
+            let mut index_bindings = None;
             let result = if self.eat("{") {
-                self.body(&mut locals, &params)?
+                self.body(&mut locals, &params, &mut index_bindings)?
             } else if colon && self.eat("->") {
                 if self.eat("{") {
-                    self.body(&mut locals, &params)?
+                    self.body(&mut locals, &params, &mut index_bindings)?
                 } else {
                     let x = self.expr(0, 0, None)?;
                     self.need(";")?;
@@ -978,6 +1008,7 @@ impl Parser {
             } else {
                 return Err("E_PIPE_BODY".into());
             };
+            index_metadata.push(index_bindings);
             fns.push(Fn {
                 public,
                 name,
@@ -991,8 +1022,15 @@ impl Parser {
                 return Err("E_PIPE_FUNCTION_LIMIT".into());
             }
         }
-        Ok((fns, self.source_tuple_or_named))
+        Ok((fns, self.source_tuple_or_named, index_metadata))
     }
+}
+
+/// Host-only source identity metadata from the same parser and lowered graph.
+pub(crate) fn parse_index_native(source: &str) -> Result<(Vec<Fn>, Vec<Option<Vec<String>>>), String> {
+    validate_source_envelope(source)?;
+    let (functions, _, metadata) = Parser::new(source, LINKED_MAX_ARITY)?.parse_with_index_metadata()?;
+    Ok((functions, metadata))
 }
 
 /// Compiler-only symbol: the source lexer cannot spell '$'.
