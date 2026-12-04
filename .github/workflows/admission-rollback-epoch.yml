@@ -1,0 +1,26 @@
+name: Bounded admission rollback epoch model
+on:
+  pull_request:
+    paths:
+      - 'verification/formal/admission-rollback-epoch.mjs'
+      - '.github/workflows/admission-rollback-epoch.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'verification/formal/admission-rollback-epoch.mjs'
+      - '.github/workflows/admission-rollback-epoch.yml'
+permissions:
+  contents: read
+jobs:
+  model:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Explore rollback prefixes and stale callback witnesses
+        run: |
+          set -euo pipefail
+          timeout 60s node verification/formal/admission-rollback-epoch.mjs | tee "$RUNNER_TEMP/admission.log"
+          printf '%s\n' '{"good":{"states":874,"edges":1052,"failMask":63,"orphan":72,"old":52,"wake":20,"stop":40},"controls":[{"mutant":"omitReceipt","trace":["new epoch","admit stage 0","admit stage 1","admit stage 2","admit stage 3","admit stage 4","deny stage 5","revoke wake","settle pin","retire frame","end turn","complete","dispatch epoch 1"]},{"mutant":"omitEpoch","trace":["new epoch","admit stage 0","admit stage 1","admit stage 2","admit stage 3","admit stage 4","deny stage 5","revoke wake","settle pin","retire frame","end turn","complete","new epoch","admit stage 0","admit stage 1","admit stage 2","admit stage 3","admit stage 4","admit stage 5","dispatch epoch 1"]},{"mutant":"releaseBeforeRevoke","trace":["new epoch","admit stage 0","admit stage 1","admit stage 2","admit stage 3","deny stage 4","settle pin"]},{"mutant":"scrubPinned","trace":["new epoch","admit stage 0","admit stage 1","admit stage 2","deny stage 3","retire frame"]},{"mutant":"earlyReceipt","trace":["new epoch","admit stage 0","admit stage 1","admit stage 2","admit stage 3","admit stage 4","admit stage 5","STOP claim","early DATA refund"]},{"mutant":"doubleRelease","trace":["new epoch","admit stage 0","admit stage 1","admit stage 2","deny stage 3","settle pin","replay settlement"]}]}' | diff - "$RUNNER_TEMP/admission.log"
