@@ -1,6 +1,6 @@
 //! Host-side facts-v1 projection of the checked closed native scalar graph.
 //! No source scanning for declaration metadata, no guest execution or codegen.
-use crate::functional_pipelines::{Fn as ScalarFn, Raw, ScalarType, parse_index_native, parse_linked_native};
+use crate::functional_pipelines::{Fn as ScalarFn, IndexBindingKind, Raw, ScalarType, parse_index_native, parse_linked_native};
 use crate::linked_native;
 use std::collections::BTreeSet;
 use std::fmt::Write;
@@ -36,7 +36,7 @@ fn scalar_body(
     functions: &[ScalarFn],
     dependencies: &[String],
     id: &str,
-    index_bindings: Option<&[String]>,
+    index_bindings: Option<&[(String, IndexBindingKind)]>,
 ) -> Option<String> {
     if !f.locals.is_empty() {
         return None;
@@ -79,19 +79,31 @@ fn scalar_body(
     let mut nodes = 0;
     let mut scope: BTreeSet<String> = f.params.iter().cloned().collect();
     let mut result = &f.result;
-    for name in index_bindings.unwrap_or(&[]) {
+    let mut mutable_names = BTreeSet::new();
+    for (name, kind) in index_bindings.unwrap_or(&[]) {
         let Raw::TuplePattern(values, bindings, body) = result else { return None; };
-        if !identifier(name) || scope.contains(name) || values.len() != 1
+        if !identifier(name) || values.len() != 1
             || bindings.as_slice() != [Some(name.clone())] {
             return None;
         }
         let key = format!("{id}#{name}@0");
-        writeln!(out, r#"{{"kind":"binding","id":"{key}","fn":"{id}","name":"{name}","type":"int","mutable":false,"role":"local","param_index":null,"line":0,"col":0}}"#).ok()?;
+        match kind {
+            IndexBindingKind::Set => {
+                if !mutable_names.contains(name) || !scope.contains(name) { return None; }
+            }
+            IndexBindingKind::Immutable | IndexBindingKind::Mutable => {
+                // Shadowing is outside this source identity profile.
+                if scope.contains(name) { return None; }
+                let mutable = *kind == IndexBindingKind::Mutable;
+                writeln!(out, r#"{{"kind":"binding","id":"{key}","fn":"{id}","name":"{name}","type":"int","mutable":{mutable},"role":"local","param_index":null,"line":0,"col":0}}"#).ok()?;
+            }
+        }
         let keys = reads(&values[0], &scope, id, &mut out, &mut nodes, 0)?;
         let rel = if matches!(&values[0], Raw::Name(_)) { "COPIED_FROM" } else { "DERIVED_FROM" };
         for src in keys { flow(&mut out, id, &key, &src, rel)?; }
         writeln!(out, r#"{{"kind":"ref","fn":"{id}","binding":"{key}","access":"write","line":0,"col":0,"guard":null}}"#).ok()?;
         scope.insert(name.clone());
+        if *kind == IndexBindingKind::Mutable { mutable_names.insert(name.clone()); }
         result = body;
     }
     let dst = format!("{id}#return");
