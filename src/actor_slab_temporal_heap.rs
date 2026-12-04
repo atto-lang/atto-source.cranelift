@@ -209,6 +209,56 @@ mod tests {
         assert_eq!(h.slab_backing_capacity_bytes().unwrap(),0);
         assert_eq!(h.counts().unwrap(),(false,0,0));
     }
+    #[test] fn nested_loan_admission_and_retirement_matrix(){
+        use std::panic::{catch_unwind,AssertUnwindSafe};
+        let(mut cases,mut denied,mut unwound)=(0,0,0);
+        for cap in 1..=3 { for same in [false,true] {
+            for outer in [Mode::Read,Mode::Write] { for inner in [Mode::Read,Mode::Write] {
+                for action in 0..3 { for unwind in [false,true] {
+                    let mut c=Config::new(65536,65536);c.commit_granule=4096;c.handle_capacity=2;c.handle_generation_bits=2;
+                    let h=TemporalHeap::new(c,2,cap).unwrap();
+                    let a=h.allocate(4).unwrap();let b=h.allocate(4).unwrap();
+                    let target=if same{&a}else{&b};
+                    let admit=cap>=2&&(!same||(outer==Mode::Read&&inner==Mode::Read));
+                    let outcome=catch_unwind(AssertUnwindSafe(||{
+                        h.with_loan(&a,outer,|mut x|{
+                            if outer==Mode::Write{x.write(0,19).unwrap();}
+                            let nested=h.with_loan(target,inner,|mut y|{
+                                assert!(admit);
+                                if inner==Mode::Write{y.write(0,23).unwrap();}
+                                match action {1=>h.destroy(target).unwrap(),2=>h.stop().unwrap(),_=>{}}
+                                // STOP immediately reclaims the unpinned other
+                                // object when both active leases name a. Both
+                                // lease identities must still remain live.
+                                let pinned_objects=if action==2&&same{1}else{2};
+                                assert_eq!(h.counts().unwrap(),(action!=2,pinned_objects,2));
+                                assert_eq!(x.read(0).unwrap(),if outer==Mode::Write{19}else{0});
+                                assert_eq!(y.read(0).unwrap(),if inner==Mode::Write{23}else{0});
+                                if unwind{std::panic::panic_any(123u32);}
+                                42
+                            });
+                            if !admit{
+                                assert_eq!(nested,Err(if cap==1{Error::LoanCap}else{Error::Conflict}));
+                                assert_eq!(h.counts().unwrap(),(true,2,1));0
+                            }else{nested.unwrap()}
+                        }).unwrap()
+                    }));
+                    if !admit{assert_eq!(outcome.unwrap(),0);denied+=1;}
+                    else if unwind{assert_eq!(*outcome.unwrap_err().downcast::<u32>().unwrap(),123);unwound+=1;}
+                    else{assert_eq!(outcome.unwrap(),42);}
+                    let live=if admit&&action==2{0}else if admit&&action==1{1}else{2};
+                    assert_eq!(h.counts().unwrap(),(!(admit&&action==2),live,0));
+                    if admit&&action!=0{assert!(h.acquire(target,Mode::Read).is_err());}
+                    if !(admit&&(action==2||(action==1&&same))){
+                        assert_eq!(h.with_loan(&a,Mode::Read,|x|x.read(0)).unwrap().unwrap(),if outer==Mode::Write{19}else{0});
+                    }
+                    h.stop().unwrap();assert_eq!(h.counts().unwrap(),(false,0,0));cases+=1;
+                }}
+            }}
+        }}
+        assert_eq!((cases,denied,unwound),(144,84,30));
+        println!("TEMPORAL_NATIVE_MATRIX_PASS cases=144 denied=84 unwind=30");
+    }
     #[test] fn concurrent_stop(){
         for _ in 0..100 {
             let h=heap();let x=h.allocate(1).unwrap();let _y=h.allocate(1).unwrap();
