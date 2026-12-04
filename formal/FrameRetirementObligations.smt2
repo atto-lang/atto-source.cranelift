@@ -28,7 +28,7 @@
 (assert (inv n a b))
 (push) (assert (not (inv nn na nb))) (check-sat) (pop)
 ; Previously issued IDs cannot be reissued, even at exhaustion.
-(push) (assert (and (> h 0) (< h n) admit (or (= op 0) (= op 1)) (= h n))) (check-sat) (pop)
+(push) (assert (and (> h 0) (< h n) admit (or (= op 0) (= op 1)) (= h (ite (= op 0) na nb)))) (check-sat) (pop)
 (push) (assert (= n max64)) (assert (and admit (or (= op 0) (= op 1)))) (check-sat) (pop)
 ; Exact live ticket required for release; wrong-kind live ticket cannot settle A.
 (push) (assert (and (= op 2) admit (or (= a 0) (distinct supplied a)))) (check-sat) (pop)
@@ -44,3 +44,15 @@
 (push) (assert (and bound (> a 0) (> b 0) (= supplied b) (= op 2) (not admit))) (check-sat) (pop)
 (push) (assert (and bound (= a 0) (> b 0) (not retire))) (check-sat) (pop)
 (push) (assert (and (not bound) (= a 0) (< n max64) (= op 0) (not admit))) (check-sat) (pop)
+; Additional obligations inspect actual transition outputs, for both ticket kinds.
+(push) (assert admit) (assert (or (= op 0) (= op 1))) (assert (or (distinct (ite (= op 0) na nb) n) (distinct nn (+ n 1)))) (check-sat) (pop)
+(push) (assert (= op 3)) (assert (> a 0)) (assert (= supplied a)) (assert admit) (check-sat) (pop)
+(push) (assert admit) (assert (= op 2)) (assert (or (distinct nb b) (distinct nn n) (distinct na 0))) (check-sat) (pop)
+(push) (assert admit) (assert (= op 3)) (assert (or (distinct na a) (distinct nn n) (distinct nb 0))) (check-sat) (pop)
+; Exact live release is admitted even after mint exhaustion.
+(push) (assert bound) (assert (= n max64)) (assert (or (and (= op 2) (> a 0) (= supplied a)) (and (= op 3) (> b 0) (= supplied b)))) (assert (not admit)) (check-sat) (pop)
+; Nonvacuity: actual admitted mint and release of both kinds.
+(push) (assert admit) (assert (= op 0)) (assert (> n 1)) (assert (= na n)) (check-sat) (pop)
+(push) (assert admit) (assert (= op 1)) (assert (> n 1)) (assert (= nb n)) (check-sat) (pop)
+(push) (assert admit) (assert (= op 2)) (assert (= n max64)) (assert (= na 0)) (check-sat) (pop)
+(push) (assert admit) (assert (= op 3)) (assert (= n max64)) (assert (= nb 0)) (check-sat) (pop)
