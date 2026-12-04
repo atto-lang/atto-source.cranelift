@@ -4,6 +4,8 @@
 //! No guest access, automatic registry trust or default CLI cache activation.
 
 pub mod backend;
+/// Host-only cleanup ordinal arithmetic; not guest cleanup admission.
+pub mod cleanup_capture_map;
 /// Host-only serialized task polling meter; no guest checkpoint lowering.
 pub mod host_cooperation_gate;
 /// Bounded lifetime host solver; not guest admission.
