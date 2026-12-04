@@ -11,6 +11,8 @@ function verifyAdmission(mutant="none") {
     (s.pin&&!s.frame)||(s.frame&&!s.turn)||(s.wake&&!s.pin)||
     (s.phase==="live"&&(!s.receipt||!s.pin||!s.wake||!s.frame))||
     (s.phase==="done"&&(s.turn||s.frame||s.pin||s.wake||s.receipt||s.ready))||
+    // A claimed continuation must retain its DATA receipt through physical turn retirement.
+    (s.phase==="claimed"&&s.turn&&!s.receipt)||
     (s.receipt&&s.phase!=="live"&&s.phase!=="claimed")||
     (s.ready&&s.phase!=="live"&&s.phase!=="claimed");
  }
@@ -43,9 +45,8 @@ function verifyAdmission(mutant="none") {
      if(s.wake)add("revoke wake",{wake:0});
      if(s.pin&&(!s.wake||mutant==="releaseBeforeRevoke"))add("settle pin",{pin:0,rel:s.rel+1});
      if(s.frame&&(!s.pin||mutant==="scrubPinned")&&!s.wake)add("retire frame",{frame:0});
-     if(s.turn&&!s.frame)add("end turn",{turn:0});
-     if(s.receipt&&!s.turn)add("settle DATA",{receipt:0});
-     if(mutant==="earlyReceipt"&&s.receipt&&s.frame)add("early DATA refund",{receipt:0,bad:1});
+     if(s.turn&&(!s.frame||mutant==="earlyTurn"))add("end turn",{turn:0});
+     if(s.receipt&&(!s.turn||mutant==="earlyReceipt"))add("settle DATA",{receipt:0});
      if(!s.turn&&!s.frame&&!s.pin&&!s.receipt&&(!s.wake||mutant==="leakWake"))add("complete",{phase:"done",stage:0});
      if(mutant==="doubleRelease"&&!s.pin&&s.rel>0)add("replay settlement",{rel:s.rel+1});
    }
@@ -55,5 +56,5 @@ function verifyAdmission(mutant="none") {
  return counts;
 }
 const good=verifyAdmission();
-const controls=["omitReceipt","omitEpoch","releaseBeforeRevoke","scrubPinned","earlyReceipt","doubleRelease"].map(verifyAdmission);
+const controls=["omitReceipt","omitEpoch","releaseBeforeRevoke","scrubPinned","earlyReceipt","earlyTurn","doubleRelease"].map(verifyAdmission);
 console.log(JSON.stringify({good,controls}));
