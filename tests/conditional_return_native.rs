@@ -147,3 +147,16 @@ fn captured_scalar_frames_use_latest_slots_and_lazy_suffix() {
         assert!(result.stderr.is_empty());
     }
 }
+
+#[test]
+fn scoped_settlement_truth_table_executes_real_jit_guest() {
+    let source = include_str!("fixtures/scoped-settlement-truth-table.atto");
+    let result = invoke_source("run", source, &[]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(result.stdout, b"42\n");
+    assert!(result.stderr.is_empty());
+}
