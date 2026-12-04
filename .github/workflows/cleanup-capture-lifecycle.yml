@@ -1,0 +1,29 @@
+name: Inductive cleanup capture lifecycle
+on:
+  pull_request:
+    paths:
+      - formal/CleanupCaptureLifecycle.smt2
+      - .github/workflows/cleanup-capture-lifecycle.yml
+  push:
+    branches: [main]
+    paths:
+      - formal/CleanupCaptureLifecycle.smt2
+      - .github/workflows/cleanup-capture-lifecycle.yml
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check inductive ledger and unsafe mutation witnesses
+        run: |
+          set -euo pipefail
+          test "$(git hash-object formal/CleanupCaptureLifecycle.smt2)" = 81dbf4c22f2fc87e2b773560e0a6b6d4a3a6da0b
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          timeout 60s z3 formal/CleanupCaptureLifecycle.smt2 | tee "$RUNNER_TEMP/capture-proof.log"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat | diff - "$RUNNER_TEMP/capture-proof.log"
