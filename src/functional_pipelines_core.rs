@@ -486,7 +486,17 @@ impl Parser {
         if depth > MAX_DEPTH {
             return Err("E_PIPE_DEPTH".into());
         }
-        let mut lhs = if self.eat("match") {
+        // Prefix conditionals use the existing checked lazy Raw::If.
+        // Each child is bounded by the same expression recursion limit.
+        let mut lhs = if self.eat("if") {
+            let condition = self.expr(0, depth + 1, None)?;
+            self.need("then")?;
+            let yes = self.expr(0, depth + 1, None)?;
+            self.need("else")?;
+            let no = self.expr(0, depth + 1, None)?;
+            self.need("fi")?;
+            Raw::If(Box::new(condition), Box::new(yes), Box::new(no))
+        } else if self.eat("match") {
             self.closed_bool_match(depth + 1)?
         } else if self.eat("(") {
             if self.eat(")") {
