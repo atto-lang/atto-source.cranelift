@@ -1295,6 +1295,66 @@ mod verification_tests {
         assert_eq!(scalar.run(&[1, 0]), Err("integer divisor zero".into()));
     }
 
+    // Independent widened arithmetic oracle: compile once per operator,
+    // exercise the actual tagged machine-code entry over every input pair.
+    #[test]
+    fn native_tagged_numeric_differential_i128_oracle() {
+        type Entry = unsafe extern "C" fn(i64, i64, i64, i64, *mut i64) -> i32;
+        let inputs = [
+            i64::MIN,
+            i64::MIN + 1,
+            -4_294_967_296,
+            -2,
+            -1,
+            0,
+            1,
+            2,
+            4_294_967_296,
+            i64::MAX - 1,
+            i64::MAX,
+        ];
+        for op in ["+", "-", "*", "/", "^^"] {
+            let source = format!("fnc main(a:int,b:int):int{{return a {op} b;}}");
+            let program = crate::frontend::parse(&source).unwrap();
+            let mut module = jit_module().unwrap();
+            let (mut ctx, id) =
+                prepare_ir_inner(&program, &mut module, Linkage::Local, false, None, true)
+                    .unwrap();
+            module.define_function(id, &mut ctx).unwrap();
+            module.clear_context(&mut ctx);
+            module.finalize_definitions().unwrap();
+            // SAFETY: the module owns the finalized entry and each call
+            // supplies three aligned output words bracketed by canaries.
+            let entry: Entry = unsafe { std::mem::transmute(module.get_finalized_function(id)) };
+            for a in inputs {
+                for b in inputs {
+                    let expected = if op == "/" && b == 0 {
+                        [91, 1, 0, 0x10002, 95]
+                    } else {
+                        let x = i128::from(a);
+                        let y = i128::from(b);
+                        let wide = match op {
+                            "+" => x + y,
+                            "-" => x - y,
+                            "*" => x * y,
+                            "/" => x / y,
+                            "^^" => i128::from(a ^ b),
+                            _ => unreachable!(),
+                        };
+                        match i64::try_from(wide) {
+                            Ok(v) => [91, 0, v, 0, 95],
+                            Err(_) => [91, 1, 0, 0x10001, 95],
+                        }
+                    };
+                    let mut words = [91, 92, 93, 94, 95];
+                    let status = unsafe { entry(a, b, 0, 0, words[1..4].as_mut_ptr()) };
+                    assert_eq!(status, 0, "{a} {op} {b}");
+                    assert_eq!(words, expected, "{a} {op} {b}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn traced_machine_code_retires_nested_scopes_on_return_and_checked_error() {
         let source = crate::frontend::parse(
