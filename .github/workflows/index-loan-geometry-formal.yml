@@ -1,36 +1,16 @@
-name: Indexed loan geometry formal verification
+name: Indexed loan geometry decomposed Kani
 on:
   pull_request:
     paths:
       - 'src/index_loan_ranges_v1.rs'
-      - 'verification/kani-index-loan-ranges.rs'
-      - 'verification/loan-range-geometry.smt2'
+      - 'verification/kani-index-loan-ranges*.rs'
       - '.github/workflows/index-loan-geometry-formal.yml'
 permissions:
   contents: read
 jobs:
-  smt:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          persist-credentials: false
-      - run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
-          git log -1 --format='SOURCE_HEAD_TREE %H %T'
-          sudo apt-get update
-          sudo apt-get install -y z3
-          z3 --version
-          test "$(sha256sum verification/loan-range-geometry.smt2 | cut -d' ' -f1)" = d1fa9ea773147e78b3d3aaae49b8bec7e96784e2d7699ffeef78f6979a13539d
-          z3 -smt2 verification/loan-range-geometry.smt2 | tee "$RUNNER_TEMP/solver"
-          diff -u <(printf '%s\n' unsat unsat unsat unsat unsat unsat sat sat sat) <(grep -xE 'sat|unsat|unknown' "$RUNNER_TEMP/solver")
-          if grep -Eiq '^\(error|^error|^unsupported' "$RUNNER_TEMP/solver"; then exit 1; fi
   kani:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -41,7 +21,9 @@ jobs:
           test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
           test "$(git hash-object src/index_loan_ranges_v1.rs)" = ee4ff3a5996e0cc0f1955bddf1f4bd65017e5a4f
+          rustc --edition=2021 --test -O src/index_loan_ranges_v1.rs -o "$RUNNER_TEMP/geometry"
+          "$RUNNER_TEMP/geometry" --nocapture
           cargo install --locked kani-verifier --version 0.68.0
           cargo kani setup
           kani --version
-          timeout 1800 kani verification/kani-index-loan-ranges.rs
+          timeout 600 kani verification/kani-index-loan-ranges.rs

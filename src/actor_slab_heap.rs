@@ -1617,3 +1617,81 @@ mod golden_v3_tests {
         }
     }
 }
+
+
+#[allow(unexpected_cfgs)]
+#[cfg(kani)]
+mod kani_arithmetic {
+    use super::*;
+
+    #[kani::proof]
+    fn offset_encoding_exact_domain() {
+        let offset:usize=kani::any();
+        let result=Ref32::from_offset(offset);
+        let mathematical=offset as u128;
+        let valid=mathematical%8==0 && mathematical/8 < u32::MAX as u128;
+        assert_eq!(result.is_some(),valid);
+        if let Some(r)=result {
+            assert_eq!(r.word() as u128,mathematical/8+1);
+            assert_eq!(r.offset() as u128,mathematical);
+        }
+    }
+
+    #[kani::proof]
+    fn word_decoding_exact_domain() {
+        let word:u32=kani::any();
+        let result=Ref32::from_word(word);
+        assert_eq!(result.is_some(),word!=0);
+        if let Some(r)=result {
+            assert_eq!(r.word(),word);
+            let mathematical=(word as u128-1)*8;
+            assert_eq!(r.offset() as u128,mathematical);
+            if mathematical<=usize::MAX as u128 {
+                assert_eq!(Ref32::from_offset(r.offset() as usize),Some(r));
+            }
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(26)]
+    fn class_admission_and_minimality() {
+        let bytes:usize=kani::any();
+        let align:usize=kani::any();
+        kani::assume(bytes>=1 && bytes<=MAX_SMALL);
+        kani::assume(align>=8 && align<=MAX_ALIGNMENT && align.is_power_of_two());
+        let index=class_for(bytes,align).expect("largest class fits admitted small request") as usize;
+        assert!(index<CLASS_BYTES.len());
+        let size=CLASS_BYTES[index] as usize;
+        assert!(size>=bytes && size%align==0);
+        for i in 0..index {
+            let smaller=CLASS_BYTES[i] as usize;
+            assert!(smaller<bytes || smaller%align!=0);
+        }
+        let blocks=blocks_in_page(size) as usize;
+        assert!(blocks>0 && blocks<=BITMAP_BITS);
+        assert!(HEADER_BYTES+blocks*size<=PAGE_BYTES);
+        let block:usize=kani::any();
+        kani::assume(block<blocks);
+        let start=HEADER_BYTES+block*size;
+        assert_eq!(start%align,0);
+        assert!(start+size<=PAGE_BYTES);
+    }
+
+    // Non-vacuity controls require actual counterexamples. Run separately.
+    #[kani::proof]
+    fn mutant_wrong_ref_word() {
+        let offset:usize=kani::any();
+        kani::assume(offset<=1024 && offset%8==0);
+        let r=Ref32::from_offset(offset).unwrap();
+        assert_eq!(r.word() as usize,offset/8);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(26)]
+    fn mutant_wrong_class_size() {
+        let bytes:usize=kani::any();
+        kani::assume(bytes>=1 && bytes<=MAX_SMALL);
+        let i=class_for(bytes,8).unwrap() as usize;
+        assert_eq!(CLASS_BYTES[i] as usize,bytes);
+    }
+}

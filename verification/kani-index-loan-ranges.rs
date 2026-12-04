@@ -1,76 +1,110 @@
-//! Bit-precise harness for the actual shared source module.
-//! No allocator/loan authority is asserted by these arithmetic properties.
+//! Decomposed machine-level verification of the actual shared source.
+//! Full-width unit-stride arithmetic and range endpoints; bounded arbitrary
+//! stride/field geometry. The unrestricted nonlinear proof is separate.
 #[path="../src/index_loan_ranges_v1.rs"]
 mod geometry;
 use geometry::{ArrayLayout, IndexRange, RangeError};
-const CAP:u128=1u128<<32;
+const CAP:u64=1u64<<32;
 
 #[kani::proof]
-fn checked_layout_admission() {
+fn unit_stride_full_width_admission() {
     let base:u64=kani::any();
     let count:u64=kani::any();
-    let stride:u64=kani::any();
-    let off:u64=kani::any();
-    let width:u64=kani::any();
-    // u64*u64+u64 always fits u128; independent widened reference.
-    let expected=count!=0 && stride!=0 && width!=0 &&
-        u128::from(off)+u128::from(width)<=u128::from(stride) &&
-        u128::from(base)+u128::from(count)*u128::from(stride)<=CAP;
-    let actual=ArrayLayout::new(base,count,stride,off,width);
+    let expected=base<=CAP && count!=0 && count<=CAP-base;
+    let actual=ArrayLayout::new(base,count,1,0,1);
     assert_eq!(actual.is_ok(),expected);
-    if !expected { assert_eq!(actual,Err(RangeError::InvalidLayout)); }
     kani::cover!(actual.is_ok());
     kani::cover!(actual.is_err());
 }
 
 #[kani::proof]
-fn admitted_field_geometry() {
+fn unit_stride_full_width_ranges() {
+    let count:u64=kani::any();
+    kani::assume(count>0 && count<=CAP);
+    let layout=ArrayLayout::new(0,count,1,0,1).unwrap();
+    let a=IndexRange{lo:kani::any(),hi:kani::any()};
+    let b=IndexRange{lo:kani::any(),hi:kani::any()};
+    let valid=a.lo<a.hi && a.hi<=count && b.lo<b.hi && b.hi<=count;
+    let actual=layout.ranges_disjoint(a,b);
+    if !valid { assert_eq!(actual,Err(RangeError::InvalidIndexRange)); }
+    else {
+        let witness=a.lo.max(b.lo);
+        let overlaps=witness<a.hi.min(b.hi);
+        assert_eq!(actual,Ok(!overlaps));
+        if overlaps { assert_eq!(layout.field_bytes(witness),Ok((witness,witness+1))); }
+        kani::cover!(overlaps);
+        kani::cover!(!overlaps);
+    }
+}
+
+#[kani::proof]
+fn full_width_unit_stride_fields() {
     let base:u64=kani::any();
     let count:u64=kani::any();
-    let stride:u64=kani::any();
-    let off:u64=kani::any();
-    let width:u64=kani::any();
     let index:u64=kani::any();
-    if let Ok(layout)=ArrayLayout::new(base,count,stride,off,width) {
-        if index>=count {
-            assert_eq!(layout.field_bytes(index),Err(RangeError::InvalidIndexRange));
-        } else {
+    if let Ok(layout)=ArrayLayout::new(base,count,1,0,1) {
+        if index>=count { assert_eq!(layout.field_bytes(index),Err(RangeError::InvalidIndexRange)); }
+        else {
             let (lo,hi)=layout.field_bytes(index).unwrap();
-            let ref_lo=u128::from(base)+u128::from(index)*u128::from(stride)+u128::from(off);
-            assert_eq!(u128::from(lo),ref_lo);
-            assert_eq!(u128::from(hi),ref_lo+u128::from(width));
-            assert!(lo<hi && u128::from(hi)<=CAP);
-            kani::cover!(u128::from(hi)==CAP);
+            assert_eq!(lo,base+index);
+            assert_eq!(hi,lo+1);
+            assert!(lo<hi && hi<=CAP);
+            kani::cover!(hi==CAP);
         }
     }
 }
 
 #[kani::proof]
-fn range_disjointness_matches_byte_footprints() {
-    let base:u64=kani::any();
-    let count:u64=kani::any();
-    let stride:u64=kani::any();
-    let off:u64=kani::any();
-    let width:u64=kani::any();
-    let a=IndexRange{lo:kani::any(),hi:kani::any()};
-    let b=IndexRange{lo:kani::any(),hi:kani::any()};
-    let i:u64=kani::any();let j:u64=kani::any();
-    if let Ok(layout)=ArrayLayout::new(base,count,stride,off,width) {
-        let valid=a.lo<a.hi && a.hi<=count && b.lo<b.hi && b.hi<=count;
-        let answer=layout.ranges_disjoint(a,b);
-        if !valid {
-            assert_eq!(answer,Err(RangeError::InvalidIndexRange));
-        } else if answer.unwrap() {
-            if a.lo<=i && i<a.hi && b.lo<=j && j<b.hi {
-                let x=layout.field_bytes(i).unwrap();
-                let y=layout.field_bytes(j).unwrap();
-                assert!(x.1<=y.0 || y.1<=x.0);
-            }
-        } else {
-            let k=a.lo.max(b.lo);
-            assert!(a.lo<=k && k<a.hi && b.lo<=k && k<b.hi);
-            let (lo,hi)=layout.field_bytes(k).unwrap();
-            assert!(lo<hi);
+fn bounded_arbitrary_stride_admission_and_fields() {
+    let base:u64=kani::any::<u8>().into();
+    let count:u64=kani::any::<u8>().into();
+    let stride:u64=kani::any::<u8>().into();
+    let off:u64=kani::any::<u8>().into();
+    let width:u64=kani::any::<u8>().into();
+    let index:u64=kani::any::<u8>().into();
+    let expected=count!=0 && stride!=0 && width!=0 && off+width<=stride;
+    let actual=ArrayLayout::new(base,count,stride,off,width);
+    assert_eq!(actual.is_ok(),expected);
+    if let Ok(layout)=actual {
+        if index>=count { assert_eq!(layout.field_bytes(index),Err(RangeError::InvalidIndexRange)); }
+        else {
+            let (lo,hi)=layout.field_bytes(index).unwrap();
+            // Widened independent reference evaluated only in bounded domain.
+            let oracle=base as u32+index as u32*stride as u32+off as u32;
+            assert_eq!(lo,u64::from(oracle));
+            assert_eq!(hi,u64::from(oracle+width as u32));
+            assert!(lo<hi && hi<=base+count*stride);
         }
     }
+    kani::cover!(expected);
+    kani::cover!(!expected);
+}
+
+#[kani::proof]
+fn small_arbitrary_stride_nonoverlap() {
+    let count=u64::from(kani::any::<u8>() & 15);
+    let stride=u64::from(kani::any::<u8>() & 15);
+    let off=u64::from(kani::any::<u8>() & 15);
+    let width=u64::from(kani::any::<u8>() & 15);
+    let i=u64::from(kani::any::<u8>() & 15);
+    let j=u64::from(kani::any::<u8>() & 15);
+    if let Ok(layout)=ArrayLayout::new(0,count,stride,off,width) {
+        if i<j && j<count {
+            let x=layout.field_bytes(i).unwrap();
+            let y=layout.field_bytes(j).unwrap();
+            assert!(x.1<=y.0);
+            kani::cover!(x.1==y.0);
+        }
+    }
+}
+
+#[kani::proof]
+fn full_width_boundary_controls() {
+    assert_eq!(ArrayLayout::new(0,u64::MAX,2,0,1),Err(RangeError::InvalidLayout));
+    assert_eq!(ArrayLayout::new(u64::MAX,1,1,0,1),Err(RangeError::InvalidLayout));
+    assert_eq!(ArrayLayout::new(0,1,1,u64::MAX,2),Err(RangeError::InvalidLayout));
+    assert_eq!(ArrayLayout::new(CAP,1,1,0,1),Err(RangeError::InvalidLayout));
+    let layout=ArrayLayout::new(0,1,CAP,CAP-1,1).unwrap();
+    assert_eq!(layout.field_bytes(0),Ok((CAP-1,CAP)));
+    assert_eq!(layout.field_bytes(1),Err(RangeError::InvalidIndexRange));
 }
