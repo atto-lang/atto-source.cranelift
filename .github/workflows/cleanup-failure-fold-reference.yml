@@ -1,0 +1,50 @@
+name: Cleanup failure fold reference
+on:
+  pull_request:
+    paths:
+      - 'formal/CleanupFailureFold.smt2'
+      - '.github/workflows/cleanup-failure-fold-reference.yml'
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Execute failure fold and six mutation checks
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/CleanupFailureFold.smt2)" = 'a3abbed125a0d4fd21cb992ed5507a2263ffc473'
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          timeout 60s z3 formal/CleanupFailureFold.smt2 | tee "$RUNNER_TEMP/fold.log"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat | diff - "$RUNNER_TEMP/fold.log"
+          check_mutant() {
+            local name="$1" from="$2" to="$3" query="$4"
+            node --input-type=commonjs - "formal/CleanupFailureFold.smt2" "$RUNNER_TEMP/$name.smt2" "$from" "$to" <<'JS'
+          const fs = require('node:fs');
+          const [original, output, old, replacement] = process.argv.slice(2);
+          const text = fs.readFileSync(original, 'utf8');
+          if (text.split(old).length !== 2) throw new Error('mutation target must occur exactly once');
+          fs.writeFileSync(output, text.replace(old, () => replacement));
+          JS
+            timeout 60s z3 "$RUNNER_TEMP/$name.smt2" > "$RUNNER_TEMP/$name.log"
+            test "$(sed -n "${query}p" "$RUNNER_TEMP/$name.log")" = sat
+            echo "FOLD_MUTANT_DETECTED $name"
+          }
+          check_mutant last_tie '(> incoming old)' '(>= incoming old)' 2
+          check_mutant ignore_fatal '(> incoming old)' 'false' 3
+          check_mutant erase_on_success '(> incoming old)' '(or (> incoming old) (= incoming 0))' 6
+          check_mutant short_circuit '(ite ack (- remaining 1) remaining)' '(ite ack (ite (= b 2) 0 (- remaining 1)) remaining)' 7
+          check_mutant early_publish '(and (= op 2) (= remaining 0) (not active))' '(= op 2)' 8
+          check_mutant inactive_ack '(and (= op 1) active)' '(= op 1)' 9
+          echo CLEANUP_FAILURE_FOLD_PASS
+          git diff --exit-code HEAD --
