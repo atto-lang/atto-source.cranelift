@@ -1,0 +1,30 @@
+name: Inspection split retirement publication
+on:
+  pull_request:
+    paths: ['formal/inspection-split-retirement-publication.mjs', '.github/workflows/inspection-split-retirement-publication.yml']
+  push:
+    branches: [main]
+    paths: ['formal/inspection-split-retirement-publication.mjs', '.github/workflows/inspection-split-retirement-publication.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  abstract-reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute exact split-step model
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/inspection-split-retirement-publication.mjs)" = '63f75e0fb70ad82892951e26a26cb54e0d5e270a'
+          timeout 60s node formal/inspection-split-retirement-publication.mjs | tee "$RUNNER_TEMP/split.json"
+          node -e 'const x=require(process.argv[1]); if(x.baseline.states!==99||x.baseline.edges!==206||Object.keys(x.baseline.covers).length!==5||!Object.values(x.baseline.covers).every(Boolean)||Object.keys(x.mutants).length!==6||!Object.values(x.mutants).every(m=>m.error&&m.trace.length>0))process.exit(1)' "$RUNNER_TEMP/split.json"
+          git diff --exit-code HEAD --
+          echo 'BOUNDED_ABSTRACT_REFERENCE_ONLY'
