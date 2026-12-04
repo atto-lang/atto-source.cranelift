@@ -54,7 +54,9 @@ AttoLang is the canonical project identity. Use `.atto` source and `atto-*` nami
 
 ## Imported executable stage-0 scalar compiler (not complete AttoLang)
 
-The canonical repository now contains the original **Rust/Cranelift** experimental signed-64-bit scalar JIT copied from [oreslang-source.cranelift](https://github.com/ores-truffle-oreslang/oreslang-source.cranelift) at source commit `d4acaf1dc36117b09d6a765665c17d55bea6c18b`. The copied compiler and Rust tests retain historical `orescranelift` binary identifiers and `.ores` fixture bytes for compatibility; `.atto` scalar compilation is exercised by Rust tests. The portable language contract is [atto-spec](https://github.com/atto-lang/atto-spec).
+The canonical repository now contains the original **Rust/Cranelift** experimental signed-64-bit scalar JIT copied from [oreslang-source.cranelift](https://github.com/ores-truffle-oreslang/oreslang-source.cranelift) (historical Oreslang predecessor; current project: [atto-lang/atto-source.cranelift](https://github.com/atto-lang/atto-source.cranelift)) at source commit `d4acaf1dc36117b09d6a765665c17d55bea6c18b`. The copied compiler and Rust tests retain historical `orescranelift` binary identifiers and `.ores` fixture bytes for compatibility; `.atto` scalar compilation is exercised by Rust tests. The portable language contract is [atto-spec](https://github.com/atto-lang/atto-spec).
+
+AttoLang uses `atto` for the developer CLI and `attoc` for the compiler CLI where implemented; these stage-0 backend commands are compatibility checks, not evidence that either canonical CLI is exposed by this backend. The `.ores` fixture below is intentionally historical; new sources use `.atto`.
 
 To attempt the exact-head native checks on a Rust-enabled host:
 
@@ -71,7 +73,7 @@ This compiler does **not** currently support full AOT, actor-language compilatio
 ### Scalar AOT objects and scoped spans
 
 `emit-object file.atto > guest.o` compiles a verified scalar function to a
-relocatable object for the host target. Link it to a native host that calls
+relocatable object for the host target. The following exported symbol retains its historical Oreslang ABI spelling for compatibility (not the current project name). Link it to a native host that calls
 `int32_t oreslang_scalar_entry(int64_t a, int64_t b, int64_t c, int64_t d,
 int64_t *result)`. Supply the declared source arguments in order and pad
 unused arguments with zero. Status 0 writes a result. Status 1, 2 or 3
@@ -79,7 +81,7 @@ signals checked overflow, division by zero or a negative exponent.
 
 The scalar body admits nested and fallthrough
 `using telemetry.span("checkout") as span { ... }` scopes with literal names.
-The object references `ores_native_telemetry_span_begin` and
+The object references the legacy Oreslang ABI symbols `ores_native_telemetry_span_begin` and
 `ores_native_telemetry_span_end` when the guest uses spans. Link those
 symbols from a compatible hosted runtime. The compiler closes live scopes
 before returning a result or a checked error status.
