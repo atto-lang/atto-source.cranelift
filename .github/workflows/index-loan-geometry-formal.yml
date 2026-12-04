@@ -44,4 +44,4 @@ jobs:
           cargo install --locked kani-verifier --version 0.68.0
           cargo kani setup
           kani --version
-          timeout 1800 kani --edition 2021 verification/kani-index-loan-ranges.rs
+          timeout 1800 kani verification/kani-index-loan-ranges.rs
