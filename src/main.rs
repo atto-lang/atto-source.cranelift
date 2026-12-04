@@ -542,7 +542,7 @@ fn run() -> Result<(), String> {
         if mode == "emit-object" {
             // Standalone scalar helper AOT does not qualify the tuple/named
             // actual profile. Preserve its existing check/IR/JIT boundary.
-            if functional_pipelines::requires_tuple_lowering(&functions) {
+            if source_tuple_or_named && functional_pipelines::requires_tuple_lowering(&functions) {
                 return Err("E_LINK_MODE_UNSUPPORTED: tuple/named actual AOT is not qualified".into());
             }
             let object = linked_native::emit_closed_object(&functions)?;
