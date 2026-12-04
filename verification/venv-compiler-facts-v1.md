@@ -1,0 +1,2 @@
+# Compiler facts v1
+The actual cranelift compiler command `--venv-compiler-facts-v1` reports local compiler metadata only. No source or lock input; not authenticated identity, memory enforcement, or launch authority. Version originates from local package/build metadata and is not cryptographically bound. Use a separate exact-tree, artifact and lock receipt. The production report wire format remains unchanged. Scoped scalar guest tests must not be treated as whole-backend qualification.
