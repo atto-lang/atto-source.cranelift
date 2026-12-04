@@ -72,6 +72,10 @@ impl TemporalHeap {
     /// The source Option is consumed only after an unpublished slab copy exists.
     /// Caller owns the source exclusively; bytes must not contain borrowed references.
     pub fn promote_bytes<const N:usize>(&self,source:&mut Option<[u8;N]>)->Result<ScopedHandle32,Error>{
+        self.promote_bytes_impl::<N,false>(source)
+    }
+    // The true specialization is invoked only by the in-module fault test.
+    fn promote_bytes_impl<const N:usize,const INJECT_POST_COPY:bool>(&self,source:&mut Option<[u8;N]>)->Result<ScopedHandle32,Error>{
         let input=source.as_ref().ok_or(Error::Authority)?;
         let mut s=lock(&self.state)?;
         if !s.open{return Err(Error::Closed)}
@@ -79,6 +83,7 @@ impl TemporalHeap {
         let i=((h.word() & ((1u32 << s.slab.handle_slot_bits())-1))-1) as usize;
         assert!(s.slots[i].is_none(),"allocator returned occupied slot");
         let copied=s.slab.resolve_scoped_handle(&h).and_then(|r|s.slab.bytes_mut(r,N)).map(|dst|dst.copy_from_slice(input));
+        let copied=copied.and_then(|()|if INJECT_POST_COPY{Err(SlabError::InvalidRef)}else{Ok(())});
         if let Err(e)=copied {
             // An unexpected allocator contradiction must never publish a handle.
             // Preserve source; close admission if rollback itself fails.
@@ -332,6 +337,63 @@ mod tests {
         h.stop().unwrap();drop(r);assert_eq!(h.counts().unwrap(),(false,0,0));
         assert_eq!(cases,64);
         println!("PROMOTE_BYTES_PASS success_retry=64 full_denials=64 closed_denials=64 budget_denials=16 empty_denial=1");
+    }
+
+    #[test] fn promotion_stop_and_competing_sources(){
+        use std::sync::Barrier;
+        for v in 0..64u8 {
+            let h=heap();
+            let peer=h.allocate(4).unwrap();
+            let mut w=h.acquire(&peer,Mode::Write).unwrap();
+            w.write(0,v).unwrap();drop(w);
+            let pinned=h.acquire(&peer,Mode::Read).unwrap();
+            let start=Barrier::new(3);
+            let (a,b)=std::thread::scope(|s|{
+                let a=s.spawn(||{let mut src=Some([v;16]);start.wait();let result=h.promote_bytes(&mut src);(result,src)});
+                let b=s.spawn(||{let mut src=Some([v^255;16]);start.wait();let result=h.promote_bytes(&mut src);(result,src)});
+                start.wait();(a.join().unwrap(),b.join().unwrap())
+            });
+            let (winner,value)=match (a,b){
+                ((Ok(handle),None),(Err(Error::Slab(SlabError::HandleTableFull)),Some(src)))=>{assert_eq!(src,[v^255;16]);(handle,v)},
+                ((Err(Error::Slab(SlabError::HandleTableFull)),Some(src)),(Ok(handle),None))=>{assert_eq!(src,[v;16]);(handle,v^255)},
+                _=>panic!("not exactly one publication"),
+            };
+            let r=h.acquire(&winner,Mode::Read).unwrap();
+            for i in 0..16{assert_eq!(r.read(i).unwrap(),value);}
+            drop(r);h.destroy(&winner).unwrap();
+            let start=Barrier::new(3);
+            let (result,src)=std::thread::scope(|s|{
+                let p=s.spawn(||{let mut src=Some([v;16]);start.wait();let r=h.promote_bytes(&mut src);(r,src)});
+                let stop=s.spawn(||{start.wait();h.stop().unwrap()});
+                start.wait();let result=p.join().unwrap();stop.join().unwrap();result
+            });
+            match (result,src){
+                (Ok(handle),None)=>assert!(h.acquire(&handle,Mode::Read).is_err()),
+                (Err(Error::Closed),Some(src))=>assert_eq!(src,[v;16]),
+                _=>panic!("invalid STOP/promotion settlement"),
+            }
+            assert_eq!(h.counts().unwrap(),(false,1,1));
+            assert_eq!(pinned.read(0).unwrap(),v);
+            drop(pinned);assert_eq!(h.counts().unwrap(),(false,0,0));
+        }
+        println!("PROMOTION_RACE_PASS competing=64 stop=64");
+    }
+    #[test] fn promotion_injected_post_copy_rollback(){
+        for v in 0..64u8{
+            let h=heap();
+            let peer=h.allocate(16).unwrap();
+            let mut w=h.acquire(&peer,Mode::Write).unwrap();w.write(0,v).unwrap();drop(w);
+            let r=h.acquire(&peer,Mode::Read).unwrap();
+            let mut src=Some([v^255;16]);
+            assert!(matches!(h.promote_bytes_impl::<16,true>(&mut src),Err(Error::Slab(SlabError::InvalidRef))));
+            assert_eq!(src,Some([v^255;16]));
+            assert_eq!(h.counts().unwrap(),(true,1,1));assert_eq!(r.read(0).unwrap(),v);
+            let dst=h.promote_bytes(&mut src).unwrap();assert!(src.is_none());
+            let read=h.acquire(&dst,Mode::Read).unwrap();
+            for i in 0..16{assert_eq!(read.read(i).unwrap(),v^255);}
+            drop(read);drop(r);h.stop().unwrap();assert_eq!(h.counts().unwrap(),(false,0,0));
+        }
+        println!("PROMOTION_ROLLBACK_PASS post_copy=64 retry=64");
     }
     #[test] fn concurrent_stop(){
         for _ in 0..100 {
