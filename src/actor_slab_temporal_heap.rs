@@ -67,6 +67,28 @@ impl TemporalHeap {
         s.slots[i]=Some(Slot{handle:h.clone(),extent:bytes,readers:0,writer:false,draining:false});
         Ok(h)
     }
+
+    /// Trusted host byte-storage promotion, not a guest move or typed destructor.
+    /// The source Option is consumed only after an unpublished slab copy exists.
+    /// Caller owns the source exclusively; bytes must not contain borrowed references.
+    pub fn promote_bytes<const N:usize>(&self,source:&mut Option<[u8;N]>)->Result<ScopedHandle32,Error>{
+        let input=source.as_ref().ok_or(Error::Authority)?;
+        let mut s=lock(&self.state)?;
+        if !s.open{return Err(Error::Closed)}
+        let h=s.slab.allocate_scoped_handle(N,8)?;
+        let i=((h.word() & ((1u32 << s.slab.handle_slot_bits())-1))-1) as usize;
+        assert!(s.slots[i].is_none(),"allocator returned occupied slot");
+        let copied=s.slab.resolve_scoped_handle(&h).and_then(|r|s.slab.bytes_mut(r,N)).map(|dst|dst.copy_from_slice(input));
+        if let Err(e)=copied {
+            // An unexpected allocator contradiction must never publish a handle.
+            // Preserve source; close admission if rollback itself fails.
+            if s.slab.free_scoped_handle(&h).is_err(){let _=s.stop();return Err(Error::Poisoned)}
+            return Err(e.into())
+        }
+        s.slots[i]=Some(Slot{handle:h.clone(),extent:N,readers:0,writer:false,draining:false});
+        *source=None;
+        Ok(h)
+    }
     pub fn acquire(&self,h:&ScopedHandle32,mode:Mode)->Result<Lease,Error>{
         let mut s=lock(&self.state)?;
         if !s.open{return Err(Error::Closed)}
@@ -258,6 +280,58 @@ mod tests {
         }}
         assert_eq!((cases,denied,unwound),(144,84,30));
         println!("TEMPORAL_NATIVE_MATRIX_PASS cases=144 denied=84 unwind=30");
+    }
+
+    #[test] fn promote_bytes_transaction(){
+        let mut cases=0;
+        for v in 0..64u8 {
+            let h=heap();
+            let mut input=Some([v;16]);
+            let a=h.promote_bytes(&mut input).unwrap();
+            assert!(input.is_none());
+            assert!(matches!(h.promote_bytes(&mut input),Err(Error::Authority)));
+            let peer=h.allocate(16).unwrap();
+            let mut denied=Some([v^255;16]);
+            assert!(matches!(h.promote_bytes(&mut denied),Err(Error::Slab(SlabError::HandleTableFull))));
+            assert_eq!(denied,Some([v^255;16]));
+            assert_eq!(h.counts().unwrap(),(true,2,0));
+            let r=h.acquire(&a,Mode::Read).unwrap();
+            for i in 0..16{assert_eq!(r.read(i).unwrap(),v);}
+            h.destroy(&peer).unwrap();
+            let b=h.promote_bytes(&mut denied).unwrap();
+            assert!(denied.is_none());
+            h.stop().unwrap();
+            assert_eq!(h.counts().unwrap(),(false,1,1));
+            assert!(h.acquire(&b,Mode::Read).is_err());
+            assert_eq!(r.read(15).unwrap(),v);
+            let mut closed=Some([v;16]);
+            assert!(matches!(h.promote_bytes(&mut closed),Err(Error::Closed)));
+            assert_eq!(closed,Some([v;16]));
+            drop(r);assert_eq!(h.counts().unwrap(),(false,0,0));cases+=1;
+        }
+        let mut c=Config::new(65536,65536);c.commit_granule=4096;c.handle_capacity=4;
+        let probe=TemporalHeap::new_with_aggregate_peak_budget(c,4,4,65536).unwrap();
+        let initial=probe.slab_backing_capacity_bytes().unwrap();
+        let _=probe.allocate(16).unwrap();
+        let current=probe.slab_backing_capacity_bytes().unwrap();
+        probe.stop().unwrap();
+        let h=TemporalHeap::new_with_aggregate_peak_budget(c,4,4,initial+current).unwrap();
+        let mut input=Some([77u8;16]);let a=h.promote_bytes(&mut input).unwrap();
+        let r=h.acquire(&a,Mode::Read).unwrap();
+        let mut big=Some([91u8;8192]);
+        for _ in 0..16 {
+            assert!(matches!(h.promote_bytes(&mut big),Err(Error::Slab(SlabError::BudgetExceeded))));
+            assert_eq!(big,Some([91u8;8192]));
+            assert_eq!(h.slab_backing_capacity_bytes().unwrap(),current);
+            assert_eq!(h.counts().unwrap(),(true,1,1));
+            assert_eq!(r.read(0).unwrap(),77);
+        }
+        let mut empty=Some([]);
+        assert!(matches!(h.promote_bytes(&mut empty),Err(Error::Slab(SlabError::InvalidSize))));
+        assert_eq!(empty,Some([]));
+        h.stop().unwrap();drop(r);assert_eq!(h.counts().unwrap(),(false,0,0));
+        assert_eq!(cases,64);
+        println!("PROMOTE_BYTES_PASS success_retry=64 full_denials=64 closed_denials=64 budget_denials=16 empty_denial=1");
     }
     #[test] fn concurrent_stop(){
         for _ in 0..100 {
