@@ -50,7 +50,11 @@
 (push) (assert (= op 2)) (assert (distinct nc cleanup)) (check-sat) (pop)
 ; Fresh ticket is distinct from every previous minted ID (< next).
 (declare-const old Int)
-(push) (assert (and (> old 0) (< old next))) (assert allowed) (assert (or (= op 0) (= op 1))) (assert (= old next)) (check-sat) (pop)
+(push) (assert (and (> old 0) (< old next))) (assert allowed) (assert (or (= op 0) (= op 1))) (assert (= old (ite (= op 0) np nc))) (check-sat) (pop)
+; An admitted retain writes exactly the fresh frontier and advances it once.
+(push) (assert allowed) (assert (or (= op 0) (= op 1)))
+(assert (or (distinct (ite (= op 0) np nc) next) (distinct nt (+ next 1)))) (check-sat) (pop)
+; Admitted retain must be possible for each ticket kind (nonvacuity checked below).
 ; Exhaustion does not prevent exact settlement of a live ticket.
 (push) (assert (= next M)) (assert (= phase 2)) (assert (> pin 0)) (assert (= op 2)) (assert (= presented pin)) (assert (or (not allowed) (distinct np 0) (distinct nt M))) (check-sat) (pop)
 ; Negative controls: omit other frames; omit exact token check; allow cleanup mint; wrap counter.
@@ -58,3 +62,6 @@
 (push) (assert (= phase 2)) (assert (> pin 0)) (assert (distinct presented pin)) (assert (not allowed)) (assert (= op 2)) (check-sat) (pop)
 (push) (assert (= phase 2)) (assert (= pin 0)) (assert (< next M)) (assert (= op 0)) (assert (not allowed)) (check-sat) (pop)
 (push) (assert (= next M)) (assert (not (inv pin cleanup rest 0 phase))) (check-sat) (pop)
+; Both real acquisitions are reachable with a prior ID.
+(push) (assert (and allowed (= op 0) (> next 1) (= np next))) (check-sat) (pop)
+(push) (assert (and allowed (= op 1) (> next 1) (= nc next))) (check-sat) (pop)
