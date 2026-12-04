@@ -54,5 +54,9 @@ extern crate self as orescranelift;
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
 mod index_scalar_cfg;
 
+// The CFG projection uses the same checked declaration facts as the binary.
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+mod index_declarations_v1;
+
 /// Compiler-host capture layout arithmetic, not guest dispatch.
 pub mod cleanup_capture_map;
