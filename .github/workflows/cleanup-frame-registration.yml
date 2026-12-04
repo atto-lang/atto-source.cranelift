@@ -1,0 +1,30 @@
+name: Cleanup frame registration bounded reference
+on:
+  pull_request:
+    paths:
+      - verification/formal/cleanup-frame-registration.mjs
+      - .github/workflows/cleanup-frame-registration.yml
+  push:
+    branches: [main]
+    paths:
+      - verification/formal/cleanup-frame-registration.mjs
+      - .github/workflows/cleanup-frame-registration.yml
+permissions:
+  contents: read
+jobs:
+  model:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Replay exact bounded reference and negative controls
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
+          test "$(git hash-object verification/formal/cleanup-frame-registration.mjs)" = 2b196f5080ea8bdd8e87e223573eca5febbd96e4
+          node verification/formal/cleanup-frame-registration.mjs | tee "$RUNNER_TEMP/model.json"
+          node --input-type=module -e 'import fs from "node:fs"; import assert from "node:assert/strict"; const r=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); assert.deepEqual(r.profiles,[{capacity:1,states:38,transitions:228,full:24,closed:7,rollback:0,published:6},{capacity:2,states:411,transitions:2466,full:124,closed:64,rollback:93,published:63},{capacity:3,states:987,transitions:5922,full:132,closed:145,rollback:264,published:144}]); assert.deepEqual(Object.keys(r.mutations).sort(),["abortDropsPrior","beginClosed","closeLive","earlyPublish","fifo","ignoreCapacity","reuseIdentity"]); for(const v of Object.values(r.mutations)){assert.ok(v.why);assert.ok(v.trace.length)}' "$RUNNER_TEMP/model.json"
+          git diff --exit-code HEAD --
