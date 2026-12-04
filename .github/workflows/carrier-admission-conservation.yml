@@ -1,0 +1,33 @@
+name: Carrier admission conservation induction
+on:
+  pull_request:
+    paths:
+      - 'formal/CarrierAdmissionConservation.smt2'
+      - '.github/workflows/carrier-admission-conservation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install solver
+        run: sudo apt-get update && sudo apt-get install -y z3
+      - name: Replay exact induction and witnesses
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/CarrierAdmissionConservation.smt2)" = 6e87a2f26cc0890fd48be1b50139f8c148f57b1e
+          z3 -version
+          z3 -smt2 formal/CarrierAdmissionConservation.smt2 | tee "$RUNNER_TEMP/results"
+          { for i in {1..7}; do echo unsat; done; for i in {1..7}; do echo sat; done; } > "$RUNNER_TEMP/expected"
+          diff -u "$RUNNER_TEMP/expected" "$RUNNER_TEMP/results"
+          test -z "$(git status --porcelain)"
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'
