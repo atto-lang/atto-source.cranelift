@@ -1,0 +1,74 @@
+name: Abstract cleanup ticket lifecycle proof
+on:
+  pull_request:
+    paths:
+      - 'verification/formal/cleanup-ticket-lifecycle-v1.smt2'
+      - 'verification/formal/cleanup-receipt-drain-composition-v1.smt2'
+      - '.github/workflows/cleanup-ticket-lifecycle-v1.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'verification/formal/cleanup-ticket-lifecycle-v1.smt2'
+      - 'verification/formal/cleanup-receipt-drain-composition-v1.smt2'
+      - '.github/workflows/cleanup-ticket-lifecycle-v1.yml'
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact input and solve all obligations
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object verification/formal/cleanup-ticket-lifecycle-v1.smt2)" = "99da860d2dfb0889ec1d74d320aab68949e42841"
+          sudo apt-get update -qq
+          sudo apt-get install -y z3
+          z3 --version
+          z3 -T:30 verification/formal/cleanup-ticket-lifecycle-v1.smt2 | tee /tmp/cleanup-ticket.out
+          { for i in $(seq 1 12); do echo unsat; done; for i in $(seq 1 6); do echo sat; done; } > /tmp/cleanup-ticket.expected
+          diff -u /tmp/cleanup-ticket.expected /tmp/cleanup-ticket.out
+      - name: Check receipt and drain composition including eight mutations
+        run: |
+          set -euo pipefail
+          test "$(git hash-object verification/formal/cleanup-receipt-drain-composition-v1.smt2)" = 813981e269a03351ad90f0dda439e600ac24f922
+          python3 - <<'PY'
+          import pathlib, subprocess
+          text = pathlib.Path("verification/formal/cleanup-receipt-drain-composition-v1.smt2").read_text()
+          def run(model):
+              result = subprocess.run(["z3", "-in", "-T:30"], input=model, text=True,
+                                      capture_output=True, check=True, timeout=40)
+              if result.stderr:
+                  raise RuntimeError(result.stderr)
+              return result.stdout.split()
+          if run(text) != ["unsat"] * 10 + ["sat"] * 3:
+              raise RuntimeError("unexpected composition proof results")
+          ack = "(and (= op 1) (not published) (> active 0) (= presented_generation generation) (= presented_ticket active))"
+          pub = "(and (= op 2) (not published) (= remaining 0) (= active 0))"
+          mutants = [
+              (ack, ack.replace("(= presented_ticket active)", "true"), 3),
+              (ack, ack.replace("(= presented_generation generation)", "true"), 4),
+              (ack, ack.replace("(> active 0)", "(>= active 0)"), 5),
+              (pub, "(and (= op 2) (not published))", 6),
+              (pub, pub.replace("(not published)", "true"), 7),
+              ("(< issued bound)", "(<= issued bound)", 8),
+              ("(ite ack (- remaining 1) remaining)", "(ite ack 0 remaining)", 9),
+              ("(and ack (> incoming kind))", "(and ack (>= incoming kind))", 10),
+          ]
+          for old, new, query in mutants:
+              if text.count(old) != 1:
+                  raise RuntimeError("mutation target is not unique")
+              results = run(text.replace(old, new))
+              if len(results) != 13 or results[query - 1] != "sat":
+                  raise RuntimeError("mutation survived: " + str(query))
+              print("COMPOSITION_MUTANT_DETECTED", query)
+          print("ABSTRACT_COMPOSITION_ONLY: 10 UNSAT, 3 SAT, 8 mutants")
+          PY
