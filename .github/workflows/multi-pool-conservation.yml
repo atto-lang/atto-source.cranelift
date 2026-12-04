@@ -46,7 +46,7 @@ jobs:
               ("omit_second_release","(<= y (select used j))","true",8),
               ("allow_alias","(distinct i j)","true",9),
               ("drop_second_update","(store (store used i (+ (select used i) delta1)) j (+ (select used j) delta2))","(store used i (+ (select used i) delta1))",5),
-              ("ignore_denial","delta2)) used))","delta2)) (store used i (+ (select used i) 1))))",3),
+              ("ignore_denial","(define-fun after () (Array Int Int)\n  (ite accepted (store (store used i (+ (select used i) delta1)) j (+ (select used j) delta2)) used))","(define-fun after () (Array Int Int)\n  (store (store used i (+ (select used i) delta1)) j (+ (select used j) delta2)))",3),
           ]
           # Replace definitions only; leave query predicates intact.
           for name, old, new, query in mutations:
