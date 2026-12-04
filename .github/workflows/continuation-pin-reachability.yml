@@ -1,0 +1,35 @@
+name: Continuation pin independent reachability
+on:
+  pull_request:
+    paths:
+      - 'verification/formal/continuation-pin-reachability.mjs'
+      - '.github/workflows/continuation-pin-reachability.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'verification/formal/continuation-pin-reachability.mjs'
+      - '.github/workflows/continuation-pin-reachability.yml'
+permissions:
+  contents: read
+jobs:
+  enumerate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute exact independent reference and all mutation controls
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object verification/formal/continuation-pin-reachability.mjs)" = ff8f90d5fccbe4e67dcc66de84cde54bac636fa3
+          node --version
+          node verification/formal/continuation-pin-reachability.mjs | tee "$RUNNER_TEMP/pin-reachability.json"
+          printf '%s\n' '{"singleStates":20,"singleTransitions":320,"admitted":22,"operations":14,"mutations":5,"pairs":[{"capacity":1,"states":319,"transitions":10208,"capacityDenials":18,"terminalPairs":9},{"capacity":2,"states":400,"transitions":12800,"capacityDenials":0,"terminalPairs":9}]}' | diff -u - "$RUNNER_TEMP/pin-reachability.json"
+          git diff --exit-code HEAD --
+          echo CONTINUATION_REACHABILITY_REFERENCE_PASS
