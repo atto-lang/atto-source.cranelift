@@ -307,6 +307,16 @@ fn run() -> Result<(), String> {
         );
         return Ok(());
     }
+    if mode == "emit-hosted-stdio-object-v1" {
+        let path=std::path::PathBuf::from(argv.next().ok_or("missing source file")?);
+        if argv.next().is_some()||path.extension().and_then(|x|x.to_str())!=Some("atto"){return Err("E_HOSTED_STDIO_PROFILE: expected .atto and no args".into())}
+        let mut bytes=Vec::new();
+        open_source_file(&path)?.take(16385).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
+        if bytes.len()>16384{return Err("E_HOSTED_STDIO_PROFILE: source budget".into())}
+        let source=std::str::from_utf8(&bytes).map_err(|_|"invalid UTF-8")?;
+        let object=backend::emit_hosted_stdio_object(source)?;
+        return std::io::stdout().lock().write_all(&object).map_err(|e|e.to_string());
+    }
     // AOT may never silently fall back to the in-process stage-0 JIT.
     if mode == "aot" || mode == "full-aot" {
         return Err("full AOT executable linking is not implemented by the Cranelift scalar backend; refusing JIT fallback".into());
