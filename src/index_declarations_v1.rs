@@ -367,14 +367,35 @@ mod tests {
         assert_eq!(text.lines().filter(|r| r.contains(r#""binding":"main/0#x@0","access":"read""#)).count(), 2);
         assert!(text.contains(r#""dst":"main/0#y@0","src":"main/0#x@0","rel":"DERIVED_FROM""#));
         assert!(text.contains(r#""dst":"main/0#return","src":"main/0#y@0","rel":"COPIED_FROM""#));
+        // Unsupported source shadowing must not merge separate identities.
+        let shadow = "fnc main(): int { let int x = 10; let int x = x + 1; return x; }";
+        let text = emit(shadow, "logical").unwrap();
+        assert!(text.contains("body-not-exported"), "{shadow}");
+        assert_eq!(text.lines().count(), 2);
+    }
+
+    #[test]
+    fn mutable_local_provenance_and_write_order() {
+        let src = "fnc main(): int { let int x = 10; set x = x + x; return x; }";
+        let text = emit(src, "logical").unwrap();
+        assert_eq!(text.lines().count(), 10);
+        assert_eq!(text.lines().filter(|r| r.contains(r#""kind":"binding""#)).count(), 1);
+        assert!(text.contains(r#""name":"x","type":"int","mutable":true"#));
+        assert_eq!(text.lines().filter(|r| r.contains(r#""binding":"main/0#x@0","access":"read""#)).count(), 3);
+        assert_eq!(text.lines().filter(|r| r.contains(r#""binding":"main/0#x@0","access":"write""#)).count(), 2);
+        assert!(text.contains(r#""dst":"main/0#x@0","src":"main/0#x@0","rel":"DERIVED_FROM""#));
+        assert!(text.contains(r#""dst":"main/0#return","src":"main/0#x@0","rel":"COPIED_FROM""#));
+        assert_eq!(text, emit(src, "logical").unwrap());
+        let copy = emit("fnc main(): int { let int x = 10; val int y = x; set x = y; return x; }", "logical").unwrap();
+        assert_eq!(copy.lines().count(), 13);
+        assert!(copy.contains(r#""name":"y","type":"int","mutable":false"#));
+        assert!(copy.contains(r#""dst":"main/0#x@0","src":"main/0#y@0","rel":"COPIED_FROM""#));
         for src in [
-            "fnc main(): int { let int x = 10; return x; }",
-            "fnc main(): int { let int x = 10; set x = x + 1; return x; }",
-            "fnc main(): int { val int x = 10; let int y = x; return y; }",
+            "fnc main(): int { val int x = 10; set x = 1; return x; }",
+            "fnc main(): int { set x = 1; return x; }",
+            "fnc main(): int { let int x = x; return x; }",
         ] {
-            let text = emit(src, "logical").unwrap();
-            assert!(text.contains("body-not-exported"), "{src}");
-            assert_eq!(text.lines().count(), 2, "{src}");
+            assert!(emit(src, "logical").is_err(), "{src}");
         }
     }
 
