@@ -5,6 +5,7 @@ on:
       - 'src/cleanup_capture_map.rs'
       - 'src/lib.rs'
       - 'formal/cleanup-mask-equivalence-v1.smt2'
+      - 'formal/cleanup-ordinal-transition-v1.smt2'
       - '.github/workflows/cleanup-ordinal-mask-refinement.yml'
   workflow_dispatch:
 permissions:
@@ -40,3 +41,7 @@ jobs:
           z3 --version
           z3 formal/cleanup-mask-equivalence-v1.smt2 | tee "$RUNNER_TEMP/proof.txt"
           diff -u <(printf 'unsat\nunsat\nsat\nsat\n') "$RUNNER_TEMP/proof.txt"
+          test "$(git hash-object formal/cleanup-mask-equivalence-v1.smt2)" = fd9f7aa05dbf631cd6930c434f9670b5552e3126
+          test "$(git hash-object formal/cleanup-ordinal-transition-v1.smt2)" = 5691a79f5d729b0e67c54e41d128dfb316c123a0
+          z3 formal/cleanup-ordinal-transition-v1.smt2 | tee "$RUNNER_TEMP/transitions.txt"
+          diff -u <(printf 'unsat\nunsat\nunsat\nunsat\nunsat\nunsat\nsat\nsat\nsat\nsat\n') "$RUNNER_TEMP/transitions.txt"
