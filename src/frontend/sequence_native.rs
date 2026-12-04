@@ -112,6 +112,6 @@ impl Reader<'_>{
 }
 pub(crate) fn parse_growing(source:&str)->Result<GrowPlan,String>{
  if source.len()>65536||source.bytes().any(|b|b>=127||(b<32&&!matches!(b,b'\t'|b'\r'|b'\n'))){return Err(bad())}
- let mut p=Parser::new(source)?;p.strict_fixed_arrays=true;
+ let mut p=Parser::new(source)?;p.strict_fixed_arrays=true;p.closed_growing_array_profile=true;
  Reader{p}.growing()
 }
