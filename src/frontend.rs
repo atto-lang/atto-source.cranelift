@@ -379,6 +379,7 @@ struct Parser<'a> {
     attached_struct_target: bool,
     attached_scalar_values: bool,
     conditional_ternary: bool,
+    finite_matcher_profile: bool,
 }
 
 fn identifier_start_width(text: &str, at: usize) -> usize {
@@ -470,6 +471,7 @@ impl<'a> Parser<'a> {
             attached_struct_target: false,
             attached_scalar_values: false,
             conditional_ternary: false,
+            finite_matcher_profile: false,
         };
         p.next()?;
         Ok(p)
@@ -614,7 +616,7 @@ impl<'a> Parser<'a> {
             self.current = Token::Word("<-");
             return Ok(());
         }
-        if self.attached_struct_target && self.input[start..].starts_with("->") {
+        if (self.attached_struct_target || self.finite_matcher_profile) && self.input[start..].starts_with("->") {
             self.pos += 2;
             self.current = Token::Word("->");
             return Ok(());
@@ -841,7 +843,7 @@ impl<'a> Parser<'a> {
                 ));
             }
             // Match requires a typed CFG and exhaustive pattern lowering.
-            if !self.closed_option_profile && self.current == Token::Word("match") {
+            if !self.closed_option_profile && !self.finite_matcher_profile && self.current == Token::Word("match") {
                 return Err(format!(
                     "MATCH_DEFAULT_BACKEND_UNSUPPORTED: typed patterns, checked fallback and exhaustiveness require CFG lowering at byte {start}"
                 ));
@@ -2548,6 +2550,140 @@ impl<'a> Parser<'a> {
                     && primitive(scan.current)
                     && scan.next().is_ok()
                     && scan.current == Token::Punct(b';')))
+    }
+
+    // Complete isolated grammar: only compile-time i64 descriptors and one
+    // synchronous scalar entry with a root return match. Never relax the
+    // ordinary lexer's match/ownership gate for other programs.
+    fn finite_matcher_program(mut self) -> Result<Program, String> {
+        self.finite_matcher_profile = true;
+        let mut constants: std::collections::BTreeMap<String, Vec<Vec<i64>>> = Default::default();
+        let mut arrays = std::collections::BTreeSet::new();
+        while self.take(Token::Word("const"))? {
+            self.expect(Token::Word("Pattern"))?;
+            let array = self.take(Token::Punct(b'['))?;
+            if array { self.expect(Token::Punct(b']'))?; }
+            let name = self.name()?;
+            if constants.len() >= 128 || constants.contains_key(&name) || is_java_v1_reserved_parameter_name(&name)
+                || matches!(name.as_str(), "_" | "Pattern" | "main" | "on" | "eq" | "when") {
+                return Err("E_PATTERN_NAME: duplicate, reserved or excessive descriptor".into());
+            }
+            self.expect(Token::Punct(b'='))?;
+            if array { self.expect(Token::Punct(b'['))?; }
+            let mut entries = Vec::new();
+            loop {
+                if entries.len() >= 64 { return Err("E_PATTERN_LIMIT: Pattern array exceeds 64".into()); }
+                let mut values = Vec::new();
+                if self.take(Token::Word("on"))? {
+                    values.push(self.conditional_selector()?);
+                } else {
+                    self.expect(Token::Word("match"))?;
+                    self.expect(Token::Punct(b'|'))?;
+                    let parameter = self.name()?;
+                    if parameter == name || constants.contains_key(&parameter) || is_java_v1_reserved_parameter_name(&parameter)
+                        || matches!(parameter.as_str(), "_" | "Pattern" | "on" | "eq" | "when") {
+                        return Err("E_PATTERN_NAME: reserved or shadowed matcher parameter".into());
+                    }
+                    self.expect(Token::Punct(b'|'))?;
+                    self.expect(Token::Word("->"))?;
+                    loop {
+                        if values.len() >= 64 { return Err("E_PATTERN_LIMIT: matcher alternatives exceed 64".into()); }
+                        if self.current != Token::Word(&parameter) {
+                            return Err("E_PATTERN_NAME: matcher must compare its own subject".into());
+                        }
+                        self.next()?;
+                        if !self.take(Token::Word("eq"))? {
+                            if self.current != Token::Punct(b'=') || self.input.as_bytes().get(self.pos) != Some(&b'=') {
+                                return Err("E_PATTERN_TYPE: matcher requires exact integer equality".into());
+                            }
+                            self.next()?; self.expect(Token::Punct(b'='))?;
+                        }
+                        let value = self.conditional_selector().map_err(|_| "E_PATTERN_TYPE: matcher requires signed i64 literal")?;
+                        if values.contains(&value) { return Err("E_PATTERN_DUPLICATE: duplicate matcher alternative".into()); }
+                        values.push(value);
+                        if self.current != Token::Punct(b'|') { break; }
+                        if self.input.as_bytes().get(self.pos) != Some(&b'|') {
+                            return Err("E_PATTERN_SYNTAX: matcher requires contiguous ||".into());
+                        }
+                        self.next()?; self.expect(Token::Punct(b'|'))?;
+                    }
+                }
+                entries.push(values);
+                if !array || !self.take(Token::Punct(b','))? { break; }
+            }
+            if array { self.expect(Token::Punct(b']'))?; arrays.insert(name.clone()); }
+            self.expect(Token::Punct(b';'))?;
+            constants.insert(name, entries);
+        }
+        self.expect(Token::Word("pub"))?;
+        self.expect(Token::Word("fnc"))?;
+        self.expect(Token::Word("main"))?;
+        self.expect(Token::Punct(b'('))?;
+        if !self.take(Token::Punct(b')'))? {
+            self.expect(Token::Word("int"))?;
+            let name = self.name()?;
+            if constants.contains_key(&name) || is_java_v1_reserved_parameter_name(&name) || name == "_" || name == "Pattern" {
+                return Err("E_PATTERN_NAME: parameter shadows descriptor or reserved name".into());
+            }
+            self.parameters.push(name);
+            self.expect(Token::Punct(b')'))?;
+        }
+        self.expect(Token::Punct(b':'))?;
+        self.expect(Token::Word("int"))?;
+        self.expect(Token::Punct(b'{'))?;
+        self.expect(Token::Word("return"))?;
+        self.expect(Token::Word("match"))?;
+        self.expect(Token::Punct(b'<'))?;
+        self.expect(Token::Word("int"))?;
+        self.expect(Token::Punct(b'>'))?;
+        let subject = self.expr(0,0)?;
+        validate_ast_depth(&subject)?;
+        self.expect(Token::Word("over"))?;
+        self.local_initializers.push(subject);
+        let mut arms = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        let result = loop {
+            if self.take(Token::Word("_"))? {
+                self.expect(Token::Word("->"))?;
+                let result = self.expr(0,0)?;
+                self.take(Token::Punct(b';'))?;
+                self.expect(Token::Word("end"))?;
+                break result;
+            }
+            if arms.len() >= 64 { return Err("E_PATTERN_LIMIT: arm budget".into()); }
+            let values = if self.take(Token::Word("on"))? {
+                vec![self.conditional_selector()?]
+            } else {
+                let name = self.name()?;
+                let entries = constants.get(&name).ok_or("E_PATTERN_NAME: unknown descriptor")?;
+                let index = if arrays.contains(&name) {
+                    self.expect(Token::Punct(b'['))?;
+                    let n = self.conditional_selector()?;
+                    self.expect(Token::Punct(b']'))?;
+                    usize::try_from(n).map_err(|_| "E_PATTERN_INDEX: index out of range")?
+                } else { 0 };
+                entries.get(index).ok_or("E_PATTERN_INDEX: index out of range")?.clone()
+            };
+            for &value in &values {
+                if !seen.insert(value) { return Err("E_PATTERN_DUPLICATE: overlapping matcher arm".into()); }
+                if seen.len() > 256 { return Err("E_PATTERN_LIMIT: expanded arm budget".into()); }
+            }
+            self.expect(Token::Word("->"))?;
+            let value = self.expr(0,0)?;
+            let test = self.literal_membership(&values,0)?;
+            arms.push((test,value));
+            if !self.take(Token::Punct(b','))? { self.expect(Token::Punct(b';'))?; }
+        };
+        if arms.is_empty() { return Err("E_PATTERN_SYNTAX: matcher requires a non-fallback arm".into()); }
+        self.expect(Token::Punct(b';'))?;
+        self.expect(Token::Punct(b'}'))?;
+        if self.current != Token::End { return Err("E_PATTERN_SYNTAX: trailing source".into()); }
+        let mut result=result;
+        for (test,value) in arms.into_iter().rev() {
+            result=self.node(Expr::Choose(Box::new(test),Box::new(value),Box::new(result)))?;
+        }
+        validate_ast_depth(&result)?;
+        Ok(Program { parameters:self.parameters, locals:self.local_initializers,result,trace_steps:Vec::new() })
     }
 
     fn program(mut self) -> Result<Program, String> {
@@ -4832,6 +4968,12 @@ mod inline_factory_tests{
 
 pub fn parse(text: &str) -> Result<Program, String> {
     validate_source_envelope(text)?;
+    // Dispatch only after the ordinary lexer has authenticated the prefix.
+    if let Ok(parser) = Parser::new(text) {
+        if parser.current == Token::Word("const") && parser.next_significant_word_is("Pattern") {
+            return parser.finite_matcher_program();
+        }
+    }
     // Token-authenticated complete grammar only; unadmitted forms preserve
     // the existing parser and its capability denials.
     if text.contains('|') && text.contains("fnc") {
@@ -4877,8 +5019,9 @@ pub fn parse(text: &str) -> Result<Program, String> {
     // Only a complete, independently typed closed Option program can enter
     // the fused scalar lowering. Preserve all ordinary parser denials otherwise.
     if original.is_err()
-        && text.contains("trap!")
-        && text.contains("match")
+        && ((text.contains("trap!") && text.contains("match"))
+            || (text.contains("trap") && text.contains("Option")
+                && (text.contains("is_ok") || text.contains("is_err"))))
         && let Ok(program) = closed_option::parse(text)
     {
         return Ok(program);

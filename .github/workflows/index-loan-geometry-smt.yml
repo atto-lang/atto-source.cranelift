@@ -1,0 +1,36 @@
+name: Indexed loan geometry SMT
+on:
+  pull_request:
+    paths:
+      - 'src/index_loan_ranges_v1.rs'
+      - 'verification/loan-range-geometry.smt2'
+      - '.github/workflows/index-loan-geometry-smt.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'src/index_loan_ranges_v1.rs'
+      - 'verification/loan-range-geometry.smt2'
+      - '.github/workflows/index-loan-geometry-smt.yml'
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
+          test "$(git hash-object src/index_loan_ranges_v1.rs)" = ee4ff3a5996e0cc0f1955bddf1f4bd65017e5a4f
+          test "$(git hash-object verification/loan-range-geometry.smt2)" = 612dc66b6be81aa3e1b182ea5acb791c84e5a12f
+          sudo apt-get update
+          sudo apt-get install -y z3
+          z3 -version
+          z3 -smt2 verification/loan-range-geometry.smt2 | tee "$RUNNER_TEMP/solver"
+          if grep -Eiq '^\(error|^error|^unsupported' "$RUNNER_TEMP/solver"; then exit 1; fi
+          diff -u <(printf '%s\n' unsat unsat unsat unsat unsat unsat sat sat sat) <(grep -xE 'sat|unsat|unknown' "$RUNNER_TEMP/solver")
+          git diff --exit-code HEAD --
