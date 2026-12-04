@@ -248,6 +248,21 @@
       "sat"
     ]
   },
+  "ledger-accounting-induction.smt2": {
+    "blob": "4fa3b25a664a2d51a26beae4a6bcf8084e3d192f",
+    "unsat": 4,
+    "sat": 4,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
   "linked-aot-byte-framing-v1.smt2": {
     "blob": "568c8c83881c0c529a7e3fa5c3b243c001bd872d",
     "unsat": 4,
@@ -397,6 +412,21 @@
     "unsat": 7,
     "sat": 2
   },
+  "physical_reservation_arithmetic.smt2": {
+    "blob": "8710459fda3320af20f2edc1441a06fccb8a3764",
+    "unsat": 6,
+    "sat": 2,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat"
+    ]
+  },
   "placement-generation-v1.smt2": {
     "blob": "dac2b1fb0fa4d12cb91dd5fc22203683fa7e6207",
     "unsat": 7,
@@ -444,6 +474,28 @@
       "sat"
     ]
   },
+  "scoped-frame-admission.smt2": {
+    "blob": "8e30cd5d81677feaf0aa013299dddc8a4c10160d",
+    "unsat": 7,
+    "sat": 8,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat",
+      "sat",
+      "sat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
   "scoped-task-ssa-v1.smt2": {
     "blob": "ef41194a6d22f1796068265f2085636f1645cdd7",
     "unsat": 9,
@@ -474,6 +526,22 @@
       "unsat",
       "unsat",
       "unsat",
+      "sat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
+  "signed-overflow-classification-v1.smt2": {
+    "blob": "5caf95b29e170956ee65cf00c32951c13ac22303",
+    "unsat": 3,
+    "sat": 6,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
       "sat",
       "sat",
       "sat",

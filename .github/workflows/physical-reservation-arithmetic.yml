@@ -1,0 +1,25 @@
+name: Reservation ledger unsigned arithmetic proof
+on:
+  pull_request:
+    paths: ['src/physical_reservation_ledger_v1.rs','verification/formal/physical_reservation_arithmetic.smt2','.github/workflows/physical-reservation-arithmetic.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
+          test "$(git hash-object src/physical_reservation_ledger_v1.rs)" = "854751ac602b167b72fb9459da20be626c5fb3ef"
+          sudo apt-get update
+          sudo apt-get install -y z3
+          z3 -version
+          z3 verification/formal/physical_reservation_arithmetic.smt2 | tee "$RUNNER_TEMP/proof"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat sat sat > "$RUNNER_TEMP/expected"
+          diff -u "$RUNNER_TEMP/expected" "$RUNNER_TEMP/proof"

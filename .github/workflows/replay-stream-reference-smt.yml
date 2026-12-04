@@ -1,0 +1,36 @@
+name: Replay stream reference arithmetic (not guest execution)
+on:
+  pull_request:
+    paths:
+      - 'contracts/replay_stream_v1/**'
+      - '.github/workflows/replay-stream-reference-smt.yml'
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Exact reference proof
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object contracts/replay_stream_v1/ReplayAckOrder.smt2)" = 65e65999bb4509a694942c3fa8371f02d0caec2f
+          test "$(git hash-object contracts/replay_stream_v1/replay_stream.atto)" = d223d1ac27c0684214173a8d87429f5aae5484ec
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          actual="$(timeout 30s z3 -smt2 contracts/replay_stream_v1/ReplayAckOrder.smt2)"
+          test "$actual" = "$(printf '%s\n' unsat unsat unsat unsat unsat sat sat)"
+          printf '%s\n' "$actual"
+          git diff --exit-code HEAD --
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
+          echo 'REPLAY_ACK_REFERENCE_PASS; guest_executed=0'
