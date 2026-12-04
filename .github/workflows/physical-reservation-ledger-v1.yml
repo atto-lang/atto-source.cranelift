@@ -1,0 +1,23 @@
+name: Physical reservation ledger parity
+on:
+  pull_request:
+    paths: ['src/physical_reservation_ledger_v1.rs','.github/workflows/physical-reservation-ledger-v1.yml']
+permissions:
+  contents: read
+jobs:
+  ledger:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
+          test "$(git hash-object src/physical_reservation_ledger_v1.rs)" = 854751ac602b167b72fb9459da20be626c5fb3ef
+          rustc --edition=2021 --test -O -D warnings src/physical_reservation_ledger_v1.rs -o "$RUNNER_TEMP/ledger"
+          "$RUNNER_TEMP/ledger" --nocapture
+          rustc --edition=2021 --test -C overflow-checks=yes -D warnings src/physical_reservation_ledger_v1.rs -o "$RUNNER_TEMP/checked"
+          "$RUNNER_TEMP/checked" --nocapture

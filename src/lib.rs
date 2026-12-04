@@ -11,6 +11,8 @@ pub mod lifetime_regions_v1;
 /// Pinned Rust host allocator substrate; not guest integration.
 pub mod actor_slab_heap;
 pub mod actor_slab_temporal_heap;
+/// Restricted compiler-host identity-aware temporal CFG analysis.
+pub mod temporal_identity_plan_v2;
 pub mod compiler_artifact_receipt;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod compiler_artifact_store;
