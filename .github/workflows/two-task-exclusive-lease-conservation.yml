@@ -1,0 +1,26 @@
+name: Two task exclusive lease conservation
+on:
+  push:
+    paths: ['formal/two-task-exclusive-lease-conservation.mjs', '.github/workflows/two-task-exclusive-lease-conservation.yml']
+  pull_request:
+    paths: ['formal/two-task-exclusive-lease-conservation.mjs', '.github/workflows/two-task-exclusive-lease-conservation.yml']
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify and execute exact model
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git hash-object formal/two-task-exclusive-lease-conservation.mjs)" = fc9e922b799124a1aeba7473e0fbe7c444a18c0f
+          node formal/two-task-exclusive-lease-conservation.mjs
+          git diff --exit-code HEAD --
