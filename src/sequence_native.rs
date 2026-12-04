@@ -10,12 +10,13 @@ use cranelift_object::{ObjectBuilder,ObjectModule};
 pub(crate) fn emit(source:&str,heap32:bool)->Result<Vec<u8>,String>{
  if !cfg!(all(target_os="linux",target_arch="x86_64")){return Err("E_SEQUENCE_TARGET".into())}
  let p=sequence_native::parse(source)?;
- if heap32&&p.ops.iter().any(|op|matches!(op,Op::Sort{..})){return Err("E_UNSUPPORTED: sorting requires scalar-local storage profile".into())}
+ if heap32&&(p.boolean_cells||p.ops.iter().any(|op|matches!(op,Op::Sort{..}))){return Err("E_UNSUPPORTED: sorting requires scalar-local storage profile".into())}
  let mut flags=settings::builder();flags.set("is_pic","true").map_err(|e|e.to_string())?;
  let isa=cranelift_native::builder().map_err(|e|e.to_string())?.finish(settings::Flags::new(flags)).map_err(|e|e.to_string())?;
  let mut m=ObjectModule::new(ObjectBuilder::new(isa,"atto_sequence",default_libcall_names()).map_err(|e|e.to_string())?);
+ let cell_type=if p.boolean_cells{types::I8}else{types::I64};
  let mut print_sig=m.make_signature();print_sig.params.push(AbiParam::new(types::I64));
- let print=m.declare_function("atto_sequence_print_i64",Linkage::Import,&print_sig).map_err(|e|e.to_string())?;
+ let print=m.declare_function(if p.boolean_cells{"atto_sequence_print_bool"}else{"atto_sequence_print_i64"},Linkage::Import,&print_sig).map_err(|e|e.to_string())?;
  let mut run_sig=m.make_signature();run_sig.params.push(AbiParam::new(types::I64));run_sig.returns.push(AbiParam::new(types::I32));
  let run=m.declare_function("atto_sequence_run",Linkage::Export,&run_sig).map_err(|e|e.to_string())?;
  let ptr=m.target_config().pointer_type();
@@ -43,9 +44,9 @@ pub(crate) fn emit(source:&str,heap32:bool)->Result<Vec<u8>,String>{
   }else{None};
   let cells:Vec<_>=p.cells.iter().enumerate().map(|(i,_)|{
    if let Some((addr,_))=heap {b.ins().iadd_imm(addr,(i*8) as i64)}
-   else {let slot=b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot,8,3));b.ins().stack_addr(ptr,slot,0)}
+   else {let slot=b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot,if p.boolean_cells{1}else{8},if p.boolean_cells{0}else{3}));b.ins().stack_addr(ptr,slot,0)}
   }).collect();
-  for (addr,v) in cells.iter().zip(&p.cells){let value=b.ins().iconst(types::I64,*v);b.ins().store(cranelift_codegen::ir::MemFlagsData::new(),value,*addr,0);}
+  for (addr,v) in cells.iter().zip(&p.cells){let value=b.ins().iconst(cell_type,*v);b.ins().store(cranelift_codegen::ir::MemFlagsData::new(),value,*addr,0);}
   for op in &p.ops{
    let (index,write)=match *op{
     Op::Read(i)=>(i,None),Op::Write(i,v)=>(i,Some(v)),
@@ -54,8 +55,8 @@ pub(crate) fn emit(source:&str,heap32:bool)->Result<Vec<u8>,String>{
      for pass in 1..cells.len(){
       for j in 0..cells.len()-pass{
        let left=cells[j];let right=cells[j+1];
-       let a=b.ins().load(types::I64,cranelift_codegen::ir::MemFlagsData::new(),left,0);
-       let c=b.ins().load(types::I64,cranelift_codegen::ir::MemFlagsData::new(),right,0);
+       let a=b.ins().load(cell_type,cranelift_codegen::ir::MemFlagsData::new(),left,0);
+       let c=b.ins().load(cell_type,cranelift_codegen::ir::MemFlagsData::new(),right,0);
        let swap=b.ins().icmp(pred,a,c);
        let lo=b.ins().select(swap,c,a);let hi=b.ins().select(swap,a,c);
        b.ins().store(cranelift_codegen::ir::MemFlagsData::new(),lo,left,0);
@@ -75,8 +76,8 @@ pub(crate) fn emit(source:&str,heap32:bool)->Result<Vec<u8>,String>{
     let eq=b.ins().icmp_imm_s(IntCC::Equal,raw,i as i64);
     let action=b.create_block();let next=b.create_block();
     b.ins().brif(eq,action,&[],next,&[]);b.switch_to_block(action);
-    if let Some(v)=write{let value=b.ins().iconst(types::I64,v);b.ins().store(cranelift_codegen::ir::MemFlagsData::new(),value,*slot,0);}
-    else{let value=b.ins().load(types::I64,cranelift_codegen::ir::MemFlagsData::new(),*slot,0);b.ins().call(printer,&[value]);}
+    if let Some(v)=write{let value=b.ins().iconst(cell_type,v);b.ins().store(cranelift_codegen::ir::MemFlagsData::new(),value,*slot,0);}
+    else{let value=b.ins().load(cell_type,cranelift_codegen::ir::MemFlagsData::new(),*slot,0);let value=if p.boolean_cells{b.ins().uextend(types::I64,value)}else{value};b.ins().call(printer,&[value]);}
     b.ins().jump(done,&[]);b.switch_to_block(next);
    }
    b.ins().jump(denied,&[]);b.switch_to_block(done);

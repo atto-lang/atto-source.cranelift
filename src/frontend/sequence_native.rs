@@ -3,7 +3,7 @@ use super::{Parser,Token};
 fn bad()->String{"E_UNSUPPORTED: bounded scalar sequence profile".into()}
 #[derive(Clone,Copy)] pub(crate) enum Index{Local,Literal(i64)}
 #[derive(Clone,Copy)] pub(crate) enum Op{Read(Index),Write(Index,i64),Sort{descending:bool}}
-pub(crate) struct Plan{pub(crate) selected:i64,pub(crate) cells:Vec<i64>,pub(crate) ops:Vec<Op>}
+pub(crate) struct Plan{pub(crate) boolean_cells:bool,pub(crate) selected:i64,pub(crate) cells:Vec<i64>,pub(crate) ops:Vec<Op>}
 struct Reader<'a>{p:Parser<'a>}
 impl Reader<'_>{
  fn eat_word(&mut self,w:&str)->Result<bool,String>{
@@ -25,6 +25,10 @@ impl Reader<'_>{
    let v=if neg{format!("-{n}").parse::<i64>()}else{n.parse::<i64>()}.map_err(|_|bad())?;
    self.p.next()?;Ok(v)
  }
+ fn cell(&mut self,boolean_cells:bool)->Result<i64,String>{
+   if !boolean_cells{return self.num()}
+   if self.eat_word("false")?{Ok(0)}else if self.eat_word("true")?{Ok(1)}else{Err(bad())}
+ }
  fn index(&mut self,binding:&str)->Result<Index,String>{
    self.punct(b'[')?;
    let i=if self.eat_word(binding)?{Index::Local}else{Index::Literal(self.num()?)};
@@ -37,11 +41,12 @@ impl Reader<'_>{
    self.word("pub")?;self.word("fnc")?;self.word("main")?;
    self.punct(b'(')?;self.punct(b')')?;self.punct(b':')?;self.word("void")?;self.punct(b'{')?;
    let array=self.eat_word("val")?;
-   if array{self.word("Array")?;self.punct(b'<')?;self.word("int")?;self.punct(b'>')?;}else{self.word("const")?;}
+   let mut boolean_cells=false;
+   if array{self.word("Array")?;self.punct(b'<')?;boolean_cells=self.eat_word("bool")?;if !boolean_cells{self.word("int")?;}self.punct(b'>')?;}else{self.word("const")?;}
    let root=self.name()?;if root==selector{return Err(bad())}self.punct(b'=')?;
    let close=if array{self.punct(b'[')?;b']'}else{self.word("tuple")?;self.punct(b'(')?;b')'};
    let mut cells=Vec::new();
-   loop{if cells.len()==16{return Err(bad())}cells.push(self.num()?);if self.eat(close)?{break}self.punct(b',')?;}
+   loop{if cells.len()==16{return Err(bad())}cells.push(self.cell(boolean_cells)?);if self.eat(close)?{break}self.punct(b',')?;}
    self.punct(b';')?;self.word("val")?;self.word("int")?;
    let binding=self.name()?;if binding==root||binding==selector{return Err(bad())}
    self.punct(b'=')?;self.word(&selector)?;self.punct(b'(')?;self.punct(b')')?;self.punct(b';')?;
@@ -50,18 +55,18 @@ impl Reader<'_>{
      if ops.len()==32{return Err(bad())}
      if self.eat_word("stdio")?{self.punct(b'.')?;self.word("println")?;self.punct(b'(')?;self.word(&root)?;
        let i=self.index(&binding)?;self.punct(b')')?;self.punct(b';')?;ops.push(Op::Read(i));
-     }else if array&&self.eat_word("Integer")?{
+     }else if array&&self.eat_word(if boolean_cells{"Boolean"}else{"Integer"})?{
        self.punct(b'.')?;self.word("sort")?;self.punct(b'(')?;self.word(&root)?;self.punct(b')')?;self.punct(b';')?;
        ops.push(Op::Sort{descending:false});
      }else if array&&self.eat_word(&root)?{
        if self.eat(b'.')?{
          let descending=if self.eat_word("sort")?{false}else if self.eat_word("sort_desc")?{true}else{return Err(bad())};
          self.punct(b'(')?;self.punct(b')')?;self.punct(b';')?;ops.push(Op::Sort{descending});
-       }else{let i=self.index(&binding)?;self.punct(b'=')?;let v=self.num()?;self.punct(b';')?;ops.push(Op::Write(i,v));}
+       }else{let i=self.index(&binding)?;self.punct(b'=')?;let v=self.cell(boolean_cells)?;self.punct(b';')?;ops.push(Op::Write(i,v));}
      }else{return Err(bad())}
    }
    self.punct(b';')?;self.punct(b'}')?;
-   if self.p.current!=Token::End||ops.is_empty(){return Err(bad())}Ok(Plan{selected,cells,ops})
+   if self.p.current!=Token::End||ops.is_empty(){return Err(bad())}Ok(Plan{boolean_cells,selected,cells,ops})
  }
 }
 pub(crate) fn parse(source:&str)->Result<Plan,String>{
