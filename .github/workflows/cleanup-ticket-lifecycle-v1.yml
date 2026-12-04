@@ -39,36 +39,32 @@ jobs:
       - name: Check receipt and drain composition including eight mutations
         run: |
           set -euo pipefail
-          test "$(git hash-object verification/formal/cleanup-receipt-drain-composition-v1.smt2)" = 813981e269a03351ad90f0dda439e600ac24f922
-          python3 - <<'PY'
-          import pathlib, subprocess
-          text = pathlib.Path("verification/formal/cleanup-receipt-drain-composition-v1.smt2").read_text()
-          def run(model):
-              result = subprocess.run(["z3", "-in", "-T:30"], input=model, text=True,
-                                      capture_output=True, check=True, timeout=40)
-              if result.stderr:
-                  raise RuntimeError(result.stderr)
-              return result.stdout.split()
-          if run(text) != ["unsat"] * 10 + ["sat"] * 3:
-              raise RuntimeError("unexpected composition proof results")
-          ack = "(and (= op 1) (not published) (> active 0) (= presented_generation generation) (= presented_ticket active))"
-          pub = "(and (= op 2) (not published) (= remaining 0) (= active 0))"
-          mutants = [
-              (ack, ack.replace("(= presented_ticket active)", "true"), 3),
-              (ack, ack.replace("(= presented_generation generation)", "true"), 4),
-              (ack, ack.replace("(> active 0)", "(>= active 0)"), 5),
-              (pub, "(and (= op 2) (not published))", 6),
-              (pub, pub.replace("(not published)", "true"), 7),
-              ("(< issued bound)", "(<= issued bound)", 8),
-              ("(ite ack (- remaining 1) remaining)", "(ite ack 0 remaining)", 9),
-              ("(and ack (> incoming kind))", "(and ack (>= incoming kind))", 10),
-          ]
-          for old, new, query in mutants:
-              if text.count(old) != 1:
-                  raise RuntimeError("mutation target is not unique")
-              results = run(text.replace(old, new))
-              if len(results) != 13 or results[query - 1] != "sat":
-                  raise RuntimeError("mutation survived: " + str(query))
-              print("COMPOSITION_MUTANT_DETECTED", query)
-          print("ABSTRACT_COMPOSITION_ONLY: 10 UNSAT, 3 SAT, 8 mutants")
-          PY
+          file=verification/formal/cleanup-receipt-drain-composition-v1.smt2
+          test "$(git hash-object "$file")" = 813981e269a03351ad90f0dda439e600ac24f922
+          model=$(cat "$file")
+          actual=$(z3 -T:30 "$file")
+          expected=$({ for i in $(seq 1 10); do echo unsat; done; for i in $(seq 1 3); do echo sat; done; })
+          test "$actual" = "$expected"
+          echo 'COMPOSITION_BASELINE 10 UNSAT 3 SAT'
+          mutation() {
+            local old="$1" new="$2" query="$3" changed actual
+            test "$(printf '%s\n' "$model" | grep -Fo -- "$old" | wc -l)" -eq 1
+            changed=${model/"$old"/"$new"}
+            test "$changed" != "$model"
+            actual=$(printf '%s\n' "$changed" | z3 -in -T:30)
+            local -a results
+            mapfile -t results <<< "$actual"
+            test "${#results[@]}" -eq 13
+            test "${results[query-1]}" = sat
+            echo "COMPOSITION_MUTANT_DETECTED $query"
+          }
+          ack='(and (= op 1) (not published) (> active 0) (= presented_generation generation) (= presented_ticket active))'
+          pub='(and (= op 2) (not published) (= remaining 0) (= active 0))'
+          mutation "$ack" '(and (= op 1) (not published) (> active 0) (= presented_generation generation) true)' 3
+          mutation "$ack" '(and (= op 1) (not published) (> active 0) true (= presented_ticket active))' 4
+          mutation "$ack" '(and (= op 1) (not published) (>= active 0) (= presented_generation generation) (= presented_ticket active))' 5
+          mutation "$pub" '(and (= op 2) (not published))' 6
+          mutation "$pub" '(and (= op 2) true (= remaining 0) (= active 0))' 7
+          mutation '(< issued bound)' '(<= issued bound)' 8
+          mutation '(ite ack (- remaining 1) remaining)' '(ite ack 0 remaining)' 9
+          mutation '(and ack (> incoming kind))' '(and ack (>= incoming kind))' 10
