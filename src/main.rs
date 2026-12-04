@@ -549,6 +549,10 @@ fn run() -> Result<(), String> {
         // Closed standalone graphs may use the same fully validated object
         // emitter as conditional-return graphs. Imported graphs remain separate.
         if mode == "emit-object" {
+            // Preserve the source-level tuple/named actual admission boundary.
+            if source_tuple_or_named && functional_pipelines::requires_tuple_lowering(&functions) {
+                return Err("E_LINK_MODE_UNSUPPORTED: tuple/named actual AOT is not qualified".into());
+            }
             let object = linked_native::emit_closed_object(&functions)?;
             return std::io::stdout().lock().write_all(&object).map_err(|e| e.to_string());
         }
