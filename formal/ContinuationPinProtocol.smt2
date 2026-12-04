@@ -30,7 +30,7 @@
 ; 5 claim WAKE, 6 claim STOP, 7 release claimed pin, 8 scrub,
 ; 9 settle receipt, 10 abort, 11 revoke wake, 12 rollback release,
 ; 13 rollback scrub. Denied operations stutter.
-(define-fun allowed () Bool
+(define-fun allowed-op ((op Int)) Bool
   (or (and (= op 0) (= phase 0))
       (and (= op 1) (= phase 1))
       (and (= op 2) (= phase 2) pin)
@@ -44,6 +44,7 @@
       (and (= op 11) (= phase 8))
       (and (= op 12) (= phase 9) (not wake))
       (and (= op 13) (= phase 10) (not pin) (not wake) (not receipt))))
+(define-fun allowed () Bool (allowed-op op))
 (define-fun fire ((k Int)) Bool (and allowed (= op k)))
 (define-fun ns () Int
   (ite (fire 0) 1 (ite (fire 1) 2 (ite (fire 2) 3 (ite (fire 3) 4
@@ -106,3 +107,27 @@
 ; Rollback before pin acquisition and after acquisition both have witnesses.
 (push) (assert (fire 12)) (assert (not pin)) (assert (= acquired 0)) (assert (= nd 0)) (check-sat) (pop)
 (push) (assert (fire 12)) (assert pin) (assert (= acquired 1)) (assert (= nd 1)) (check-sat) (pop)
+; Conditional bounded progress for one abstract continuation. Denied
+; operations stutter and are not counted. WAKE/STOP delivery, scheduling
+; and admission are external assumptions, not guarantees of this model.
+(define-fun rank ((s Int)) Int
+  (ite (= s 0) 9 (ite (= s 1) 8 (ite (= s 2) 7 (ite (= s 3) 6
+  (ite (= s 4) 5 (ite (= s 5) 4 (ite (or (= s 6) (= s 7) (= s 8)) 3
+  (ite (or (= s 9) (= s 11)) 2 (ite (or (= s 10) (= s 12)) 1 0))))))))))
+(define-fun can-step () Bool
+  (or (allowed-op 0) (allowed-op 1) (allowed-op 2) (allowed-op 3)
+      (allowed-op 4) (allowed-op 5) (allowed-op 6) (allowed-op 7)
+      (allowed-op 8) (allowed-op 9) (allowed-op 10) (allowed-op 11)
+      (allowed-op 12) (allowed-op 13)))
+; 37: The rank is bounded and is zero exactly at terminal retirement.
+(push) (assert (or (< (rank phase) 0) (> (rank phase) 9)
+  (distinct (= (rank phase) 0) (or (= phase 13) (= phase 14))))) (check-sat) (pop)
+; 38: Every admitted operation strictly decreases the rank.
+(push) (assert allowed) (assert (>= (rank ns) (rank phase))) (check-sat) (pop)
+; 39: No abstract nonterminal deadlock, using the actual admission guards.
+(push) (assert (> (rank phase) 0)) (assert (not can-step)) (check-sat) (pop)
+; 40: Terminal states cannot admit another modeled operation.
+(push) (assert (= (rank phase) 0)) (assert can-step) (check-sat) (pop)
+; 41,42: The maximum initial rank and a live parked state are nonvacuous.
+(push) (assert (= (rank phase) 9)) (assert (fire 0)) (check-sat) (pop)
+(push) (assert (= phase 5)) (assert (= (rank phase) 4)) (assert can-step) (check-sat) (pop)
