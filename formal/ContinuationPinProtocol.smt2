@@ -1,0 +1,84 @@
+; Abstract single-continuation protocol, no implementation refinement claim.
+; Atomic admission stages; one authenticated carrier; wake/STOP arbitration
+; is an assumed exclusive claim. Queued tasks have no published receipt
+; before commit. No fairness, destructor, capture or scheduler proof.
+(set-logic QF_LIA)
+(declare-const phase Int)
+(declare-const frame Bool)
+(declare-const pin Bool)
+(declare-const wake Bool)
+(declare-const receipt Bool)
+(declare-const acquired Int)
+(declare-const released Int)
+(declare-const op Int)
+; 0 empty, 1 allocated, 2 pinned, 3 reserved wake, 4 queued task,
+; 5 published/parked, 6 WAKE claimed, 7 STOP claimed, 8 rollback,
+; 9 rollback wake revoked, 10 rollback pin released, 11 claimed pin released,
+; 12 frame retired receipt retained, 13 receipt settled, 14 rollback retired.
+(define-fun invariant ((s Int) (f Bool) (p Bool) (w Bool) (r Bool) (a Int) (d Int)) Bool
+  (and (<= 0 s 14) (<= 0 d a 1) (= (- a d) (ite p 1 0))
+       (= f (or (<= 1 s 11)))
+       (=> (or (<= 2 s 7)) p)
+       (=> (or (= s 0) (= s 1) (<= 10 s 14)) (not p))
+       (=> (or (= s 3) (= s 4) (= s 5)) w)
+       (=> (or (<= 0 s 2) (= s 6) (= s 7) (<= 9 s 14)) (not w))
+       (= r (or (<= 5 s 7) (= s 11) (= s 12)))
+       (=> (or (= s 0) (= s 1)) (= a 0))
+       (=> (or (<= 2 s 7) (<= 11 s 13)) (= a 1))
+       (=> w p) (=> p f)))
+; op 0 alloc, 1 retain, 2 reserve, 3 queue, 4 publish+park,
+; 5 claim WAKE, 6 claim STOP, 7 release claimed pin, 8 scrub,
+; 9 settle receipt, 10 abort, 11 revoke wake, 12 rollback release,
+; 13 rollback scrub. Denied operations stutter.
+(define-fun allowed () Bool
+  (or (and (= op 0) (= phase 0))
+      (and (= op 1) (= phase 1))
+      (and (= op 2) (= phase 2) pin)
+      (and (= op 3) (= phase 3) pin wake)
+      (and (= op 4) (= phase 4) pin wake)
+      (and (or (= op 5) (= op 6)) (= phase 5) receipt pin)
+      (and (= op 7) (or (= phase 6) (= phase 7)) pin)
+      (and (= op 8) (= phase 11) (not pin))
+      (and (= op 9) (= phase 12) receipt (not frame))
+      (and (= op 10) (<= 1 phase 4) (not receipt))
+      (and (= op 11) (= phase 8))
+      (and (= op 12) (= phase 9) (not wake))
+      (and (= op 13) (= phase 10) (not pin) (not wake) (not receipt))))
+(define-fun fire ((k Int)) Bool (and allowed (= op k)))
+(define-fun ns () Int
+  (ite (fire 0) 1 (ite (fire 1) 2 (ite (fire 2) 3 (ite (fire 3) 4
+  (ite (fire 4) 5 (ite (fire 5) 6 (ite (fire 6) 7 (ite (fire 7) 11
+  (ite (fire 8) 12 (ite (fire 9) 13 (ite (fire 10) 8 (ite (fire 11) 9
+  (ite (fire 12) 10 (ite (fire 13) 14 phase)))))))))))))))
+(define-fun nf () Bool (ite (fire 0) true (ite (or (fire 8) (fire 13)) false frame)))
+(define-fun np () Bool (ite (fire 1) true (ite (or (fire 7) (fire 12)) false pin)))
+(define-fun nw () Bool (ite (fire 2) true (ite (or (fire 5) (fire 6) (fire 11)) false wake)))
+(define-fun nr () Bool (ite (fire 4) true (ite (fire 9) false receipt)))
+(define-fun na () Int (+ acquired (ite (fire 1) 1 0)))
+(define-fun nd () Int (+ released (ite (and pin (or (fire 7) (fire 12))) 1 0)))
+; Initial state and inductive safety under all admitted/denied transitions.
+(push) (assert (not (invariant 0 false false false false 0 0))) (check-sat) (pop)
+(assert (invariant phase frame pin wake receipt acquired released))
+(push) (assert (not (invariant ns nf np nw nr na nd))) (check-sat) (pop)
+; No publication or claim without live pin/receipt authority.
+(push) (assert (fire 4)) (assert (not (and np nf nr))) (check-sat) (pop)
+(push) (assert (or (fire 5) (fire 6))) (assert (not (and frame pin receipt))) (check-sat) (pop)
+; Physical retirement requires no outstanding pin and no reserved wake.
+(push) (assert frame) (assert (not nf)) (assert (or pin wake)) (check-sat) (pop)
+; Scheduler receipt settlement follows physical retirement, never precedes it.
+(push) (assert receipt) (assert (not nr)) (assert frame) (check-sat) (pop)
+; Failed admission cannot publish a receipt during rollback.
+(push) (assert (or (<= 8 phase 10) (= phase 14))) (assert nr) (check-sat) (pop)
+; A second claim is denied after either authenticated claim wins.
+(push) (assert (or (= phase 6) (= phase 7))) (assert (or (fire 5) (fire 6))) (check-sat) (pop)
+; Denied operations leave all state and counts unchanged.
+(push) (assert (not allowed)) (assert (or (distinct phase ns) (distinct frame nf) (distinct pin np) (distinct wake nw) (distinct receipt nr) (distinct acquired na) (distinct released nd))) (check-sat) (pop)
+; Final retirement balances the successful acquire/release counts.
+(push) (assert (or (= ns 13) (= ns 14))) (assert (distinct na nd)) (check-sat) (pop)
+; Mutation controls: publication without pin, reclaim pinned frame, early
+; receipt refund, duplicate settlement, rollback without wake revocation.
+(push) (assert (= phase 1)) (assert (not (invariant 5 frame pin wake true acquired released))) (check-sat) (pop)
+(push) (assert (= phase 6)) (assert (not (invariant 12 false pin wake receipt acquired released))) (check-sat) (pop)
+(push) (assert (= phase 5)) (assert (not (invariant phase frame pin wake false acquired released))) (check-sat) (pop)
+(push) (assert (= phase 11)) (assert (not (invariant phase frame pin wake receipt acquired (+ released 1)))) (check-sat) (pop)
+(push) (assert (= phase 8)) (assert wake) (assert (not (invariant 10 frame false wake receipt acquired acquired))) (check-sat) (pop)
