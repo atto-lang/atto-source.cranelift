@@ -1,0 +1,33 @@
+name: Match arm LIFO cleanup inductive reference
+on:
+  pull_request:
+    paths:
+      - 'formal/MatchArmCleanupLifo.smt2'
+      - '.github/workflows/match-arm-cleanup-lifo-reference.yml'
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Execute exact solver transcript
+        shell: bash
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/MatchArmCleanupLifo.smt2)" = '0d652acee2e5cdbe3521f681df93131cf54ce547'
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          timeout 60s z3 formal/MatchArmCleanupLifo.smt2 | tee "$RUNNER_TEMP/lifo.log"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat | diff - "$RUNNER_TEMP/lifo.log"
+          echo MATCH_ARM_CLEANUP_LIFO_PASS
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git diff --exit-code HEAD --
