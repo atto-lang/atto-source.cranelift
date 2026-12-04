@@ -1,0 +1,49 @@
+name: Reservation refund identity reference
+on:
+  pull_request:
+    paths:
+      - 'formal/ReservationRefundIdentity.smt2'
+      - '.github/workflows/reservation-refund-identity-reference.yml'
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact model and five mutations
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/ReservationRefundIdentity.smt2)" = '30b6eba9c7587111e5a6a9c7bd6f215516418ca8'
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          timeout 60s z3 formal/ReservationRefundIdentity.smt2 | tee "$RUNNER_TEMP/refund.log"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat | diff - "$RUNNER_TEMP/refund.log"
+          check_mutant() {
+            local name="$1" from="$2" to="$3" query="$4"
+            node --input-type=commonjs - "formal/ReservationRefundIdentity.smt2" "$RUNNER_TEMP/$name.smt2" "$from" "$to" <<'JS'
+          const fs = require('node:fs');
+          const [original, output, old, replacement] = process.argv.slice(2);
+          const text = fs.readFileSync(original, 'utf8');
+          if (text.split(old).length !== 2) throw new Error('mutation target must occur exactly once');
+          fs.writeFileSync(output, text.replace(old, () => replacement));
+          JS
+            timeout 60s z3 "$RUNNER_TEMP/$name.smt2" > "$RUNNER_TEMP/$name.log"
+            test "$(sed -n "${query}p" "$RUNNER_TEMP/$name.log")" = sat
+            echo "REFUND_MUTANT_DETECTED $name"
+          }
+          check_mutant consume_on_fault '(and live0 (not one0))' '(and live0 (not (= action 0)))' 3
+          check_mutant duplicate_refund '(and (= action 0) live0 (not closed) (not fault))' '(and (= action 0) (not closed) (not fault))' 4
+          check_mutant cross_handle '(and live1 (not one1))' '(and live1 (not one1) (not one0))' 5
+          check_mutant lost_bulk '(ite bulk charge (+ (ite one0 bytes0 0) (ite one1 bytes1 0)))' '(ite bulk 0 (+ (ite one0 bytes0 0) (ite one1 bytes1 0)))' 6
+          check_mutant refund_after_close '(and (= action 0) live0 (not closed) (not fault))' '(and (= action 0) live0 (not fault))' 7
+          echo RESERVATION_REFUND_IDENTITY_PASS
+          git diff --exit-code HEAD --
