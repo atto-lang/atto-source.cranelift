@@ -1,4 +1,6 @@
 //! Fail-closed, bounded *subset* of Oreslang. Not a general Oreslang parser.
+#[path = "frontend/actor_scalar_signature.rs"]
+pub mod actor_scalar_signature;
 #[path = "frontend/attached_scalar_values.rs"]
 pub(crate) mod attached_scalar_values;
 #[path = "closed_option.rs"]
