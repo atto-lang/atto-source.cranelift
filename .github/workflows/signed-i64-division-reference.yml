@@ -1,0 +1,33 @@
+name: Signed i64 division mathematical reference
+on:
+  pull_request:
+    paths:
+      - 'verification/formal/signed-i64-division-reference.smt2'
+      - '.github/workflows/signed-i64-division-reference.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Replay exact mathematical model
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object verification/formal/signed-i64-division-reference.smt2)" = c0e275fed35bb220093a4654c447f854260c7384
+          sudo apt-get update
+          sudo apt-get install -y z3
+          z3 --version
+          actual="$(timeout 60 z3 -smt2 verification/formal/signed-i64-division-reference.smt2)"
+          printf '%s\n' "$actual"
+          test "$(printf '%s\n' "$actual" | paste -sd ' ' -)" = 'unsat unsat unsat unsat unsat sat sat sat'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          echo SIGNED_I64_DIVISION_REFERENCE_PASS unsat=5 sat=3
