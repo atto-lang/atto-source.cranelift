@@ -1,0 +1,45 @@
+name: Issuer Ed25519 durable rotation
+on:
+  pull_request:
+    paths:
+      - 'formal/LoanIssuerKeyRotation.smt2'
+      - 'verification/issuer_ed25519_rotation.py'
+      - 'verification/issuer_sqlite_crash_recovery.py'
+      - '.github/workflows/issuer-ed25519-rotation.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'formal/LoanIssuerKeyRotation.smt2'
+      - 'verification/issuer_ed25519_rotation.py'
+      - 'verification/issuer_sqlite_crash_recovery.py'
+      - '.github/workflows/issuer-ed25519-rotation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exact proof and Ed25519 rotation tests
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/LoanIssuerKeyRotation.smt2)" = cf0174b1f0c62520f438325d29e734ba7173ce29
+          test "$(git hash-object verification/issuer_ed25519_rotation.py)" = 86cac2c9e58f12e40b4881e9139d91654b8fd4de
+          test "$(git hash-object verification/issuer_sqlite_crash_recovery.py)" = bf61f5349e4a37d149bf1634ff2dea532b0f9100
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3 python3-cryptography
+          timeout 60s z3 formal/LoanIssuerKeyRotation.smt2 | tee "$RUNNER_TEMP/result"
+          { for ((i=0;i<10;i++)); do echo unsat; done; for ((i=0;i<6;i++)); do echo sat; done; } | diff - "$RUNNER_TEMP/result"
+          timeout 120s /usr/bin/python3 verification/issuer_ed25519_rotation.py
+          timeout 120s /usr/bin/python3 -O verification/issuer_ed25519_rotation.py
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'

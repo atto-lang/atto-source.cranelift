@@ -1,0 +1,29 @@
+name: Nested publication quiescence reference
+on:
+  pull_request:
+    paths:
+      - 'formal/NestedPublicationQuiescence.mjs'
+      - '.github/workflows/nested-publication-quiescence.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute bounded reference and counterexamples
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/NestedPublicationQuiescence.mjs)" = 70c96df45f632f06a8008a3c924f198784a0d797
+          node formal/NestedPublicationQuiescence.mjs | tee "$RUNNER_TEMP/nested.json"
+          node -e 'const x=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8"));if(x.reference.states!==196||x.reference.edges!==560||Object.keys(x.reference.covers).length!==5||!Object.values(x.reference.covers).every(Boolean)||Object.keys(x.mutants).length!==3||!Object.values(x.mutants).every(m=>m.why&&Array.isArray(m.trace)))process.exit(1)' "$RUNNER_TEMP/nested.json"
+          test -z "$(git status --porcelain)"
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'

@@ -5,6 +5,18 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+# Both executable names compile the same entry point; retain the historical
+# default-run and package identity for existing consumers.
+[[bin]]
+name = "orescranelift"
+path = "src/main.rs"
+
+[[bin]]
+name = "attoc-cranelift"
+path = "src/attoc_cranelift.rs"
+test = false
+bench = false
+
 # Pin direct dependencies to one Cranelift release. A Cargo.lock is required
 # before release; without it transitive dependency resolution is not frozen.
 [dependencies]
