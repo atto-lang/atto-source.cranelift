@@ -42,6 +42,8 @@
 (push)(assert acquire)(assert (or (not (bvult epoch epoch2)) (distinct charge2 amount) (distinct owner2 actor)))(check-sat)(pop)
 ; Successful release refunds recorded charge only, preserving other categories and epoch.
 (push)(assert release)(assert (or (distinct (+ other charge2) (- (+ other charge) charge)) (distinct epoch2 epoch) (distinct owner2 (- 1))))(check-sat)(pop)
+; Independently assert authentication, rather than reusing the admission predicate.
+(push)(assert release)(assert (or (< actor 0) (distinct owner actor) (not retired) (distinct presented epoch)))(check-sat)(pop)
 ; Last valid acquisition and subsequent retirement are each reachable.
 (push)(assert acquire)(assert (= epoch2 MAX))(check-sat)(pop)
 (push)(assert release)(assert (= epoch MAX))(assert (> charge 0))(check-sat)(pop)
