@@ -42,13 +42,21 @@ pub struct Lease { state:Arc<Mutex<State>>, index:usize, handle:ScopedHandle32, 
 fn lock(s:&Mutex<State>)->Result<MutexGuard<'_,State>,Error>{s.lock().map_err(|_|Error::Poisoned)}
 impl TemporalHeap {
     pub fn new(config:Config,slot_cap:usize,loan_cap:usize)->Result<Self,Error>{
+        Self::new_with_profile(config,slot_cap,loan_cap,None)
+    }
+    /// Explicit aggregate slab backing cap; temporal slot storage is separate.
+    pub fn new_with_aggregate_peak_budget(config:Config,slot_cap:usize,loan_cap:usize,cap:usize)->Result<Self,Error>{
+        Self::new_with_profile(config,slot_cap,loan_cap,Some(cap))
+    }
+    fn new_with_profile(config:Config,slot_cap:usize,loan_cap:usize,peak:Option<usize>)->Result<Self,Error>{
         if config.handle_capacity==0 || config.handle_capacity as usize>slot_cap || loan_cap==0 {
             return Err(Error::Slab(SlabError::InvalidConfig));
         }
         let mut slots=Vec::new();
         slots.try_reserve_exact(config.handle_capacity as usize).map_err(|_|Error::Slab(SlabError::OutOfMemory))?;
         slots.resize_with(config.handle_capacity as usize,||None);
-        Ok(Self{state:Arc::new(Mutex::new(State{slab:ActorSlabHeap::new(config)?,slots,open:true,active:0,cap:loan_cap}))})
+        let slab=match peak {Some(cap)=>ActorSlabHeap::new_with_aggregate_peak_budget(config,cap)?,None=>ActorSlabHeap::new(config)?};
+        Ok(Self{state:Arc::new(Mutex::new(State{slab,slots,open:true,active:0,cap:loan_cap}))})
     }
     pub fn allocate(&self,bytes:usize)->Result<ScopedHandle32,Error>{
         let mut s=lock(&self.state)?;
@@ -87,6 +95,9 @@ impl TemporalHeap {
         s.settle(i)
     }
     pub fn stop(&self)->Result<(),Error>{lock(&self.state)?.stop()}
+    pub fn slab_backing_capacity_bytes(&self)->Result<usize,Error>{
+        lock(&self.state)?.slab.aggregate_backing_capacity_bytes().ok_or(Error::Slab(SlabError::BudgetExceeded))
+    }
     pub fn counts(&self)->Result<(bool,usize,usize),Error>{let s=lock(&self.state)?;Ok((s.open,s.slab.stats().live_objects,s.active))}
 }
 impl Drop for TemporalHeap { fn drop(&mut self){let _=self.stop();} }
@@ -166,6 +177,37 @@ mod tests {
             assert_eq!(h.counts().unwrap(),(false,0,0));
         }
         println!("TEMPORAL_LEXICAL_CLEANUP_PASS nested_stop_unwind=128");
+    }
+    #[test] fn aggregate_peak_retains_pinned_owner_until_last_release(){
+        // The exact metadata size is target-dependent. Probe an unconstrained
+        // run for a deterministic final capacity, then give it just enough
+        // room for initial allocation and a first small root.
+        let mut c=Config::new(65536,65536);c.commit_granule=4096;c.handle_capacity=4;
+        let probe=TemporalHeap::new_with_aggregate_peak_budget(c,4,4,65536).unwrap();
+        let initial=probe.slab_backing_capacity_bytes().unwrap();
+        let _root=probe.allocate(16).unwrap();
+        let current=probe.slab_backing_capacity_bytes().unwrap();
+        probe.stop().unwrap();
+        let h=TemporalHeap::new_with_aggregate_peak_budget(c,4,4,initial+current).unwrap();
+        let x=h.allocate(16).unwrap();
+        let mut w=h.acquire(&x,Mode::Write).unwrap();w.write(0,77).unwrap();drop(w);
+        let first=h.acquire(&x,Mode::Read).unwrap();
+        let second=h.acquire(&x,Mode::Read).unwrap();
+        for _ in 0..16 {
+            assert!(matches!(h.allocate(8192),Err(Error::Slab(SlabError::BudgetExceeded))));
+            assert_eq!(h.slab_backing_capacity_bytes().unwrap(),current);
+            assert_eq!(h.counts().unwrap(),(true,1,2));
+            assert_eq!(first.read(0).unwrap(),77);
+        }
+        h.stop().unwrap();
+        assert!(matches!(h.allocate(1),Err(Error::Closed)));
+        assert_eq!(h.slab_backing_capacity_bytes().unwrap(),current);
+        drop(first);
+        assert_eq!(h.slab_backing_capacity_bytes().unwrap(),current);
+        assert_eq!(second.read(0).unwrap(),77);
+        drop(second);
+        assert_eq!(h.slab_backing_capacity_bytes().unwrap(),0);
+        assert_eq!(h.counts().unwrap(),(false,0,0));
     }
     #[test] fn concurrent_stop(){
         for _ in 0..100 {
