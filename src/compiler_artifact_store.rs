@@ -46,6 +46,36 @@ fn open_child(root: &File, name: &str, flags: c_int, mode: c_int) -> io::Result<
     }
     Ok(unsafe { File::from_raw_fd(fd) })
 }
+// Each guard owns a freshly opened description, never a shared caller FD.
+// Explicit unlock at scope exit prevents a concurrent fork from extending
+// the critical section until its inherited CLOEXEC descriptor is closed.
+struct AdvisoryLock(File);
+impl AdvisoryLock {
+    fn acquire(root: &File, mode: c_int) -> io::Result<Self> {
+        let fd = open_child(
+            root, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC, 0,
+        )?;
+        if unsafe { flock(fd.as_raw_fd(), mode | LOCK_NB) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Self(fd))
+    }
+}
+impl Drop for AdvisoryLock {
+    fn drop(&mut self) {
+        // SAFETY: the guard still owns a valid locked open-file description.
+        // On any unexpected error, closing remains the fail-closed fallback.
+        loop {
+            if unsafe { flock(self.0.as_raw_fd(), libc::LOCK_UN) } == 0 {
+                break;
+            }
+            if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+                break;
+            }
+        }
+    }
+}
+
 fn remove_pending(root: &File) -> io::Result<()> {
     let name = CString::new(PENDING).unwrap();
     // SAFETY: pinned directory and fixed name; unlink never follows symlinks.
@@ -168,15 +198,7 @@ impl ArtifactStore {
         let root = self.root.directory();
         // Independent open-file description for each writer, even threads
         // sharing this store. Advisory lock serializes cooperating publishers.
-        let lock = open_child(
-            root,
-            ".",
-            O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC,
-            0,
-        )?;
-        if unsafe { flock(lock.as_raw_fd(), LOCK_EX | LOCK_NB) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
+        let _lock = AdvisoryLock::acquire(root, LOCK_EX)?;
         // Under the lock, stale pending from an interrupted writer is removed.
         remove_pending(root)?;
         let mut file = open_child(
@@ -211,7 +233,7 @@ impl ArtifactStore {
             let _ = remove_pending(root);
         }
         result
-        // Dropping lock closes the independent FD and releases flock.
+        // Guard drop explicitly releases flock before closing its FD.
     }
 }
 #[cfg(test)]
@@ -651,6 +673,27 @@ mod tests {
         }
         operation()
     }
+    #[test]
+    fn advisory_lock_drop_releases_with_inherited_description() {
+        let t = Temp::new();
+        let root = LockedRoot::open(&t.0).unwrap();
+        for mode in [LOCK_EX, libc::LOCK_SH] {
+            let guard = AdvisoryLock::acquire(root.directory(), mode).unwrap();
+            // A dup references the same open-file description as a forked FD.
+            // Keep it alive deterministically across guard drop.
+            let inherited = guard.0.try_clone().unwrap();
+            match AdvisoryLock::acquire(root.directory(), LOCK_EX) {
+                Err(e) => assert_eq!(e.kind(), io::ErrorKind::WouldBlock),
+                Ok(_) => panic!("exclusive contender admitted while guard live"),
+            }
+            drop(guard);
+            let next = AdvisoryLock::acquire(root.directory(), LOCK_EX).unwrap();
+            drop(inherited);
+            drop(next);
+        }
+        println!("ADVISORY_LOCK_DROP_PASS shared_and_exclusive=2");
+    }
+
     #[test]
     fn protected_authority_native_guest() {
         use crate::{compiler_cache_ledger as ledger, sha256::sha256};
