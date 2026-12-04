@@ -1,0 +1,24 @@
+name: Cleanup capture ordinal parity
+on:
+  pull_request:
+    paths: ['verification/cleanup-ordinal/**','.github/workflows/cleanup-ordinal-parity.yml']
+  push:
+    branches: [main]
+    paths: ['verification/cleanup-ordinal/**','.github/workflows/cleanup-ordinal-parity.yml']
+permissions:
+  contents: read
+jobs:
+  parity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          for opt in 0 2; do
+            rustc --edition=2024 -Dwarnings -C overflow-checks=yes -C opt-level="$opt" verification/cleanup-ordinal/main.rs -o "$RUNNER_TEMP/map"
+            "$RUNNER_TEMP/map"
+          done
