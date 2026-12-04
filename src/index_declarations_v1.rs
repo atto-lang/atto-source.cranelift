@@ -14,7 +14,7 @@ fn identifier(s: &str) -> bool {
         && chars.all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-fn logical_unit(s: &str) -> bool {
+pub(crate) fn logical_unit(s: &str) -> bool {
     // Logical identity is not a physical filename; bound the fact stream separately.
     !s.contains(':')
         && !s.contains('\\')
