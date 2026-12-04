@@ -1,0 +1,45 @@
+name: External issuer anchor reference
+on:
+  pull_request:
+    paths:
+      - 'formal/LoanIssuerExternalAnchor.smt2'
+      - 'verification/issuer_external_anchor.py'
+      - 'verification/issuer_sqlite_crash_recovery.py'
+      - '.github/workflows/issuer-external-anchor.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'formal/LoanIssuerExternalAnchor.smt2'
+      - 'verification/issuer_external_anchor.py'
+      - 'verification/issuer_sqlite_crash_recovery.py'
+      - '.github/workflows/issuer-external-anchor.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exact proof and real storage reference
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/LoanIssuerExternalAnchor.smt2)" = 3237e4b2c36c7bb1ace0cc4bb5e8fc5fa81ab712
+          test "$(git hash-object verification/issuer_external_anchor.py)" = 1a998df9ad1c1b1fcb981809231184fbba2ed7cc
+          test "$(git hash-object verification/issuer_sqlite_crash_recovery.py)" = bf61f5349e4a37d149bf1634ff2dea532b0f9100
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          timeout 60s z3 formal/LoanIssuerExternalAnchor.smt2 | tee "$RUNNER_TEMP/result"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat sat sat sat | diff - "$RUNNER_TEMP/result"
+          timeout 120s python3 verification/issuer_external_anchor.py
+          timeout 120s python3 -O verification/issuer_external_anchor.py
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'
