@@ -34,18 +34,18 @@ unsafe impl GlobalAlloc for FaultAllocator {
 }
 #[global_allocator]
 static ALLOC: FaultAllocator = FaultAllocator;
-fn setup() -> (ActorSlabHeap, Handle32) {
+fn setup(strict: bool) -> (ActorSlabHeap, Handle32) {
     let mut config = Config::new(1 << 20, 1 << 20);
     config.handle_capacity = 4;
     config.commit_granule = PAGE_BYTES;
-    let mut heap = ActorSlabHeap::new(config).unwrap();
+    let mut heap = if strict { ActorSlabHeap::new_with_aggregate_peak_budget(config, 1 << 20).unwrap() } else { ActorSlabHeap::new(config).unwrap() };
     let root = heap.allocate_handle(16, 8).unwrap();
     let raw = heap.resolve_handle(root).unwrap();
     heap.bytes_mut(raw, 16).unwrap().fill(0x5a);
     (heap, root)
 }
-fn main() {
-    let (mut clean, _) = setup();
+fn run(strict: bool) {
+    let (mut clean, _) = setup(strict);
     let expected = clean.allocate_handle(65536, 8).unwrap();
     let expected_stats = clean.stats();
     let expected_ref = clean.resolve_handle(expected).unwrap();
@@ -55,9 +55,10 @@ fn main() {
         // New ownership bitmap, page metadata and committed payload:
         // independently fail each fallible allocation in the growth path.
         for ordinal in 0..3 {
-            let (mut heap, root) = setup();
+            let (mut heap, root) = setup(strict);
             let before = heap.stats();
             let bitmap = heap.ownership_metadata_bytes();
+            let aggregate = heap.aggregate_backing_capacity_bytes();
             let original_ref = heap.resolve_handle(root).unwrap();
             let hits = HITS.load(Ordering::SeqCst);
             FAIL_AFTER.store(ordinal, Ordering::SeqCst);
@@ -67,6 +68,7 @@ fn main() {
             assert_eq!(failed, Err(SlabError::OutOfMemory), "allocation failure {ordinal}");
             assert_eq!(heap.stats(), before, "logical state changed on failure {ordinal}");
             assert_eq!(heap.ownership_metadata_bytes(), bitmap);
+            if strict { assert_eq!(heap.aggregate_backing_capacity_bytes(), aggregate); }
             assert_eq!(heap.resolve_handle(root).unwrap(), original_ref);
             assert_eq!(heap.bytes(original_ref, 16).unwrap(), &[0x5a; 16]);
             let retry = heap.allocate_handle(65536, 8).unwrap();
@@ -85,5 +87,7 @@ fn main() {
         }
     }
     assert_eq!(cases, 96);
-    println!("ACTUAL_SLAB_ALLOCATION_ROLLBACK_PASS cases={cases} stages=3");
+    println!("ACTUAL_SLAB_ALLOCATION_ROLLBACK_PASS cases={cases} stages=3 aggregate={strict}");
 }
+
+fn main() { run(false); run(true); }

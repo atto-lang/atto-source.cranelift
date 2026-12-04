@@ -21,3 +21,7 @@ jobs:
           "$RUNNER_TEMP/slab"
           rustc --edition=2021 --test -C overflow-checks=yes -D warnings src/actor_slab_heap.rs -o "$RUNNER_TEMP/checked"
           "$RUNNER_TEMP/checked"
+          rustc --edition=2021 -O -D warnings verification/actor_slab_allocation_rollback.rs -o "$RUNNER_TEMP/rollback"
+          "$RUNNER_TEMP/rollback"
+          rustc --edition=2021 -C overflow-checks=yes -D warnings verification/actor_slab_allocation_rollback.rs -o "$RUNNER_TEMP/rollback-checked"
+          "$RUNNER_TEMP/rollback-checked"
