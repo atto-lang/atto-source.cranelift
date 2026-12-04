@@ -1,0 +1,115 @@
+// Synthetic, backend-neutral scalar oracle; no broker or receipt authority.
+// expect-exit: 42
+// java: target-only
+fnc settlement(int requested, bool scope_matches, bool result_ready, bool dead_ready): int {
+  if scope_matches eq false then
+    return 0;
+  fi
+  if (requested eq 1) && result_ready then
+    return 1;
+  fi
+  if (requested eq 2) && dead_ready then
+    return 2;
+  fi
+  return 0;
+}
+
+pub fnc main(): int {
+  if (settlement(0, false, false, false) eq 0) eq false then
+    return 1;
+  fi
+  if (settlement(0, false, false, true) eq 0) eq false then
+    return 2;
+  fi
+  if (settlement(0, false, true, false) eq 0) eq false then
+    return 3;
+  fi
+  if (settlement(0, false, true, true) eq 0) eq false then
+    return 4;
+  fi
+  if (settlement(0, true, false, false) eq 0) eq false then
+    return 5;
+  fi
+  if (settlement(0, true, false, true) eq 0) eq false then
+    return 6;
+  fi
+  if (settlement(0, true, true, false) eq 0) eq false then
+    return 7;
+  fi
+  if (settlement(0, true, true, true) eq 0) eq false then
+    return 8;
+  fi
+  if (settlement(1, false, false, false) eq 0) eq false then
+    return 9;
+  fi
+  if (settlement(1, false, false, true) eq 0) eq false then
+    return 10;
+  fi
+  if (settlement(1, false, true, false) eq 0) eq false then
+    return 11;
+  fi
+  if (settlement(1, false, true, true) eq 0) eq false then
+    return 12;
+  fi
+  if (settlement(1, true, false, false) eq 0) eq false then
+    return 13;
+  fi
+  if (settlement(1, true, false, true) eq 0) eq false then
+    return 14;
+  fi
+  if (settlement(1, true, true, false) eq 1) eq false then
+    return 15;
+  fi
+  if (settlement(1, true, true, true) eq 1) eq false then
+    return 16;
+  fi
+  if (settlement(2, false, false, false) eq 0) eq false then
+    return 17;
+  fi
+  if (settlement(2, false, false, true) eq 0) eq false then
+    return 18;
+  fi
+  if (settlement(2, false, true, false) eq 0) eq false then
+    return 19;
+  fi
+  if (settlement(2, false, true, true) eq 0) eq false then
+    return 20;
+  fi
+  if (settlement(2, true, false, false) eq 0) eq false then
+    return 21;
+  fi
+  if (settlement(2, true, false, true) eq 2) eq false then
+    return 22;
+  fi
+  if (settlement(2, true, true, false) eq 0) eq false then
+    return 23;
+  fi
+  if (settlement(2, true, true, true) eq 2) eq false then
+    return 24;
+  fi
+  if (settlement(3, false, false, false) eq 0) eq false then
+    return 25;
+  fi
+  if (settlement(3, false, false, true) eq 0) eq false then
+    return 26;
+  fi
+  if (settlement(3, false, true, false) eq 0) eq false then
+    return 27;
+  fi
+  if (settlement(3, false, true, true) eq 0) eq false then
+    return 28;
+  fi
+  if (settlement(3, true, false, false) eq 0) eq false then
+    return 29;
+  fi
+  if (settlement(3, true, false, true) eq 0) eq false then
+    return 30;
+  fi
+  if (settlement(3, true, true, false) eq 0) eq false then
+    return 31;
+  fi
+  if (settlement(3, true, true, true) eq 0) eq false then
+    return 32;
+  fi
+  return 42;
+}
