@@ -1,0 +1,45 @@
+name: Issuer authenticated envelope reference
+on:
+  pull_request:
+    paths:
+      - 'formal/LoanIssuerAuthenticatedEnvelope.smt2'
+      - 'verification/issuer_authenticated_envelope.py'
+      - 'verification/issuer_sqlite_crash_recovery.py'
+      - '.github/workflows/issuer-authenticated-envelope.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'formal/LoanIssuerAuthenticatedEnvelope.smt2'
+      - 'verification/issuer_authenticated_envelope.py'
+      - 'verification/issuer_sqlite_crash_recovery.py'
+      - '.github/workflows/issuer-authenticated-envelope.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exact proof and cryptographic reference tests
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/LoanIssuerAuthenticatedEnvelope.smt2)" = 250d59e718a25986a12f5e29d6db52e2ea4aca43
+          test "$(git hash-object verification/issuer_authenticated_envelope.py)" = aff98ac0377a652d5437ef163ad7be809dfefd07
+          test "$(git hash-object verification/issuer_sqlite_crash_recovery.py)" = bf61f5349e4a37d149bf1634ff2dea532b0f9100
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          timeout 60s z3 formal/LoanIssuerAuthenticatedEnvelope.smt2 | tee "$RUNNER_TEMP/result"
+          { for ((i=0;i<7;i++)); do echo unsat; done; for ((i=0;i<5;i++)); do echo sat; done; } | diff - "$RUNNER_TEMP/result"
+          timeout 120s python3 verification/issuer_authenticated_envelope.py
+          timeout 120s python3 -O verification/issuer_authenticated_envelope.py
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'
