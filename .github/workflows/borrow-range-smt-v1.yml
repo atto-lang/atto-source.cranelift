@@ -1,0 +1,36 @@
+name: Core borrow range signed-i64 arithmetic proof
+on:
+  pull_request:
+    paths:
+      - 'stdlib/core/borrow_ranges.atto'
+      - 'verification/formal/borrow-range-signed-i64-v1.smt2'
+      - '.github/workflows/borrow-range-smt-v1.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact source and replay conditional SMT model
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object stdlib/core/borrow_ranges.atto)" = 1256a02e0003bfd4d453797e5eb6217950a52631
+          test "$(git hash-object verification/formal/borrow-range-signed-i64-v1.smt2)" = f480834a34612068cb2bc04e457e47b79f42d27a
+          sudo apt-get update
+          sudo apt-get install -y z3
+          z3 --version
+          actual="$(timeout 30 z3 -smt2 verification/formal/borrow-range-signed-i64-v1.smt2)"
+          printf '%s\n' "$actual"
+          test "$(printf '%s\n' "$actual" | paste -sd ' ' -)" = 'unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat'
+          echo BORROW_RANGE_SIGNED_I64_SMT_PASS unsat=10 sat=4 scope=SCALAR_MODEL_ONLY
+          git diff --exit-code HEAD
+          test -z "$(git status --porcelain --untracked-files=all)"
