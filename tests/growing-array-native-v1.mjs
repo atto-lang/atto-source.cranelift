@@ -20,5 +20,6 @@ try{
  for(const op of ['v.add(true);','let mut Array<int> alias=v;','v.set(0,true);','v.add(9223372036854775808);','v.add(-9223372036854775809);']){
   writeFileSync(src,source({selected:0n,ops:[['size']]}).replace('stdio.println(v.size);',op));const r=run(cli,['emit-growing-array-object-v1',src],null);assert.notEqual(r.status,0);assert.equal(r.stdout.length,0);rejected++;
  }
+ writeFileSync(src,source({selected:0n,ops:[['size']]}));const ordinary=run(cli,['emit-object',src],null);assert.notEqual(ordinary.status,0);assert.equal(ordinary.stdout.length,0);
  assert.equal(direct,16);assert.equal(calls,2112);assert.equal(rejected,5);console.log('CL_ARRAY_GUEST_PASS direct='+direct+' calls='+calls+' rejects='+rejected);
 }finally{rmSync(root,{recursive:true,force:true});}
