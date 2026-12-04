@@ -106,3 +106,84 @@ pub(crate) fn emit(source:&str,heap32:bool)->Result<Vec<u8>,String>{
  let object=m.finish().emit().map_err(|e|e.to_string())?;
  if object.is_empty()||object.len()>1024*1024{return Err("E_SEQUENCE_OBJECT_BUDGET".into())}Ok(object)
 }
+
+/// Opt-in x86-64 native object profile. No host allocator; fixed frame backing.
+pub(crate) fn emit_growing(source:&str)->Result<Vec<u8>,String>{
+ use sequence_native::GrowOp;
+ use cranelift_codegen::ir::MemFlagsData;
+ if !cfg!(all(target_os="linux",target_arch="x86_64")){return Err("E_SEQUENCE_TARGET".into())}
+ let p=sequence_native::parse_growing(source)?;
+ let mut flags=settings::builder();flags.set("is_pic","true").map_err(|e|e.to_string())?;
+ let isa=cranelift_native::builder().map_err(|e|e.to_string())?.finish(settings::Flags::new(flags)).map_err(|e|e.to_string())?;
+ let mut m=ObjectModule::new(ObjectBuilder::new(isa,"atto_growing_array",default_libcall_names()).map_err(|e|e.to_string())?);
+ let mut ps=m.make_signature();ps.params.push(AbiParam::new(types::I64));
+ let print=m.declare_function("atto_sequence_print_i64",Linkage::Import,&ps).map_err(|e|e.to_string())?;
+ let mut sig=m.make_signature();sig.params.push(AbiParam::new(types::I64));sig.params.push(AbiParam::new(types::I32));sig.returns.push(AbiParam::new(types::I32));
+ let run=m.declare_function("atto_growing_array_run",Linkage::Export,&sig).map_err(|e|e.to_string())?;
+ let ptr=m.target_config().pointer_type();
+ let mut ctx=m.make_context();ctx.func.signature=sig;let printer=m.declare_func_in_func(print,&mut ctx.func);
+ {
+  let mut fb=FunctionBuilderContext::new();let mut b=FunctionBuilder::new(&mut ctx.func,&mut fb);
+  let entry=b.create_block();let init=b.create_block();let invalid=b.create_block();let budget_denied=b.create_block();let index_denied=b.create_block();
+  b.append_block_params_for_function_params(entry);b.switch_to_block(entry);
+  let selected=b.block_params(entry)[0];let budget=b.block_params(entry)[1];
+  let lo=b.ins().icmp_imm_s(IntCC::SignedLessThan,budget,8);let hi=b.ins().icmp_imm_s(IntCC::SignedGreaterThan,budget,248);let bad=b.ins().bor(lo,hi);
+  b.ins().brif(bad,invalid,&[],init,&[]);b.switch_to_block(invalid);let status=b.ins().iconst(types::I32,12);b.ins().return_(&[status]);
+  b.switch_to_block(init);let budget=b.ins().sextend(types::I64,budget);
+  let slot=b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot,248,3));let cells=b.ins().stack_addr(ptr,slot,0);
+  let meta=b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot,40,3));let meta=b.ins().stack_addr(ptr,meta,0);
+  let z=b.ins().iconst(types::I64,0);let one=b.ins().iconst(types::I64,1);
+  for j in 0..31{b.ins().store(MemFlagsData::new(),z,cells,j*8);}
+  for (off,v) in [(0,z),(8,one),(16,z),(24,one),(32,z)]{b.ins().store(MemFlagsData::new(),v,meta,off);}
+  for op in p.ops{
+   let len=b.ins().load(types::I64,MemFlagsData::new(),meta,0);
+   match op{
+    GrowOp::Size=>{b.ins().call(printer,&[len]);}
+    GrowOp::Add(v)=>{
+     let cap=b.ins().load(types::I64,MemFlagsData::new(),meta,8);
+     let full=b.ins().icmp(IntCC::Equal,len,cap);let grow=b.create_block();let append=b.create_block();
+     b.ins().brif(full,grow,&[],append,&[]);b.switch_to_block(grow);
+     let used=b.ins().load(types::I64,MemFlagsData::new(),meta,24);let old=b.ins().load(types::I64,MemFlagsData::new(),meta,16);
+     let next=b.ins().iadd(cap,cap);let end=b.ins().iadd(used,next);let bytes=b.ins().imul_imm(end,8);
+     let max=b.ins().icmp_imm_s(IntCC::Equal,cap,16);let over=b.ins().icmp(IntCC::UnsignedGreaterThan,bytes,budget);let backing=b.ins().icmp_imm_s(IntCC::UnsignedGreaterThan,end,31);
+     let bad=b.ins().bor(max,over);let bad=b.ins().bor(bad,backing);let copy=b.create_block();let loop_b=b.create_block();let move_b=b.create_block();let commit=b.create_block();
+     b.ins().brif(bad,budget_denied,&[],copy,&[]);b.switch_to_block(copy);b.ins().store(MemFlagsData::new(),z,meta,32);b.ins().jump(loop_b,&[]);
+     b.switch_to_block(loop_b);let j=b.ins().load(types::I64,MemFlagsData::new(),meta,32);let done=b.ins().icmp(IntCC::Equal,j,cap);b.ins().brif(done,commit,&[],move_b,&[]);
+     b.switch_to_block(move_b);
+     let from=b.ins().iadd(old,j);let from=b.ins().imul_imm(from,8);let from=b.ins().iadd(cells,from);
+     let to=b.ins().iadd(used,j);let to=b.ins().imul_imm(to,8);let to=b.ins().iadd(cells,to);
+     let value=b.ins().load(types::I64,MemFlagsData::new(),from,0);b.ins().store(MemFlagsData::new(),value,to,0);b.ins().store(MemFlagsData::new(),z,from,0);
+     let j=b.ins().iadd_imm(j,1);b.ins().store(MemFlagsData::new(),j,meta,32);b.ins().jump(loop_b,&[]);
+     b.switch_to_block(commit);b.ins().store(MemFlagsData::new(),used,meta,16);b.ins().store(MemFlagsData::new(),next,meta,8);b.ins().store(MemFlagsData::new(),end,meta,24);b.ins().jump(append,&[]);
+     b.switch_to_block(append);let base=b.ins().load(types::I64,MemFlagsData::new(),meta,16);let offset=b.ins().iadd(base,len);let offset=b.ins().imul_imm(offset,8);let addr=b.ins().iadd(cells,offset);
+     let value=b.ins().iconst(types::I64,v);b.ins().store(MemFlagsData::new(),value,addr,0);let nl=b.ins().iadd_imm(len,1);b.ins().store(MemFlagsData::new(),nl,meta,0);
+    }
+    GrowOp::Read(i)|GrowOp::Write(i,_)=>{
+     let raw=match i{Index::Local=>selected,Index::Literal(v)=>b.ins().iconst(types::I64,v)};
+     let lo=b.ins().icmp_imm_s(IntCC::SignedLessThan,raw,0);let hi=b.ins().icmp(IntCC::SignedGreaterThanOrEqual,raw,len);let bad=b.ins().bor(lo,hi);let access=b.create_block();
+     b.ins().brif(bad,index_denied,&[],access,&[]);b.switch_to_block(access);
+     let base=b.ins().load(types::I64,MemFlagsData::new(),meta,16);let offset=b.ins().iadd(base,raw);let offset=b.ins().imul_imm(offset,8);let addr=b.ins().iadd(cells,offset);
+     if let GrowOp::Write(_,v)=op{let value=b.ins().iconst(types::I64,v);b.ins().store(MemFlagsData::new(),value,addr,0);}
+     else{let value=b.ins().load(types::I64,MemFlagsData::new(),addr,0);b.ins().call(printer,&[value]);}
+    }
+   }
+  }
+  for j in 0..31{b.ins().store(MemFlagsData::new(),z,cells,j*8);}let ok=b.ins().iconst(types::I32,0);b.ins().return_(&[ok]);
+  for (block,status) in [(index_denied,10),(budget_denied,12)]{
+   b.switch_to_block(block);for j in 0..31{b.ins().store(MemFlagsData::new(),z,cells,j*8);}let e=b.ins().iconst(types::I32,status);b.ins().return_(&[e]);
+  }
+  b.seal_all_blocks();b.finalize(m.target_config());
+ }
+ cranelift_codegen::verify_function(&ctx.func,m.isa()).map_err(|e|e.to_string())?;
+ m.define_function(run,&mut ctx).map_err(|e|e.to_string())?;m.clear_context(&mut ctx);
+ let mut sig=m.make_signature();sig.returns.push(AbiParam::new(types::I32));
+ let entry=m.declare_function("atto_growing_array_closed_main",Linkage::Export,&sig).map_err(|e|e.to_string())?;ctx.func.signature=sig;
+ let callee=m.declare_func_in_func(run,&mut ctx.func);
+ {
+  let mut fb=FunctionBuilderContext::new();let mut b=FunctionBuilder::new(&mut ctx.func,&mut fb);let block=b.create_block();b.switch_to_block(block);
+  let selected=b.ins().iconst(types::I64,p.selected);let budget=b.ins().iconst(types::I32,248);let call=b.ins().call(callee,&[selected,budget]);let result=b.inst_results(call)[0];b.ins().return_(&[result]);b.seal_all_blocks();b.finalize(m.target_config());
+ }
+ cranelift_codegen::verify_function(&ctx.func,m.isa()).map_err(|e|e.to_string())?;
+ m.define_function(entry,&mut ctx).map_err(|e|e.to_string())?;let object=m.finish().emit().map_err(|e|e.to_string())?;
+ if object.is_empty()||object.len()>1024*1024{return Err("E_SEQUENCE_OBJECT_BUDGET".into())}Ok(object)
+}
