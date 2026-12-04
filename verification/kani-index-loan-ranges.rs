@@ -108,3 +108,65 @@ fn full_width_boundary_controls() {
     assert_eq!(layout.field_bytes(0),Ok((CAP-1,CAP)));
     assert_eq!(layout.field_bytes(1),Err(RangeError::InvalidIndexRange));
 }
+
+// Full-width count=1 eliminates variable multiplication without reducing
+// the domains of base, stride, offset, width or index.
+#[kani::proof]
+fn single_element_arbitrary_stride_full_width() {
+    let base:u64=kani::any();
+    let stride:u64=kani::any();
+    let off:u64=kani::any();
+    let width:u64=kani::any();
+    let index:u64=kani::any();
+    let expected=base<=CAP && stride!=0 && stride<=CAP-base &&
+        width!=0 && off<=stride && width<=stride-off;
+    let actual=ArrayLayout::new(base,1,stride,off,width);
+    assert_eq!(actual.is_ok(),expected);
+    if let Ok(layout)=actual {
+        if index!=0 { assert_eq!(layout.field_bytes(index),Err(RangeError::InvalidIndexRange)); }
+        else {
+            let (lo,hi)=layout.field_bytes(index).unwrap();
+            assert_eq!(lo,base+off);
+            assert_eq!(hi,lo+width);
+            assert!(lo<hi && hi<=CAP);
+            kani::cover!(hi==CAP);
+        }
+    }
+    kani::cover!(expected);
+    kani::cover!(!expected);
+}
+
+// Constant strides keep the bit-vector multiplier tractable. The remaining
+// five u64 inputs are unrestricted, including field offsets and widths.
+fn fixed_stride<const STRIDE:u64>() {
+    let base:u64=kani::any();
+    let count:u64=kani::any();
+    let off:u64=kani::any();
+    let width:u64=kani::any();
+    let index:u64=kani::any();
+    let expected=base<=CAP && count!=0 && count<=(CAP-base)/STRIDE &&
+        width!=0 && off<=STRIDE && width<=STRIDE-off;
+    let actual=ArrayLayout::new(base,count,STRIDE,off,width);
+    assert_eq!(actual.is_ok(),expected);
+    if let Ok(layout)=actual {
+        if index>=count { assert_eq!(layout.field_bytes(index),Err(RangeError::InvalidIndexRange)); }
+        else {
+            let (lo,hi)=layout.field_bytes(index).unwrap();
+            assert_eq!(u128::from(lo),u128::from(base)+u128::from(index)*u128::from(STRIDE)+u128::from(off));
+            assert_eq!(hi,lo+width);
+            assert!(lo<hi && hi<=CAP);
+        }
+    }
+    kani::cover!(expected);
+    kani::cover!(!expected);
+}
+#[kani::proof]
+fn stride_two_full_width() { fixed_stride::<2>(); }
+#[kani::proof]
+fn stride_three_full_width() { fixed_stride::<3>(); }
+#[kani::proof]
+fn stride_eight_full_width() { fixed_stride::<8>(); }
+#[kani::proof]
+fn stride_page_full_width() { fixed_stride::<4096>(); }
+#[kani::proof]
+fn stride_address_space_full_width() { fixed_stride::<CAP>(); }
