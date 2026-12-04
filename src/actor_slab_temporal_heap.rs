@@ -83,7 +83,7 @@ impl TemporalHeap {
         let i=((h.word() & ((1u32 << s.slab.handle_slot_bits())-1))-1) as usize;
         assert!(s.slots[i].is_none(),"allocator returned occupied slot");
         let copied=s.slab.resolve_scoped_handle(&h).and_then(|r|s.slab.bytes_mut(r,N)).map(|dst|dst.copy_from_slice(input));
-        let copied=copied.and_then(|()|if INJECT_POST_COPY{Err(SlabError::InvalidRef)}else{Ok(())});
+        let copied=copied.and(if INJECT_POST_COPY{Err(SlabError::InvalidRef)}else{Ok(())});
         if let Err(e)=copied {
             // An unexpected allocator contradiction must never publish a handle.
             // Preserve source; close admission if rollback itself fails.

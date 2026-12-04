@@ -29,3 +29,7 @@ codegen-units = 256
 incremental = true
 debug-assertions = true
 overflow-checks = true
+
+# Kani is an external verifier cfg, not an application feature.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
