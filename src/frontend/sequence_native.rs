@@ -2,7 +2,7 @@
 use super::{Parser,Token};
 fn bad()->String{"E_UNSUPPORTED: bounded scalar sequence profile".into()}
 #[derive(Clone,Copy)] pub(crate) enum Index{Local,Literal(i64)}
-#[derive(Clone,Copy)] pub(crate) enum Op{Read(Index),Write(Index,i64)}
+#[derive(Clone,Copy)] pub(crate) enum Op{Read(Index),Write(Index,i64),Sort{descending:bool}}
 pub(crate) struct Plan{pub(crate) selected:i64,pub(crate) cells:Vec<i64>,pub(crate) ops:Vec<Op>}
 struct Reader<'a>{p:Parser<'a>}
 impl Reader<'_>{
@@ -50,8 +50,14 @@ impl Reader<'_>{
      if ops.len()==32{return Err(bad())}
      if self.eat_word("stdio")?{self.punct(b'.')?;self.word("println")?;self.punct(b'(')?;self.word(&root)?;
        let i=self.index(&binding)?;self.punct(b')')?;self.punct(b';')?;ops.push(Op::Read(i));
-     }else if array&&self.eat_word(&root)?{let i=self.index(&binding)?;self.punct(b'=')?;
-       let v=self.num()?;self.punct(b';')?;ops.push(Op::Write(i,v));
+     }else if array&&self.eat_word("Integer")?{
+       self.punct(b'.')?;self.word("sort")?;self.punct(b'(')?;self.word(&root)?;self.punct(b')')?;self.punct(b';')?;
+       ops.push(Op::Sort{descending:false});
+     }else if array&&self.eat_word(&root)?{
+       if self.eat(b'.')?{
+         let descending=if self.eat_word("sort")?{false}else if self.eat_word("sort_desc")?{true}else{return Err(bad())};
+         self.punct(b'(')?;self.punct(b')')?;self.punct(b';')?;ops.push(Op::Sort{descending});
+       }else{let i=self.index(&binding)?;self.punct(b'=')?;let v=self.num()?;self.punct(b';')?;ops.push(Op::Write(i,v));}
      }else{return Err(bad())}
    }
    self.punct(b';')?;self.punct(b'}')?;

@@ -10,6 +10,7 @@ use cranelift_object::{ObjectBuilder,ObjectModule};
 pub(crate) fn emit(source:&str,heap32:bool)->Result<Vec<u8>,String>{
  if !cfg!(all(target_os="linux",target_arch="x86_64")){return Err("E_SEQUENCE_TARGET".into())}
  let p=sequence_native::parse(source)?;
+ if heap32&&p.ops.iter().any(|op|matches!(op,Op::Sort{..})){return Err("E_UNSUPPORTED: sorting requires scalar-local storage profile".into())}
  let mut flags=settings::builder();flags.set("is_pic","true").map_err(|e|e.to_string())?;
  let isa=cranelift_native::builder().map_err(|e|e.to_string())?.finish(settings::Flags::new(flags)).map_err(|e|e.to_string())?;
  let mut m=ObjectModule::new(ObjectBuilder::new(isa,"atto_sequence",default_libcall_names()).map_err(|e|e.to_string())?);
@@ -46,7 +47,24 @@ pub(crate) fn emit(source:&str,heap32:bool)->Result<Vec<u8>,String>{
   }).collect();
   for (addr,v) in cells.iter().zip(&p.cells){let value=b.ins().iconst(types::I64,*v);b.ins().store(cranelift_codegen::ir::MemFlagsData::new(),value,*addr,0);}
   for op in &p.ops{
-   let (index,write)=match *op{Op::Read(i)=>(i,None),Op::Write(i,v)=>(i,Some(v))};
+   let (index,write)=match *op{
+    Op::Read(i)=>(i,None),Op::Write(i,v)=>(i,Some(v)),
+    Op::Sort{descending}=>{
+     let pred=if descending{IntCC::SignedLessThan}else{IntCC::SignedGreaterThan};
+     for pass in 1..cells.len(){
+      for j in 0..cells.len()-pass{
+       let left=cells[j];let right=cells[j+1];
+       let a=b.ins().load(types::I64,cranelift_codegen::ir::MemFlagsData::new(),left,0);
+       let c=b.ins().load(types::I64,cranelift_codegen::ir::MemFlagsData::new(),right,0);
+       let swap=b.ins().icmp(pred,a,c);
+       let lo=b.ins().select(swap,c,a);let hi=b.ins().select(swap,a,c);
+       b.ins().store(cranelift_codegen::ir::MemFlagsData::new(),lo,left,0);
+       b.ins().store(cranelift_codegen::ir::MemFlagsData::new(),hi,right,0);
+      }
+     }
+     continue;
+    }
+   };
    let raw=match index{Index::Local=>selected,Index::Literal(v)=>b.ins().iconst(types::I64,v)};
    let lo=b.ins().icmp_imm_s(IntCC::SignedLessThan,raw,0);
    let hi=b.ins().icmp_imm_s(IntCC::SignedGreaterThanOrEqual,raw,cells.len() as i64);
