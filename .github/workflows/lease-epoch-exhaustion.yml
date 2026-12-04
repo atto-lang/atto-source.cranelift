@@ -1,0 +1,41 @@
+name: Finite lease epoch exhaustion
+on:
+  push:
+    paths: ['formal/LeaseEpochExhaustion.smt2', '.github/workflows/lease-epoch-exhaustion.yml']
+  pull_request:
+    paths: ['formal/LeaseEpochExhaustion.smt2', '.github/workflows/lease-epoch-exhaustion.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install solver
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y z3
+          z3 --version
+      - name: Exact finite-width proof transcript
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git hash-object formal/LeaseEpochExhaustion.smt2)" = 8a32f0ba480c3885b54299c4ded6a8c587684331
+          timeout 60s z3 -smt2 formal/LeaseEpochExhaustion.smt2 2> "$RUNNER_TEMP/epoch.stderr" | tee "$RUNNER_TEMP/epoch.out"
+          test ! -s "$RUNNER_TEMP/epoch.stderr"
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          labels=["acquire strictly advances UNSAT","exhaustion denies acquisition UNSAT","zero never issued UNSAT","old epoch denied UNSAT","foreign owner denied UNSAT","running owner denied UNSAT","last epoch issued SAT","last epoch can retire SAT","mutant wrapping increment SAT","mutant owner only authentication SAT"]
+          expected=[line for label in labels for line in (label,label.split()[-1].lower())]
+          if (Path(os.environ["RUNNER_TEMP"])/"epoch.out").read_text().splitlines()!=expected:
+              raise SystemExit("incorrect proof transcript")
+          print("LEASE_EPOCH_EXHAUSTION_PASS 6 UNSAT 4 SAT")
+          PY
+          git diff --exit-code HEAD --
