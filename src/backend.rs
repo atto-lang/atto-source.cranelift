@@ -1295,6 +1295,66 @@ mod verification_tests {
         assert_eq!(scalar.run(&[1, 0]), Err("integer divisor zero".into()));
     }
 
+    // Independent widened arithmetic oracle: compile once per operator,
+    // exercise the actual tagged machine-code entry over every input pair.
+    #[test]
+    fn native_tagged_numeric_differential_i128_oracle() {
+        type Entry = unsafe extern "C" fn(i64, i64, i64, i64, *mut i64) -> i32;
+        let inputs = [
+            i64::MIN,
+            i64::MIN + 1,
+            -4_294_967_296,
+            -2,
+            -1,
+            0,
+            1,
+            2,
+            4_294_967_296,
+            i64::MAX - 1,
+            i64::MAX,
+        ];
+        for op in ["+", "-", "*", "/", "^^"] {
+            let source = format!("fnc main(a:int,b:int):int{{return a {op} b;}}");
+            let program = crate::frontend::parse(&source).unwrap();
+            let mut module = jit_module().unwrap();
+            let (mut ctx, id) =
+                prepare_ir_inner(&program, &mut module, Linkage::Local, false, None, true)
+                    .unwrap();
+            module.define_function(id, &mut ctx).unwrap();
+            module.clear_context(&mut ctx);
+            module.finalize_definitions().unwrap();
+            // SAFETY: the module owns the finalized entry and each call
+            // supplies three aligned output words bracketed by canaries.
+            let entry: Entry = unsafe { std::mem::transmute(module.get_finalized_function(id)) };
+            for a in inputs {
+                for b in inputs {
+                    let expected = if op == "/" && b == 0 {
+                        [91, 1, 0, 0x10002, 95]
+                    } else {
+                        let x = i128::from(a);
+                        let y = i128::from(b);
+                        let wide = match op {
+                            "+" => x + y,
+                            "-" => x - y,
+                            "*" => x * y,
+                            "/" => x / y,
+                            "^^" => i128::from(a ^ b),
+                            _ => unreachable!(),
+                        };
+                        match i64::try_from(wide) {
+                            Ok(v) => [91, 0, v, 0, 95],
+                            Err(_) => [91, 1, 0, 0x10001, 95],
+                        }
+                    };
+                    let mut words = [91, 92, 93, 94, 95];
+                    let status = unsafe { entry(a, b, 0, 0, words[1..4].as_mut_ptr()) };
+                    assert_eq!(status, 0, "{a} {op} {b}");
+                    assert_eq!(words, expected, "{a} {op} {b}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn traced_machine_code_retires_nested_scopes_on_return_and_checked_error() {
         let source = crate::frontend::parse(
@@ -2628,4 +2688,48 @@ mod scoped_call_optimizer_contract {
         assert_eq!(checks,42);
         println!("SCOPED_NATIVE_OPT_FRAME_PASS levels=3 checks={checks}");
     }
+}
+
+/// Native object, explicit linked host provider; never JIT fallback.
+pub fn emit_hosted_stdio_object(source: &str) -> Result<Vec<u8>,String> {
+    let (records,result)=crate::frontend::hosted_stdio_plan(source)?;
+    let mut flags=settings::builder();
+    flags.set("is_pic","true").map_err(|e|e.to_string())?;
+    let isa=cranelift_native::builder().map_err(|e|e.to_string())?
+        .finish(settings::Flags::new(flags)).map_err(|e|e.to_string())?;
+    let builder=ObjectBuilder::new(isa,"atto_hosted_stdio",default_libcall_names()).map_err(|e|e.to_string())?;
+    let mut module=ObjectModule::new(builder);
+    let ptr=module.target_config().pointer_type();
+    let mut sink_sig=module.make_signature();
+    sink_sig.params.extend([AbiParam::new(ptr),AbiParam::new(ptr)]);
+    sink_sig.returns.push(AbiParam::new(types::I32));
+    let sink=module.declare_function("atto_host_stdout_record",Linkage::Import,&sink_sig).map_err(|e|e.to_string())?;
+    let mut sig=module.make_signature();sig.returns.push(AbiParam::new(types::I64));
+    let id=module.declare_function("atto_guest_main",Linkage::Export,&sig).map_err(|e|e.to_string())?;
+    let mut ctx=module.make_context();ctx.func.signature=sig;
+    let sink=module.declare_func_in_func(sink,&mut ctx.func);
+    let mut data_refs=Vec::new();
+    for bytes in records {
+        let len=bytes.len();
+        let id=module.declare_anonymous_data(false,false).map_err(|e|e.to_string())?;
+        let mut data=DataDescription::new();data.define(bytes.into_boxed_slice());
+        module.define_data(id,&data).map_err(|e|e.to_string())?;
+        data_refs.push((module.declare_data_in_func(id,&mut ctx.func),len));
+    }
+    let mut fb=FunctionBuilderContext::new();let mut b=FunctionBuilder::new(&mut ctx.func,&mut fb);
+    let entry=b.create_block();b.switch_to_block(entry);
+    for (data,len) in data_refs {
+        let address=b.ins().symbol_value(ptr,data);let n=b.ins().iconst(ptr,len as i64);
+        let call=b.ins().call(sink,&[address,n]);let status=b.inst_results(call)[0];
+        let failed=b.ins().icmp_imm_s(IntCC::NotEqual,status,0);
+        let reject=b.create_block();let next=b.create_block();
+        b.ins().brif(failed,reject,&[],next,&[]);
+        b.switch_to_block(reject);let error=b.ins().iconst(types::I64,74);b.ins().return_(&[error]);
+        b.switch_to_block(next);
+    }
+    let value=b.ins().iconst(types::I64,result);b.ins().return_(&[value]);
+    b.seal_all_blocks();b.finalize(module.target_config());
+    validate_ir(&ctx.func,module.isa())?;
+    module.define_function(id,&mut ctx).map_err(|e|e.to_string())?;
+    module.finish().emit().map_err(|e|e.to_string())
 }
