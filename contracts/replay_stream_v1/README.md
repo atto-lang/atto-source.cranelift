@@ -21,7 +21,7 @@ This directory contains exact-copy `replay_stream.atto` and the same 80-check At
 ## Semantic invariants
 
 - 2,097,152 is a **logical payload-byte capacity**, not RSS. The current reference stores bytes as `Array<int>`; do not advertise 2 MiB physical memory or zero-copy until byte-addressed native storage and allocator quotas are measured.
-- Bytes are indexed by monotonic stream offset. `floor <= acked <= sent <= produced` is NOT always true: `floor` may be below `acked`, and `sent <= produced`. The required invariants are `0 <= floor <= acked <= sent <= produced` for this reference under valid operations, except that `floor` and `acked` can differ. No unACKed byte is overwritten.
+- Bytes are indexed by monotonic stream offset. The required invariant is `0 <= floor <= acked <= sent <= produced`; floor may be strictly below acked. No unACKed byte is overwritten.
 - Reconnect uses an authenticated receiver-contiguous committed offset and stream/session incarnation, not TCP write completion. Duplicates are idempotently deduplicated by the receiver.
 - Requests before the retained floor fail `ReplayWindowExpired`; requests beyond produced data fail `OffsetNotProduced`; stale actor generations fail `StaleGeneration`; unACKed capacity exhaustion fails `Backpressure`.
 - In-memory replay survives network disconnection only while the actor/process remains alive. Actor crash recovery requires durable/replicated video segments and persisted stream metadata.
@@ -32,3 +32,7 @@ This directory contains exact-copy `replay_stream.atto` and the same 80-check At
 ## Additional v1 admission checks (source-only, not executed)
 
 The shared guest fixture now contains 80 unique `REPLAY-PASS|...` assertions. The seven added checks cover regressive/duplicate transport send markers, idempotent repeated ACKs, negative and oversized read requests, and invalid trailing byte rejection without advancing the produced watermark. These are candidate AttoLang guest checks, **not** compiler, actor, codec, or NativeAOT execution evidence. No private-source CI mirroring is authorized under the current incident hold.
+
+## December 2 shared Java-qualified reference
+
+The fixture follows the actual 80-check JVM receipt at https://github.com/benefactor-cc/atto-ci/actions/runs/46973517296/job/143794533420: backpressure is checked before ACK, each consumed append payload is fresh, imports have explicit `.atto` suffixes, and the replay library uses canonical `Integer.rem`. The identical ACK-order SMT reference has five UNSAT and two SAT control results. This backend is NOT_EXECUTED for the guest; source alignment and a reference-model pass do not establish native execution, AOT, zero-GC or transport correctness.

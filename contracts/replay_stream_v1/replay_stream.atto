@@ -69,7 +69,7 @@ define module replay_stream as
       }
       let int end_offset = self.next_offset + count;
       for (let int i = 0; i < count; i = i + 1) {
-        let int index = (self.next_offset + i) % self.capacity;
+        let int index = Integer.rem(self.next_offset + i, self.capacity);
         if index == self.slots.size; do
           self.slots.add(bytes.get(i));
         else
@@ -129,7 +129,7 @@ define module replay_stream as
       fi
       let mut Array<int> result = new Array<int>();
       for (let int i = 0; i < count; i = i + 1) {
-        result.add(self.slots.get((offset + i) % self.capacity));
+        result.add(self.slots.get(Integer.rem(offset + i, self.capacity)));
       }
       return Ok(result);
     }
