@@ -159,13 +159,15 @@ pub(crate) const LINKED_MAX_ARITY: usize = 8;
 // Temporary control-flow tree. The source parser admits only returns and
 // restricted scalar conditional statements and function-level integer rebindings.
 // No branch-local assignments, addressable storage or effects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum IndexBindingKind { Immutable, Mutable, Set }
 enum ReturnFlow {
     Return(Raw),
     // A checked, once-only integer declaration or new SSA version.
     Bind {
         name: String,
         init: Raw,
-        immutable_decl: bool,
+        index_kind: Option<IndexBindingKind>,
         tail: Box<ReturnFlow>,
     },
     If {
@@ -649,7 +651,7 @@ impl Parser {
         }
         Ok(lhs)
     }
-    fn body(&mut self, locals: &mut Vec<(String, Raw)>, params: &[String], index_bindings: &mut Option<Vec<String>>) -> Result<Raw, String> {
+    fn body(&mut self, locals: &mut Vec<(String, Raw)>, params: &[String], index_bindings: &mut Option<Vec<(String, IndexBindingKind)>>) -> Result<Raw, String> {
         // Typed val belongs to the checked binding path below. Untyped
         // legacy val retains its existing local representation.
         while self.peek() == "val" && self.tokens.get(self.at + 1).is_some_and(|t| t != "int") {
@@ -675,16 +677,16 @@ impl Parser {
             return Err("E_PIPE_PARSE expected return".into());
         }
         self.need("}")?;
-        // Keep only source-proven immutable declaration identities. The
+        // Keep only source-proven straight-line declaration and set identities. The
         // lowered TuplePattern also represents sets and synthetic bindings.
-        // Do not infer immutable provenance from its shape alone.
+        // Do not infer source provenance from its shape alone.
         if locals.is_empty() {
             let mut names = Vec::new();
             let mut current = &flow;
             loop {
                 match current {
-                    ReturnFlow::Bind { name, immutable_decl: true, tail, .. } => {
-                        names.push(name.clone());
+                    ReturnFlow::Bind { name, index_kind: Some(kind), tail, .. } => {
+                        names.push((name.clone(), *kind));
                         current = tail;
                     }
                     ReturnFlow::Return(_) => {
@@ -747,7 +749,7 @@ impl Parser {
                 return Ok(ReturnFlow::Bind {
                     name,
                     init,
-                    immutable_decl: !mutable,
+                    index_kind: Some(if mutable { IndexBindingKind::Mutable } else { IndexBindingKind::Immutable }),
                     tail: Box::new(tail),
                 });
             }
@@ -768,7 +770,7 @@ impl Parser {
                 return Ok(ReturnFlow::Bind {
                     name,
                     init,
-                    immutable_decl: false,
+                    index_kind: Some(IndexBindingKind::Set),
                     tail: Box::new(tail),
                 });
             }
@@ -845,7 +847,7 @@ impl Parser {
             return Ok(ReturnFlow::Bind {
                 name,
                 init,
-                immutable_decl: false,
+                index_kind: None,
                 tail: Box::new(ReturnFlow::If {
                     condition,
                     yes: Box::new(ReturnFlow::Return(read)),
@@ -907,7 +909,7 @@ impl Parser {
             return Ok(ReturnFlow::Bind {
                 name,
                 init,
-                immutable_decl: false,
+                index_kind: None,
                 tail: Box::new(tail),
             });
         }
@@ -951,7 +953,7 @@ impl Parser {
     fn parse_with_source_route(self) -> Result<(Vec<Fn>, bool), String> {
         self.parse_with_index_metadata().map(|(functions, route, _)| (functions, route))
     }
-    fn parse_with_index_metadata(mut self) -> Result<(Vec<Fn>, bool, Vec<Option<Vec<String>>>), String> {
+    fn parse_with_index_metadata(mut self) -> Result<(Vec<Fn>, bool, Vec<Option<Vec<(String, IndexBindingKind)>>>), String> {
         let mut fns = Vec::new();
         let mut index_metadata = Vec::new();
         while self.peek() != "<eof>" {
@@ -1027,7 +1029,7 @@ impl Parser {
 }
 
 /// Host-only source identity metadata from the same parser and lowered graph.
-pub(crate) fn parse_index_native(source: &str) -> Result<(Vec<Fn>, Vec<Option<Vec<String>>>), String> {
+pub(crate) fn parse_index_native(source: &str) -> Result<(Vec<Fn>, Vec<Option<Vec<(String, IndexBindingKind)>>>), String> {
     validate_source_envelope(source)?;
     let (functions, _, metadata) = Parser::new(source, LINKED_MAX_ARITY)?.parse_with_index_metadata()?;
     Ok((functions, metadata))
