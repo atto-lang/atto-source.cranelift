@@ -1,0 +1,54 @@
+name: Actor charge ledger reference
+on:
+  pull_request:
+    paths:
+      - 'formal/ActorChargeLedgerConservation.smt2'
+      - '.github/workflows/actor-charge-ledger-reference.yml'
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Execute conservation proof and mutations
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/ActorChargeLedgerConservation.smt2)" = '17bfacf72b0ab2c0289d9cf9f787eb599f2d5b1d'
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          timeout 60s z3 formal/ActorChargeLedgerConservation.smt2 > "$RUNNER_TEMP/ledger-proof.log" 2> "$RUNNER_TEMP/ledger-proof.stderr"
+          test ! -s "$RUNNER_TEMP/ledger-proof.stderr"
+          cat "$RUNNER_TEMP/ledger-proof.log"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat | diff - "$RUNNER_TEMP/ledger-proof.log"
+          check_mutant() {
+            local name="$1" from="$2" to="$3" query="$4"
+            node --input-type=commonjs - "formal/ActorChargeLedgerConservation.smt2" "$RUNNER_TEMP/$name.smt2" "$from" "$to" <<'JS'
+          const fs = require('node:fs');
+          const [original, output, old, replacement] = process.argv.slice(2);
+          const text = fs.readFileSync(original, 'utf8');
+          if (text.split(old).length !== 2) throw new Error('mutation target must occur exactly once');
+          fs.writeFileSync(output, text.replace(old, () => replacement));
+          JS
+            timeout 60s z3 "$RUNNER_TEMP/$name.smt2" > "$RUNNER_TEMP/$name.log" 2> "$RUNNER_TEMP/$name.stderr"
+            test ! -s "$RUNNER_TEMP/$name.stderr"
+            awk '$0 !~ /^(sat|unsat)$/ { bad=1 } END { exit (bad || NR != 14) }' "$RUNNER_TEMP/$name.log"
+            test "$(sed -n "${query}p" "$RUNNER_TEMP/$name.log")" = sat
+            echo "LEDGER_MUTANT_DETECTED $name"
+          }
+          check_mutant overadmit '(<= n (- l t))' '(<= n l)' 8
+          check_mutant wrong-kind '(<= n (select b k))' '(<= n t)' 9
+          check_mutant early-commit '(and admit (not fault))' 'admit' 3
+          check_mutant lost-external '(ite commit (+ e delta) e)' 'e' 2
+          check_mutant wrong-slot '(store b k (+ (select b k) delta))' '(store b (mod (+ k 1) 5) (+ (select b k) delta))' 5
+          echo ACTOR_CHARGE_LEDGER_REFERENCE_PASS
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'

@@ -1,0 +1,51 @@
+name: Inductive exclusive lease safety
+on:
+  push:
+    paths: ['formal/ExclusiveLeaseTaskInduction.smt2', '.github/workflows/exclusive-lease-task-induction.yml']
+  pull_request:
+    paths: ['formal/ExclusiveLeaseTaskInduction.smt2', '.github/workflows/exclusive-lease-task-induction.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install solver
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y z3
+          z3 --version
+      - name: Verify exact proof and ordered transcript
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git hash-object formal/ExclusiveLeaseTaskInduction.smt2)" = 818dec947dc8eaf9573f938a93345aa46cb55f20
+          timeout 60s z3 -smt2 formal/ExclusiveLeaseTaskInduction.smt2 2> "$RUNNER_TEMP/proof.stderr" | tee "$RUNNER_TEMP/proof.out"
+          test ! -s "$RUNNER_TEMP/proof.stderr"
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          labels = [
+              "init UNSAT", "preservation UNSAT", "epoch monotonic UNSAT",
+              "acquire increments UNSAT", "release before physical exit UNSAT",
+              "stale token release UNSAT", "foreign release UNSAT",
+              "done without settlement UNSAT", "arbitrary scale acquire SAT",
+              "authenticated release SAT", "settled done SAT",
+              "mutant early release SAT", "mutant missing receipt SAT",
+              "mutant stale ticket SAT", "mutant epoch reuse SAT",
+              "mutant done with lease SAT",
+          ]
+          expected = [line for label in labels for line in (label, label.split()[-1].lower())]
+          actual = (Path(os.environ["RUNNER_TEMP"]) / "proof.out").read_text().splitlines()
+          if actual != expected:
+              raise SystemExit("unexpected solver transcript: " + repr(actual))
+          print("EXCLUSIVE_LEASE_INDUCTION_PASS 8 UNSAT 8 SAT")
+          PY
+          git diff --exit-code HEAD --
