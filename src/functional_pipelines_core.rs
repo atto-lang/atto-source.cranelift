@@ -863,15 +863,18 @@ impl Parser {
             return Ok(ReturnFlow::Return(value));
         }
         let condition = self.expr(0, 0, None)?;
-        if self.eat(";") {
-            self.need("do")?;
-        } else {
-            self.need("then")?;
+        let braced = self.eat("{");
+        if !braced {
+            if self.eat(";") {
+                self.need("do")?;
+            } else {
+                self.need("then")?;
+            }
         }
         // One assignment to a pre-existing mutable integer per arm.
         // The existing typed, lazy Raw::If produces the joined value.
         // No arm-local declarations, multi-target or mixed return/set flow.
-        if self.peek() == "set"
+        if !braced && self.peek() == "set"
             && let Some((visible, _)) = scope
         {
             guards.1 += 1;
@@ -916,12 +919,28 @@ impl Parser {
             return Err("E_LINK_GUARD_LIMIT".into());
         }
         let yes = Box::new(self.return_flow(guards, depth + 1, None)?);
-        let no = if self.eat("else") {
-            Some(Box::new(self.return_flow(guards, depth + 1, None)?))
+        if braced {
+            self.need("}")?;
+        }
+        // A non-braced else belongs to the enclosing keyword conditional.
+        let has_else = self.peek() == "else"
+            && (!braced || self.tokens.get(self.at + 1).is_some_and(|t| t == "{"));
+        let no = if has_else {
+            self.need("else")?;
+            if braced {
+                self.need("{")?;
+            }
+            let branch = Box::new(self.return_flow(guards, depth + 1, None)?);
+            if braced {
+                self.need("}")?;
+            }
+            Some(branch)
         } else {
             None
         };
-        self.need("fi")?;
+        if !braced {
+            self.need("fi")?;
+        }
         let falls = yes.falls() || no.as_ref().is_none_or(|branch| branch.falls());
         let after = if falls && !matches!(self.peek(), "}" | "fi" | "else" | "<eof>") {
             Some(Box::new(self.return_flow(guards, depth + 1, scope)?))
