@@ -1,0 +1,30 @@
+name: Stack cleanup reservation arithmetic
+on:
+  pull_request:
+    paths:
+      - formal/StackCleanupReservation.smt2
+      - .github/workflows/stack-cleanup-reservation.yml
+  push:
+    branches: [main]
+    paths:
+      - formal/StackCleanupReservation.smt2
+      - .github/workflows/stack-cleanup-reservation.yml
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Execute exact arithmetic proof and boundary controls
+        run: |
+          set -euo pipefail
+          test "$(git hash-object formal/StackCleanupReservation.smt2)" = a697dbd51b4408ba01d93139aad8aec032a09946
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          timeout 60s z3 formal/StackCleanupReservation.smt2 | tee "$RUNNER_TEMP/stack-proof.log"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat sat sat sat sat | diff - "$RUNNER_TEMP/stack-proof.log"
