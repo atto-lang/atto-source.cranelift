@@ -1,0 +1,48 @@
+name: Issuer session restart fencing
+on:
+  pull_request:
+    paths:
+      - 'formal/LoanIssuerSessionFence.smt2'
+      - 'verification/issuer_session_fence.py'
+      - 'verification/issuer_lost_response.py'
+      - 'verification/issuer_sqlite_crash_recovery.py'
+      - '.github/workflows/issuer-session-fence.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'formal/LoanIssuerSessionFence.smt2'
+      - 'verification/issuer_session_fence.py'
+      - 'verification/issuer_lost_response.py'
+      - 'verification/issuer_sqlite_crash_recovery.py'
+      - '.github/workflows/issuer-session-fence.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exact proof and process session tests
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/LoanIssuerSessionFence.smt2)" = 7be79b707d9fc3bce56486da096862f8a8e540f1
+          test "$(git hash-object verification/issuer_session_fence.py)" = 8c708b4c7c3738eb7af01082ed483e36c37e65e7
+          test "$(git hash-object verification/issuer_lost_response.py)" = a898a1e369f12e915b2ed2ca82588c84e6c3396e
+          test "$(git hash-object verification/issuer_sqlite_crash_recovery.py)" = bf61f5349e4a37d149bf1634ff2dea532b0f9100
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          timeout 60s z3 formal/LoanIssuerSessionFence.smt2 | tee "$RUNNER_TEMP/result"
+          { for ((i=0;i<12;i++)); do echo unsat; done; for ((i=0;i<6;i++)); do echo sat; done; } | diff - "$RUNNER_TEMP/result"
+          timeout 120s python3 verification/issuer_session_fence.py
+          timeout 120s python3 -O verification/issuer_session_fence.py
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'
