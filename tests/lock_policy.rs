@@ -108,6 +108,7 @@ fn parse_manifest(text: &str) -> Result<(String, String, BTreeMap<String, String
     let mut direct = BTreeMap::new();
     let mut dev_fast = BTreeMap::new();
     let mut saw_dev_fast = false;
+    let mut bins: Vec<BTreeMap<String, String>> = Vec::new();
     for raw in text.lines() {
         let line = raw.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -116,6 +117,10 @@ fn parse_manifest(text: &str) -> Result<(String, String, BTreeMap<String, String
         if line.starts_with('[') {
             section = match line {
                 "[package]" => "package",
+                "[[bin]]" if bins.len() < 2 => {
+                    bins.push(BTreeMap::new());
+                    "bin"
+                }
                 "[dependencies]" => "dependencies",
                 "[profile.release]" => "profile",
                 "[profile.dev-fast]" if !saw_dev_fast => {
@@ -140,6 +145,13 @@ fn parse_manifest(text: &str) -> Result<(String, String, BTreeMap<String, String
                 }
             }
             "package" | "profile" => {}
+            "bin" => {
+                if !matches!(key, "name" | "path" | "test" | "bench")
+                    || bins.last_mut().unwrap().insert(key.to_owned(), value.to_owned()).is_some()
+                {
+                    return Err("unapproved or duplicate binary field".into());
+                }
+            }
             "dev-fast" => {
                 if dev_fast.insert(key.to_owned(), value.to_owned()).is_some() {
                     return Err("duplicate dev-fast profile field".into());
@@ -151,6 +163,21 @@ fn parse_manifest(text: &str) -> Result<(String, String, BTreeMap<String, String
                 }
             }
             _ => return Err("manifest field outside approved section".into()),
+        }
+    }
+    if !bins.is_empty() {
+        let historical = BTreeMap::from([
+            ("name".to_owned(), "\"orescranelift\"".to_owned()),
+            ("path".to_owned(), "\"src/main.rs\"".to_owned()),
+        ]);
+        let canonical = BTreeMap::from([
+            ("name".to_owned(), "\"attoc-cranelift\"".to_owned()),
+            ("path".to_owned(), "\"src/attoc_cranelift.rs\"".to_owned()),
+            ("test".to_owned(), "false".to_owned()),
+            ("bench".to_owned(), "false".to_owned()),
+        ]);
+        if bins.len() != 2 || !bins.contains(&historical) || !bins.contains(&canonical) {
+            return Err("unapproved binary target declarations".into());
         }
     }
     if saw_dev_fast {
@@ -472,5 +499,39 @@ overflow-checks = true
         format!("{profile}{profile}"),
     ] {
         assert!(validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{changed}")).is_err());
+    }
+}
+
+#[test]
+fn exact_binary_aliases_preserve_lock_policy() {
+    let old = r#"
+[[bin]]
+name = "orescranelift"
+path = "src/main.rs"
+"#;
+    let canonical = r#"
+[[bin]]
+name = "attoc-cranelift"
+path = "src/attoc_cranelift.rs"
+test = false
+bench = false
+"#;
+    let both = format!("{old}{canonical}");
+    assert_eq!(validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{both}")), Ok(3));
+    assert_eq!(validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{canonical}{old}")), Ok(3));
+    for bad in [
+        old.to_owned(),
+        canonical.to_owned(),
+        format!("{old}{old}"),
+        format!("{both}{old}"),
+        both.replace("src/attoc_cranelift.rs", "build.rs"),
+        both.replace("attoc-cranelift", "other"),
+        both.replace("test = false", "test = true"),
+        both.replace("bench = false", "bench = true"),
+        both.replace("bench = false", "bench = false\nrequired-features = []"),
+        both.replace("bench = false", "bench = false\nbench = false"),
+        both.replace("[[bin]]", "[bin]"),
+    ] {
+        assert!(validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{bad}")).is_err(), "{bad}");
     }
 }

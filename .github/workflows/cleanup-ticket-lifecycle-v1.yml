@@ -1,0 +1,70 @@
+name: Abstract cleanup ticket lifecycle proof
+on:
+  pull_request:
+    paths:
+      - 'verification/formal/cleanup-ticket-lifecycle-v1.smt2'
+      - 'verification/formal/cleanup-receipt-drain-composition-v1.smt2'
+      - '.github/workflows/cleanup-ticket-lifecycle-v1.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'verification/formal/cleanup-ticket-lifecycle-v1.smt2'
+      - 'verification/formal/cleanup-receipt-drain-composition-v1.smt2'
+      - '.github/workflows/cleanup-ticket-lifecycle-v1.yml'
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact input and solve all obligations
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object verification/formal/cleanup-ticket-lifecycle-v1.smt2)" = "99da860d2dfb0889ec1d74d320aab68949e42841"
+          sudo apt-get update -qq
+          sudo apt-get install -y z3
+          z3 --version
+          z3 -T:30 verification/formal/cleanup-ticket-lifecycle-v1.smt2 | tee /tmp/cleanup-ticket.out
+          { for i in $(seq 1 12); do echo unsat; done; for i in $(seq 1 6); do echo sat; done; } > /tmp/cleanup-ticket.expected
+          diff -u /tmp/cleanup-ticket.expected /tmp/cleanup-ticket.out
+      - name: Check receipt and drain composition including eight mutations
+        run: |
+          set -euo pipefail
+          file=verification/formal/cleanup-receipt-drain-composition-v1.smt2
+          test "$(git hash-object "$file")" = 813981e269a03351ad90f0dda439e600ac24f922
+          model=$(cat "$file")
+          actual=$(z3 -T:30 "$file")
+          expected=$({ for i in $(seq 1 10); do echo unsat; done; for i in $(seq 1 3); do echo sat; done; })
+          test "$actual" = "$expected"
+          echo 'COMPOSITION_BASELINE 10 UNSAT 3 SAT'
+          mutation() {
+            local old="$1" new="$2" query="$3" changed actual
+            test "$(printf '%s\n' "$model" | grep -Fo -- "$old" | wc -l)" -eq 1
+            changed=${model/"$old"/"$new"}
+            test "$changed" != "$model"
+            actual=$(printf '%s\n' "$changed" | z3 -in -T:30)
+            local -a results
+            mapfile -t results <<< "$actual"
+            test "${#results[@]}" -eq 13
+            test "${results[query-1]}" = sat
+            echo "COMPOSITION_MUTANT_DETECTED $query"
+          }
+          ack='(and (= op 1) (not published) (> active 0) (= presented_generation generation) (= presented_ticket active))'
+          pub='(and (= op 2) (not published) (= remaining 0) (= active 0))'
+          mutation "$ack" '(and (= op 1) (not published) (> active 0) (= presented_generation generation) true)' 3
+          mutation "$ack" '(and (= op 1) (not published) (> active 0) true (= presented_ticket active))' 4
+          mutation "$ack" '(and (= op 1) (not published) (>= active 0) (= presented_generation generation) (= presented_ticket active))' 5
+          mutation "$pub" '(and (= op 2) (not published))' 6
+          mutation "$pub" '(and (= op 2) true (= remaining 0) (= active 0))' 7
+          mutation '(< issued bound)' '(<= issued bound)' 8
+          mutation '(ite ack (- remaining 1) remaining)' '(ite ack 0 remaining)' 9
+          mutation '(and ack (> incoming kind))' '(and ack (>= incoming kind))' 10
