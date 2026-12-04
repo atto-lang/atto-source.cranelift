@@ -4,7 +4,13 @@ const blank = s => typeof s !== 'string' || /^[\u0009-\u000d\u001c-\u0020\u1680\
 const scalar = t => t === 'int' || t === 'bool';
 const binding = b => b === 'let' || b === 'val';
 const shape = r => r !== null && typeof r === 'object' && !blank(r.name) && scalar(r.type) && binding(r.binding);
-const ownerOK = x => Array.isArray(x) && x.length === 3 && x.every(v => !blank(v));
+const dense = x => {
+    if (!Array.isArray(x)) return false;
+    for (let i=0;i<x.length;i++) if (!Object.hasOwn(x,i)) return false;
+    return true;
+};
+const ownerOK = x => dense(x) && x.length === 3 && x.every(v => !blank(v));
+const listsOK = (rs,ss,ms) => dense(rs) && dense(ss) && dense(ms) && ms.every(m => !blank(m));
 const sameOwner = (a,b) => ownerOK(a) && ownerOK(b) && a.every((v,i) => v === b[i]);
 const legal = r => shape(r) && r.borrowed === false && r.generic === false && typeof r.mutableReferent === 'boolean' && !(r.binding === 'let' && r.mutableReferent);
 const slotOK = s => shape(s) && typeof s.initialized === 'boolean';
@@ -13,7 +19,7 @@ const exact = (r,s) => s.initialized === true && s.type === r.type && s.binding 
 // schema and every requirement, including collisions across contracts, before
 // returning any proof. Null is denial; no partial result or runtime authority.
 function verify(a,b,actor,sealed,requirements,slots,methods) {
-    if (!sameOwner(a,b) || actor !== true || sealed !== true || requirements.length === 0) return null;
+    if (!sameOwner(a,b) || actor !== true || sealed !== true || !listsOK(requirements,slots,methods) || requirements.length === 0) return null;
     const storage = new Map();
     for (const s of slots) {
         if (!slotOK(s) || storage.has(s.name)) return null;
@@ -30,7 +36,7 @@ function verify(a,b,actor,sealed,requirements,slots,methods) {
     return Object.freeze(result);
 }
 function oracle(a,b,actor,sealed,requirements,slots,methods) {
-    if (!sameOwner(a,b) || actor !== true || sealed !== true || requirements.length === 0) return null;
+    if (!sameOwner(a,b) || actor !== true || sealed !== true || !listsOK(requirements,slots,methods) || requirements.length === 0) return null;
     if (slots.some(s => !slotOK(s) || slots.filter(t => t.name === s.name).length !== 1)) return null;
     if (requirements.some(r => !legal(r) || requirements.filter(t => t.name === r.name).length !== 1 || methods.includes(r.name) ||
         slots.filter(s => s.name === r.name && exact(r,s)).length !== 1)) return null;
@@ -65,6 +71,13 @@ for (const bad of ['', ' ', '\t\r\n', '\u001c', '\u1680','\u2028','\u3000']) {
     assert.equal(verify([bad,'billing','Worker'],[bad,'billing','Worker'],true,true,[x],good,[]),null);
     assert.equal(verify(owner,owner,true,true,[x], [...good,{...good[1],name:bad}],[]),null);
 }
+const sparseOwner = ['pkg',,'Worker'];
+assert.equal(verify(sparseOwner,sparseOwner,true,true,[x],good,[]),null);
+assert.equal(verify(owner,owner,true,true,[x,,y],good,[]),null);
+assert.equal(verify(owner,owner,true,true,[x],[good[0],,good[1]],[]),null);
+assert.equal(verify(owner,owner,true,true,[x],good,Array(1)),null);
+assert.equal(verify(owner,owner,true,true,[x],good,[' ']),null);
+assert.equal(verify(owner,owner,true,true,null,good,[]),null);
 for (let i=0;i<128;i++) assert.equal(blank(String.fromCodePoint(i)),(i>=9&&i<=13)||(i>=28&&i<=32));
 for (const nonblank of ['\u00a0','\u0085','\u2007','\u202f']) assert.equal(blank(nonblank),false);
 console.log(`SEALED_FIELD_BATCH_REFERENCE cases=${cases} accepted=${accepted} rejected=${cases-accepted}`);
