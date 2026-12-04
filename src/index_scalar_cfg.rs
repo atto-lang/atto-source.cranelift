@@ -373,7 +373,7 @@ mod tests {
                      "src/é".to_string(), "src/e\u{301}".to_string(), "x".repeat(4096), "é".repeat(600)] {
             let cfg = emit(CHAIN, &unit).unwrap();
             let facts = crate::index_declarations_v1::emit(CHAIN, &unit).unwrap();
-            let field = format!("\\\"unit\\\":{}", q(&unit));
+            let field = format!(r#""unit":{}"#, q(&unit));
             assert!(cfg.contains(&field), "{unit}");
             assert!(facts.contains(&field), "{unit}");
             assert_eq!(cfg, emit(CHAIN, &unit).unwrap());
