@@ -108,6 +108,8 @@ fn parse_manifest(text: &str) -> Result<(String, String, BTreeMap<String, String
     let mut direct = BTreeMap::new();
     let mut dev_fast = BTreeMap::new();
     let mut saw_dev_fast = false;
+    let mut saw_rust_lints = false;
+    let mut rust_lints = BTreeMap::new();
     let mut bins: Vec<BTreeMap<String, String>> = Vec::new();
     for raw in text.lines() {
         let line = raw.trim();
@@ -123,6 +125,10 @@ fn parse_manifest(text: &str) -> Result<(String, String, BTreeMap<String, String
                 }
                 "[dependencies]" => "dependencies",
                 "[profile.release]" => "profile",
+                "[lints.rust]" if !saw_rust_lints => {
+                    saw_rust_lints = true;
+                    "rust-lints"
+                }
                 "[profile.dev-fast]" if !saw_dev_fast => {
                     saw_dev_fast = true;
                     "dev-fast"
@@ -152,6 +158,11 @@ fn parse_manifest(text: &str) -> Result<(String, String, BTreeMap<String, String
                     return Err("unapproved or duplicate binary field".into());
                 }
             }
+            "rust-lints" => {
+                if rust_lints.insert(key.to_owned(), value.to_owned()).is_some() {
+                    return Err("duplicate Rust lint field".into());
+                }
+            }
             "dev-fast" => {
                 if dev_fast.insert(key.to_owned(), value.to_owned()).is_some() {
                     return Err("duplicate dev-fast profile field".into());
@@ -179,6 +190,11 @@ fn parse_manifest(text: &str) -> Result<(String, String, BTreeMap<String, String
         if bins.len() != 2 || !bins.contains(&historical) || !bins.contains(&canonical) {
             return Err("unapproved binary target declarations".into());
         }
+    }
+    if saw_rust_lints && rust_lints != BTreeMap::from([
+        ("unexpected_cfgs".to_owned(), r#"{ level = "warn", check-cfg = ["cfg(kani)"] }"#.to_owned()),
+    ]) {
+        return Err("unapproved Rust lint policy".into());
     }
     if saw_dev_fast {
         let expected = BTreeMap::from([
@@ -531,6 +547,25 @@ bench = false
         both.replace("bench = false", "bench = false\nrequired-features = []"),
         both.replace("bench = false", "bench = false\nbench = false"),
         both.replace("[[bin]]", "[bin]"),
+    ] {
+        assert!(validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{bad}")).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn kani_cfg_registration_cannot_relax_unexpected_cfg_warnings() {
+    let policy = r#"
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
+"#;
+    assert_eq!(validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{policy}")), Ok(3));
+    for bad in [
+        policy.replace("warn", "allow"),
+        policy.replace("cfg(kani)", "cfg(arbitrary)"),
+        policy.replace("cfg(kani)", "cfg(any())"),
+        format!("{policy}dead_code = \"allow\"\n"),
+        format!("{policy}{policy}"),
+        policy.replace("[lints.rust]", "[lints.clippy]"),
     ] {
         assert!(validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{bad}")).is_err(), "{bad}");
     }

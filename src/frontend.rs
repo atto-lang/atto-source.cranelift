@@ -4677,10 +4677,10 @@ fn parse_leading_scalar_lambda(text: &str) -> Result<Program,String> {
     if block{p.expect(Token::Word("return"))?;}
     let mut hidden=Vec::new();
     for (n,index) in captures{
-        if !scope.contains_key(&n){
+        if let std::collections::btree_map::Entry::Vacant(entry) = scope.entry(n) {
             let slot=arity+hidden.len();
             if slot>=8{return Err(ERR.into());}
-            scope.insert(n,slot);
+            entry.insert(slot);
             hidden.push(p.node(Expr::Local(index))?);
         }
     }
@@ -4974,15 +4974,17 @@ mod inline_factory_tests{
 pub fn parse(text: &str) -> Result<Program, String> {
     validate_source_envelope(text)?;
     // Dispatch only after the ordinary lexer has authenticated the prefix.
-    if let Ok(parser) = Parser::new(text) {
-        if parser.current == Token::Word("const") && parser.next_significant_word_is("Pattern") {
-            return parser.finite_matcher_program();
-        }
+    if let Ok(parser) = Parser::new(text)
+        && parser.current == Token::Word("const") && parser.next_significant_word_is("Pattern")
+    {
+        return parser.finite_matcher_program();
     }
     // Token-authenticated complete grammar only; unadmitted forms preserve
     // the existing parser and its capability denials.
-    if text.contains('|') && text.contains("fnc") {
-        if let Ok(program)=parse_inline_factory(text){return Ok(program);}
+    if text.contains('|') && text.contains("fnc")
+        && let Ok(program) = parse_inline_factory(text)
+    {
+        return Ok(program);
     }
     if (text.contains('<') || text.contains('•')) && leading_lambda_ahead(text).unwrap_or(false) {
         return parse_leading_scalar_lambda(text);
@@ -6860,6 +6862,9 @@ mod canonical_stdout_scalar_admission_tests {
 
 #[path = "frontend/native_readonly.rs"]
 pub(crate) mod native_readonly;
+// Native object entry points are intentionally CLI-only; the library shares
+// this lexer but does not expose or invoke the private sequence reader.
+#[allow(dead_code, reason = "private sequence reader is consumed by the binary target")]
 pub(crate) mod sequence_native;
 
 // Closed hosted literal profile; existing pure scalar admission is unchanged.

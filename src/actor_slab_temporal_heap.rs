@@ -19,11 +19,11 @@ impl State {
         Ok(i)
     }
     fn settle(&mut self,i:usize)->Result<(),Error>{
-        if let Some(s)=&self.slots[i] {
-            if s.draining && s.readers==0 && !s.writer {
-                self.slab.free_scoped_handle(&s.handle)?;
-                self.slots[i]=None;
-            }
+        if let Some(s) = &self.slots[i]
+            && s.draining && s.readers == 0 && !s.writer
+        {
+            self.slab.free_scoped_handle(&s.handle)?;
+            self.slots[i] = None;
         }
         if !self.open && self.slots.iter().all(Option::is_none){self.slab.retire()}
         Ok(())
