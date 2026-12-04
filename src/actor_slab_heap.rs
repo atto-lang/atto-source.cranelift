@@ -194,6 +194,7 @@ pub struct ActorSlabHeap {
     reserve: usize,
     budget: usize,
     payload_peak_budget: Option<usize>,
+    aggregate_peak_budget: Option<usize>,
     granule: usize,
     retired: bool,
     pages: Vec<Page>,
@@ -225,7 +226,7 @@ impl ActorSlabHeap {
 
     /// Fixed mode reserves the entire sidecar once, with no replacement payload peak.
     pub fn new_with_ownership_metadata_profile(config: Config, cap: usize, fixed: bool) -> Result<Self, SlabError> {
-        Self::new_with_budgets(config, cap, fixed, None)
+        Self::new_with_budgets(config, cap, fixed, None, None)
     }
 
     /// Opt-in cap on simultaneous old and replacement Vec<u8> payload
@@ -233,10 +234,69 @@ impl ActorSlabHeap {
     /// The normal logical committed-byte budget is unchanged. A growth that
     /// fits its final size but not the temporary peak fails before allocation.
     pub fn new_with_payload_peak_budget(config: Config, peak_cap: usize) -> Result<Self, SlabError> {
-        Self::new_with_budgets(config, usize::MAX, false, Some(peak_cap))
+        Self::new_with_budgets(config, usize::MAX, false, Some(peak_cap), None)
     }
 
-    fn new_with_budgets(config: Config, cap: usize, fixed: bool, payload_peak_budget: Option<usize>) -> Result<Self, SlabError> {
+    /// Opt-in aggregate requested backing capacity: payload, page descriptors,
+    /// and ownership bitmap, including simultaneous replacement vectors.
+    /// Excludes allocator overhead, heap object and external temporal metadata.
+    pub fn new_with_aggregate_peak_budget(config: Config, cap: usize) -> Result<Self, SlabError> {
+        Self::new_with_budgets(config, usize::MAX, false, None, Some(cap))
+    }
+
+    pub fn aggregate_backing_capacity_bytes(&self) -> Option<usize> {
+        self.mem.capacity().checked_add(self.pages.capacity().checked_mul(core::mem::size_of::<Page>())?)?
+            .checked_add(self.handle_owned.capacity().checked_mul(core::mem::size_of::<[u64; BITMAP_BITS / 64]>())?)
+    }
+
+    fn stage_vector<T: Copy>(old: &Vec<T>, target: usize, remaining: &mut usize) -> Result<Option<Vec<T>>, SlabError> {
+        if target <= old.capacity() { return Ok(None); }
+        let bytes = target.checked_mul(core::mem::size_of::<T>()).ok_or(SlabError::BudgetExceeded)?;
+        if bytes > *remaining { return Err(SlabError::BudgetExceeded); }
+        let mut next = Vec::new();
+        next.try_reserve_exact(target).map_err(|_| SlabError::OutOfMemory)?;
+        let actual = next.capacity().checked_mul(core::mem::size_of::<T>()).ok_or(SlabError::BudgetExceeded)?;
+        *remaining = remaining.checked_sub(actual).ok_or(SlabError::BudgetExceeded)?;
+        next.extend_from_slice(old);
+        Ok(Some(next))
+    }
+
+    fn take_fresh_pages_aggregate(&mut self, count: u32, needed: usize, cap: usize) -> Result<u32, SlabError> {
+        let first = self.high_water;
+        let end = needed * PAGE_BYTES;
+        let target = if end <= self.mem.len() { self.mem.len() } else {
+            (((end as u64).div_ceil(self.granule as u64) * self.granule as u64)
+                .min(self.reserve as u64) as usize).min(self.budget)
+        };
+        let mut remaining = cap.checked_sub(self.aggregate_backing_capacity_bytes().ok_or(SlabError::BudgetExceeded)?)
+            .ok_or(SlabError::BudgetExceeded)?;
+        // Preflight ALL requested replacement layouts before any allocation.
+        let bitmap = if self.tracks_handle_ownership { needed.max(self.handle_owned.capacity().saturating_mul(2)).min(self.max_pages as usize) } else { 0 };
+        let requested = |capacity: usize, target: usize, size: usize| -> Option<usize> {
+            if target <= capacity { Some(0) } else { target.checked_mul(size) }
+        };
+        let peak = requested(self.handle_owned.capacity(), bitmap, core::mem::size_of::<[u64; BITMAP_BITS / 64]>())
+            .and_then(|n| n.checked_add(requested(self.pages.capacity(), needed, core::mem::size_of::<Page>())?))
+            .and_then(|n| n.checked_add(requested(self.mem.capacity(), target, 1)?))
+            .ok_or(SlabError::BudgetExceeded)?;
+        if peak > remaining { return Err(SlabError::BudgetExceeded); }
+        let bitmap_next = Self::stage_vector(&self.handle_owned, bitmap, &mut remaining)?;
+        let pages_next = Self::stage_vector(&self.pages, needed, &mut remaining)?;
+        let mem_next = Self::stage_vector(&self.mem, target, &mut remaining)?;
+        // No fallible allocation after this point. All staged and old buffers
+        // were charged simultaneously; dropping old buffers reduces the peak.
+        if let Some(next) = bitmap_next { self.handle_owned = next; }
+        if let Some(next) = pages_next { self.pages = next; }
+        if let Some(next) = mem_next { self.mem = next; }
+        self.mem.resize(target, 0);
+        self.pages.resize(needed, Page::EMPTY);
+        if self.tracks_handle_ownership { self.handle_owned.resize(needed, [0; BITMAP_BITS / 64]); }
+        self.stats.committed_bytes = target;
+        self.high_water += count;
+        Ok(first)
+    }
+
+    fn new_with_budgets(config: Config, cap: usize, fixed: bool, payload_peak_budget: Option<usize>, aggregate_peak_budget: Option<usize>) -> Result<Self, SlabError> {
         let reserve = config.reserve_bytes / PAGE_BYTES * PAGE_BYTES;
         if reserve == 0
             || config.budget_bytes == 0
@@ -256,6 +316,7 @@ impl ActorSlabHeap {
             reserve,
             budget: config.budget_bytes,
             payload_peak_budget,
+            aggregate_peak_budget,
             granule: ((config.commit_granule.max(PAGE_BYTES)) / PAGE_BYTES * PAGE_BYTES).min(reserve),
             retired: false,
             pages: Vec::new(),
@@ -417,6 +478,9 @@ impl ActorSlabHeap {
         let first = self.high_water;
         let needed = (first + count) as usize;
         if needed * PAGE_BYTES > self.budget { return Err(SlabError::BudgetExceeded); }
+        if let Some(cap) = self.aggregate_peak_budget {
+            return self.take_fresh_pages_aggregate(count, needed, cap);
+        }
         // Reserve fallibly before publishing any new live page. Grow the sidecar
         // geometrically, capped at max_pages; check actual capacity before use.
         let mut replacement = None;
@@ -1147,6 +1211,38 @@ mod tests {
         assert_eq!(h.free(tail), Err(SlabError::InvalidRef));
         h.free(big).unwrap();
         h.free(a).unwrap();
+    }
+
+    #[test]
+    fn aggregate_peak_accounts_for_all_three_backings_and_denial_is_atomic() {
+        let mut c = Config::new(4 * PAGE_BYTES, 4 * PAGE_BYTES);
+        c.commit_granule = PAGE_BYTES;
+        c.handle_capacity = 4;
+        let page = core::mem::size_of::<Page>();
+        let bitmap = BITMAP_BITS / 8;
+        let first_peak = PAGE_BYTES + page + bitmap;
+        let second_peak = first_peak + 2 * (PAGE_BYTES + page + bitmap);
+        let mut denied = ActorSlabHeap::new_with_aggregate_peak_budget(c, second_peak - 1).unwrap();
+        let before = denied.stats();
+        for _ in 0..16 {
+            assert_eq!(denied.allocate_handle(16, 8), Err(SlabError::BudgetExceeded));
+            assert_eq!(denied.stats(), before);
+            assert_eq!(denied.aggregate_backing_capacity_bytes(), Some(first_peak));
+        }
+        let mut h = ActorSlabHeap::new_with_aggregate_peak_budget(c, second_peak).unwrap();
+        let root = h.allocate_handle(16, 8).unwrap();
+        let raw = h.resolve_handle(root).unwrap();
+        h.bytes_mut(raw, 4).unwrap().copy_from_slice(&[1,2,3,4]);
+        assert_eq!(h.aggregate_backing_capacity_bytes(), Some(2 * first_peak));
+        let before = h.stats();
+        assert_eq!(h.allocate_handle(PAGE_BYTES, 8), Err(SlabError::BudgetExceeded));
+        assert_eq!(h.stats(), before);
+        assert_eq!(h.resolve_handle(root).unwrap(), raw);
+        assert_eq!(h.bytes(raw, 4).unwrap(), &[1,2,3,4]);
+        h.free_handle(root).unwrap();
+        h.retire();
+        assert_eq!(h.aggregate_backing_capacity_bytes(), Some(0));
+        assert!(matches!(ActorSlabHeap::new_with_aggregate_peak_budget(c, first_peak-1), Err(SlabError::BudgetExceeded)));
     }
 
     #[test]
