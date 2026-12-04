@@ -1,8 +1,8 @@
 // Native AttoLang guest conformance: use actual Array and Result semantics.
 // This is NOT a simulated host-language test. A CI run must compile and
 // execute this file on each backend before recording a backend as passing.
-import class ReplayWindow from './replay_stream';
-import fnc window from './replay_stream';
+import class ReplayWindow from './replay_stream.atto';
+import fnc window from './replay_stream.atto';
 
 fnc check(bool condition, String name): void {
   if !condition; do
@@ -51,12 +51,12 @@ pub routine main(): void {
   check(w.mark_sent(7, 3), "duplicate-send");
   check(w.acknowledge(8, 2) == false, "stale-ack");
   check(w.acknowledge(7, 4) == false, "future-ack");
+  check(w.append(7, two(4, 5)).is_err(), "backpressure");
+  check(w.produced_until() == 3, "backpressure-atomic");
   check(w.acknowledge(7, 2), "partial-ack");
   check(w.acknowledge(7, 2), "duplicate-ack");
   check(w.acked_until() == 2, "partial-ack-watermark");
   check(w.acknowledge(7, 1) == false, "regressive-ack");
-  check(w.append(7, two(4, 5)).is_err(), "backpressure");
-  check(w.produced_until() == 3, "backpressure-atomic");
 
   let Array<int> first = w.replay_from(7, 0, 4).expect("replay original");
   check(first.size == 3, "read-truncates");
@@ -109,13 +109,19 @@ pub routine main(): void {
   check(isolated.append(91, two(1, 2)).is_err(), "overcapacity-append");
   check(isolated.produced_until() == 0, "overcapacity-atomic");
   check(isolated.append(91, two(1, 256)).is_err(), "overcapacity-invalid");
+  // append consumes its array argument, including on rejection. Each
+  // submission owns a fresh payload; do not reuse a moved array.
   let mut Array<int> one = new Array<int>();
   one.add(255);
   check(isolated.append(91, one).expect("single") == 1, "single-byte");
-  check(isolated.append(91, one).is_err(), "single-backpressure");
+  let mut Array<int> blocked = new Array<int>();
+  blocked.add(255);
+  check(isolated.append(91, blocked).is_err(), "single-backpressure");
   check(isolated.mark_sent(91, 1), "single-mark");
   check(isolated.acknowledge(91, 1), "single-ack");
-  check(isolated.append(91, one).expect("single-wrap") == 2, "single-wrap");
+  let mut Array<int> next_one = new Array<int>();
+  next_one.add(255);
+  check(isolated.append(91, next_one).expect("single-wrap") == 2, "single-wrap");
   check(isolated.replay_from(91, 0, 1).is_err(), "single-expired");
   check(isolated.replay_from(91, 1, 1).expect("single-read").get(0) == 255, "single-value");
   stdio.stdout.println("REPLAY-CONTRACT-DONE");
