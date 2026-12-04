@@ -1,0 +1,27 @@
+name: Shared generation identity SMT reference
+on:
+  pull_request:
+    paths: ['formal/GenerationLifetimeLedgerV1.smt2','tools/check-generation-lifetime-v1-smt.sh','.github/workflows/generation-lifetime-v1-smt.yml']
+  push:
+    branches: [main]
+    paths: ['formal/GenerationLifetimeLedgerV1.smt2','tools/check-generation-lifetime-v1-smt.sh','.github/workflows/generation-lifetime-v1-smt.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
+          test "$(git hash-object formal/GenerationLifetimeLedgerV1.smt2)" = 96d931b23b555553a6701423ba5df77be02c328c
+          test "$(git hash-object tools/check-generation-lifetime-v1-smt.sh)" = d132a23d3de0f1a27357f0351ca1c3cda3bbe3cf
+          if ! command -v z3; then sudo apt-get update -qq && sudo apt-get install -y z3; fi
+          z3 -version
+          timeout 90 bash tools/check-generation-lifetime-v1-smt.sh
+          git diff --exit-code HEAD --
