@@ -22,8 +22,22 @@ jobs:
       - name: Check inductive ticket model
         run: |
           set -euo pipefail
-          test "$(git hash-object formal/FrameRetirementObligations.smt2)" = 2424ca6a7b38bd579e9ec95820155974077c4fb8
+          test "$(git hash-object formal/FrameRetirementObligations.smt2)" = f149f3b0357bcfa54cc785ea662cc242c28d13e7
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends z3
           timeout 60s z3 formal/FrameRetirementObligations.smt2 | tee "$RUNNER_TEMP/proof.log"
-          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat | diff - "$RUNNER_TEMP/proof.log"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat unsat unsat unsat unsat unsat sat sat sat sat | diff - "$RUNNER_TEMP/proof.log"
+          # Seed real stale ticket outputs; both freshness and exact mint must fail.
+          for field in na nb; do
+            mutant="$RUNNER_TEMP/reuse-$field.smt2"
+            sed "/^(define-fun $field /s/)) n (ite/)) (- n 1) (ite/" formal/FrameRetirementObligations.smt2 > "$mutant"
+            ! cmp -s formal/FrameRetirementObligations.smt2 "$mutant"
+            timeout 60s z3 "$mutant" > "$mutant.log"
+            printf '%s\n' sat sat | diff - <(sed -n '3p;14p' "$mutant.log")
+          done
+          # A wrong-kind settlement must be found by the output isolation check.
+          sed '/^(define-fun nb /s/(= op 3))/(or (= op 3) (= op 2)))/' formal/FrameRetirementObligations.smt2 > "$RUNNER_TEMP/cross-release.smt2"
+          ! cmp -s formal/FrameRetirementObligations.smt2 "$RUNNER_TEMP/cross-release.smt2"
+          timeout 60s z3 "$RUNNER_TEMP/cross-release.smt2" > "$RUNNER_TEMP/cross-release.log"
+          test "$(sed -n '16p' "$RUNNER_TEMP/cross-release.log")" = sat
+          echo 'RETIREMENT_OBLIGATION_PASS obligations=14 controls=8 mutations=3'
