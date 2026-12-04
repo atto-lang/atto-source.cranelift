@@ -1,0 +1,29 @@
+name: Formal continuation pin protocol
+on:
+  pull_request:
+    paths:
+      - 'formal/ContinuationPinProtocol.smt2'
+      - '.github/workflows/continuation-pin-protocol.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'formal/ContinuationPinProtocol.smt2'
+      - '.github/workflows/continuation-pin-protocol.yml'
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify abstract protocol and mutation witnesses
+        run: |
+          set -euo pipefail
+          test "$(git hash-object formal/ContinuationPinProtocol.smt2)" = ad73f05fef59c166302cf67194f9bcb97dd961c3
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          timeout 60s z3 formal/ContinuationPinProtocol.smt2 | tee "$RUNNER_TEMP/pin.log"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat sat | diff - "$RUNNER_TEMP/pin.log"
