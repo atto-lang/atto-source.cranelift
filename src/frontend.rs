@@ -5019,8 +5019,9 @@ pub fn parse(text: &str) -> Result<Program, String> {
     // Only a complete, independently typed closed Option program can enter
     // the fused scalar lowering. Preserve all ordinary parser denials otherwise.
     if original.is_err()
-        && text.contains("trap!")
-        && text.contains("match")
+        && ((text.contains("trap!") && text.contains("match"))
+            || (text.contains("trap") && text.contains("Option")
+                && (text.contains("is_ok") || text.contains("is_err"))))
         && let Ok(program) = closed_option::parse(text)
     {
         return Ok(program);
