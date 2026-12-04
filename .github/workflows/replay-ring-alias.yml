@@ -1,0 +1,30 @@
+name: Replay ring alias exclusion reference
+on:
+  pull_request:
+    paths: ['formal/ReplayRingAlias.smt2','.github/workflows/replay-ring-alias.yml']
+  push:
+    branches: [main]
+    paths: ['formal/ReplayRingAlias.smt2','.github/workflows/replay-ring-alias.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute exact portable reference
+        run: |
+          set -euo pipefail
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/ReplayRingAlias.smt2)" = 834852236e909c2adb2cbcd8aa9a4fa32cbef55f
+          if ! command -v z3; then sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends z3; fi
+          z3 --version
+          timeout 90 z3 -smt2 formal/ReplayRingAlias.smt2 | tee "$RUNNER_TEMP/replay-alias.log"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat sat sat sat | diff - "$RUNNER_TEMP/replay-alias.log"
+          git diff --exit-code HEAD
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
+          echo 'REPLAY_RING_ALIAS_PASS unsat=6 sat=3 guest_executed=0'
