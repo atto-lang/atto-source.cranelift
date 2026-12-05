@@ -27,6 +27,7 @@ fn run(fail: bool) {
             drop(e);
             phases.wait();
             phases.wait();
+            phases.wait(); // Subject reclaim waits for intermediate observation.
             assert!(a.retirement_ready());
             let refund = !fail && p.acknowledge_reclaim(&ra).is_ok();
             phases.wait();
@@ -42,6 +43,7 @@ fn run(fail: bool) {
             let refund = p.acknowledge_reclaim(&rb).is_ok();
             phases.wait();
             phases.wait();
+            phases.wait();
             refund
         });
         phases.wait();
@@ -52,6 +54,14 @@ fn run(fail: bool) {
         assert!(p.reserve([None, Some(1)]).is_err());
         phases.wait();
         phases.wait();
+        phases.wait();
+        assert_eq!(p.used(), Ok([u64::MAX - 1, 2]), "peer-only refund vector");
+        assert!(a.retirement_ready() && b.retirement_ready());
+        assert!(p.acknowledge_reclaim(&rb).is_err());
+        let intermediate=p.reserve([Some(1), Some(u64::MAX - 2)]).unwrap();
+        assert_eq!(p.used(), Ok([u64::MAX; 2]));
+        p.acknowledge_reclaim(&intermediate).unwrap();
+        assert_eq!(p.used(), Ok([u64::MAX - 1, 2]));
         phases.wait();
         phases.wait();
         assert_eq!(x.join().unwrap(), !fail);
@@ -69,5 +79,5 @@ fn run(fail: bool) {
 }
 fn main() {
     for _ in 0..128 { run(false); run(true); }
-    println!("RUST_HOST_POOL_PHASE_RACE_PASS histories=256 successful=128 quarantined=128 actors=512");
+    println!("RUST_HOST_POOL_PHASE_RACE_PASS histories=256 successful=128 quarantined=128 actors=512 peer_only_observations=256");
 }
