@@ -23,5 +23,5 @@ jobs:
           test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
           git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
           cargo test --locked --test named_aggregate_aot_allocations -- --nocapture | tee "$RUNNER_TEMP/cranelift-receipt"
-          grep -Fx 'CRANELIFT_AGGREGATE_REENTRY_PASS guests=24 invocations=24576 allocation_controls=12' "$RUNNER_TEMP/cranelift-receipt"
+          grep -Fx 'CRANELIFT_AGGREGATE_REENTRY_PASS guests=25 invocations=25600 allocation_controls=12' "$RUNNER_TEMP/cranelift-receipt"
           git diff --exit-code HEAD --
