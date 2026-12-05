@@ -25,7 +25,7 @@ jobs:
           for opt in 0 3; do
             rustc --edition=2021 -D warnings -C opt-level="$opt" -C overflow-checks=yes verification/continuation_pool_composition.rs -o "$RUNNER_TEMP/composition"
             "$RUNNER_TEMP/composition" | tee "$RUNNER_TEMP/opt-$opt"
-            grep -Ex 'RUST_HOST_POOL_COMPOSITION_PASS histories=9814 operations=108584 capacity_probes=217168 denied=[1-9][0-9]* refunds=[1-9][0-9]* quarantines=[1-9][0-9]*' "$RUNNER_TEMP/opt-$opt"
+            grep -Fx 'RUST_HOST_POOL_COMPOSITION_PASS histories=9814 operations=108584 capacity_probes=217168 denied=31556 refunds=10556 quarantines=9072' "$RUNNER_TEMP/opt-$opt"
           done
           diff -u "$RUNNER_TEMP/opt-0" "$RUNNER_TEMP/opt-3"
           git diff --exit-code HEAD --

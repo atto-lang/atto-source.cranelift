@@ -65,7 +65,20 @@ fn enumerate(a:&[usize],b:&[usize],i:usize,j:usize,order:&mut Vec<usize>,c:&mut 
 }
 fn main(){
     let mut c=Count::default();
-    for a in PLANS{for b in PLANS{enumerate(a,b,0,0,&mut Vec::new(),&mut c);}}
-    assert_eq!((c.histories,c.steps),(9814,108584));assert!(c.denied>0&&c.refunds>0&&c.quarantines>0);
+    // Independent binomial schedule census and fixed local outcomes.
+    let outcomes = [[1u64,1,0],[2,1,0],[1,0,1],[1,1,0],[2,0,1]];
+    for (i,a) in PLANS.iter().enumerate() {
+        for (j,b) in PLANS.iter().enumerate() {
+            let mut n=1u64;
+            for k in 1..=a.len() { n=n*(b.len()+k) as u64/k as u64; }
+            let (h,s,d,r,q)=(c.histories,c.steps,c.denied,c.refunds,c.quarantines);
+            enumerate(a,b,0,0,&mut Vec::new(),&mut c);
+            assert_eq!((c.histories-h,c.steps-s),(n,n*(a.len()+b.len()) as u64),"per-plan schedule census");
+            assert_eq!(c.denied-d,n*(outcomes[i][0]+outcomes[j][0]),"per-plan denial census");
+            assert_eq!(c.refunds-r,n*(outcomes[i][1]+outcomes[j][1]),"per-plan refund census");
+            assert_eq!(c.quarantines-q,n*(outcomes[i][2]+outcomes[j][2]),"per-plan quarantine census");
+        }
+    }
+    assert_eq!((c.histories,c.steps,c.denied,c.refunds,c.quarantines),(9814,108584,31556,10556,9072));
     println!("RUST_HOST_POOL_COMPOSITION_PASS histories={} operations={} capacity_probes={} denied={} refunds={} quarantines={}",c.histories,c.steps,c.steps*2,c.denied,c.refunds,c.quarantines);
 }
