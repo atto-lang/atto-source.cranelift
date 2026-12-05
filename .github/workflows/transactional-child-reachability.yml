@@ -1,0 +1,49 @@
+name: Transactional child ownership reachable-state reference
+on:
+  pull_request:
+    paths: ['verification/formal/transactional-child-reachability.mjs', '.github/workflows/transactional-child-reachability.yml']
+  push:
+    branches: [main]
+    paths: ['verification/formal/transactional-child-reachability.mjs', '.github/workflows/transactional-child-reachability.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
+      - name: Check complete ownership history transcript
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          model=verification/formal/transactional-child-reachability.mjs
+          test "$(git hash-object "$model")" = 1c316612e2f482a622c4edc98138870628bbcb8b
+          scratch=$(mktemp -d "$RUNNER_TEMP/ownership-reach.XXXXXX")
+          trap 'rm -rf -- "$scratch"' EXIT
+          timeout 60s node "$model" > "$scratch/actual" 2> "$scratch/err"
+          test ! -s "$scratch/err"
+          cat > "$scratch/expected" <<'TRANSCRIPT'
+          MUTANT_DETECTED lost-rollback
+          MUTANT_DETECTED detach-early
+          MUTANT_DETECTED publish-before-reason
+          MUTANT_DETECTED early-notice
+          MUTANT_DETECTED repeat-notice
+          MUTANT_DETECTED omit-active
+          MUTANT_DETECTED sealed-admit
+          OWNERSHIP_REACHABILITY_PASS {"states":354,"transitions":12744,"creates":148,"adoptions":32,"failedPreparations":360,"notices":128,"inherited":72,"profiles":4,"mutants":7}
+          TRANSCRIPT
+          diff -u "$scratch/expected" "$scratch/actual"
+          cat "$scratch/actual"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
