@@ -13,9 +13,7 @@ fn main(){
   let b=ContinuationBacking::new(&l,[None,Some(8)]).unwrap();
   let mut e=a.try_execute().unwrap();
   assert!(e.write(0,0,42)&&e.write(0,15,91));assert!(!e.write(0,16,1));
-  let mut f=std::pin::pin!(async move {pending::<()>().await;assert_eq!(e.read(0,0),Some(42));});
-  // pin! keeps the hidden future alive until enclosing scope ends, so use Box
-  // for the actual cancellation test below instead of dropping a Pin reference.
+  let mut f=Box::pin(async move {pending::<()>().await;assert_eq!(e.read(0,0),Some(42));});
   assert!(matches!(f.as_mut().poll(&mut Context::from_waker(Waker::noop())),Poll::Pending));
   assert!(a.stop());assert!(!a.retired());assert!(!a.stop());assert!(a.try_read().is_none());
   assert!(a.try_execute().is_none());assert_eq!(l.used(),Ok([16,8]));
