@@ -5362,12 +5362,29 @@ mod inline_factory_tests {
             "{FACTORY} pub fnc main():int{{val a=make_adder(1);val b=make_adder(2);return a(b(39));}}"
         )).unwrap();
         let body = Expr::Add(Box::new(Expr::Local(0)), Box::new(Expr::Local(1)));
-        let inner = Expr::ScopedCall(vec![Expr::Literal(39), Expr::Local(1)], vec![], Box::new(body.clone()));
-        assert_eq!(program.result, Expr::ScopedCall(vec![inner, Expr::Local(0)], vec![], Box::new(body)));
+        let inner = Expr::ScopedCall(
+            vec![Expr::Literal(39), Expr::Local(1)],
+            vec![],
+            Box::new(body.clone()),
+        );
+        assert_eq!(
+            program.result,
+            Expr::ScopedCall(vec![inner, Expr::Local(0)], vec![], Box::new(body))
+        );
         let too_deep = "a(".repeat(17) + "1" + &")".repeat(17);
-        assert!(parse(&format!("{FACTORY} pub fnc main():int{{val a=make_adder(1);return {too_deep};}}")).is_err());
+        assert!(
+            parse(&format!(
+                "{FACTORY} pub fnc main():int{{val a=make_adder(1);return {too_deep};}}"
+            ))
+            .is_err()
+        );
         let too_many = vec!["a(1)"; 17].join("+");
-        assert!(parse(&format!("{FACTORY} pub fnc main():int{{val a=make_adder(1);return {too_many};}}")).is_err());
+        assert!(
+            parse(&format!(
+                "{FACTORY} pub fnc main():int{{val a=make_adder(1);return {too_many};}}"
+            ))
+            .is_err()
+        );
     }
     #[test]
     fn no_escape_or_unproved_effect() {
