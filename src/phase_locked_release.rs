@@ -24,7 +24,11 @@ pub fn next_release(period: i64, last: i64, elapsed: i64) -> Option<Release> {
     let release = index.checked_mul(period)?;
     Some(Release {
         index,
-        delay_ns: if release > elapsed { release - elapsed } else { 0 },
+        delay_ns: if release > elapsed {
+            release - elapsed
+        } else {
+            0
+        },
         skipped: index - next,
     })
 }
@@ -45,9 +49,14 @@ mod tests {
                         index += 1;
                         release += period;
                     }
-                    assert_eq!(next_release(period, last, elapsed), Some(Release {
-                        index, delay_ns: (release - elapsed).max(0), skipped: index - last - 1,
-                    }));
+                    assert_eq!(
+                        next_release(period, last, elapsed),
+                        Some(Release {
+                            index,
+                            delay_ns: (release - elapsed).max(0),
+                            skipped: index - last - 1,
+                        })
+                    );
                     cases += 1;
                 }
             }
@@ -58,10 +67,14 @@ mod tests {
 
     fn widened(period: i64, last: i64, elapsed: i64) -> Option<Release> {
         let (p, l, e) = (i128::from(period), i128::from(last), i128::from(elapsed));
-        if p <= 0 || l < 0 || e < 0 { return None; }
+        if p <= 0 || l < 0 || e < 0 {
+            return None;
+        }
         let index = (l + 1).max(e / p);
         let release = index * p;
-        if index >= i128::from(i64::MAX) || release > i128::from(i64::MAX) { return None; }
+        if index >= i128::from(i64::MAX) || release > i128::from(i64::MAX) {
+            return None;
+        }
         Some(Release {
             index: i64::try_from(index).unwrap(),
             delay_ns: i64::try_from((release - e).max(0)).unwrap(),
@@ -77,17 +90,31 @@ mod tests {
         for p in values {
             for l in values {
                 for e in values {
-                    assert_eq!(next_release(p,l,e), widened(p,l,e), "{p} {l} {e}");
+                    assert_eq!(next_release(p, l, e), widened(p, l, e), "{p} {l} {e}");
                     cases += 1;
                 }
             }
         }
-        assert_eq!(cases,1331);
-        assert_eq!(next_release(1,0,m),None);
-        assert_eq!(next_release(1,m-1,m-1),None);
-        assert_eq!(next_release(m,1,0),None);
-        assert_eq!(next_release(m,0,0),Some(Release{index:1,delay_ns:m,skipped:0}));
-        assert_eq!(next_release(1,0,m-1),Some(Release{index:m-1,delay_ns:0,skipped:m-2}));
+        assert_eq!(cases, 1331);
+        assert_eq!(next_release(1, 0, m), None);
+        assert_eq!(next_release(1, m - 1, m - 1), None);
+        assert_eq!(next_release(m, 1, 0), None);
+        assert_eq!(
+            next_release(m, 0, 0),
+            Some(Release {
+                index: 1,
+                delay_ns: m,
+                skipped: 0
+            })
+        );
+        assert_eq!(
+            next_release(1, 0, m - 1),
+            Some(Release {
+                index: m - 1,
+                delay_ns: 0,
+                skipped: m - 2
+            })
+        );
         println!("PHASE_LOCKED_RELEASE_BOUNDARY_PASS cases={cases}");
     }
 }
