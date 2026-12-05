@@ -13,6 +13,11 @@ MUTANTS = (
     ('return_with_queue', '(and (not (returned s)) (= (q s) 0) (= (d s) 0) (= t (return-own s)))', '(and (not (returned s)) (= (d s) 0) (= t (return-own s)))', 1),
     ('underweight_queue_rank', '(* 2 (q s))', '(q s)', 3),
     ('disabled_progress_choice', '(ite (> (q s) 0) (remove-own s)', '(ite (> (q s) 0) (settle-own s)', 8),
+    ('double_settle_at_zero', '(and (> (d s) 0) (= t (settle-own s)))', '(and (>= (d s) 0) (= t (settle-own s)))', 1),
+    ('exit_with_precheck', '(and (> (w s) (+ (r s) (p s))) (= t (exit s)))', '(and (> (w s) (r s)) (= t (exit s)))', 1),
+    ('rank_ignores_return', '(p s) (ite (returned s) 0 1)))', '(p s)))', 3),
+    ('physical_ignores_peer', '(define-fun physical ((s S)) Bool (= (+ (q s) (r s) (d s) (o s) (w s) (p s)) 0))', '(define-fun physical ((s S)) Bool (= (+ (q s) (r s) (d s) (w s) (p s)) 0))', 4),
+    ('choose_exit_before_abandon', '(ite (> (p s) 0) (abandon s)', '(ite (> (p s) 0) (exit s)', 8),
 )
 
 
@@ -35,7 +40,7 @@ def main():
         if solve(original.replace(old, new))[query - 1] != 'sat':
             raise RuntimeError('undetected mutation: ' + name)
         print('STOP_RANK_MUTANT_DETECTED', name, query)
-    print('STOP_RANK_MUTATION_PASS 10 UNSAT 7 SAT 8 MUTANTS')
+    print('STOP_RANK_MUTATION_PASS 10 UNSAT 7 SAT 13 MUTANTS')
 
 
 if __name__ == '__main__':
