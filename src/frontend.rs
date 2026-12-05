@@ -366,6 +366,7 @@ struct Parser<'a> {
     parameters: Vec<String>,
     mutex_scan: bool,
     strict_fixed_arrays: bool,
+    closed_growing_array_profile: bool,
     closed_option_profile: bool,
     reusable_slot_profile: bool,
     point_placement_profile: bool,
@@ -458,6 +459,7 @@ impl<'a> Parser<'a> {
             parameters: Vec::new(),
             mutex_scan,
             strict_fixed_arrays: false,
+            closed_growing_array_profile: false,
             closed_option_profile: false,
             reusable_slot_profile: false,
             point_placement_profile: false,
@@ -838,6 +840,7 @@ impl<'a> Parser<'a> {
             if self.current == Token::Word("new")
                 && !self.mutex_scan
                 && !self.point_placement_profile
+                && !self.closed_growing_array_profile
             {
                 return Err("E_ACTOR_MEMORY_GUEST_UNSUPPORTED: class allocation requires actor-owned heap, typed Ref32 and ownership lowering".into());
             }
