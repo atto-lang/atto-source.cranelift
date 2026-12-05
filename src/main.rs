@@ -220,7 +220,9 @@ fn run() -> Result<(), String> {
         "usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-contextual-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object|emit-sequence-object|emit-sequence-heap32-object-v1 <file.atto|file.ores> [i64 args...] or hotload-capabilities",
     )?.into_string().map_err(|_| "invalid command mode encoding")?;
     if mode == "--venv-compiler-facts-v1" {
-        if argv.next().is_some() { return Err("--venv-compiler-facts-v1 must be used alone".into()); }
+        if argv.next().is_some() {
+            return Err("--venv-compiler-facts-v1 must be used alone".into());
+        }
         let mut out = std::io::stdout().lock();
         writeln!(out, "atto-compiler-facts-v1\nbackend=cranelift\nversion={}\ncompiler_host_arch={}\ncompiler_host_os={}\noutput_family=scalar-jit-and-object-subset\nsource_commit=unverified\nartifact_sha256=unverified\nruntime_abi=unverified\nmemory_abi=unverified\nmemory_enforcement=unverified\nguest_aot=unverified\nguest_zero_gc=unverified\ncompiler_execution=not-authorized",
             env!("CARGO_PKG_VERSION"), std::env::consts::ARCH, std::env::consts::OS).and_then(|_| out.flush()).map_err(|e| e.to_string())?;
@@ -315,14 +317,24 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
     if mode == "emit-hosted-stdio-object-v1" {
-        let path=std::path::PathBuf::from(argv.next().ok_or("missing source file")?);
-        if argv.next().is_some()||path.extension().and_then(|x|x.to_str())!=Some("atto"){return Err("E_HOSTED_STDIO_PROFILE: expected .atto and no args".into())}
-        let mut bytes=Vec::new();
-        open_source_file(&path)?.take(16385).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
-        if bytes.len()>16384{return Err("E_HOSTED_STDIO_PROFILE: source budget".into())}
-        let source=std::str::from_utf8(&bytes).map_err(|_|"invalid UTF-8")?;
-        let object=backend::emit_hosted_stdio_object(source)?;
-        return std::io::stdout().lock().write_all(&object).map_err(|e|e.to_string());
+        let path = std::path::PathBuf::from(argv.next().ok_or("missing source file")?);
+        if argv.next().is_some() || path.extension().and_then(|x| x.to_str()) != Some("atto") {
+            return Err("E_HOSTED_STDIO_PROFILE: expected .atto and no args".into());
+        }
+        let mut bytes = Vec::new();
+        open_source_file(&path)?
+            .take(16385)
+            .read_to_end(&mut bytes)
+            .map_err(|e| e.to_string())?;
+        if bytes.len() > 16384 {
+            return Err("E_HOSTED_STDIO_PROFILE: source budget".into());
+        }
+        let source = std::str::from_utf8(&bytes).map_err(|_| "invalid UTF-8")?;
+        let object = backend::emit_hosted_stdio_object(source)?;
+        return std::io::stdout()
+            .lock()
+            .write_all(&object)
+            .map_err(|e| e.to_string());
     }
     // AOT may never silently fall back to the in-process stage-0 JIT.
     if mode == "aot" || mode == "full-aot" {
@@ -397,8 +409,11 @@ fn run() -> Result<(), String> {
         if !values.is_empty() || path.extension().and_then(|x| x.to_str()) != Some("atto") {
             return Err("E_SEQUENCE_PROFILE: expected .atto and no arguments".into());
         }
-        let object=sequence_native::emit(source,mode == "emit-sequence-heap32-object-v1")?;
-        return std::io::stdout().lock().write_all(&object).map_err(|e|e.to_string());
+        let object = sequence_native::emit(source, mode == "emit-sequence-heap32-object-v1")?;
+        return std::io::stdout()
+            .lock()
+            .write_all(&object)
+            .map_err(|e| e.to_string());
     }
     if frontend::native_readonly::selected(source) {
         if !values.is_empty() || path.extension().and_then(|x| x.to_str()) != Some("atto") {
@@ -551,7 +566,10 @@ fn run() -> Result<(), String> {
         && path.extension().and_then(|ext| ext.to_str()) == Some("atto")
         && let Ok((functions, source_tuple_or_named)) =
             functional_pipelines::parse_cli_linked_native(source).map_err(|reason| {
-                if matches!(reason.as_str(), "E_PIPE_SOURCE_LIMIT" | "E_PIPE_TOKEN_LIMIT" | "E_PIPE_FUNCTION_LIMIT") {
+                if matches!(
+                    reason.as_str(),
+                    "E_PIPE_SOURCE_LIMIT" | "E_PIPE_TOKEN_LIMIT" | "E_PIPE_FUNCTION_LIMIT"
+                ) {
                     standalone_budget_error = Some(reason.clone());
                 }
                 reason
@@ -568,10 +586,15 @@ fn run() -> Result<(), String> {
         if mode == "emit-object" {
             // Preserve the source-level tuple/named actual admission boundary.
             if source_tuple_or_named && functional_pipelines::requires_tuple_lowering(&functions) {
-                return Err("E_LINK_MODE_UNSUPPORTED: tuple/named actual AOT is not qualified".into());
+                return Err(
+                    "E_LINK_MODE_UNSUPPORTED: tuple/named actual AOT is not qualified".into(),
+                );
             }
             let object = linked_native::emit_closed_object(&functions)?;
-            return std::io::stdout().lock().write_all(&object).map_err(|e| e.to_string());
+            return std::io::stdout()
+                .lock()
+                .write_all(&object)
+                .map_err(|e| e.to_string());
         }
         // Tuple patterns require native SSA temporaries, including discards.
         return run_linked_native(&mode, &values, &functions);

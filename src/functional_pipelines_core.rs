@@ -160,7 +160,11 @@ pub(crate) const LINKED_MAX_ARITY: usize = 8;
 // restricted scalar conditional statements and function-level integer rebindings.
 // No branch-local assignments, addressable storage or effects.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum IndexBindingKind { Immutable, Mutable, Set }
+pub(crate) enum IndexBindingKind {
+    Immutable,
+    Mutable,
+    Set,
+}
 enum ReturnFlow {
     Return(Raw),
     // A checked, once-only integer declaration or new SSA version.
@@ -238,7 +242,9 @@ fn lower_return_flow<'a>(
             spend_flow_budget(budget, raw_nodes(value))?;
             Ok(value.clone())
         }
-        ReturnFlow::Bind { name, init, tail, .. } => {
+        ReturnFlow::Bind {
+            name, init, tail, ..
+        } => {
             // Reuse the existing checked once-only integer binding IR. The
             // initializer is evaluated only on the path reaching this node.
             spend_flow_budget(budget, 1 + raw_nodes(init))?;
@@ -430,29 +436,41 @@ impl Parser {
     // TuplePattern nodes supply lazy branching and integer-only, once-only
     // bindings. No cleanup, mutation, guard, wildcard or arbitrary statement.
     fn closed_bool_match(&mut self, depth: usize) -> Result<Raw, String> {
-        if depth > MAX_DEPTH { return Err("E_PIPE_DEPTH".into()); }
+        if depth > MAX_DEPTH {
+            return Err("E_PIPE_DEPTH".into());
+        }
         let subject = self.expr(0, depth + 1, None)?;
         self.need("over")?;
         let mut arms: [Option<Raw>; 2] = [None, None];
         for _ in 0..2 {
             self.need("on")?;
-            let index = if self.eat("true") { 1 } else if self.eat("false") { 0 }
-                else { return Err("E_LINK_MATCH_BOOL_PATTERN".into()); };
-            if arms[index].is_some() { return Err("E_LINK_MATCH_DUPLICATE".into()); }
+            let index = if self.eat("true") {
+                1
+            } else if self.eat("false") {
+                0
+            } else {
+                return Err("E_LINK_MATCH_BOOL_PATTERN".into());
+            };
+            if arms[index].is_some() {
+                return Err("E_LINK_MATCH_DUPLICATE".into());
+            }
             self.need("->")?;
             let braced = self.eat("{");
             let mut locals = Vec::new();
             if braced {
                 while matches!(self.peek(), "val" | "const" | "int") {
-                    if locals.len() >= 4 { return Err("E_PIPE_LOCAL_LIMIT".into()); }
+                    if locals.len() >= 4 {
+                        return Err("E_PIPE_LOCAL_LIMIT".into());
+                    }
                     if self.eat("val") || self.eat("const") {
                         self.need("int")?;
                     } else {
                         self.need("int")?;
                     }
                     let name = self.name()?;
-                    if matches!(name.as_str(), "_" | "self" | "arguments") ||
-                        locals.iter().any(|(n, _)| n == &name) {
+                    if matches!(name.as_str(), "_" | "self" | "arguments")
+                        || locals.iter().any(|(n, _)| n == &name)
+                    {
                         return Err("E_LINK_MATCH_DUP_LOCAL".into());
                     }
                     self.need("=")?;
@@ -463,12 +481,18 @@ impl Parser {
                 self.need("return")?;
             }
             let value = self.expr(0, depth + 1, None)?;
-            if braced { self.need(";")?; self.need("}")?; }
+            if braced {
+                self.need(";")?;
+                self.need("}")?;
+            }
             // Check each result as int, even in the unselected arm. The
             // compiler-private name cannot be spelled by the source lexer.
             let result_name = format!("$match_result_{}", self.at);
-            let mut body = Raw::TuplePattern(vec![value], vec![Some(result_name.clone())],
-                Box::new(Raw::Name(result_name)));
+            let mut body = Raw::TuplePattern(
+                vec![value],
+                vec![Some(result_name.clone())],
+                Box::new(Raw::Name(result_name)),
+            );
             for (name, init) in locals.into_iter().rev() {
                 body = Raw::TuplePattern(vec![init], vec![Some(name)], Box::new(body));
             }
@@ -477,9 +501,11 @@ impl Parser {
         }
         self.need("end")?;
         let [no, yes] = arms;
-        Ok(Raw::If(Box::new(subject),
+        Ok(Raw::If(
+            Box::new(subject),
             Box::new(yes.ok_or("E_LINK_MATCH_COVERAGE")?),
-            Box::new(no.ok_or("E_LINK_MATCH_COVERAGE")?)))
+            Box::new(no.ok_or("E_LINK_MATCH_COVERAGE")?),
+        ))
     }
 
     fn expr(&mut self, min: u8, depth: usize, direction: Option<&str>) -> Result<Raw, String> {
@@ -719,7 +745,12 @@ impl Parser {
         }
         Ok(lhs)
     }
-    fn body(&mut self, locals: &mut Vec<(String, Raw)>, params: &[String], index_bindings: &mut Option<Vec<(String, IndexBindingKind)>>) -> Result<Raw, String> {
+    fn body(
+        &mut self,
+        locals: &mut Vec<(String, Raw)>,
+        params: &[String],
+        index_bindings: &mut Option<Vec<(String, IndexBindingKind)>>,
+    ) -> Result<Raw, String> {
         // Typed val belongs to the checked binding path below. Untyped
         // legacy val retains its existing local representation.
         while self.peek() == "val" && self.tokens.get(self.at + 1).is_some_and(|t| t != "int") {
@@ -753,7 +784,12 @@ impl Parser {
             let mut current = &flow;
             loop {
                 match current {
-                    ReturnFlow::Bind { name, index_kind: Some(kind), tail, .. } => {
+                    ReturnFlow::Bind {
+                        name,
+                        index_kind: Some(kind),
+                        tail,
+                        ..
+                    } => {
                         names.push((name.clone(), *kind));
                         current = tail;
                     }
@@ -817,7 +853,11 @@ impl Parser {
                 return Ok(ReturnFlow::Bind {
                     name,
                     init,
-                    index_kind: Some(if mutable { IndexBindingKind::Mutable } else { IndexBindingKind::Immutable }),
+                    index_kind: Some(if mutable {
+                        IndexBindingKind::Mutable
+                    } else {
+                        IndexBindingKind::Immutable
+                    }),
                     tail: Box::new(tail),
                 });
             }
@@ -944,7 +984,8 @@ impl Parser {
         // One assignment to a pre-existing mutable integer per arm.
         // The existing typed, lazy Raw::If produces the joined value.
         // No arm-local declarations, multi-target or mixed return/set flow.
-        if !braced && self.peek() == "set"
+        if !braced
+            && self.peek() == "set"
             && let Some((visible, _)) = scope
         {
             guards.1 += 1;
@@ -1038,9 +1079,12 @@ impl Parser {
             .map(|(functions, _)| functions)
     }
     fn parse_with_source_route(self) -> Result<(Vec<Fn>, bool), String> {
-        self.parse_with_index_metadata().map(|(functions, route, _)| (functions, route))
+        self.parse_with_index_metadata()
+            .map(|(functions, route, _)| (functions, route))
     }
-    fn parse_with_index_metadata(mut self) -> Result<(Vec<Fn>, bool, Vec<Option<Vec<(String, IndexBindingKind)>>>), String> {
+    fn parse_with_index_metadata(
+        mut self,
+    ) -> Result<(Vec<Fn>, bool, Vec<Option<Vec<(String, IndexBindingKind)>>>), String> {
         let mut fns = Vec::new();
         let mut index_metadata = Vec::new();
         while self.peek() != "<eof>" {
@@ -1116,9 +1160,12 @@ impl Parser {
 }
 
 /// Host-only source identity metadata from the same parser and lowered graph.
-pub(crate) fn parse_index_native(source: &str) -> Result<(Vec<Fn>, Vec<Option<Vec<(String, IndexBindingKind)>>>), String> {
+pub(crate) fn parse_index_native(
+    source: &str,
+) -> Result<(Vec<Fn>, Vec<Option<Vec<(String, IndexBindingKind)>>>), String> {
     validate_source_envelope(source)?;
-    let (functions, _, metadata) = Parser::new(source, LINKED_MAX_ARITY)?.parse_with_index_metadata()?;
+    let (functions, _, metadata) =
+        Parser::new(source, LINKED_MAX_ARITY)?.parse_with_index_metadata()?;
     Ok((functions, metadata))
 }
 
