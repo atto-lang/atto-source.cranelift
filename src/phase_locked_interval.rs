@@ -32,21 +32,27 @@ impl Interval {
     pub fn begin(&mut self, now: i64) -> Result<Arm, Denied> {
         if self.closed { return Err(Denied::Closed); }
         if self.active.is_some() { return Err(Denied::Busy); }
+        if now < self.observed { return Err(Denied::ClockRegression); }
+        self.observed = now;
         let plan = self.plan(now)?;
         let ticket = self.issued.checked_add(1).filter(|&n| n < u64::MAX).ok_or(Denied::Overflow)?;
         let arm = Arm { ticket, deadline_ns: plan.release_ns };
-        self.observed = now; self.issued = ticket; self.active = Some(arm);
+        self.issued = ticket; self.active = Some(arm);
         Ok(arm)
     }
     /// Early receipt leaves the same logical arm pending. The owner can rearm
     /// it with the same absolute deadline; obsolete physical arms are fenced
-    /// by the owner independently. Failed publication leaves the cursor intact.
+    /// by the owner independently. Failed publication leaves the active ticket
+    /// and published index intact, but an authenticated monotonic sample is
+    /// retained even when the receipt is early or arithmetic is exhausted.
     pub fn receive(&mut self, ticket: u64, now: i64) -> Result<Publication, Denied> {
         if self.closed { return Err(Denied::Closed); }
         let arm = self.active.filter(|a| a.ticket == ticket).ok_or(Denied::Stale)?;
+        if now < self.observed { return Err(Denied::ClockRegression); }
+        self.observed = now;
         let plan = self.plan(now)?;
         if now < arm.deadline_ns || now < plan.release_ns { return Err(Denied::Early); }
-        self.observed = now; self.last = plan.index; self.active = None;
+        self.last = plan.index; self.active = None;
         Ok(plan)
     }
     pub fn cancel(&mut self, ticket: u64) -> bool {
@@ -89,6 +95,22 @@ mod tests {
         assert_eq!(i.close(),None);
         assert_eq!(i.receive(e.ticket,65),Err(Denied::Closed));
         assert_eq!(i.last_index(),5);
+    }
+    #[test]
+    fn authentic_early_sample_sets_floor_but_stale_receipt_does_not() {
+        let mut i = Interval::new(5,10).unwrap();
+        let a=i.begin(5).unwrap();
+        assert_eq!(i.receive(a.ticket,14),Err(Denied::Early));
+        assert_eq!(i.receive(a.ticket,13),Err(Denied::ClockRegression));
+        assert_eq!(i.receive(a.ticket+1,i64::MAX),Err(Denied::Stale));
+        assert_eq!(i.active(),Some(a));
+        assert_eq!(i.receive(a.ticket,15),Ok(Publication{index:1,skipped:0,release_ns:15}));
+        let b=i.begin(15).unwrap();
+        assert_eq!(i.receive(b.ticket,24),Err(Denied::Early));
+        assert!(i.cancel(b.ticket));
+        assert_eq!(i.begin(23),Err(Denied::ClockRegression));
+        let c=i.begin(24).unwrap();
+        assert_eq!(i.receive(c.ticket,25),Ok(Publication{index:2,skipped:0,release_ns:25}));
     }
     #[test]
     fn overflow_and_identity_exhaustion() {
