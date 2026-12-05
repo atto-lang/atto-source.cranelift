@@ -839,6 +839,52 @@ mod tests {
         println!("CLIF_SELECTIVE_ABI|add=1/3|change=1/3|remove=0/3|referenced=2/1");
     }
     #[test]
+    fn ternary_native_incremental_and_lazy_branches() {
+        let a="fnc f(bool flag):int{return flag ? 39 : 40;} fnc g():int{return f(true)+2;} pub fnc main():int{return g()+1;}";
+        let b=a.replace("39 : 40","40 : 39");
+        let mut session=LinkedObjectSession::default();
+        let first=session.build(a,false).unwrap();
+        assert_eq!((first.compiled,first.reused),(3,0));
+        run(&first,42,0);
+        let warm=session.build(a,false).unwrap();
+        assert_eq!((warm.compiled,warm.reused),(0,3));
+        assert_eq!(warm.objects,first.objects);
+        let edit=session.build(&b,false).unwrap();
+        assert_eq!((edit.compiled,edit.reused),(1,2));
+        run(&edit,43,0);
+        assert_eq!(session.build(&b,true).unwrap().objects,edit.objects);
+        for bad in [
+            a.replace("f(true)","f(1)"),
+            a.replace("flag ? 39 : 40","1 ? 39 : 40"),
+            a.replace("flag ? 39 : 40","flag ? 39 : false"),
+            a.replace("flag ? 39 : 40","flag ? 39"),
+            a.replace("flag ? 39 : 40","flag?"),
+            a.replace("flag ? 39 : 40","flag ? 39 : missing()"),
+        ] {
+            assert!(session.build(&bad,false).is_err(),"{bad}");
+            assert_eq!(session.build(&b,false).unwrap().reused,3);
+        }
+        for (body, expected, status) in [
+            ("true ? 42 : 1/0",42,0),
+            // Existing linked-native ABI: division by zero is status 2,
+            // checked signed overflow is status 1. Both preserve output.
+            ("false ? 42 : 1/0",-99,2),
+            ("true ? 42 : 9223372036854775807+1",42,0),
+            ("false ? 42 : 9223372036854775807+1",-99,1),
+            ("false ? 1 : true ? 42 : 2",42,0),
+            ("true ? false ? 1 : 42 : 2",42,0),
+            ("1+2 eq 3 ? 40+2 : 1",42,0),
+            ("(true ? 40 : 1) + 2",42,0),
+        ] {
+            let source=format!("pub fnc main():int{{return {body};}}");
+            let result=session.build(&source,true).unwrap_or_else(|e|panic!("{body}: {e}"));
+            println!("TERNARY_CASE {body} expected={expected} status={status}");
+            run(&result,expected,status);
+        }
+        println!("CLIF_TERNARY_INCREMENTAL_PASS guests=42/43 lazy=8 negatives=6");
+    }
+
+    #[test]
     fn named_binding_changes_invalidate_unchanged_caller() {
         let source = "fnc f(int x, int y): int { return x - y; } pub fnc main(): int { return f(x = 44, y = 2); }";
         let mut session = LinkedObjectSession::default();

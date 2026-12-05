@@ -124,7 +124,7 @@ fn lex(text: &str) -> Result<Vec<String>, String> {
             || bytes[i..].starts_with(b">=")
         {
             i += 2;
-        } else if b"(){}[]:,;+-*/=!|^&<>".contains(&bytes[i]) {
+        } else if b"(){}[]:,;+-*/=!|^&<>?".contains(&bytes[i]) {
             i += 1;
         } else {
             return Err("E_PIPE_LEX_UNSUPPORTED".into());
@@ -598,6 +598,7 @@ impl Parser {
                 "xor" => 7,
                 "or" | "||" => 6,
                 "|>" | "<|" => 5,
+                "?" => 4,
                 _ => 0,
             };
             if bp == 0 || bp < min {
@@ -605,6 +606,16 @@ impl Parser {
             }
             self.at += 1;
             lhs = match op.as_str() {
+                // Complete ternary only: missing ':' rejects, never
+                // reinterpret postfix propagation. The false arm recurses
+                // at the same binding power for right-associative nesting.
+                // Reuse checked, lazy Raw::If instead of evaluating branches.
+                "?" => {
+                    let yes = self.expr(0, depth + 1, None)?;
+                    self.need(":")?;
+                    let no = self.expr(bp, depth + 1, None)?;
+                    Raw::If(Box::new(lhs), Box::new(yes), Box::new(no))
+                }
                 "+" => Raw::Add(
                     Box::new(lhs),
                     Box::new(self.expr(bp + 1, depth + 1, pipe.as_deref())?),
