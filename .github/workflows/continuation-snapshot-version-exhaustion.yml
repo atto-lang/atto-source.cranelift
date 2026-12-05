@@ -25,32 +25,32 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           test -z "$(git status --porcelain --untracked-files=all)"
-          test "$(git hash-object formal/ContinuationSnapshotVersionExhaustion.smt2)" = 705dd1b1f2d9df083060de2d4d8860b143022972
           z3 --version
-          python3 -I - <<'PY'
-          from pathlib import Path
-          import subprocess
-          data = Path("formal/ContinuationSnapshotVersionExhaustion.smt2").read_bytes()
-          def verify(name, source, expected):
-              p = subprocess.run(["z3", "-in", "-smt2"], input=source, capture_output=True, timeout=60, check=True)
-              if p.stderr or p.stdout.decode().splitlines() != expected.split():
-                  raise SystemExit(name + ": unexpected transcript " + repr(p.stdout) + repr(p.stderr))
-              print(name, p.stdout.decode().strip().replace("\n", " "))
-          verify("baseline", data, "unsat "*12+"sat "*5)
-          mutations = [
-              ("no_exhaustion", b"(not c) (< v limit)", b"(not c) true", "unsat unsat sat sat sat unsat sat sat unsat unsat unsat unsat sat sat sat sat sat"),
-              ("wrap", b"(ite (< v limit) (+ v 1) v)", b"(ite (< v limit) (+ v 1) 0)", "unsat sat unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat sat sat"),
-              ("no_version", b"(= v2 ver) (= (ite chooseA a2 b2) 0)", b"true (= (ite chooseA a2 b2) 0)", "unsat unsat unsat sat sat unsat sat sat unsat unsat unsat unsat sat sat sat sat sat"),
-              ("cleanup_blocked", b"(and (= op 2) (= a 1))", b"(and (= op 2) (= a 1) (< ver limit))", "unsat unsat unsat unsat unsat unsat unsat unsat sat unsat unsat unsat sat unsat sat sat sat"),
-          ]
-          for name, before, after, expected in mutations:
-              if before not in data:
-                  raise SystemExit(name + ": missing mutation site")
-              altered = data.replace(before, after, 1)
-              if altered == data:
-                  raise SystemExit(name + ": unchanged model")
-              verify(name, altered, expected)
-          print("SNAPSHOT_VERSION_EXHAUSTION_PASS obligations=12 controls=5 mutations=4 transcripts=85")
-          PY
+          model=formal/ContinuationSnapshotVersionExhaustion.smt2
+          test "$(git hash-object "$model")" = 705dd1b1f2d9df083060de2d4d8860b143022972
+          scratch=$(mktemp -d "$RUNNER_TEMP/snapshot-version.XXXXXX")
+          trap 'rm -rf -- "$scratch"' EXIT
+          verify() {
+            local name="$1" source="$2" expected="$3"
+            timeout 60s z3 -smt2 "$source" > "$scratch/$name.out" 2> "$scratch/$name.err"
+            test ! -s "$scratch/$name.err"
+            printf '%s\n' $expected > "$scratch/$name.expected"
+            test "$(wc -l < "$scratch/$name.expected")" -eq 17
+            diff -u "$scratch/$name.expected" "$scratch/$name.out"
+            echo "$name: $(tr '\n' ' ' < "$scratch/$name.out")"
+          }
+          mutate() {
+            local name="$1" before="$2" after="$3" expected="$4"
+            test "$(grep -Fo -- "$before" "$model" | wc -l)" -eq 1
+            sed "s|$before|$after|" "$model" > "$scratch/$name.smt2"
+            ! cmp -s "$model" "$scratch/$name.smt2"
+            verify "$name" "$scratch/$name.smt2" "$expected"
+          }
+          verify baseline "$model" 'unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat sat'
+          mutate no_exhaustion '(not c) (< v limit)' '(not c) true' 'unsat unsat sat sat sat unsat sat sat unsat unsat unsat unsat sat sat sat sat sat'
+          mutate wrap '(ite (< v limit) (+ v 1) v)' '(ite (< v limit) (+ v 1) 0)' 'unsat sat unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat sat sat'
+          mutate no_version '(= v2 ver) (= (ite chooseA a2 b2) 0)' 'true (= (ite chooseA a2 b2) 0)' 'unsat unsat unsat sat sat unsat sat sat unsat unsat unsat unsat sat sat sat sat sat'
+          mutate cleanup_blocked '      (and (= op 2) (= a 1))' '      (and (= op 2) (= a 1) (< ver limit))' 'unsat unsat unsat unsat unsat unsat unsat unsat sat unsat unsat unsat sat unsat sat sat sat'
+          echo 'SNAPSHOT_VERSION_EXHAUSTION_PASS obligations=12 controls=5 mutations=4 transcripts=85'
           test -z "$(git status --porcelain --untracked-files=all)"
           git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'
