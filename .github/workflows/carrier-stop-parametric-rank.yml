@@ -1,0 +1,37 @@
+name: Parametric concurrent STOP rank and bound
+on:
+  pull_request:
+    paths: ['formal/CarrierStopParametricRank.smt2', 'verification/carrier-stop-parametric-rank.mjs', 'formal/CarrierStopParametricRank.md', '.github/workflows/carrier-stop-parametric-rank.yml']
+  push:
+    branches: [main]
+    paths: ['formal/CarrierStopParametricRank.smt2', 'verification/carrier-stop-parametric-rank.mjs', 'formal/CarrierStopParametricRank.md', '.github/workflows/carrier-stop-parametric-rank.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Check exact symbolic proof and independent vector oracle
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/CarrierStopParametricRank.smt2)" = cabca91762e09f893b48e8ce7cbad8dd0cae876b
+          test "$(git hash-object verification/carrier-stop-parametric-rank.mjs)" = 69947365930e90ff3334bf75c247f37d4632bbb2
+          test "$(git hash-object formal/CarrierStopParametricRank.md)" = af67dd76578dbd35a38d8b44015eb5e9d0c9449e
+          node verification/carrier-stop-parametric-rank.mjs
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          timeout 60s z3 -smt2 formal/CarrierStopParametricRank.smt2 > "$RUNNER_TEMP/parametric-stop.log" 2> "$RUNNER_TEMP/parametric-stop.err"
+          test ! -s "$RUNNER_TEMP/parametric-stop.err"
+          cat "$RUNNER_TEMP/parametric-stop.log"
+          { for i in {1..11}; do echo unsat; done; for i in {1..6}; do echo sat; done; } | diff - "$RUNNER_TEMP/parametric-stop.log"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'
