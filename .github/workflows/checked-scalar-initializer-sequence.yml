@@ -1,0 +1,38 @@
+name: Checked scalar initializer sequence induction
+on:
+  pull_request:
+    paths: ['formal/CheckedScalarInitializerSequence.smt2', '.github/workflows/checked-scalar-initializer-sequence.yml']
+  push:
+    branches: [main]
+    paths: ['formal/CheckedScalarInitializerSequence.smt2', '.github/workflows/checked-scalar-initializer-sequence.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute inductive reference and exact controls
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/CheckedScalarInitializerSequence.smt2)" = 14b918682b35846d0236dd311521507badd2051d
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          timeout 60s z3 -smt2 formal/CheckedScalarInitializerSequence.smt2 > "$RUNNER_TEMP/actual" 2> "$RUNNER_TEMP/errors"
+          test ! -s "$RUNNER_TEMP/errors"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat sat sat sat sat | diff - "$RUNNER_TEMP/actual"
+          cat "$RUNNER_TEMP/actual"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          echo CHECKED_SCALAR_SEQUENCE_INDUCTION_PASS
