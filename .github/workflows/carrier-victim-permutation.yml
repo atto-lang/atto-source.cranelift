@@ -28,6 +28,9 @@ jobs:
           sudo apt-get install -y z3
           timeout 60s z3 -smt2 formal/CarrierVictimPermutation.smt2 > "$RUNNER_TEMP/proof.out" 2> "$RUNNER_TEMP/proof.err"
           test ! -s "$RUNNER_TEMP/proof.err"
+          echo "Z3_TRANSCRIPT_BEGIN"
+          cat "$RUNNER_TEMP/proof.out"
+          echo "Z3_TRANSCRIPT_END"
           printf '%s\n' unsat unsat unsat unsat unsat unsat sat sat sat | diff - "$RUNNER_TEMP/proof.out"
       - name: Execute actual carrier topology planner tests
         run: |
