@@ -41,3 +41,7 @@ codegen-units = 256
 incremental = true
 debug-assertions = true
 overflow-checks = true
+
+# Kani sets this cfg when compiling proof harnesses; keep unknown cfg diagnostics enabled.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
