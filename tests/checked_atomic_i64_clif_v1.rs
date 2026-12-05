@@ -40,7 +40,7 @@ fn compile(module:&mut JITModule,subtract:bool)->cranelift_module::FuncId{
         b.switch_to_block(overflow);
         let one=b.ins().iconst(types::I64,1);
         b.ins().return_(&[one]);
-        b.seal_all_blocks();b.finalize();
+        b.seal_all_blocks();b.finalize(module.target_config());
     }
     let ir=ctx.func.display().to_string();
     assert!(ir.contains("atomic_load")&&ir.contains("atomic_cas"));
