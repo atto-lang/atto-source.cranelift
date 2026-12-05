@@ -1,10 +1,10 @@
 name: Single-use continuation pin receipts reference
 on:
   pull_request:
-    paths: ['formal/single-use-pin-receipts.mjs', '.github/workflows/single-use-pin-receipts.yml']
+    paths: ['formal/single-use-pin-receipts.mjs', 'formal/two-slot-pin-receipts.mjs', '.github/workflows/single-use-pin-receipts.yml']
   push:
     branches: [main]
-    paths: ['formal/single-use-pin-receipts.mjs', '.github/workflows/single-use-pin-receipts.yml']
+    paths: ['formal/single-use-pin-receipts.mjs', 'formal/two-slot-pin-receipts.mjs', '.github/workflows/single-use-pin-receipts.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -35,6 +35,14 @@ jobs:
           test ! -s "$scratch/stderr"
           cat "$scratch/actual.json"
           test "$(sha256sum "$scratch/actual.json" | cut -d " " -f 1)" = d7368900f671030c305b1d8dfa648358f7621d10709aa2726fee6c33593bd213
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          second=formal/two-slot-pin-receipts.mjs
+          test "$(git hash-object "$second")" = 0d2392c107db39c8de2c6caab11c00b0f10e031a
+          timeout 60s node "$second" > "$scratch/two.json" 2> "$scratch/two.err"
+          test ! -s "$scratch/two.err"
+          cat "$scratch/two.json"
+          test "$(sha256sum "$scratch/two.json" | cut -d " " -f 1)" = 1e60994a57ff82e8e3a652abd590f0d574ce0012a7085920a319e6427468c145
           test -z "$(git status --porcelain --untracked-files=all)"
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           echo SINGLE_USE_PIN_RECEIPTS_PASS
