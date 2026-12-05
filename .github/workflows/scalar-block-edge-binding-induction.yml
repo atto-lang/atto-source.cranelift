@@ -1,0 +1,61 @@
+name: Arbitrary arity simultaneous edge binding induction
+on:
+  push:
+    paths: ['formal/ScalarBlockEdgeBindingInduction.smt2', '.github/workflows/scalar-block-edge-binding-induction.yml']
+  pull_request:
+    paths: ['formal/ScalarBlockEdgeBindingInduction.smt2', '.github/workflows/scalar-block-edge-binding-induction.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install solver
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends z3
+      - name: Replay pointwise induction and mutation controls
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git hash-object formal/ScalarBlockEdgeBindingInduction.smt2)" = 17c24d0a901e5421f766680f50236d5c70e148c8
+          z3 --version
+          python3 -I - <<'PY'
+          from pathlib import Path
+          import subprocess
+          data = Path("formal/ScalarBlockEdgeBindingInduction.smt2").read_bytes()
+          def solve(source):
+              p = subprocess.run(["z3", "-in", "-smt2"], input=source, capture_output=True, check=True, timeout=60)
+              out = p.stdout.decode().splitlines()
+              if p.stderr or len(out) != 13 or any(x not in ("sat", "unsat") for x in out):
+                  raise SystemExit("invalid transcript " + repr(out) + repr(p.stderr))
+              return out
+          baseline = solve(data)
+          if baseline != ["unsat"] * 10 + ["sat"] * 3:
+              raise SystemExit("baseline mismatch " + repr(baseline))
+          print("baseline", " ".join(baseline))
+          mutations = [
+              ("early_publish", b"(and (= op 1) (= phase 0) (= c m))", b"(and (= op 1) (= phase 0))", 3),
+              ("unstaged_read", b"(store live w (select scratch w))", b"(store live w (select live (select refs w)))", 4),
+              ("peer_write", b"(store live w (select scratch w))", b"(store live (+ w 1) (select scratch w))", 8),
+              ("wrong_capture", b"(store scratch c (select live (select refs c)))", b"(store scratch c (select live c))", 4),
+              ("premature_finish", b"(and (= op 3) (= phase 1) (= w m))", b"(and (= op 3) (= phase 1))", 3),
+          ]
+          for name, before, after, query in mutations:
+              if data.count(before) != 1:
+                  raise SystemExit(name + ": ambiguous mutation")
+              result = solve(data.replace(before, after, 1))
+              if baseline[query - 1] != "unsat" or result[query - 1] != "sat":
+                  raise SystemExit(name + ": mutation not detected " + repr(result))
+              print(name, " ".join(result))
+          print("EDGE_BINDING_INDUCTION_PASS obligations=10 controls=3 mutations=5 queries=78")
+          PY
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'
