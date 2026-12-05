@@ -31,7 +31,7 @@ jobs:
           test ! -s "$RUNNER_TEMP/startup-induction-errors"
           { for i in {1..8}; do echo unsat; done; for i in {1..8}; do echo sat; done; } > "$RUNNER_TEMP/startup-induction-expected"
           diff -u "$RUNNER_TEMP/startup-induction-expected" "$RUNNER_TEMP/startup-induction-results"
-          test "$(git hash-object verification/carrier_startup_rollback_mutations.py)" = aa8fd2b6478a90e706a42a74f1d7de21322288ac
+          test "$(git hash-object verification/carrier_startup_rollback_mutations.py)" = b815659c393d08fb87324147fb544e889f5d66a0
           python3 verification/carrier_startup_rollback_mutations.py
           python3 -O verification/carrier_startup_rollback_mutations.py
           test -z "$(git status --porcelain --untracked-files=all)"
