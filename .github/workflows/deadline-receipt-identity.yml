@@ -1,0 +1,62 @@
+name: Pointwise receipt identity and slot noninterference
+on:
+  push:
+    paths: ['formal/DeadlineReceiptIdentity.smt2', '.github/workflows/deadline-receipt-identity.yml']
+  pull_request:
+    paths: ['formal/DeadlineReceiptIdentity.smt2', '.github/workflows/deadline-receipt-identity.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install Z3
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends z3
+      - name: Check induction and actual mutation controls
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git hash-object formal/DeadlineReceiptIdentity.smt2)" = d2cede94ddab270c828a6a6b58530a7a79c1cf7c
+          z3 --version
+          python3 -I - <<'PY'
+          from pathlib import Path
+          import subprocess
+          data = Path("formal/DeadlineReceiptIdentity.smt2").read_bytes()
+          def solve(source):
+              p = subprocess.run(["z3", "-in", "-smt2"], input=source, capture_output=True, check=True, timeout=60)
+              out = p.stdout.decode().splitlines()
+              if p.stderr or len(out) != 16 or any(x not in ("sat", "unsat") for x in out):
+                  raise SystemExit("invalid transcript " + repr(out) + repr(p.stderr))
+              return out
+          baseline = solve(data)
+          if baseline != ["unsat"] * 12 + ["sat"] * 4:
+              raise SystemExit("unexpected baseline " + repr(baseline))
+          print("baseline", " ".join(baseline))
+          mutations = [
+              ("slot_unbound", b"(and (= ticketSlot i) (= ticketGen g)", b"(and true (= ticketGen g)", 4),
+              ("generation_unbound", b"(and (= ticketSlot i) (= ticketGen g) (= ticketOwner o)))", b"(and (= ticketSlot i) true (= ticketOwner o)))", 5),
+              ("owner_unbound", b"(and (= ticketSlot i) (= ticketGen g) (= ticketOwner o)))", b"(and (= ticketSlot i) (= ticketGen g) true))", 6),
+              ("peer_write", b"(store phase i p2)", b"(store phase k p2)", 8),
+              ("duplicate_settlement", b"(and (= op 2) (inrange i) (= p 2) authenticated))", b"(and (= op 2) (inrange i) (or (= p 2) (= p 0)) authenticated))", 9),
+              ("early_refund", b"(- (ite settle 1 0))))", b"(- (ite (or settle retire) 1 0))))", 11),
+          ]
+          for name, old, new, query in mutations:
+              if data.count(old) != 1:
+                  raise SystemExit(name + ": ambiguous mutation site " + str(data.count(old)))
+              result = solve(data.replace(old, new, 1))
+              if baseline[query - 1] != "unsat" or result[query - 1] != "sat":
+                  raise SystemExit(name + ": mutation not detected " + repr(result))
+              print(name, " ".join(result))
+          print("DEADLINE_RECEIPT_IDENTITY_PASS obligations=12 controls=4 mutations=6 query_results=112")
+          PY
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'
