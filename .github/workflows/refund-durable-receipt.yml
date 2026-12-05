@@ -4,6 +4,14 @@ on:
     paths:
       - 'formal/RefundDurableReceipt.smt2'
       - 'verification/refund_durable_receipt.py'
+      - 'verification/refund_durable_receipt_mutations.py'
+      - '.github/workflows/refund-durable-receipt.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'formal/RefundDurableReceipt.smt2'
+      - 'verification/refund_durable_receipt.py'
+      - 'verification/refund_durable_receipt_mutations.py'
       - '.github/workflows/refund-durable-receipt.yml'
   workflow_dispatch:
 permissions:
@@ -25,10 +33,13 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           test "$(git hash-object formal/RefundDurableReceipt.smt2)" = 1e1b4e6ab709061ad08e10b465edcdd35c63da7e
           test "$(git hash-object verification/refund_durable_receipt.py)" = c4248dfb6fad40729f7810e6ca1c7f8141896e60
+          test "$(git hash-object verification/refund_durable_receipt_mutations.py)" = fe34d8adc710221648fca970450e650dd1204e96
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends z3
           timeout 60s z3 formal/RefundDurableReceipt.smt2 | tee "$RUNNER_TEMP/result"
           { for ((i=0;i<8;i++)); do echo unsat; done; for ((i=0;i<3;i++)); do echo sat; done; } | diff - "$RUNNER_TEMP/result"
+          timeout 300s python3 verification/refund_durable_receipt_mutations.py
+          timeout 300s python3 -O verification/refund_durable_receipt_mutations.py
           timeout 120s python3 verification/refund_durable_receipt.py
           timeout 120s python3 -O verification/refund_durable_receipt.py
           test -z "$(git status --porcelain --untracked-files=all)"
