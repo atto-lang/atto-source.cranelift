@@ -54,3 +54,11 @@ jobs:
           print('FIELD_GEOMETRY_ABSTRACT_PASS 5 UNSAT 3 SAT 3 MUTANTS')
           PY
           test -z "$(git status --porcelain --untracked-files=all)"
+      - name: Execute current-main Rust field geometry implementation and exhaustive tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git hash-object src/index_loan_ranges_v1.rs)" = 003495f496e7af09b85f469b05574b6595f188ce
+          rustc --edition=2021 --test -D warnings src/index_loan_ranges_v1.rs -o "$RUNNER_TEMP/index-loan-ranges-rust"
+          "$RUNNER_TEMP/index-loan-ranges-rust" --nocapture
+          test -z "$(git status --porcelain --untracked-files=all)"
