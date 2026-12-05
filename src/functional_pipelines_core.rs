@@ -462,11 +462,8 @@ impl Parser {
                     if locals.len() >= 4 {
                         return Err("E_PIPE_LOCAL_LIMIT".into());
                     }
-                    if self.eat("val") || self.eat("const") {
-                        self.need("int")?;
-                    } else {
-                        self.need("int")?;
-                    }
+                    let _ = self.eat("val") || self.eat("const");
+                    self.need("int")?;
                     let name = self.name()?;
                     if matches!(name.as_str(), "_" | "self" | "arguments")
                         || locals.iter().any(|(n, _)| n == &name)
