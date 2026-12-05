@@ -2,10 +2,10 @@
 #[allow(dead_code)]
 mod actor_isolation_access_v1;
 mod backend;
-mod guarded_i32;
 mod counted_static_ready;
 pub mod critical_gate;
 mod frontend;
+mod guarded_i32;
 mod sequence_native;
 // Internal analysis only; no guest parking lowering.
 mod functional_pipelines;
@@ -482,7 +482,10 @@ fn run() -> Result<(), String> {
             return Err("E_CHECKED_I32_SOURCE: expected .atto".into());
         }
         let object = guarded_i32::emit(source)?;
-        return std::io::stdout().lock().write_all(&object).map_err(|e| e.to_string());
+        return std::io::stdout()
+            .lock()
+            .write_all(&object)
+            .map_err(|e| e.to_string());
     }
     if mode == "emit-object-u64" {
         let object = backend::compile_unsigned_object(source)?;
