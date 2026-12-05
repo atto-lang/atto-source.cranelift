@@ -985,9 +985,17 @@ impl<'a> Parser<'a> {
             );
         } else if first == b'!'
             && ((self.strict_fixed_arrays
-                && matches!(self.current, Token::Word("if") | Token::Punct(b'(' | b'&' | b'|') | Token::UnicodeNot))
+                && matches!(
+                    self.current,
+                    Token::Word("if") | Token::Punct(b'(' | b'&' | b'|') | Token::UnicodeNot
+                ))
                 || (self.ordinary_bool_profile
-                    && matches!(self.current, Token::Word("if" | "return") | Token::Punct(b'(' | b'&' | b'|' | b'=') | Token::UnicodeNot)))
+                    && matches!(
+                        self.current,
+                        Token::Word("if" | "return")
+                            | Token::Punct(b'(' | b'&' | b'|' | b'=')
+                            | Token::UnicodeNot
+                    )))
             && b.get(self.pos) != Some(&b'=')
             && !self.input[self.pos..].starts_with("eq")
         {
@@ -2191,7 +2199,7 @@ impl<'a> Parser<'a> {
             Token::Word(s) => {
                 self.next()?;
                 if self.current == Token::UnicodeNot {
-                    return Err(format!("unexpected token at byte {}", self.pos - '¬'.len_utf8()));
+                    return Err(format!("unexpected token at byte {}", self.pos - if self.input[..self.pos].ends_with('¬') { 2 } else { 1 }));
                 }
                 if self.named_aggregate_locals.contains_key(s) {
                     return self.named_aggregate_projection(s);
@@ -2793,7 +2801,10 @@ impl<'a> Parser<'a> {
         scan.ordinary_bool_profile = true;
         for _ in 0..MAX_DEPTH {
             if scan.current != Token::Punct(b'(') {
-                return matches!(scan.current, Token::Word("true" | "false") | Token::UnicodeNot);
+                return matches!(
+                    scan.current,
+                    Token::Word("true" | "false") | Token::UnicodeNot
+                );
             }
             if scan.next().is_err() {
                 return false;
@@ -2826,7 +2837,10 @@ impl<'a> Parser<'a> {
             lhs = self.node(Expr::Choose(Box::new(lhs), Box::new(one), Box::new(rhs)))?;
         }
         if self.current == Token::UnicodeNot {
-            return Err(format!("unexpected token at byte {}", self.pos - '¬'.len_utf8()));
+            return Err(format!(
+                "unexpected token at byte {}",
+                self.pos - if self.input[..self.pos].ends_with('¬') { 2 } else { 1 }
+            ));
         }
         Ok(lhs)
     }
@@ -2875,7 +2889,10 @@ impl<'a> Parser<'a> {
                 return self.node(Expr::Local(slot));
             }
         }
-        Err(format!("expected typed bool expression at byte {}", self.pos))
+        Err(format!(
+            "expected typed bool expression at byte {}",
+            self.pos
+        ))
     }
 
     fn ordinary_bool_body(&mut self) -> Result<Expr, String> {
@@ -2912,7 +2929,11 @@ impl<'a> Parser<'a> {
             let no = self.expr(0, 0)?;
             self.expect(Token::Punct(b';'))?;
             self.expect(Token::Word("fi"))?;
-            self.node(Expr::Choose(Box::new(condition), Box::new(yes), Box::new(no)))?
+            self.node(Expr::Choose(
+                Box::new(condition),
+                Box::new(yes),
+                Box::new(no),
+            ))?
         } else {
             self.expect(Token::Word("return"))?;
             let condition = self.ordinary_bool_expr(&locals, 0)?;
@@ -2921,7 +2942,11 @@ impl<'a> Parser<'a> {
             self.expect(Token::Punct(b':'))?;
             let no = self.expr(0, 0)?;
             self.expect(Token::Punct(b';'))?;
-            self.node(Expr::Choose(Box::new(condition), Box::new(yes), Box::new(no)))?
+            self.node(Expr::Choose(
+                Box::new(condition),
+                Box::new(yes),
+                Box::new(no),
+            ))?
         };
         self.ordinary_bool_profile = false;
         Ok(result)
