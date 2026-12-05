@@ -172,13 +172,14 @@ fn scoped_settlement_shards_execute_all_shared_cases_and_mutations() {
     });
     let lines: Vec<_> = cases.lines().collect();
     assert_eq!(lines.len(), 32 * 3);
-    let cases: Vec<_> = lines.chunks_exact(3).collect();
+    let (cases, remainder) = lines.as_chunks::<3>();
+    assert!(remainder.is_empty());
     for (i, case) in cases.iter().enumerate() {
         assert!(case[0].starts_with("  if (settlement("));
         assert_eq!(case[1], format!("    return {};", i + 1));
         assert_eq!(case[2], "  fi");
     }
-    let run = |shard: &[&[&str]], mutant: Option<usize>| {
+    let run = |shard: &[[&str; 3]], mutant: Option<usize>| {
         let mut guest = format!("{helper}pub fnc main(): int {{\n");
         for (local, case) in shard.iter().enumerate() {
             if mutant == Some(local) {
