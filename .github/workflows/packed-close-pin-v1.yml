@@ -1,0 +1,55 @@
+name: Packed close and pin gate reference proof
+on:
+  pull_request:
+    paths: ['verification/formal/packed-close-pin-v1.smt2', '.github/workflows/packed-close-pin-v1.yml']
+  push:
+    branches: [main]
+    paths: ['verification/formal/packed-close-pin-v1.smt2', '.github/workflows/packed-close-pin-v1.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exact bit-vector proof and mutation controls
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          file=verification/formal/packed-close-pin-v1.smt2
+          test "$(git hash-object "$file")" = 927729c07ae43d681fe6401fb81760accd40df00
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          scratch=$(mktemp -d "$RUNNER_TEMP/packed-pin.XXXXXX")
+          trap 'rm -rf -- "$scratch"' EXIT
+          timeout 30s z3 -smt2 "$file" > "$scratch/base"
+          { for i in {1..10}; do echo unsat; done; for i in {1..5}; do echo sat; done; } | diff - "$scratch/base"
+          mutation() {
+            local old="$1" new="$2" query="$3"
+            node --input-type=commonjs - "$file" "$scratch/mutant.smt2" "$old" "$new" <<'JS'
+          const fs=require('node:fs');
+          const [src,dst,old,replacement]=process.argv.slice(2);
+          const text=fs.readFileSync(src,'utf8');
+          if(old===replacement||text.split(old).length!==2)throw Error('invalid mutation target');
+          fs.writeFileSync(dst,text.replace(old,()=>replacement));
+          JS
+            timeout 30s z3 -smt2 "$scratch/mutant.smt2" > "$scratch/result"
+            awk '$0 !~ /^(sat|unsat)$/ {bad=1} END {exit (bad || NR != 15)}' "$scratch/result"
+            test "$(sed -n "${query}p" "$scratch/result")" = sat
+            echo "PACKED_PIN_MUTANT_DETECTED query=$query"
+          }
+          mutation '(not (closed word)) (bvult (count word) cap)' '(bvult (count word) cap)' 3
+          mutation '(= expected word) (not (closed word))' '(not (closed word))' 4
+          mutation '(bvult (count word) cap) (not reclaimed)' '(bvule (count word) cap) (not reclaimed)' 5
+          mutation 'authenticated (distinct (count word) zero)' '(distinct (count word) zero)' 8
+          mutation '(= word high) (not reclaimed)' '(closed word) (not reclaimed)' 9
+          mutation '(bvor word high)' 'high' 6
+          echo 'PACKED_PIN_PASS 10 UNSAT 5 SAT 6 MUTANTS ABSTRACT_ONLY'
