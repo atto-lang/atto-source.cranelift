@@ -11,6 +11,7 @@ fn compile(module:&mut JITModule,subtract:bool)->cranelift_module::FuncId{
     let ptr=module.target_config().pointer_type();
     assert_eq!(ptr,types::I64,"bounded 64-bit host profile");
     let mut ctx=module.make_context();
+    ctx.func.signature=module.make_signature();
     ctx.func.signature.params.extend([AbiParam::new(ptr),AbiParam::new(types::I64),AbiParam::new(ptr)]);
     ctx.func.signature.returns.push(AbiParam::new(types::I64));
     let id=module.declare_function(if subtract{"checked_sub"}else{"checked_add"},Linkage::Local,&ctx.func.signature).unwrap();
