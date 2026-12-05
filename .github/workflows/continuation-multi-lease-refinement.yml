@@ -1,0 +1,41 @@
+name: Cranelift continuation multi-lease refinement
+on:
+  pull_request:
+    paths: ['verification/continuation_multi_lease_refinement.rs', 'src/select_continuation_fence.rs', '.github/workflows/continuation-multi-lease-refinement.yml']
+  push:
+    paths: ['verification/continuation_multi_lease_refinement.rs', 'src/select_continuation_fence.rs', '.github/workflows/continuation-multi-lease-refinement.yml']
+permissions:
+  contents: read
+jobs:
+  refinement:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exact-head production fence refinement
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object verification/continuation_multi_lease_refinement.rs)" = d8f6004739b602ac24d2b386ea9a2c7e65206649
+          test "$(git hash-object src/select_continuation_fence.rs)" = 56d16598786ebc270be5cd027f9dcdcbbcc6f530
+          rustc --version
+          for mode in debug optimized; do
+            flags=(-C opt-level=0 -C debug-assertions=yes)
+            if [ "$mode" = optimized ]; then flags=(-C opt-level=3 -C debug-assertions=no); fi
+            rustc --edition=2021 -D warnings "${flags[@]}" verification/continuation_multi_lease_refinement.rs -o "$RUNNER_TEMP/refinement"
+            timeout 120 "$RUNNER_TEMP/refinement" > "$RUNNER_TEMP/$mode.out" 2> "$RUNNER_TEMP/$mode.err"
+            test ! -s "$RUNNER_TEMP/$mode.err"
+            cat "$RUNNER_TEMP/$mode.out"
+            printf '%s\n' 'MULTI_LEASE_PASS initial=one profile=0 words=50625 steps=202500 calls=198804 two_held=18 partial_release=0 third_admission=10 stale_claims=648 exhausted=0' 'MULTI_LEASE_PASS initial=one profile=1 words=50625 steps=202500 calls=175390 two_held=22297 partial_release=2038 third_admission=2138 stale_claims=17093 exhausted=0' 'MULTI_LEASE_PASS initial=one profile=2 words=50625 steps=202500 calls=175390 two_held=143542 partial_release=22068 third_admission=2138 stale_claims=27006 exhausted=0' 'MULTI_LEASE_PASS initial=near_max profile=0 words=50625 steps=202500 calls=198804 two_held=18 partial_release=0 third_admission=10 stale_claims=645 exhausted=1171' 'MULTI_LEASE_PASS initial=near_max profile=1 words=50625 steps=202500 calls=175390 two_held=22297 partial_release=2038 third_admission=2138 stale_claims=17093 exhausted=53' 'MULTI_LEASE_PASS initial=near_max profile=2 words=50625 steps=202500 calls=175390 two_held=143542 partial_release=22068 third_admission=2138 stale_claims=27006 exhausted=2' | diff - "$RUNNER_TEMP/$mode.out"
+          done
+          rustc --edition=2021 --test -D warnings src/select_continuation_fence.rs -o "$RUNNER_TEMP/fence-tests"
+          timeout 180 "$RUNNER_TEMP/fence-tests" --test-threads=1 | tee "$RUNNER_TEMP/fence-tests.out"
+          grep -E 'test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored' "$RUNNER_TEMP/fence-tests.out"
+          git diff --exit-code HEAD --
