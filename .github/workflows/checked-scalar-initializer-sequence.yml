@@ -1,10 +1,10 @@
 name: Checked scalar initializer sequence induction
 on:
   pull_request:
-    paths: ['formal/CheckedScalarInitializerSequence.smt2', '.github/workflows/checked-scalar-initializer-sequence.yml']
+    paths: ['formal/CheckedScalarInitializerSequence.smt2', 'verification/checked_scalar_initializer_mutations.py', '.github/workflows/checked-scalar-initializer-sequence.yml']
   push:
     branches: [main]
-    paths: ['formal/CheckedScalarInitializerSequence.smt2', '.github/workflows/checked-scalar-initializer-sequence.yml']
+    paths: ['formal/CheckedScalarInitializerSequence.smt2', 'verification/checked_scalar_initializer_mutations.py', '.github/workflows/checked-scalar-initializer-sequence.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,6 +33,9 @@ jobs:
           test ! -s "$RUNNER_TEMP/errors"
           printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat sat sat sat sat | diff - "$RUNNER_TEMP/actual"
           cat "$RUNNER_TEMP/actual"
+          test "$(git hash-object verification/checked_scalar_initializer_mutations.py)" = c6f51aefbdfaa08d8b036ebfc74b43e1fb94e44d
+          python3 verification/checked_scalar_initializer_mutations.py
+          python3 -O verification/checked_scalar_initializer_mutations.py
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           test -z "$(git status --porcelain --untracked-files=all)"
           echo CHECKED_SCALAR_SEQUENCE_INDUCTION_PASS
