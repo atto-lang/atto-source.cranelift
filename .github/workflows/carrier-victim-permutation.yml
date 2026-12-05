@@ -23,7 +23,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED"
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
-          test "$(git hash-object formal/CarrierVictimPermutation.smt2)" = 96f68584017ebb061b154462ce0bcc28abbcea63 # 
+          test "$(git hash-object formal/CarrierVictimPermutation.smt2)" = c1995a7b0854b6eb639953228b34e6356616293f # 
           sudo apt-get update -qq
           sudo apt-get install -y z3
           timeout 60s z3 -smt2 formal/CarrierVictimPermutation.smt2 > "$RUNNER_TEMP/proof.out" 2> "$RUNNER_TEMP/proof.err"
