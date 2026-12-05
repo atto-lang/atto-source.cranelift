@@ -1,0 +1,6 @@
+// Draft standalone bounded reference, not production runtime evidence.
+// Run: node formal/reactor-effect-fixed-point-reference.mjs
+// Scope: formal: reference transitive reactor parking effects across recursive calls.
+// Reconcile with existing contracts and connect to real runtime/guest traces before promotion.
+const run = function(assert){function infer(nodes){const effects=new Map(nodes.map(n=>[n.name,new Set(n.local)]));let change=true;while(change){change=false;for(const n of nodes)for(const callee of n.calls){for(const e of effects.get(callee)??["unknown"]){if(!effects.get(n.name).has(e)){effects.get(n.name).add(e);change=true}}}}return effects}const ns=[{name:"a",local:[],calls:["b"]},{name:"b",local:["suspend"],calls:["a","c"]},{name:"c",local:["park"],calls:[]},{name:"d",local:[],calls:["foreign"]},{name:"e",local:["suspend"],calls:[]}];const fx=infer(ns);const allowed=n=>!fx.get(n).has("park")&&!fx.get(n).has("unknown");assert(!allowed("a")&&!allowed("b")&&!allowed("c")&&!allowed("d")&&allowed("e"),"transitive and unknown effects");assert(fx.get("a").has("suspend"),"recursive propagation");assert(ns[0].local.length===0&&!allowed("a"),"negative control: local-only effects");return {nodes:fx.size}};
+console.log(JSON.stringify(run((ok,msg)=>{if(!ok)throw new Error(msg)})));
