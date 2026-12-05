@@ -25,6 +25,6 @@ jobs:
           for opt in 0 3; do
             rustc --edition=2021 -D warnings -C opt-level="$opt" -C overflow-checks=yes verification/continuation_pool_phase_race.rs -o "$RUNNER_TEMP/race"
             timeout 120 "$RUNNER_TEMP/race" | tee "$RUNNER_TEMP/opt-$opt"
-            grep -Fx 'RUST_HOST_POOL_PHASE_RACE_PASS histories=256 successful=128 quarantined=128 actors=512' "$RUNNER_TEMP/opt-$opt"
+            grep -Fx 'RUST_HOST_POOL_PHASE_RACE_PASS histories=256 successful=128 quarantined=128 actors=512 peer_only_observations=256' "$RUNNER_TEMP/opt-$opt"
           done
           git diff --exit-code HEAD --
