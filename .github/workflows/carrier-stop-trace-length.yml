@@ -1,0 +1,41 @@
+name: Carrier STOP trace length theorem
+on:
+  pull_request:
+    paths:
+      - formal/CarrierStopQuiescenceRank.smt2
+      - formal/CarrierStopTraceLength.smt2
+      - verification/carrier_stop_trace_length.py
+      - .github/workflows/carrier-stop-trace-length.yml
+  push:
+    branches: [main]
+    paths:
+      - formal/CarrierStopQuiescenceRank.smt2
+      - formal/CarrierStopTraceLength.smt2
+      - verification/carrier_stop_trace_length.py
+      - .github/workflows/carrier-stop-trace-length.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install solver
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends z3
+      - name: Prove exact abstract trace interval and detect negative controls
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object verification/carrier_stop_trace_length.py)" = f3dbe35b81045e4cbc153a1e1e4c635dd3011fdc
+          z3 -version
+          python3 -I verification/carrier_stop_trace_length.py
+          python3 -I -O verification/carrier_stop_trace_length.py
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'
