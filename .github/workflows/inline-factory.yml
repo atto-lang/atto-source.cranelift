@@ -29,4 +29,8 @@ jobs:
           cargo test --locked inline_factory_tests
           cargo build --locked --bin orescranelift
           bash tests/inline-factory/qualify.sh target/debug/orescranelift tests/inline-factory
+          curl --fail --silent --show-error --location https://raw.githubusercontent.com/atto-lang/atto-platform-conformance/115a6b2407fea3b7ceadadf811c50766f66d4e70/fixtures/inline-factory-scalar-v1/run-capture-identity.mjs -o "$RUNNER_TEMP/capture-identity.mjs"
+          test "$(git hash-object "$RUNNER_TEMP/capture-identity.mjs")" = bbead9202c9afd48bc9de37dbc3d837133a88790
+          cargo build --locked --bin attoc-cranelift
+          node "$RUNNER_TEMP/capture-identity.mjs" cranelift target/debug/attoc-cranelift
           git diff --exit-code HEAD --
