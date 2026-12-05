@@ -237,3 +237,45 @@ pub(crate) fn parse(source: &str) -> Result<Plan, String> {
     p.strict_fixed_arrays = true;
     Reader { p }.parse()
 }
+
+#[derive(Clone,Copy)] pub(crate) enum GrowOp{Add(i64),Read(Index),Write(Index,i64),Size}
+pub(crate) struct GrowPlan{pub(crate) selected:i64,pub(crate) ops:Vec<GrowOp>}
+impl Reader<'_>{
+ fn grow_name(&mut self)->Result<String,String>{
+  let n=self.p.aggregate_name()?;
+  if !matches!(n.as_str(),"selector"|"index"|"slots"|"pair"|"v"|"chosen"){return Err(bad())}Ok(n)
+ }
+ fn growing(&mut self)->Result<GrowPlan,String>{
+  self.word("fnc")?;let selector=self.grow_name()?;self.punct(b'(')?;self.punct(b')')?;self.punct(b':')?;self.word("int")?;self.punct(b'{')?;self.word("return")?;
+  let selected=self.num()?;self.punct(b';')?;self.punct(b'}')?;
+  self.word("pub")?;self.word("fnc")?;self.word("main")?;self.punct(b'(')?;self.punct(b')')?;self.punct(b':')?;self.word("void")?;self.punct(b'{')?;
+  self.word("let")?;self.word("mut")?;self.word("Array")?;self.punct(b'<')?;self.word("int")?;self.punct(b'>')?;
+  let root=self.grow_name()?;if root==selector{return Err(bad())}
+  self.punct(b'=')?;self.word("new")?;self.word("Array")?;self.punct(b'<')?;self.word("int")?;self.punct(b'>')?;self.punct(b'(')?;self.punct(b')')?;self.punct(b';')?;
+  self.word("val")?;self.word("int")?;let binding=self.grow_name()?;if binding==root||binding==selector{return Err(bad())}
+  self.punct(b'=')?;self.word(&selector)?;self.punct(b'(')?;self.punct(b')')?;self.punct(b';')?;
+  let mut ops=Vec::new();
+  while !self.eat_word("return")?{
+   if ops.len()==32{return Err(bad())}
+   let print=self.eat_word("stdio")?;
+   if print{self.punct(b'.')?;self.word("println")?;self.punct(b'(')?;}
+   self.word(&root)?;self.punct(b'.')?;
+   let op=if print&&self.eat_word("size")?{GrowOp::Size}
+   else if !print&&self.eat_word("add")?{self.punct(b'(')?;let v=self.num()?;self.punct(b')')?;GrowOp::Add(v)}
+   else{
+    self.word(if print{"get"}else{"set"})?;self.punct(b'(')?;
+    let i=if self.eat_word(&binding)?{Index::Local}else{Index::Literal(self.num()?)};
+    let op=if print{GrowOp::Read(i)}else{self.punct(b',')?;GrowOp::Write(i,self.num()?)};
+    self.punct(b')')?;op
+   };
+   if print{self.punct(b')')?;}self.punct(b';')?;ops.push(op);
+  }
+  self.punct(b';')?;self.punct(b'}')?;
+  if self.p.current!=Token::End||ops.is_empty(){return Err(bad())}Ok(GrowPlan{selected,ops})
+ }
+}
+pub(crate) fn parse_growing(source:&str)->Result<GrowPlan,String>{
+ if source.len()>65536||source.bytes().any(|b|b>=127||(b<32&&!matches!(b,b'\t'|b'\r'|b'\n'))){return Err(bad())}
+ let mut p=Parser::new(source)?;p.strict_fixed_arrays=true;p.closed_growing_array_profile=true;
+ Reader{p}.growing()
+}
