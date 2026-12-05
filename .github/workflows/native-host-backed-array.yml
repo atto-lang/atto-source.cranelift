@@ -23,7 +23,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
-          test "$(git hash-object 'src/frontend.rs')" = f7eba760f46b192bdd1a5a06e85f6992f80a77a4
+          test "$(git hash-object 'src/frontend.rs')" = 3f554d5e45e886e019fbc8745258e29a8fe2a4c9
           test "$(git hash-object 'src/frontend/sequence_native.rs')" = d936306857f434a291667f8371c5b2cba3b06254
           test "$(git hash-object 'src/sequence_native.rs')" = e4fd77eb61b7597051748b6313a965767f6615ae
           test "$(git hash-object 'src/main.rs')" = e0fa01a7411ce0d1fc841c0fbb469ed90b7d10f9
