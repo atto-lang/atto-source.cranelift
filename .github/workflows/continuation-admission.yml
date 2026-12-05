@@ -22,5 +22,5 @@ jobs:
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
           cargo test --locked --test continuation_admission -- --nocapture | tee "$RUNNER_TEMP/admission.log"
           grep -F 'test unsupported_suspension_in_helpers_cannot_be_erased_before_admission ... ok' "$RUNNER_TEMP/admission.log"
-          grep -E '^test result: ok\. [4-9][0-9]* passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/admission.log"
+          grep -E '^test result: ok\. ([4-9]|[1-9][0-9]+) passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;' "$RUNNER_TEMP/admission.log"
           git diff --exit-code HEAD --
