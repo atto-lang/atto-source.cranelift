@@ -1,7 +1,7 @@
 ; Advisory carrier ranking arithmetic, shared by Rust and Cranelift.
 ; Separate per-tier modulo-m and global modulo-(n-1) mappings.
 ; Abstract theorem only: no Vec construction, topology discovery, or scheduling.
-(set-logic QF_LIA)
+(set-logic ALL)
 (declare-const n Int)
 (declare-const r Int)
 (declare-const a Int)
