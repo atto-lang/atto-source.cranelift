@@ -1,5 +1,6 @@
 //! Fail-closed, bounded *subset* of Oreslang. Not a general Oreslang parser.
 #[path = "frontend/actor_scalar_signature.rs"]
+#[allow(dead_code, reason = "metadata verifier exposed to library hosts but not used by CLI")]
 pub mod actor_scalar_signature;
 #[path = "frontend/attached_scalar_values.rs"]
 pub(crate) mod attached_scalar_values;

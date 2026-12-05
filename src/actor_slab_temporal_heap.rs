@@ -19,9 +19,7 @@ impl State {
         Ok(i)
     }
     fn settle(&mut self,i:usize)->Result<(),Error>{
-        if let Some(s) = &self.slots[i]
-            && s.draining && s.readers == 0 && !s.writer
-        {
+        if let Some(s) = self.slots[i].as_ref().filter(|s| s.draining && s.readers == 0 && !s.writer) {
             self.slab.free_scoped_handle(&s.handle)?;
             self.slots[i] = None;
         }

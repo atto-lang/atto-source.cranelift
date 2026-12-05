@@ -1552,7 +1552,7 @@ pub mod conformance {
                 let w = freed[next() as usize % freed.len()];
                 let r = h.free(word(w));
                 out.push(r.map_or_else(fail, |_| 0));
-                if r.is_ok() && let Some(i) = live.iter().position(|&l| l == w) {
+                if let Some(i) = r.is_ok().then(|| live.iter().position(|&l| l == w)).flatten() {
                     live.swap_remove(i);
                 }
             } else if v <= 11 {
