@@ -60,3 +60,6 @@ mod index_declarations_v1;
 
 /// Compiler-host capture layout arithmetic, not guest dispatch.
 pub mod cleanup_capture_map;
+
+/// Pure phase-locked release arithmetic; not guest scheduler admission.
+pub mod phase_locked_release;
