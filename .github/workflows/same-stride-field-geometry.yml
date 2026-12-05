@@ -1,0 +1,56 @@
+name: Same-stride field geometry proof
+on:
+  pull_request:
+    paths:
+      - 'formal/SameStrideFieldGeometry.smt2'
+      - '.github/workflows/same-stride-field-geometry.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install pinned solver
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/z3-env"
+          printf '%s\n' 'z3-solver==4.13.3.0 --hash=sha256:794843e4946ade1561e40a75ffc1163b45d36b493fd6cc269ad1d6a65bddb8e5' > "$RUNNER_TEMP/z3-requirements.txt"
+          "$RUNNER_TEMP/z3-env/bin/pip" --isolated install --index-url https://pypi.org/simple --no-deps --only-binary=:all: --require-hashes -r "$RUNNER_TEMP/z3-requirements.txt"
+          echo "$RUNNER_TEMP/z3-env/bin" >> "$GITHUB_PATH"
+      - name: Execute exact proof and mutations
+        shell: bash
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/SameStrideFieldGeometry.smt2)" = 0471f807a88de55394333323b708e9cc2cee4781
+          z3 --version | grep -Fx 'Z3 version 4.13.3 - 64 bit'
+          python3 -I - <<'PY'
+          from pathlib import Path
+          import subprocess
+          s=Path('formal/SameStrideFieldGeometry.smt2').read_text()
+          def solve(data):
+              p=subprocess.run(['z3','-in','-smt2'],input=data,text=True,capture_output=True,check=True,timeout=60)
+              r=p.stdout.splitlines()
+              if p.stderr or len(r)!=8 or any(v not in ('sat','unsat') for v in r):
+                  raise RuntimeError('invalid transcript')
+              return r
+          if solve(s)!=['unsat']*5+['sat']*3: raise RuntimeError('baseline')
+          for name,old,new,q in [
+              ('strict-boundary','(<= hi l)','(< hi l)',4),
+              ('wrong-lane','(<= (+ o w) p)','(<= o p)',1),
+              ('ignore-lane','(or index-disjoint lane-disjoint)','index-disjoint',3),
+          ]:
+              if s.count(old)!=1 or solve(s.replace(old,new,1))[q-1]!='sat': raise RuntimeError(name)
+              print('FIELD_GEOMETRY_MUTANT_DETECTED',name)
+          print('FIELD_GEOMETRY_ABSTRACT_PASS 5 UNSAT 3 SAT 3 MUTANTS')
+          PY
+          test -z "$(git status --porcelain --untracked-files=all)"
