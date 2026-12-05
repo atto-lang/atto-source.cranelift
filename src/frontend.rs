@@ -4968,8 +4968,14 @@ mod inline_factory_tests{
     }
 }
 
+#[path = "frontend/value_recur.rs"]
+mod value_recur;
+
 pub fn parse(text: &str) -> Result<Program, String> {
     validate_source_envelope(text)?;
+    if let Some(result) = value_recur::admit(text) {
+        return result;
+    }
     // Dispatch only after the ordinary lexer has authenticated the prefix.
     if let Ok(parser) = Parser::new(text) {
         if parser.current == Token::Word("const") && parser.next_significant_word_is("Pattern") {
