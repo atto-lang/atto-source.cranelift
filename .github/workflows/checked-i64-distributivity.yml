@@ -1,0 +1,25 @@
+name: Checked i64 distributivity and eager elimination guard
+on:
+  pull_request:
+    paths: ['formal/CheckedI64Distributivity.smt2', '.github/workflows/checked-i64-distributivity.yml']
+  push:
+    branches: [main]
+    paths: ['formal/CheckedI64Distributivity.smt2', '.github/workflows/checked-i64-distributivity.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends z3
+      - name: Verify model identity and ordered proof transcript
+        run: |
+          set -euo pipefail
+          test "$(git hash-object formal/CheckedI64Distributivity.smt2)" = 4534e9b3ca56856ba7ea02074fd67149068645a2
+          timeout 60s z3 formal/CheckedI64Distributivity.smt2 | tee "$RUNNER_TEMP/proof.log"
+          printf '%s\n' unsat unsat unsat unsat sat sat sat sat sat | diff - "$RUNNER_TEMP/proof.log"
+          git diff --exit-code HEAD --
