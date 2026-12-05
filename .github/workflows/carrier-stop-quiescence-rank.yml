@@ -1,10 +1,10 @@
 name: Carrier STOP quiescence ranking
 on:
   pull_request:
-    paths: ['formal/CarrierStopQuiescenceRank.smt2', '.github/workflows/carrier-stop-quiescence-rank.yml']
+    paths: ['formal/CarrierStopQuiescenceRank.smt2', 'verification/carrier_stop_rank_mutations.py', '.github/workflows/carrier-stop-quiescence-rank.yml']
   push:
     branches: [main]
-    paths: ['formal/CarrierStopQuiescenceRank.smt2', '.github/workflows/carrier-stop-quiescence-rank.yml']
+    paths: ['formal/CarrierStopQuiescenceRank.smt2', 'verification/carrier_stop_rank_mutations.py', '.github/workflows/carrier-stop-quiescence-rank.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -31,5 +31,8 @@ jobs:
           test ! -s "$RUNNER_TEMP/stop-rank.err"
           cat "$RUNNER_TEMP/stop-rank.log"
           { for i in {1..10}; do echo unsat; done; for i in {1..7}; do echo sat; done; } | diff - "$RUNNER_TEMP/stop-rank.log"
+          test "$(git hash-object verification/carrier_stop_rank_mutations.py)" = 9a0c653e8d6d3d2501664d1b7a86a310072c13a2
+          python3 verification/carrier_stop_rank_mutations.py
+          python3 -O verification/carrier_stop_rank_mutations.py
           test -z "$(git status --porcelain --untracked-files=all)"
           git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'
