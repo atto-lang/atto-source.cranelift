@@ -417,7 +417,10 @@ fn run() -> Result<(), String> {
             return Err("E_SEQUENCE_PROFILE: expected .atto and no arguments".into());
         }
         let object = sequence_native::emit_growing_host(source)?;
-        return std::io::stdout().lock().write_all(&object).map_err(|e| e.to_string());
+        return std::io::stdout()
+            .lock()
+            .write_all(&object)
+            .map_err(|e| e.to_string());
     }
     if mode == "emit-sequence-object" || mode == "emit-sequence-heap32-object-v1" {
         if !values.is_empty() || path.extension().and_then(|x| x.to_str()) != Some("atto") {

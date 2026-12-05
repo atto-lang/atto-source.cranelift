@@ -183,7 +183,7 @@ int32_t oreslang_scalar_entry(int64_t a,int64_t b,int64_t c,int64_t d,int64_t *o
     }
     // Constant-only projection plus parameter-dependent controls, all
     // compiled to native object code and executed without a JIT.
-    let mut guests=0;
+    let mut guests = 0;
     for (body, expected, input_dependent) in [
         ("const r={:};return 42;", "42", false),
         ("const Record r={:};return 42;", "42", false),
@@ -358,10 +358,13 @@ int32_t oreslang_scalar_entry(int64_t a,int64_t b,int64_t c,int64_t d,int64_t *o
                 .unwrap()
                 .success()
         );
-        guests+=1;
+        guests += 1;
     }
-    assert_eq!(guests,25);
-    println!("CRANELIFT_AGGREGATE_REENTRY_PASS guests={guests} invocations={} allocation_controls=12",guests*1024);
+    assert_eq!(guests, 25);
+    println!(
+        "CRANELIFT_AGGREGATE_REENTRY_PASS guests={guests} invocations={} allocation_controls=12",
+        guests * 1024
+    );
     for (source, diagnostic) in [
         (
             "pub fnc main():int { const r={:,}; return 0; }",
