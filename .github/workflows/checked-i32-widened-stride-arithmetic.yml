@@ -34,6 +34,30 @@ jobs:
           test ! -s "$RUNNER_TEMP/stride.err"
           printf '%s\n' unsat unsat unsat unsat unsat sat sat sat unsat unsat sat | diff - "$RUNNER_TEMP/stride.out"
           cat "$RUNNER_TEMP/stride.out"
+          python3 - "$model" "$RUNNER_TEMP" <<'PY'
+          from pathlib import Path
+          import subprocess, sys
+          base = Path(sys.argv[1]).read_text()
+          scratch = Path(sys.argv[2])
+          mutants = [
+              ('narrow_negation_bound', '(> delta 2147483648)', '(> delta 2147483647)', 0),
+              ('missing_product_lower_bound', '(<= q p)', 'true', 2),
+              ('missing_remainder_upper_bound', '(< r m)', 'true', 3),
+              ('cap_65', '(<= k 64)', '(<= k 65)', 8),
+              ('narrow_terminal_sum', '(> (+ s (* k delta)) 139586437119)', '(> (+ s (* k delta)) 139586437118)', 9),
+          ]
+          for name, old, new, index in mutants:
+              if base.count(old) != 1:
+                  raise RuntimeError(f'nonunique mutation target: {name}')
+              target = scratch / (name + '.smt2')
+              target.write_text(base.replace(old, new))
+              run = subprocess.run(['z3', '-smt2', str(target)], capture_output=True, text=True, timeout=60, check=True)
+              out = run.stdout.splitlines()
+              if run.stderr or len(out) != 11 or any(x not in ('sat', 'unsat') for x in out) or out[index] != 'sat':
+                  raise RuntimeError(f'mutation not cleanly detected: {name}: {run.stderr} {out}')
+              print(f'WIDENED_STRIDE_MUTANT_DETECTED {name} query={index+1}')
+          print('WIDENED_STRIDE_MUTATION_PASS detected=5')
+          PY
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           test -z "$(git status --porcelain --untracked-files=all)"
           echo 'WIDENED_STRIDE_ABSTRACT_ARITHMETIC_PASS obligations=7 controls=4'
