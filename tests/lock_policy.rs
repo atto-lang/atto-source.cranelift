@@ -108,6 +108,7 @@ fn parse_manifest(text: &str) -> Result<(String, String, BTreeMap<String, String
     let mut direct = BTreeMap::new();
     let mut dev_fast = BTreeMap::new();
     let mut saw_dev_fast = false;
+    let mut bins: Vec<BTreeMap<String, String>> = Vec::new();
     for raw in text.lines() {
         let line = raw.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -118,6 +119,10 @@ fn parse_manifest(text: &str) -> Result<(String, String, BTreeMap<String, String
                 "[package]" => "package",
                 "[dependencies]" => "dependencies",
                 "[profile.release]" => "profile",
+                "[[bin]]" if bins.len() < 2 => {
+                    bins.push(BTreeMap::new());
+                    "bin"
+                }
                 "[profile.dev-fast]" if !saw_dev_fast => {
                     saw_dev_fast = true;
                     "dev-fast"
@@ -140,6 +145,19 @@ fn parse_manifest(text: &str) -> Result<(String, String, BTreeMap<String, String
                 }
             }
             "package" | "profile" => {}
+            "bin" => {
+                if !matches!(key, "name" | "path" | "test" | "bench") {
+                    return Err("unapproved binary field".into());
+                }
+                if bins
+                    .last_mut()
+                    .ok_or("binary field without table")?
+                    .insert(key.into(), value.into())
+                    .is_some()
+                {
+                    return Err("duplicate binary field".into());
+                }
+            }
             "dev-fast" => {
                 if dev_fast.insert(key.to_owned(), value.to_owned()).is_some() {
                     return Err("duplicate dev-fast profile field".into());
@@ -151,6 +169,25 @@ fn parse_manifest(text: &str) -> Result<(String, String, BTreeMap<String, String
                 }
             }
             _ => return Err("manifest field outside approved section".into()),
+        }
+    }
+    if !bins.is_empty() {
+        // Only the existing two backend entry points are admitted. This is not
+        // permission to add arbitrary executables, build flags or dependencies.
+        let expected = vec![
+            BTreeMap::from([
+                ("name".to_owned(), "\"orescranelift\"".to_owned()),
+                ("path".to_owned(), "\"src/main.rs\"".to_owned()),
+            ]),
+            BTreeMap::from([
+                ("name".to_owned(), "\"attoc-cranelift\"".to_owned()),
+                ("path".to_owned(), "\"src/attoc_cranelift.rs\"".to_owned()),
+                ("test".to_owned(), "false".to_owned()),
+                ("bench".to_owned(), "false".to_owned()),
+            ]),
+        ];
+        if bins != expected {
+            return Err("unapproved binary declarations".into());
         }
     }
     if saw_dev_fast {
@@ -472,5 +509,36 @@ overflow-checks = true
         format!("{profile}{profile}"),
     ] {
         assert!(validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{changed}")).is_err());
+    }
+}
+
+#[test]
+fn binary_alias_tables_are_exact_and_cannot_admit_new_targets() {
+    let bins = r#"
+[[bin]]
+name = "orescranelift"
+path = "src/main.rs"
+[[bin]]
+name = "attoc-cranelift"
+path = "src/attoc_cranelift.rs"
+test = false
+bench = false
+"#;
+    assert_eq!(
+        validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{bins}")),
+        Ok(3)
+    );
+    for altered in [
+        bins.replace("src/main.rs", "src/other.rs"),
+        bins.replace("attoc-cranelift", "extra-compiler"),
+        bins.replace("test = false", "test = true"),
+        bins.replace("bench = false", "bench = true"),
+        bins.replace("bench = false", "bench = false\nrequired-features = [\"extra\"]"),
+        bins.replace("bench = false", "bench = false\nbench = false"),
+        bins.replace("bench = false", ""),
+        format!("{bins}[[bin]]\nname = \"extra\"\npath = \"src/extra.rs\"\n"),
+        bins.split("[[bin]]").nth(1).map(|b| format!("[[bin]]{b}")).unwrap(),
+    ] {
+        assert!(validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{altered}")).is_err());
     }
 }
