@@ -1,5 +1,6 @@
 //! Opt-in unary signed-i32 native profile. No implicit widening, calls,
-//! allocation, static admission, or general frontend support.
+//! allocation, or general frontend support.
+mod admission;
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{AbiParam, Block, InstBuilder, TrapCode, Value, types};
 use cranelift_codegen::settings::{self, Configurable};
@@ -345,13 +346,16 @@ fn condition(
     }
     Ok(())
 }
-pub fn emit(source: &str) -> Result<Vec<u8>> {
+pub fn emit(source: &str, static_admission: bool) -> Result<Vec<u8>> {
     let p = Parser {
         tokens: tokenize(source)?,
         at: 0,
         names: BTreeSet::new(),
     }
     .parse()?;
+    if static_admission {
+        admission::admit(&p)?;
+    }
     let mut flags = settings::builder();
     flags.set("is_pic", "true").map_err(|e| e.to_string())?;
     let isa = cranelift_native::builder()

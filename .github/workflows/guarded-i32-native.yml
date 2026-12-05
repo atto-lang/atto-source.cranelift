@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'src/guarded_i32.rs'
+      - 'src/guarded_i32/**'
       - 'src/main.rs'
       - 'tests/checked_i32_guarded_native.mjs'
       - 'tests/fixtures/checked-i32-guarded-guest-v1.json'
@@ -29,5 +30,6 @@ jobs:
           cargo build --locked --bin orescranelift
           node tests/checked_i32_guarded_native.mjs target/debug/orescranelift
           cargo test --locked --test checked_i64_shared_corpus --test checked_u64_aot
+          cargo test --locked --bin orescranelift guarded_i32::admission::tests::concrete_guard_paths_are_contained
           cargo fmt --all -- --check
           git diff --exit-code HEAD --
