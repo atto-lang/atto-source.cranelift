@@ -592,13 +592,66 @@ mod tests {
         }
         fs::read(bin).map_err(|e| e.to_string())
     }
+    // Test fixture only: another test's fork may transiently inherit the
+    // writable file description before exec closes its CLOEXEC descriptor.
+    // Never retry a launched guest, a nonzero exit, or another OS error.
+    fn execute_fixture(
+        bin: &Path,
+        mut on_busy: impl FnMut(),
+    ) -> std::io::Result<std::process::ExitStatus> {
+        for _ in 0..100 {
+            match Command::new(bin).status() {
+                Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                    on_busy();
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                result => return result,
+            }
+        }
+        Command::new(bin).status()
+    }
+
     fn execute(bytes: &[u8], expected: i32) {
         use std::os::unix::fs::PermissionsExt;
         let t = temp();
         let bin = t.0.join("guest");
         fs::write(&bin, bytes).unwrap();
         fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).unwrap();
-        assert_eq!(Command::new(bin).status().unwrap().code(), Some(expected));
+        assert_eq!(
+            execute_fixture(&bin, || {}).unwrap().code(),
+            Some(expected)
+        );
+    }
+
+    #[test]
+    fn executable_fixture_recovers_only_from_busy_writer() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = temp();
+        let source = t.0.join("exit.c");
+        let bin = t.0.join("guest");
+        fs::write(&source, "int main(void){return 42;}").unwrap();
+        assert!(
+            Command::new("cc")
+                .arg(&source)
+                .arg("-o")
+                .arg(&bin)
+                .status()
+                .unwrap()
+                .success()
+        );
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).unwrap();
+        let mut writer = Some(fs::OpenOptions::new().write(true).open(&bin).unwrap());
+        let mut retries = 0;
+        let result = execute_fixture(&bin, || {
+            retries += 1;
+            drop(writer.take());
+        })
+        .unwrap();
+        assert_eq!(retries, 1);
+        assert_eq!(result.code(), Some(42));
+        let missing = t.0.join("missing");
+        let error = execute_fixture(&missing, || panic!("unexpected retry")).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
     }
     // Exercise the actual production raw encoder, not a duplicate encoder.
     // These are structural shapes, not claims of source-language admission.

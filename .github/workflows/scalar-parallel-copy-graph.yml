@@ -1,0 +1,39 @@
+name: General scalar parallel-copy reference and preservation
+on:
+  push:
+    paths: ['formal/ScalarParallelCopyGraph.mjs', 'formal/ScalarParallelCopyPreservation.smt2', '.github/workflows/scalar-parallel-copy-graph.yml']
+  pull_request:
+    paths: ['formal/ScalarParallelCopyGraph.mjs', 'formal/ScalarParallelCopyPreservation.smt2', '.github/workflows/scalar-parallel-copy-graph.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install solver
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends z3
+      - name: Replay exact graph reference and symbolic local lemmas
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git hash-object formal/ScalarParallelCopyGraph.mjs)" = 02109ecb2536ba6e1308dd98b1af0f074749c9c2
+          test "$(git hash-object formal/ScalarParallelCopyPreservation.smt2)" = 550de7816651f9fa0fe58ff45f39389b3eb6ac9f
+          timeout 90s node formal/ScalarParallelCopyGraph.mjs > "$RUNNER_TEMP/graph.out" 2> "$RUNNER_TEMP/graph.err"
+          test ! -s "$RUNNER_TEMP/graph.err"
+          printf '%s\n' '{"cases":126126,"cycles":55295,"multiple":3258,"fanout":111000,"maxSaves":3,"maxPeak":1,"mutantLost":55295}' | diff - "$RUNNER_TEMP/graph.out"
+          cat "$RUNNER_TEMP/graph.out"
+          timeout 60s z3 formal/ScalarParallelCopyPreservation.smt2 > "$RUNNER_TEMP/proof.out" 2> "$RUNNER_TEMP/proof.err"
+          test ! -s "$RUNNER_TEMP/proof.err"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat sat sat sat | diff - "$RUNNER_TEMP/proof.out"
+          cat "$RUNNER_TEMP/proof.out"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'

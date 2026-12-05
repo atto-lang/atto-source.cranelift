@@ -3,16 +3,10 @@
 //! compiler and toolchain identities, current pins and master keys.
 //! No guest access, automatic registry trust or default CLI cache activation.
 
-pub mod backend;
-/// Host-only serialized task polling meter; no guest checkpoint lowering.
-pub mod host_cooperation_gate;
-/// Bounded lifetime host solver; not guest admission.
-pub mod lifetime_regions_v1;
 /// Pinned Rust host allocator substrate; not guest integration.
 pub mod actor_slab_heap;
 pub mod actor_slab_temporal_heap;
-/// Restricted compiler-host identity-aware temporal CFG analysis.
-pub mod temporal_identity_plan_v2;
+pub mod backend;
 pub mod compiler_artifact_receipt;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod compiler_artifact_store;
@@ -22,12 +16,18 @@ mod compiler_cache_key_policy;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod compiler_cache_ledger;
 pub mod frontend;
+/// Host-only serialized task polling meter; no guest checkpoint lowering.
+pub mod host_cooperation_gate;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub mod incremental_native;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub mod incremental_object;
 pub mod isolate;
+/// Bounded lifetime host solver; not guest admission.
+pub mod lifetime_regions_v1;
 pub mod sha256;
+/// Restricted compiler-host identity-aware temporal CFG analysis.
+pub mod temporal_identity_plan_v2;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub use compiler_artifact_store::{
     authority::Authority,
@@ -60,3 +60,12 @@ mod index_declarations_v1;
 
 /// Compiler-host capture layout arithmetic, not guest dispatch.
 pub mod cleanup_capture_map;
+
+/// Pure phase-locked release arithmetic; not guest scheduler admission.
+pub mod phase_locked_release;
+
+/// Serialized host periodic cursor; no guest admission.
+pub mod phase_locked_interval;
+
+/// Trusted serialized virtual timer queue; not guest scheduling.
+pub mod virtual_timer_host;

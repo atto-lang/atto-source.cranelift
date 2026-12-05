@@ -600,3 +600,7 @@ mod tests {
         assert!(fence.retirement_ready());
     }
 }
+
+#[cfg(test)]
+#[path = "select_continuation_identity_tests.rs"]
+mod receipt_identity_tests;

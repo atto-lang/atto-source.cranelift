@@ -1,0 +1,56 @@
+name: Arbitrary iovec prefix conservation
+on:
+  pull_request:
+    paths:
+      - 'formal/ArbitraryPrefixAccounting.smt2'
+      - '.github/workflows/arbitrary-prefix-accounting.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute exact source proof and reject mutants
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/ArbitraryPrefixAccounting.smt2)" = 98ed086aba220b8de8e349d445cc14a7099aae39
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          node --input-type=module - <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          import {spawnSync} from 'node:child_process';
+          const source=fs.readFileSync('formal/ArbitraryPrefixAccounting.smt2','utf8');
+          function run(input) {
+            const r=spawnSync('z3',['-in'],{input,encoding:'utf8',timeout:30000});
+            assert.equal(r.status,0); assert.equal(r.stderr,'');
+            const out=r.stdout.trim().split(/\r?\n/);
+            assert.equal(out.length,16); assert(out.every(x=>x==='sat'||x==='unsat'));
+            return out;
+          }
+          assert.deepEqual(run(source),[...Array(11).fill('unsat'),...Array(5).fill('sat')]);
+          const mutants=[
+            ['unclamped','(ite (>= p w) (- p w) 0)','(- p w)',2],
+            ['off_by_one','(ite (>= p w) (- p w) 0)','(ite (>= p w) (+ 1 (- p w)) 0)',7],
+            ['skip_consumption','(- (R (+ p l) w) (R p w))','l',2],
+            ['reverse_segment','(- (R (+ p l) w) (R p w))','(- (R p w) (R (+ p l) w))',1]
+          ];
+          for(const [name,old,replacement,query] of mutants) {
+            assert.equal(source.split(old).length,2);
+            assert.equal(run(source.replace(old,()=>replacement))[query-1],'sat');
+            console.log('MUTANT_DETECTED '+name);
+          }
+          console.log('ARBITRARY_PREFIX_ACCOUNTING_PASS unsat=11 sat=5 mutations=4');
+          JS
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'

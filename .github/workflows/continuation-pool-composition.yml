@@ -1,0 +1,31 @@
+name: Cranelift host continuation pool composition
+on:
+  pull_request:
+    paths: ['verification/continuation_pool_composition.rs', '.github/workflows/continuation-pool-composition.yml', 'src/select_continuation_fence.rs', 'src/multi_pool_reservation_ledger_v1.rs']
+  push:
+    branches: [main]
+    paths: ['verification/continuation_pool_composition.rs', '.github/workflows/continuation-pool-composition.yml', 'src/select_continuation_fence.rs', 'src/multi_pool_reservation_ledger_v1.rs']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute actual host ledgers in debug and optimized modes
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          for opt in 0 3; do
+            rustc --edition=2021 -D warnings -C opt-level="$opt" -C overflow-checks=yes verification/continuation_pool_composition.rs -o "$RUNNER_TEMP/composition"
+            "$RUNNER_TEMP/composition" | tee "$RUNNER_TEMP/opt-$opt"
+            grep -Fx 'RUST_HOST_POOL_COMPOSITION_PASS histories=9814 operations=108584 capacity_probes=217168 denied=31556 refunds=10556 quarantines=9072' "$RUNNER_TEMP/opt-$opt"
+          done
+          diff -u "$RUNNER_TEMP/opt-0" "$RUNNER_TEMP/opt-3"
+          git diff --exit-code HEAD --
