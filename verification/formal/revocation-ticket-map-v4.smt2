@@ -34,8 +34,9 @@
  (ite admit (store tickets idx (+ issued 1)) (ite release (store tickets idx 0) tickets)))
 (define-fun issued2 () Int (ite admit (+ issued 1) issued))
 (define-fun closing2 () Bool (or closing close))
-; 1: initial local invariant at arbitrary a, no transition assumptions.
-(push)(assert (>= n 0))(assert (not (local ((as const (Array Int Int)) 0) ((as const (Array Int Int)) 0) 0 a)))(check-sat)(pop)
+; 1: zero initialization at arbitrary a,b implies local and pair invariants.
+; Pointwise formulation also works in Z3 4.8.12's QF_AUFLIA fragment.
+(push)(assert (>= n 0))(assert (= (select phase a) 0))(assert (= (select tickets a) 0))(assert (= (select phase b) 0))(assert (= (select tickets b) 0))(assert (not (and (local phase tickets 0 a) (local phase tickets 0 b) (unique phase tickets a b))))(check-sat)(pop)
 (assert (and (>= n 0) (<= 0 issued) (<= issued bound)))
 (assert (local phase tickets issued a))
 (assert (local phase tickets issued b))
