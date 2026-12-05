@@ -1,0 +1,40 @@
+name: Scalar block path reference and induction
+on:
+  pull_request:
+    paths: ['formal/ScalarBlockMirFiveBlockReference.mjs', 'formal/ScalarBlockMirPathInduction.smt2', '.github/workflows/scalar-block-path-reference.yml']
+  push:
+    branches: [main]
+    paths: ['formal/ScalarBlockMirFiveBlockReference.mjs', 'formal/ScalarBlockMirPathInduction.smt2', '.github/workflows/scalar-block-path-reference.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact path reference and symbolic obligations
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git hash-object formal/ScalarBlockMirFiveBlockReference.mjs)" = 9fd4a3fd697f48ae0fec936e97b0e29c994a5de0
+          test "$(git hash-object formal/ScalarBlockMirPathInduction.smt2)" = e2cbc378bd8903012cf7dff12ea8c5b97dc9de80
+          timeout 60s node formal/ScalarBlockMirFiveBlockReference.mjs > "$RUNNER_TEMP/path-ref.out" 2> "$RUNNER_TEMP/path-ref.err"
+          test ! -s "$RUNNER_TEMP/path-ref.err"
+          printf '%s\n' '{"configurations":183456,"accepted":30464,"rejected":152992,"paths":515904,"mutants":{"sum":30432,"omitTerminator":30464,"omitInvocation":30464,"ignoreUnreachable":152992}}' | diff - "$RUNNER_TEMP/path-ref.out"
+          cat "$RUNNER_TEMP/path-ref.out"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          timeout 60s z3 formal/ScalarBlockMirPathInduction.smt2 > "$RUNNER_TEMP/path-proof.out" 2> "$RUNNER_TEMP/path-proof.err"
+          test ! -s "$RUNNER_TEMP/path-proof.err"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat sat sat | diff - "$RUNNER_TEMP/path-proof.out"
+          cat "$RUNNER_TEMP/path-proof.out"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
