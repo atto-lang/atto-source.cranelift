@@ -1,10 +1,10 @@
 name: Cleanup capture ordinal parity
 on:
   pull_request:
-    paths: ['verification/cleanup-ordinal/**','.github/workflows/cleanup-ordinal-parity.yml']
+    paths: ['src/cleanup_capture_map.rs','verification/cleanup-ordinal/**','.github/workflows/cleanup-ordinal-parity.yml']
   push:
     branches: [main]
-    paths: ['verification/cleanup-ordinal/**','.github/workflows/cleanup-ordinal-parity.yml']
+    paths: ['src/cleanup_capture_map.rs','verification/cleanup-ordinal/**','.github/workflows/cleanup-ordinal-parity.yml']
 permissions:
   contents: read
 jobs:
