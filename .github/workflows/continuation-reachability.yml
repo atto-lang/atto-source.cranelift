@@ -1,0 +1,30 @@
+name: Formal continuation exact reachability
+on:
+  pull_request:
+    paths:
+      - 'formal/ContinuationPinProtocol.smt2'
+      - 'formal/verify_continuation_reachability.py'
+      - '.github/workflows/continuation-reachability.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'formal/ContinuationPinProtocol.smt2'
+      - 'formal/verify_continuation_reachability.py'
+      - '.github/workflows/continuation-reachability.yml'
+permissions:
+  contents: read
+jobs:
+  reachability:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify exact state and transition graph
+        run: |
+          set -euo pipefail
+          test "$(git hash-object formal/verify_continuation_reachability.py)" = 22e2087ef2f5633b0226a64037f42ed220f95ac9
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          python3 -I formal/verify_continuation_reachability.py --model formal/ContinuationPinProtocol.smt2
