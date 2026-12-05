@@ -1,0 +1,33 @@
+name: Guarded i32 actual native object profile
+on:
+  pull_request:
+    paths:
+      - 'src/guarded_i32.rs'
+      - 'src/main.rs'
+      - 'tests/checked_i32_guarded_native.mjs'
+      - 'tests/fixtures/checked-i32-guarded-guest-v1.json'
+      - '.github/workflows/guarded-i32-native.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Build and execute independent native guests
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          ulimit -c 0
+          cargo build --locked --bin orescranelift
+          node tests/checked_i32_guarded_native.mjs target/debug/orescranelift
+          cargo test --locked --test checked_i64_shared_corpus --test checked_u64_aot
+          cargo fmt --all -- --check
+          git diff --exit-code HEAD --
