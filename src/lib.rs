@@ -66,3 +66,6 @@ pub mod phase_locked_release;
 
 /// Serialized host periodic cursor; no guest admission.
 pub mod phase_locked_interval;
+
+/// Trusted serialized virtual timer queue; not guest scheduling.
+pub mod virtual_timer_host;
