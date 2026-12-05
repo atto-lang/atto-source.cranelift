@@ -1,10 +1,10 @@
 name: Carrier startup rollback induction
 on:
   pull_request:
-    paths: ['formal/CarrierStartupRollbackInduction.smt2', '.github/workflows/carrier-startup-rollback-induction.yml']
+    paths: ['formal/CarrierStartupRollbackInduction.smt2', 'verification/carrier_startup_rollback_mutations.py', '.github/workflows/carrier-startup-rollback-induction.yml']
   push:
     branches: [main]
-    paths: ['formal/CarrierStartupRollbackInduction.smt2', '.github/workflows/carrier-startup-rollback-induction.yml']
+    paths: ['formal/CarrierStartupRollbackInduction.smt2', 'verification/carrier_startup_rollback_mutations.py', '.github/workflows/carrier-startup-rollback-induction.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -27,8 +27,12 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           test "$(git hash-object formal/CarrierStartupRollbackInduction.smt2)" = b4df6c743ec40af2c4eb038db8aef5c854adec4f
           z3 -version
-          timeout 60s z3 -smt2 formal/CarrierStartupRollbackInduction.smt2 | tee "$RUNNER_TEMP/startup-induction-results"
+          timeout 60s z3 -smt2 formal/CarrierStartupRollbackInduction.smt2 2> "$RUNNER_TEMP/startup-induction-errors" | tee "$RUNNER_TEMP/startup-induction-results"
+          test ! -s "$RUNNER_TEMP/startup-induction-errors"
           { for i in {1..8}; do echo unsat; done; for i in {1..8}; do echo sat; done; } > "$RUNNER_TEMP/startup-induction-expected"
           diff -u "$RUNNER_TEMP/startup-induction-expected" "$RUNNER_TEMP/startup-induction-results"
+          test "$(git hash-object verification/carrier_startup_rollback_mutations.py)" = aa8fd2b6478a90e706a42a74f1d7de21322288ac
+          python3 verification/carrier_startup_rollback_mutations.py
+          python3 -O verification/carrier_startup_rollback_mutations.py
           test -z "$(git status --porcelain --untracked-files=all)"
           git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'
