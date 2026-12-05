@@ -1,0 +1,37 @@
+name: Cooperation callback commit proof (abstract)
+on:
+  pull_request:
+    paths: ['formal/cooperation-callback-commit-v1/model.smt2', 'formal/cooperation-callback-commit-v1/mutations.mjs', '.github/workflows/cooperation-callback-commit-v1.yml']
+  push:
+    branches: [main]
+    paths: ['formal/cooperation-callback-commit-v1/model.smt2', 'formal/cooperation-callback-commit-v1/mutations.mjs', '.github/workflows/cooperation-callback-commit-v1.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install Z3
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends z3
+      - name: Check exact proof and strict transcript
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/cooperation-callback-commit-v1/model.smt2)" = 4c069d6ab677c17187144d1d6f771b8a5c34f5fe
+          z3 -version
+          timeout 60s z3 -smt2 formal/cooperation-callback-commit-v1/model.smt2 > "$RUNNER_TEMP/callback.log" 2> "$RUNNER_TEMP/callback.err"
+          test ! -s "$RUNNER_TEMP/callback.err"
+          cat "$RUNNER_TEMP/callback.log"
+          { for i in {1..7}; do echo unsat; done; for i in {1..6}; do echo sat; done; } | diff - "$RUNNER_TEMP/callback.log"
+          test "$(git hash-object formal/cooperation-callback-commit-v1/mutations.mjs)" = 476ae81d2bfd16679104b292d3d14e68387deaaa
+          node formal/cooperation-callback-commit-v1/mutations.mjs
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'
