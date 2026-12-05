@@ -203,7 +203,12 @@ mod final_generation_loom {
             assert_eq!(ledger.used(), Ok(0));
             assert_eq!(ledger.reserve(1).unwrap_err(), LedgerError::Exhausted);
             let state = ledger.state.lock().unwrap();
-            assert!(state.entries.iter().all(|e| e.generation == u64::MAX && e.charge == 0));
+            assert!(
+                state
+                    .entries
+                    .iter()
+                    .all(|e| e.generation == u64::MAX && e.charge == 0)
+            );
         });
     }
 }
