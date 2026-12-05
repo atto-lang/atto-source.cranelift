@@ -1,10 +1,10 @@
 name: Checked i64 reassociation guard
 on:
   pull_request:
-    paths: ['formal/CheckedI64Reassociation.smt2', '.github/workflows/checked-i64-reassociation.yml']
+    paths: ['formal/CheckedI64Reassociation.smt2', 'verification/checked_i64_reassociation_reference.cpp', '.github/workflows/checked-i64-reassociation.yml']
   push:
     branches: [main]
-    paths: ['formal/CheckedI64Reassociation.smt2', '.github/workflows/checked-i64-reassociation.yml']
+    paths: ['formal/CheckedI64Reassociation.smt2', 'verification/checked_i64_reassociation_reference.cpp', '.github/workflows/checked-i64-reassociation.yml']
 permissions:
   contents: read
 jobs:
@@ -20,6 +20,37 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git hash-object formal/CheckedI64Reassociation.smt2)" = a3b5c583d47e310bd77019fa1f39abc7a61c405e
-          timeout 60s z3 formal/CheckedI64Reassociation.smt2 | tee "$RUNNER_TEMP/proof.log"
+          timeout 60s z3 formal/CheckedI64Reassociation.smt2 2> "$RUNNER_TEMP/proof.err" | tee "$RUNNER_TEMP/proof.log"
+          test ! -s "$RUNNER_TEMP/proof.err"
           printf '%s\n' unsat unsat unsat unsat sat sat sat sat sat sat | diff - "$RUNNER_TEMP/proof.log"
           git diff --exit-code HEAD --
+  native-reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [g++, clang++]
+        mode: [optimized, sanitized]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Native checked addition against wide mathematical oracle
+        env:
+          CXX: ${{ matrix.compiler }}
+          MODE: ${{ matrix.mode }}
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git hash-object verification/checked_i64_reassociation_reference.cpp)" = 42a87b6fc30f756abef7f30e6cb1cecf4e8fef71
+          flags=(-O2 -DNDEBUG)
+          if [[ "$MODE" == sanitized ]]; then
+            flags=(-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-pie -no-pie)
+          fi
+          "$CXX" -std=c++20 -Wall -Wextra -Werror "${flags[@]}" verification/checked_i64_reassociation_reference.cpp -o "$RUNNER_TEMP/reassociation"
+          ASAN_OPTIONS=detect_leaks=1 timeout 120s "$RUNNER_TEMP/reassociation" | tee "$RUNNER_TEMP/native.log"
+          printf '%s\n' 'REASSOCIATION_REFERENCE_PASS i8 cases=16777216 erase=1398016 introduce=1398016 final_only=1398016 ordinal=2796288' 'REASSOCIATION_REFERENCE_PASS i64 cases=103375 erase=8698 introduce=8676 final_only=8698 ordinal=17052' | diff - "$RUNNER_TEMP/native.log"
+          test -z "$(git status --porcelain --untracked-files=all)"
