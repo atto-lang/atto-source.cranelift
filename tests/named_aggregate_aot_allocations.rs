@@ -360,7 +360,7 @@ int32_t oreslang_scalar_entry(int64_t a,int64_t b,int64_t c,int64_t d,int64_t *o
         );
         guests+=1;
     }
-    assert_eq!(guests,24);
+    assert_eq!(guests,25);
     println!("CRANELIFT_AGGREGATE_REENTRY_PASS guests={guests} invocations={} allocation_controls=12",guests*1024);
     for (source, diagnostic) in [
         (
