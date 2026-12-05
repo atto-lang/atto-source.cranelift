@@ -36,9 +36,9 @@ jobs:
             awk '$0 !~ /^(sat|unsat)$/ {bad=1} END {exit (bad || NR != 21)}' "$1"
           }
           solve() {
-            timeout 60s z3 -smt2 "$1" > "$2" 2> "$2.stderr"
-            test ! -s "$2.stderr"
-            shape "$2"
+            if ! timeout 60s z3 -smt2 "$1" > "$2" 2> "$2.stderr"; then cat "$2" "$2.stderr" >&2; return 1; fi
+            if test -s "$2.stderr"; then cat "$2.stderr" >&2; return 1; fi
+            if ! shape "$2"; then cat "$2" >&2; return 1; fi
           }
           solve "$model" "$scratch/base"
           { for i in $(seq 1 15); do echo unsat; done; for i in $(seq 1 6); do echo sat; done; } > "$scratch/expected"
