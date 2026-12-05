@@ -2839,7 +2839,12 @@ impl<'a> Parser<'a> {
         if self.current == Token::UnicodeNot {
             return Err(format!(
                 "unexpected token at byte {}",
-                self.pos - if self.input[..self.pos].ends_with('¬') { 2 } else { 1 }
+                self.pos
+                    - if self.input[..self.pos].ends_with('¬') {
+                        2
+                    } else {
+                        1
+                    }
             ));
         }
         Ok(lhs)
