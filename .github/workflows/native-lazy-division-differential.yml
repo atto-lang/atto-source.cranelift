@@ -20,10 +20,10 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           test "$(git write-tree)" = "$(git rev-parse HEAD^{tree})"
-          test "$(git hash-object tests/research-lazy-division-guest.mjs)" = 5c3792513c94c565b5489e13fed49515a5fac07b
+          test "$(git hash-object tests/research-lazy-division-guest.mjs)" = 2247a0d6b69771311fc3f1ac3f358ec6a92d7875
           test "$(git hash-object tests/fixtures/research-lazy-division-corpus-v1.json)" = 327ce5e87e0dfee41702c7595cf422ecccd1ba40
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
           cargo build --locked --bin orescranelift
           node tests/research-lazy-division-guest.mjs target/debug/orescranelift | tee "$RUNNER_TEMP/lazy-division.log"
-          grep -Fx 'ADAPTED_GUEST values=130 faults=14; not exact original multi-function source' "$RUNNER_TEMP/lazy-division.log"
+          grep -Fx 'ADAPTED_GUEST values=130 faults=14; original helper and dynamic linked entry' "$RUNNER_TEMP/lazy-division.log"
           git diff --exit-code HEAD --

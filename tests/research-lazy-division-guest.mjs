@@ -11,17 +11,15 @@ assert.equal(corpus.cases.length,72);
 const dir=mkdtempSync(join(tmpdir(),'atto-lazy-division-'));
 const invoke=(cmd,args)=>{const r=spawnSync(cmd,args,{cwd:dir,encoding:'utf8',timeout:60000,maxBuffer:8*1024*1024});assert.ifError(r.error);return r;};
 const run=(cmd,args)=>{const r=invoke(cmd,args);assert.equal(r.signal,null);assert.equal(r.status,0,r.stderr);return r.stdout;};
-const literal=n=>n==='-9223372036854775808'?'(-9223372036854775807 - 1)': '('+n+')';
 const wrapper='pub fnc main(): int { return 0; }';
 assert.equal(corpus.source.split(wrapper).length,2);
-const guestSource=c=>corpus.source.replace(wrapper,'pub fnc main(): int { return choose('+[c.flag,c.a,c.b].map(literal).join(',')+'); }');
-// Single-entry ABI adaptation, not original multi-function source qualification.
+// Keep the original choose helper; adapt only the entry signature to expose dynamic inputs.
 try{
  assert.equal(process.argv.length,3,'supply actual compiler path');
  const compiler=resolve(process.argv[2]);
  const m=/^\/\/ oreslang:checked-i64-v1\npub fnc choose\(int flag, int a, int b\): int \{ return flag eq 0 \? 42 : a \/ b; \}\npub fnc main\(\): int \{ return 0; \}\n$/.exec(corpus.source);
  assert.ok(m,'canonical shape drift');
- const source='// oreslang:checked-i64-v1\npub fnc main(int flag, int a, int b): int { return flag eq 0 ? 42 : a / b; }\n';
+ const source=corpus.source.replace(wrapper,'pub fnc main(int flag, int a, int b): int { return choose(flag, a, b); }');
  const src=join(dir,'guest.atto'),artifact=join(dir,'guest.o'),host=join(dir,'observer.c');
  writeFileSync(src,source);
  const emitted=spawnSync(compiler,['emit-object',src],{cwd:dir,timeout:60000,maxBuffer:8*1024*1024});
@@ -38,5 +36,5 @@ try{
   }
   assert.equal(values,65);assert.equal(traps,7);
  }
- console.log('ADAPTED_GUEST values=130 faults=14; not exact original multi-function source');
+ console.log('ADAPTED_GUEST values=130 faults=14; original helper and dynamic linked entry');
 }finally{rmSync(dir,{recursive:true,force:true});}
