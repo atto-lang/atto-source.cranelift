@@ -161,6 +161,9 @@ pub(crate) const LINKED_MAX_ARITY: usize = 8;
 // No branch-local assignments, addressable storage or effects.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum IndexBindingKind { Immutable, Mutable, Set }
+type IndexBindings = Option<Vec<(String, IndexBindingKind)>>;
+type IndexMetadata = Vec<IndexBindings>;
+type ParsedIndexRoute = (Vec<Fn>, bool, IndexMetadata);
 enum ReturnFlow {
     Return(Raw),
     // A checked, once-only integer declaration or new SSA version.
@@ -445,11 +448,9 @@ impl Parser {
             if braced {
                 while matches!(self.peek(), "val" | "const" | "int") {
                     if locals.len() >= 4 { return Err("E_PIPE_LOCAL_LIMIT".into()); }
-                    if self.eat("val") || self.eat("const") {
-                        self.need("int")?;
-                    } else {
-                        self.need("int")?;
-                    }
+                    // Consume an optional declaration modifier, then require int.
+                    let _ = self.eat("val") || self.eat("const");
+                    self.need("int")?;
                     let name = self.name()?;
                     if matches!(name.as_str(), "_" | "self" | "arguments") ||
                         locals.iter().any(|(n, _)| n == &name) {
@@ -1040,7 +1041,7 @@ impl Parser {
     fn parse_with_source_route(self) -> Result<(Vec<Fn>, bool), String> {
         self.parse_with_index_metadata().map(|(functions, route, _)| (functions, route))
     }
-    fn parse_with_index_metadata(mut self) -> Result<(Vec<Fn>, bool, Vec<Option<Vec<(String, IndexBindingKind)>>>), String> {
+    fn parse_with_index_metadata(mut self) -> Result<ParsedIndexRoute, String> {
         let mut fns = Vec::new();
         let mut index_metadata = Vec::new();
         while self.peek() != "<eof>" {
@@ -1116,7 +1117,8 @@ impl Parser {
 }
 
 /// Host-only source identity metadata from the same parser and lowered graph.
-pub(crate) fn parse_index_native(source: &str) -> Result<(Vec<Fn>, Vec<Option<Vec<(String, IndexBindingKind)>>>), String> {
+#[allow(dead_code, reason = "declaration metadata is consumed by CLI and library tests, not the production host API")]
+pub(crate) fn parse_index_native(source: &str) -> Result<(Vec<Fn>, IndexMetadata), String> {
     validate_source_envelope(source)?;
     let (functions, _, metadata) = Parser::new(source, LINKED_MAX_ARITY)?.parse_with_index_metadata()?;
     Ok((functions, metadata))

@@ -217,7 +217,7 @@ fn run() -> Result<(), String> {
     let mut argv = std::env::args_os();
     let _ = argv.next();
     let mode = argv.next().ok_or(
-        "usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-contextual-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object|emit-sequence-object|emit-sequence-heap32-object-v1 <file.atto|file.ores> [i64 args...] or hotload-capabilities",
+        "usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-contextual-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object|emit-sequence-object|emit-sequence-heap32-object-v1|emit-growing-array-object-v1 <file.atto|file.ores> [i64 args...] or hotload-capabilities",
     )?.into_string().map_err(|_| "invalid command mode encoding")?;
     if mode == "--venv-compiler-facts-v1" {
         if argv.next().is_some() { return Err("--venv-compiler-facts-v1 must be used alone".into()); }
@@ -345,8 +345,9 @@ fn run() -> Result<(), String> {
             | "emit-counted-static-ready-object"
             | "emit-sequence-object"
             | "emit-sequence-heap32-object-v1"
+            | "emit-growing-array-object-v1"
     ) {
-        return Err("usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-contextual-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object|emit-sequence-object|emit-sequence-heap32-object-v1 <file.atto|file.ores> [i64 args...] or hotload-capabilities".into());
+        return Err("usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-contextual-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object|emit-sequence-object|emit-sequence-heap32-object-v1|emit-growing-array-object-v1 <file.atto|file.ores> [i64 args...] or hotload-capabilities".into());
     }
     let path = std::path::PathBuf::from(argv.next().ok_or("missing source file")?);
     // The stage-0 JIT ABI takes at most four i64 arguments. Reject surplus
@@ -366,6 +367,7 @@ fn run() -> Result<(), String> {
             | "emit-durable-scalar-object"
             | "emit-sequence-object"
             | "emit-sequence-heap32-object-v1"
+            | "emit-growing-array-object-v1"
     ) && !supplied.is_empty()
     {
         return Err("ir/check mode does not accept runtime arguments".into());
@@ -393,6 +395,13 @@ fn run() -> Result<(), String> {
         return Err("source exceeds 1 MiB limit".into());
     }
     let source = std::str::from_utf8(&bytes).map_err(|_| "source is not valid UTF-8")?;
+    if mode == "emit-growing-array-object-v1" {
+        if !values.is_empty() || path.extension().and_then(|x| x.to_str()) != Some("atto") {
+            return Err("E_SEQUENCE_PROFILE: expected .atto and no arguments".into());
+        }
+        let object=sequence_native::emit_growing(source)?;
+        return std::io::stdout().lock().write_all(&object).map_err(|e|e.to_string());
+    }
     if mode == "emit-sequence-object" || mode == "emit-sequence-heap32-object-v1" {
         if !values.is_empty() || path.extension().and_then(|x| x.to_str()) != Some("atto") {
             return Err("E_SEQUENCE_PROFILE: expected .atto and no arguments".into());
@@ -550,11 +559,10 @@ fn run() -> Result<(), String> {
     if generic_program.is_none()
         && path.extension().and_then(|ext| ext.to_str()) == Some("atto")
         && let Ok((functions, source_tuple_or_named)) =
-            functional_pipelines::parse_cli_linked_native(source).map_err(|reason| {
+            functional_pipelines::parse_cli_linked_native(source).inspect_err(|reason| {
                 if matches!(reason.as_str(), "E_PIPE_SOURCE_LIMIT" | "E_PIPE_TOKEN_LIMIT" | "E_PIPE_FUNCTION_LIMIT") {
                     standalone_budget_error = Some(reason.clone());
                 }
-                reason
             })
         && ((source_tuple_or_named && functional_pipelines::requires_tuple_lowering(&functions))
             || (!source.contains("|>")

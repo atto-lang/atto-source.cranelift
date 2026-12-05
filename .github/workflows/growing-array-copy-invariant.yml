@@ -1,0 +1,35 @@
+name: Growable Array pointwise copy induction
+on:
+  pull_request:
+    paths: ['formal/growing-array-copy-invariant-v1.smt2', 'src/sequence_native.rs', 'tests/growing-array-native-v1.mjs', '.github/workflows/growing-array-copy-invariant.yml']
+  push:
+    branches: [main]
+    paths: ['formal/growing-array-copy-invariant-v1.smt2', '.github/workflows/growing-array-copy-invariant.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Replay exact model with negative controls
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/growing-array-copy-invariant-v1.smt2)" = c67bab96a356823b614e5ab04e9f1421313191bb
+          sudo apt-get update -qq
+          sudo apt-get install -y z3
+          z3 --version
+          timeout 60s z3 -smt2 formal/growing-array-copy-invariant-v1.smt2 > "$RUNNER_TEMP/copy.out" 2> "$RUNNER_TEMP/copy.err"
+          test ! -s "$RUNNER_TEMP/copy.err"
+          cat "$RUNNER_TEMP/copy.out"
+          diff -u <(printf '%s\n' unsat unsat unsat unsat unsat unsat unsat sat sat sat sat sat) "$RUNNER_TEMP/copy.out"
+          git diff --exit-code HEAD --

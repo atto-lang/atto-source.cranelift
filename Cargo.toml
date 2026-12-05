@@ -41,3 +41,7 @@ codegen-units = 256
 incremental = true
 debug-assertions = true
 overflow-checks = true
+
+# Register the intentional Kani cfg and standalone Loom feature value; do not enable Loom or suppress unknown cfg warnings.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)", "cfg(feature, values(\"loom\"))"] }

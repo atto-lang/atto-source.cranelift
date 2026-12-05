@@ -1,0 +1,29 @@
+name: Bounded growable Array layout proof
+on:
+  pull_request:
+    paths:
+      - 'formal/growing-array-frame-layout-v1.smt2'
+      - 'src/sequence_native.rs'
+      - '.github/workflows/growing-array-frame-layout.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Replay exact abstract obligations and mutation controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y z3
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          z3 --version
+          z3 formal/growing-array-frame-layout-v1.smt2 | tee "$RUNNER_TEMP/array-proof.txt"
+          diff -u <(printf 'unsat\nunsat\nunsat\nunsat\nunsat\nunsat\nunsat\nunsat\nsat\nsat\nsat\nsat\nsat\nsat\n') "$RUNNER_TEMP/array-proof.txt"
