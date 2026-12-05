@@ -21,7 +21,7 @@ function checkTrace(capacity, events) {
   };
   require(positive(capacity) && Array.isArray(events), "invalid trace envelope");
   for (const e of events) {
-    require(e && Object.hasOwn(fields,e.op) && id(e.receipt), "invalid event");
+    require(e && typeof e.op === "string" && Object.hasOwn(fields,e.op) && id(e.receipt), "invalid event");
     const keys = ["op","receipt",...fields[e.op]];
     require(Object.keys(e).length === keys.length && keys.every(k => Object.hasOwn(e,k)), "event schema mismatch");
     if (e.op === "reserve") {
@@ -122,9 +122,10 @@ function selfTest() {
     duplicate_pin:[...good.slice(0,5),pin,...good.slice(5)],
     unknown_field:good.map((x,i)=>i===0?{...x,extra:1}:x),
     unknown_event:[...good,e("unrecognized")],
+    array_operation:[...good.slice(0,1),e(["publish"]),...good.slice(1)],
     release_end_early:[...good.slice(0,-3),end,free,settle]
   };
-  const expected={"early_refund":"premature settlement","missing_unpin":"release before quiescence","missing_retire":"release before quiescence","missing_free":"physical backing still owned","stale_claim":"claim denied","wrong_carrier":"execution retirement denied","duplicate_settle":"unknown or settled receipt","duplicate_free":"invalid physical free","incomplete":"incomplete lifecycle","claim_after_close":"claim denied","overlapping_incarnation":"incarnation overlap or replay","stale_incarnation":"incarnation overlap or replay","peer_early_admission":"reservation denied","duplicate_unpin":"invalid pin retirement","duplicate_pin":"pin denied","unknown_field":"event schema mismatch","unknown_event":"invalid event","release_end_early":"physical backing still owned","empty_trace":"incomplete lifecycle"};
+  const expected={"early_refund":"premature settlement","missing_unpin":"release before quiescence","missing_retire":"release before quiescence","missing_free":"physical backing still owned","stale_claim":"claim denied","wrong_carrier":"execution retirement denied","duplicate_settle":"unknown or settled receipt","duplicate_free":"invalid physical free","incomplete":"incomplete lifecycle","claim_after_close":"claim denied","overlapping_incarnation":"incarnation overlap or replay","stale_incarnation":"incarnation overlap or replay","peer_early_admission":"reservation denied","duplicate_unpin":"invalid pin retirement","duplicate_pin":"pin denied","unknown_field":"event schema mismatch","unknown_event":"invalid event","release_end_early":"physical backing still owned","empty_trace":"incomplete lifecycle","array_operation":"invalid event"};
   const detected={};
   for(const [name,t] of Object.entries(mutations)) {
     try {checkTrace(name==="overlapping_incarnation"?3:2,t);}
