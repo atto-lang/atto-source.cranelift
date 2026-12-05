@@ -5283,7 +5283,9 @@ fn parse_inline_factory(text: &str) -> Result<Program, String> {
                 return Err(ERR.into());
             }
             p.expect(Token::Punct(b'('))?;
-            let arg = scalar(p, &Scope::new(), budget, 0, 0)?;
+            // Nested direct invocations evaluate in the caller scope.
+            // Share the terminal depth, node and call limits across the tree.
+            let arg = terminal(p, slots, body, budget, calls, 0, depth + 1)?;
             p.expect(Token::Punct(b')'))?;
             let mut args = vec![arg];
             args.extend_from_slice(hidden);
@@ -5355,13 +5357,44 @@ mod inline_factory_tests {
         );
     }
     #[test]
+    fn nested_calls_use_caller_slots_and_share_admission_limits() {
+        let program = parse(&format!(
+            "{FACTORY} pub fnc main():int{{val a=make_adder(1);val b=make_adder(2);return a(b(39));}}"
+        )).unwrap();
+        let body = Expr::Add(Box::new(Expr::Local(0)), Box::new(Expr::Local(1)));
+        let inner = Expr::ScopedCall(
+            vec![Expr::Literal(39), Expr::Local(1)],
+            vec![],
+            Box::new(body.clone()),
+        );
+        assert_eq!(
+            program.result,
+            Expr::ScopedCall(vec![inner, Expr::Local(0)], vec![], Box::new(body))
+        );
+        let too_deep = "a(".repeat(17) + "1" + &")".repeat(17);
+        assert!(
+            parse(&format!(
+                "{FACTORY} pub fnc main():int{{val a=make_adder(1);return {too_deep};}}"
+            ))
+            .is_err()
+        );
+        let too_many = vec!["a(1)"; 17].join("+");
+        assert!(
+            parse(&format!(
+                "{FACTORY} pub fnc main():int{{val a=make_adder(1);return {too_many};}}"
+            ))
+            .is_err()
+        );
+    }
+    #[test]
     fn no_escape_or_unproved_effect() {
         for tail in [
             "val a=make_adder(1);return a;",
             "val a=make_adder(true);return a(41);",
             "val a=make_adder(1);return a(41,1);",
             "val a=make_adder(1);val b=a;return a(41);",
-            "val a=make_adder(1);return a(a(41));",
+            "val a=make_adder(1);return a(other(41));",
+            "val a=make_adder(1);return a(a());",
             "val a=make_adder(1);return other(41);",
         ] {
             assert!(
