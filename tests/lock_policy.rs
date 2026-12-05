@@ -108,6 +108,7 @@ fn parse_manifest(text: &str) -> Result<(String, String, BTreeMap<String, String
     let mut direct = BTreeMap::new();
     let mut dev_fast = BTreeMap::new();
     let mut saw_dev_fast = false;
+    let mut bins: Vec<BTreeMap<String, String>> = Vec::new();
     for raw in text.lines() {
         let line = raw.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -117,6 +118,10 @@ fn parse_manifest(text: &str) -> Result<(String, String, BTreeMap<String, String
             section = match line {
                 "[package]" => "package",
                 "[dependencies]" => "dependencies",
+                "[[bin]]" if bins.len() < 2 => {
+                    bins.push(BTreeMap::new());
+                    "bin"
+                }
                 "[profile.release]" => "profile",
                 "[profile.dev-fast]" if !saw_dev_fast => {
                     saw_dev_fast = true;
@@ -140,6 +145,11 @@ fn parse_manifest(text: &str) -> Result<(String, String, BTreeMap<String, String
                 }
             }
             "package" | "profile" => {}
+            "bin" => {
+                if bins.last_mut().unwrap().insert(key.to_owned(), value.to_owned()).is_some() {
+                    return Err("duplicate binary target field".into());
+                }
+            }
             "dev-fast" => {
                 if dev_fast.insert(key.to_owned(), value.to_owned()).is_some() {
                     return Err("duplicate dev-fast profile field".into());
@@ -151,6 +161,16 @@ fn parse_manifest(text: &str) -> Result<(String, String, BTreeMap<String, String
                 }
             }
             _ => return Err("manifest field outside approved section".into()),
+        }
+    }
+    if !bins.is_empty() {
+        let expected = vec![
+            BTreeMap::from([("name".to_owned(), "\"orescranelift\"".to_owned()), ("path".to_owned(), "\"src/main.rs\"".to_owned())]),
+            BTreeMap::from([("name".to_owned(), "\"attoc-cranelift\"".to_owned()), ("path".to_owned(), "\"src/attoc_cranelift.rs\"".to_owned()), ("test".to_owned(), "false".to_owned()), ("bench".to_owned(), "false".to_owned())]),
+        ];
+        // Only the two existing executable aliases, not arbitrary target tables.
+        if bins != expected {
+            return Err("unapproved binary targets".into());
         }
     }
     if saw_dev_fast {
@@ -472,5 +492,31 @@ overflow-checks = true
         format!("{profile}{profile}"),
     ] {
         assert!(validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{changed}")).is_err());
+    }
+}
+
+#[test]
+fn binary_alias_tables_are_exact_and_do_not_relax_dependency_policy() {
+    let aliases = r#"
+[[bin]]
+name = "orescranelift"
+path = "src/main.rs"
+
+[[bin]]
+name = "attoc-cranelift"
+path = "src/attoc_cranelift.rs"
+test = false
+bench = false
+"#;
+    assert_eq!(validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{aliases}")), Ok(3));
+    for bad in [
+        aliases.replace("src/attoc_cranelift.rs", "src/other.rs"),
+        aliases.replace("test = false", "test = true"),
+        aliases.replace("bench = false", "bench = false\nrequired-features = []"),
+        aliases.replace("bench = false", "bench = false\nbench = false"),
+        format!("{aliases}[[bin]]\nname = \"third\"\npath = \"src/main.rs\"\n"),
+        format!("{aliases}[build-dependencies]\nlibc = \"*\"\n"),
+    ] {
+        assert!(validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{bad}")).is_err());
     }
 }
