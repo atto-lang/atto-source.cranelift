@@ -26,16 +26,50 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-          test "$(git hash-object formal/LeaseEpochExhaustion.smt2)" = 8a32f0ba480c3885b54299c4ded6a8c587684331
+          test "$(git hash-object formal/LeaseEpochExhaustion.smt2)" = 2acdc82ab00e1cd58501bedc12f816f87056d72f
           timeout 60s z3 -smt2 formal/LeaseEpochExhaustion.smt2 2> "$RUNNER_TEMP/epoch.stderr" | tee "$RUNNER_TEMP/epoch.out"
           test ! -s "$RUNNER_TEMP/epoch.stderr"
-          python3 - <<'PY'
-          from pathlib import Path
-          import os
-          labels=["acquire strictly advances UNSAT","exhaustion denies acquisition UNSAT","zero never issued UNSAT","old epoch denied UNSAT","foreign owner denied UNSAT","running owner denied UNSAT","last epoch issued SAT","last epoch can retire SAT","mutant wrapping increment SAT","mutant owner only authentication SAT"]
-          expected=[line for label in labels for line in (label,label.split()[-1].lower())]
-          if (Path(os.environ["RUNNER_TEMP"])/"epoch.out").read_text().splitlines()!=expected:
-              raise SystemExit("incorrect proof transcript")
-          print("LEASE_EPOCH_EXHAUSTION_PASS 6 UNSAT 4 SAT")
-          PY
+          diff -u - "$RUNNER_TEMP/epoch.out" <<'EXPECTED'
+          acquire strictly advances UNSAT
+          unsat
+          exhaustion denies acquisition UNSAT
+          unsat
+          zero never issued UNSAT
+          unsat
+          old epoch denied UNSAT
+          unsat
+          foreign owner denied UNSAT
+          unsat
+          running owner denied UNSAT
+          unsat
+          last epoch issued SAT
+          sat
+          last epoch can retire SAT
+          sat
+          mutant wrapping increment SAT
+          sat
+          mutant owner only authentication SAT
+          sat
+          empty state valid UNSAT
+          unsat
+          reachable owner has issued epoch UNSAT
+          unsat
+          denied transition stutters UNSAT
+          unsat
+          release preserves last epoch UNSAT
+          unsat
+          issued epoch never decreases UNSAT
+          unsat
+          zero receipt cannot release reachable lease UNSAT
+          unsat
+          same owner stale receipt after reacquire UNSAT
+          unsat
+          new receipt after same owner reacquire SAT
+          sat
+          exhausted owner can settle exactly once SAT
+          sat
+          EXPECTED
+          sed 's/(= receipt e)/true/' formal/LeaseEpochExhaustion.smt2 > "$RUNNER_TEMP/stale.smt2"
+          timeout 60s z3 "$RUNNER_TEMP/stale.smt2" > "$RUNNER_TEMP/stale.out"
+          grep -Fx -A1 'same owner stale receipt after reacquire UNSAT' "$RUNNER_TEMP/stale.out" | tail -n1 | grep -Fx sat
           git diff --exit-code HEAD --
