@@ -1,0 +1,34 @@
+name: Inspection global prefix cardinality
+on:
+  pull_request:
+    paths: ['formal/inspection-global-prefix.smt2', '.github/workflows/inspection-global-prefix.yml']
+  push:
+    branches: [main]
+    paths: ['formal/inspection-global-prefix.smt2', '.github/workflows/inspection-global-prefix.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  abstract-reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y z3
+      - name: Exact ordered prefix induction obligations
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/inspection-global-prefix.smt2)" = '3f568c2e282ae1f7ca8650202d0285b898d3c5cb'
+          z3 -version
+          timeout 60s z3 -smt2 formal/inspection-global-prefix.smt2 > "$RUNNER_TEMP/answers" 2> "$RUNNER_TEMP/errors"
+          test ! -s "$RUNNER_TEMP/errors"
+          cat "$RUNNER_TEMP/answers"
+          { for i in {1..8}; do echo unsat; done; for i in {1..8}; do echo sat; done; } | diff - "$RUNNER_TEMP/answers"
+          git diff --exit-code HEAD --
+          echo 'ABSTRACT_REFERENCE_ONLY'
