@@ -1,0 +1,35 @@
+name: Checked multiplication strength reduction
+on:
+  pull_request:
+    paths: ['formal/ResearchCheckedMulStrengthReductionV1.*', 'tests/research_checked_mul8_native.rs', 'src/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/checked-mul8-proof.yml']
+  push:
+    branches: [main]
+    paths: ['formal/ResearchCheckedMulStrengthReductionV1.*', 'tests/research_checked_mul8_native.rs', 'src/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/checked-mul8-proof.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact source, solver and native test
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 -version
+          timeout 60s z3 -smt2 formal/ResearchCheckedMulStrengthReductionV1.smt2 > "$RUNNER_TEMP/mul8.out" 2> "$RUNNER_TEMP/mul8.err"
+          test ! -s "$RUNNER_TEMP/mul8.err"
+          cat "$RUNNER_TEMP/mul8.out"
+          printf 'unsat\nsat\n' | diff - "$RUNNER_TEMP/mul8.out"
+          node formal/ResearchCheckedMulStrengthReductionV1.mjs
+          cargo test --locked --test research_checked_mul8_native -- --nocapture
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'
