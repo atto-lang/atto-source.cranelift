@@ -1,0 +1,30 @@
+name: Physical receipt identity and settlement parity
+on:
+  pull_request:
+    paths: ['formal/PhysicalReceiptSettlement*.smt2','formal/check-physical-receipt-settlement.mjs','.github/workflows/physical-receipt-settlement-parity.yml']
+  push:
+    branches: [main]
+    paths: ['formal/PhysicalReceiptSettlement*.smt2','formal/check-physical-receipt-settlement.mjs','.github/workflows/physical-receipt-settlement-parity.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Run shared reference and seven actual mutations
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/PhysicalReceiptSettlement.smt2)" = 6da55a1462acf7f9bce57c1bf3b6d01c5d15c058
+          sudo apt-get update -qq
+          sudo apt-get install -y z3
+          node formal/check-physical-receipt-settlement.mjs
+          git diff --exit-code HEAD --
