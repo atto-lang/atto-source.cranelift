@@ -1,0 +1,31 @@
+name: Quarantine bounded settlement reference
+on:
+  pull_request:
+    paths:
+      - 'formal/QuarantinePhysicalDebtBounds.mjs'
+      - 'formal/QuarantinePhysicalDebt.mjs'
+      - '.github/workflows/quarantine-physical-debt-bounds.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Check exact reference and execute bounded settlement proof
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/QuarantinePhysicalDebt.mjs)" = d0fd9cf13310dcc46adde984de743fd953849933
+          test "$(git hash-object formal/QuarantinePhysicalDebtBounds.mjs)" = e02a08f59c804fb2ad18aaeba1ba6a64c449a1a6
+          node formal/QuarantinePhysicalDebtBounds.mjs | tee "$RUNNER_TEMP/result"
+          grep -Fx '{"configurations":48,"states":31932,"edges":447048,"changes":106932,"terminal":25968,"quiet":528,"controls":288}' "$RUNNER_TEMP/result"
+          git diff --exit-code HEAD
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'

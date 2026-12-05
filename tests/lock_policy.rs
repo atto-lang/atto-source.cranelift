@@ -192,7 +192,7 @@ fn parse_manifest(text: &str) -> Result<(String, String, BTreeMap<String, String
         }
     }
     if saw_rust_lints && rust_lints != BTreeMap::from([
-        ("unexpected_cfgs".to_owned(), r#"{ level = "warn", check-cfg = ["cfg(kani)"] }"#.to_owned()),
+        ("unexpected_cfgs".to_owned(), r#"{ level = "warn", check-cfg = ["cfg(kani)", "cfg(feature, values(\"loom\"))"] }"#.to_owned()),
     ]) {
         return Err("unapproved Rust lint policy".into());
     }
@@ -556,13 +556,14 @@ bench = false
 fn kani_cfg_registration_cannot_relax_unexpected_cfg_warnings() {
     let policy = r#"
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)", "cfg(feature, values(\"loom\"))"] }
 "#;
     assert_eq!(validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{policy}")), Ok(3));
     for bad in [
         policy.replace("warn", "allow"),
         policy.replace("cfg(kani)", "cfg(arbitrary)"),
         policy.replace("cfg(kani)", "cfg(any())"),
+        policy.replace("loom", "arbitrary"),
         format!("{policy}dead_code = \"allow\"\n"),
         format!("{policy}{policy}"),
         policy.replace("[lints.rust]", "[lints.clippy]"),

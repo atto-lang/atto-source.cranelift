@@ -42,6 +42,6 @@ incremental = true
 debug-assertions = true
 overflow-checks = true
 
-# Register only Kani's intentional custom cfg; retain warnings for unknown cfgs.
+# Register the intentional Kani cfg and standalone Loom feature value; do not enable Loom or suppress unknown cfg warnings.
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)", "cfg(feature, values(\"loom\"))"] }
