@@ -23,31 +23,50 @@ const SCENARIOS: [(bool, [&str; 3]); 15] = [
     (true, ["release", "release", "advance"]),
 ];
 const ORDERS: [[usize; 3]; 6] = [
-    [0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0],
+    [0, 1, 2],
+    [0, 2, 1],
+    [1, 0, 2],
+    [1, 2, 0],
+    [2, 0, 1],
+    [2, 1, 0],
 ];
 
 fn history(
-    preclaim: bool, ops: [&str; 3], order: Option<[usize; 3]>, forced: bool,
-    round: usize, out: &mut dyn Write,
+    preclaim: bool,
+    ops: [&str; 3],
+    order: Option<[usize; 3]>,
+    forced: bool,
+    round: usize,
+    out: &mut dyn Write,
 ) -> bool {
     let f = Fence::new(1, 2).unwrap();
     let tickets = [f.register(1).unwrap(), f.register(1).unwrap()];
-    let original = Mutex::new(if preclaim { Some(f.claim(&tickets[0]).unwrap()) } else { None });
+    let original = Mutex::new(if preclaim {
+        Some(f.claim(&tickets[0]).unwrap())
+    } else {
+        None
+    });
     let clock = AtomicUsize::new(0);
     let start = Barrier::new(3);
     let entered = Barrier::new(3);
     let invoke = |i: usize| {
-        if order.is_none() { start.wait(); }
-        for _ in 0..(round + 7*i)%11 { thread::yield_now(); }
+        if order.is_none() {
+            start.wait();
+        }
+        for _ in 0..(round + 7 * i) % 11 {
+            thread::yield_now();
+        }
         let begin = clock.fetch_add(1, Ordering::SeqCst);
-        if forced { entered.wait(); }
+        if forced {
+            entered.wait();
+        }
         let mut claim: Option<Execution> = None;
         let result = match ops[i] {
             "claim0" | "claim1" => {
-                claim = f.claim(&tickets[usize::from(ops[i]=="claim1")]);
+                claim = f.claim(&tickets[usize::from(ops[i] == "claim1")]);
                 claim.is_some()
             }
-            "cancel0" | "cancel1" => tickets[usize::from(ops[i]=="cancel1")].close(),
+            "cancel0" | "cancel1" => tickets[usize::from(ops[i] == "cancel1")].close(),
             "close" => f.close(),
             "advance" => f.advance(1).unwrap(),
             // The adapter serializes access to the single owned original Option.
@@ -66,9 +85,12 @@ fn history(
     };
     let mut results = thread::scope(|scope| {
         if let Some(order) = order {
-            order.into_iter().map(|i| scope.spawn(move || invoke(i)).join().unwrap()).collect::<Vec<_>>()
+            order
+                .into_iter()
+                .map(|i| scope.spawn(move || invoke(i)).join().unwrap())
+                .collect::<Vec<_>>()
         } else {
-            let workers = [0,1,2].map(|i| scope.spawn(move || invoke(i)));
+            let workers = [0, 1, 2].map(|i| scope.spawn(move || invoke(i)));
             workers.into_iter().map(|w| w.join().unwrap()).collect()
         }
     });
@@ -78,18 +100,48 @@ fn history(
     // Test-only child module reads actual protected state under its own lock.
     let (pending, running, generation, closed) = {
         let s = f.state.lock().unwrap();
-        ([s.matches(&tickets[0]),s.matches(&tickets[1])],s.executing,s.generation,s.closed)
+        (
+            [s.matches(&tickets[0]), s.matches(&tickets[1])],
+            s.executing,
+            s.generation,
+            s.closed,
+        )
     };
-    assert_eq!(f.counts(), (pending.iter().filter(|&&p| p).count(), running));
-    assert_eq!(running, usize::from(original_active)+results.iter().filter(|x| x.4.is_some()).count());
-    assert_eq!(f.retirement_ready(),closed && running==0 && !pending[0] && !pending[1]);
-    let full = results.iter().map(|x| x.1).max().unwrap() < results.iter().map(|x| x.2).min().unwrap();
-    if forced { assert!(full); }
-    if order.is_some() { assert!(!full); }
-    write!(out, "{{\"schema\":\"atto.completion.history.v1\",\"preclaim\":{preclaim},\"events\":[").unwrap();
+    assert_eq!(
+        f.counts(),
+        (pending.iter().filter(|&&p| p).count(), running)
+    );
+    assert_eq!(
+        running,
+        usize::from(original_active) + results.iter().filter(|x| x.4.is_some()).count()
+    );
+    assert_eq!(
+        f.retirement_ready(),
+        closed && running == 0 && !pending[0] && !pending[1]
+    );
+    let full =
+        results.iter().map(|x| x.1).max().unwrap() < results.iter().map(|x| x.2).min().unwrap();
+    if forced {
+        assert!(full);
+    }
+    if order.is_some() {
+        assert!(!full);
+    }
+    write!(
+        out,
+        "{{\"schema\":\"atto.completion.history.v1\",\"preclaim\":{preclaim},\"events\":["
+    )
+    .unwrap();
     for (i, begin, end, result, _) in &results {
-        if *i!=0 { write!(out,",").unwrap(); }
-        write!(out,"{{\"op\":\"{}\",\"begin\":{begin},\"end\":{end},\"result\":{result}}}",ops[*i]).unwrap();
+        if *i != 0 {
+            write!(out, ",").unwrap();
+        }
+        write!(
+            out,
+            "{{\"op\":\"{}\",\"begin\":{begin},\"end\":{end},\"result\":{result}}}",
+            ops[*i]
+        )
+        .unwrap();
     }
     writeln!(out, "],\"final\":{{\"pending\":[{},{}],\"running\":{running},\"generation\":{generation},\"closed\":{closed},\"original_active\":{original_active}}}}}",pending[0],pending[1]).unwrap();
     f.close();
@@ -108,20 +160,25 @@ fn actual_identity_receipts() {
         return;
     };
     let mut out = BufWriter::new(std::fs::File::create(path).unwrap());
-    let mut histories=0;
-    let mut forced_count=0;
-    for (i,(pre,ops)) in SCENARIOS.into_iter().enumerate() {
+    let mut histories = 0;
+    let mut forced_count = 0;
+    for (i, (pre, ops)) in SCENARIOS.into_iter().enumerate() {
         for round in 0..256 {
-            let full=history(pre,ops,None,i>=12,round,&mut out);
-            if i>=12 { assert!(full); forced_count+=1; }
-            histories+=1;
+            let full = history(pre, ops, None, i >= 12, round, &mut out);
+            if i >= 12 {
+                assert!(full);
+                forced_count += 1;
+            }
+            histories += 1;
         }
         for order in ORDERS {
-            history(pre,ops,Some(order),false,0,&mut out);
-            histories+=1;
+            history(pre, ops, Some(order), false, 0, &mut out);
+            histories += 1;
         }
     }
     out.flush().unwrap();
-    assert_eq!((histories,forced_count),(3930,768));
-    println!("CRANELIFT_IDENTITY_RECEIPTS_PASS histories=3930 operations=11790 forced_overlap=768 ordered=90");
+    assert_eq!((histories, forced_count), (3930, 768));
+    println!(
+        "CRANELIFT_IDENTITY_RECEIPTS_PASS histories=3930 operations=11790 forced_overlap=768 ordered=90"
+    );
 }
