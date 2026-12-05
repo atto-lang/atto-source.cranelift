@@ -866,7 +866,11 @@ mod tests {
         }
         for (body, expected, status) in [
             ("true ? 42 : 1/0",42,0),
-            ("false ? 42 : 1/0",-99,1),
+            // Existing linked-native ABI: division by zero is status 2,
+            // checked signed overflow is status 1. Both preserve output.
+            ("false ? 42 : 1/0",-99,2),
+            ("true ? 42 : 9223372036854775807+1",42,0),
+            ("false ? 42 : 9223372036854775807+1",-99,1),
             ("false ? 1 : true ? 42 : 2",42,0),
             ("true ? false ? 1 : 42 : 2",42,0),
             ("1+2 eq 3 ? 40+2 : 1",42,0),
@@ -874,9 +878,10 @@ mod tests {
         ] {
             let source=format!("pub fnc main():int{{return {body};}}");
             let result=session.build(&source,true).unwrap_or_else(|e|panic!("{body}: {e}"));
+            println!("TERNARY_CASE {body} expected={expected} status={status}");
             run(&result,expected,status);
         }
-        println!("CLIF_TERNARY_INCREMENTAL_PASS guests=42/43 lazy=6 negatives=6");
+        println!("CLIF_TERNARY_INCREMENTAL_PASS guests=42/43 lazy=8 negatives=6");
     }
 
     #[test]
