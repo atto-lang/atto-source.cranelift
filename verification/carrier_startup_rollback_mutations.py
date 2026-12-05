@@ -1,35 +1,119 @@
-"""Execute independent altered startup transitions against the original obligations."""
-from pathlib import Path
+#!/usr/bin/env python3
+"""Mutate actual transition/authorization definitions, not the assertions."""
+import pathlib
 import subprocess
+import tempfile
 
-source = Path('formal/CarrierStartupRollbackInduction.smt2').read_text()
+MODEL = pathlib.Path("formal/CarrierStartupRollbackInduction.smt2")
+EXPECTED = ["unsat"] * 8 + ["sat"] * 8
+MUTANTS = [
+  [
+    "reserve_without_physical",
+    "(debt s) (+ (physical s) 1)))",
+    "(debt s) (physical s)))",
+    [
+      2
+    ]
+  ],
+  [
+    "launch_keeps_reservation",
+    "(u s) 0 (+ (l s) 1)",
+    "(u s) 1 (+ (l s) 1)",
+    [
+      2
+    ]
+  ],
+  [
+    "exit_keeps_latch",
+    "(- (debt s) 1) (- (physical s) 1)",
+    "(debt s) (- (physical s) 1)",
+    [
+      2
+    ]
+  ],
+  [
+    "rollback_keeps_physical",
+    "(- (physical s) (r s))))",
+    "(physical s)))",
+    [
+      2,
+      7
+    ]
+  ],
+  [
+    "rollback_keeps_latch",
+    "(- (debt s) (+ (u s) (r s)))",
+    "(debt s)",
+    [
+      2,
+      7
+    ]
+  ],
+  [
+    "publish_before_ready",
+    "(and (= (stage s) 1) (= (u s) 0) (= (r s) 0) (= t (publish s)))",
+    "(and (= (stage s) 1) (= t (publish s)))",
+    [
+      2
+    ]
+  ],
+  [
+    "admit_after_stop",
+    "(and (= (mode s) 0) (gate s)))",
+    "(gate s))",
+    [
+      4
+    ]
+  ],
+  [
+    "admit_before_ready",
+    "(and (= (mode s) 0) (gate s)))",
+    "(= (mode s) 0))",
+    [
+      3
+    ]
+  ],
+  [
+    "publish_with_unattempted",
+    "(and (= (stage s) 1) (= (u s) 0) (= (r s) 0) (= t (publish s)))",
+    "(and (= (stage s) 1) (= (r s) 0) (= t (publish s)))",
+    [
+      2
+    ]
+  ],
+  [
+    "publish_with_reserved",
+    "(and (= (stage s) 1) (= (u s) 0) (= (r s) 0) (= t (publish s)))",
+    "(and (= (stage s) 1) (= (u s) 0) (= t (publish s)))",
+    [
+      2
+    ]
+  ]
+]
 
-
-def solve(model):
-    p = subprocess.run(['z3', '-in', '-smt2'], input=model, text=True,
+def solve(path):
+    p = subprocess.run(["z3", "-smt2", str(path)], text=True,
                        capture_output=True, timeout=60, check=True)
-    results = p.stdout.splitlines()
-    if p.stderr or len(results) != 16 or any(x not in ('sat', 'unsat') for x in results):
-        raise SystemExit('invalid solver transcript: ' + p.stdout + p.stderr)
-    return results
+    out = p.stdout.splitlines()
+    if p.stderr or len(out) != len(EXPECTED) or any(x not in ("sat", "unsat") for x in out):
+        raise RuntimeError(f"invalid solver transcript: {p.stderr!r} {out!r}")
+    return out
 
+def main():
+    original = MODEL.read_text()
+    if solve(MODEL) != EXPECTED:
+        raise RuntimeError("baseline changed")
+    with tempfile.TemporaryDirectory(prefix="startup-rollback-") as td:
+        for name, old, new, queries in MUTANTS:
+            if original.count(old) != 1 or old == new or any(EXPECTED[q-1] != "unsat" for q in queries):
+                raise RuntimeError(f"invalid mutation {name}")
+            target = pathlib.Path(td) / (name + ".smt2")
+            target.write_text(original.replace(old, new))
+            result = solve(target)
+            if any(result[q-1] != "sat" for q in queries):
+                raise RuntimeError(f"undetected mutation {name}")
+            print(f"STARTUP_ROLLBACK_MUTANT_DETECTED {name} queries={queries}")
+    print("STARTUP_ROLLBACK_MUTATION_PASS 10 MUTANTS 12 TARGETED QUERIES 16 BASELINE ABSTRACT_ONLY")
 
-baseline = solve(source)
-if baseline != ['unsat'] * 8 + ['sat'] * 8:
-    raise SystemExit('baseline mismatch')
-mutations = (
-    ('reserve-without-physical', '(debt s) (+ (physical s) 1)))', '(debt s) (physical s)))', 2),
-    ('launch-retains-reservation', '(u s) 0 (+ (l s) 1)', '(u s) (r s) (+ (l s) 1)', 2),
-    ('exit-without-debt-retirement', '(- (debt s) 1) (- (physical s) 1)', '(debt s) (- (physical s) 1)', 2),
-    ('rollback-retains-physical', '(- (physical s) (r s))))', '(physical s)))', 7),
-    ('rollback-retains-debt', '(- (debt s) (+ (u s) (r s)))', '(debt s)', 7),
-    ('premature-publication', '(= (stage s) 1) (= (u s) 0) (= (r s) 0) (= t (publish s))', '(= (stage s) 1) (= (r s) 0) (= t (publish s))', 2),
-    ('admit-after-stop', '(and (= (mode s) 0) (gate s))', '(gate s)', 4),
-)
-for name, old, new, query in mutations:
-    if source.count(old) != 1 or old == new or baseline[query - 1] != 'unsat':
-        raise SystemExit('invalid mutation: ' + name)
-    if solve(source.replace(old, new))[query - 1] != 'sat':
-        raise SystemExit('undetected mutation: ' + name)
-    print('STARTUP_MUTANT_DETECTED', name, query)
-print('STARTUP_MUTATION_PASS 8 UNSAT 8 SAT 7 MUTANTS')
+if __name__ == "__main__":
+    main()
