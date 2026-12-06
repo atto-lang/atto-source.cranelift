@@ -117,7 +117,10 @@ fn compile_selected(
         || expr.len() > 1024
         || !expr
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"_+*() -".contains(&b))
+            .all(|b| b.is_ascii_alphanumeric() || b"_+*/() -".contains(&b))
+        || expr.contains("//")
+        || expr.contains("/*")
+        || expr.contains("*/")
     {
         return Err(deny("closed integer expression required"));
     }
@@ -140,7 +143,7 @@ fn compile_selected(
             Literal(_) => true,
             Param(i) => *i < arity,
             Neg(x) => closed(x, depth + 1, budget, arity),
-            Add(a, b) | Sub(a, b) | Mul(a, b) => {
+            Add(a, b) | Sub(a, b) | Mul(a, b) | Div(a, b) => {
                 closed(a, depth + 1, budget, arity) && closed(b, depth + 1, budget, arity)
             }
             _ => false,
@@ -199,6 +202,24 @@ mod tests {
             .is_err()
         );
         println!("QUALIFIED_PROVIDER_IDENTITY_PASS names=180");
+    }
+    #[test]
+    fn checked_division_provider_admission() {
+        let source = "namespace billing;\npub fnc value(int x, int y): int { return x/y; }\n";
+        let object = compile_qualified(source, "pkg", "1.0.0", "billing", "value", 2).unwrap();
+        assert!(object.starts_with(b"\x7fELF"));
+        assert_eq!(
+            object,
+            compile_qualified(source, "pkg", "1.0.0", "billing", "value", 2).unwrap()
+        );
+        for expression in ["x//y", "x/*y*/", "x*/y", "x/y; return 0", "x/z", "x/"] {
+            let invalid = source.replace("x/y", expression);
+            assert!(
+                compile_qualified(&invalid, "pkg", "1.0.0", "billing", "value", 2).is_err(),
+                "{expression}"
+            );
+        }
+        println!("QUALIFIED_DIVISION_ADMISSION_PASS negatives=6");
     }
     #[test]
     fn exact_admission_and_native_object() {
