@@ -745,6 +745,49 @@ impl<'a> Quantities<'a> {
                 true,
             );
         }
+        // Named signed-integer intrinsics are admitted in the bounded
+        // private-helper grammar using the same typed Expr nodes as main.
+        if self.p.current == Token::Word("Integer") && self.p.next_significant_is(b'.') {
+            self.p.next()?;
+            self.p.expect(Token::Punct(b'.'))?;
+            let operation = self.p.name()?;
+            if !matches!(operation.as_str(), "rem" | "mod") {
+                return Err(format!(
+                    "unsupported Integer operation in plain helper: {operation}"
+                ));
+            }
+            self.p.expect(Token::Punct(b'('))?;
+            let lhs = self.expr(0, depth + 1)?;
+            self.p.expect(Token::Punct(b','))?;
+            let rhs = self.expr(0, depth + 1)?;
+            self.p.expect(Token::Punct(b')'))?;
+            Self::scalar(&lhs)?;
+            Self::scalar(&rhs)?;
+            if self.strict && rhs.range.has(0) {
+                return Err("E_VERIFY_UNPROVEN: named integer divisor may be zero".into());
+            }
+            let range = if operation == "mod" {
+                Range { lo: 0, hi: i64::MAX, holes: 0 }
+            } else {
+                Range::FULL
+            };
+            let expr = self.p.node(if operation == "rem" {
+                Expr::NamedRem(Box::new(lhs.expr), Box::new(rhs.expr))
+            } else {
+                Expr::NamedMod(Box::new(lhs.expr), Box::new(rhs.expr))
+            })?;
+            return self.postfix(
+                Typed {
+                    expr,
+                    dim: SCALAR,
+                    scale: Scale::ONE,
+                    range,
+                    width: Width::I64,
+                },
+                false,
+                false,
+            );
+        }
         if let Token::Word(name) = self.p.current
             && let Some((_, b)) = self.bindings.iter().find(|(n, _)| n == name)
         {
