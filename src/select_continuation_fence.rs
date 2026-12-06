@@ -228,10 +228,10 @@ mod tests {
 
     #[test]
     fn exhaustive_small_fence_refinement() {
-        // 8^5 action traces, two retained ticket identities and one foreign
+        // 10^5 action traces, retained ticket identities and one foreign
         // owner. Oracle tracks abstract ticket state, not slot/free-list layout.
         const DEPTH: usize = 5;
-        const TRACES: usize = 32768;
+        const TRACES: usize = 100000;
         let mut transitions = 0;
         for trace in 0..TRACES {
             let fence = Fence::new(1, 2).unwrap();
@@ -243,8 +243,8 @@ mod tests {
             let mut tickets: Vec<(Ticket, bool)> = Vec::new();
             let mut leases: Vec<Execution> = Vec::new();
             for _ in 0..DEPTH {
-                let action = code % 8;
-                code /= 8;
+                let action = code % 10;
+                code /= 10;
                 let pending = tickets.iter().filter(|(_, live)| *live).count();
                 match action {
                     0 => {
@@ -308,6 +308,25 @@ mod tests {
                             Err(AdmissionError::Closed | AdmissionError::StaleGeneration)
                         ));
                     }
+                    8 => {
+                        let result = fence.retain_external(generation);
+                        if closed {
+                            assert!(matches!(result, Err(AdmissionError::Closed)));
+                        } else if pending + leases.len() == 2 {
+                            assert!(matches!(result, Err(AdmissionError::Capacity)));
+                        } else {
+                            let lease = result.unwrap();
+                            assert_eq!(lease.generation(), generation);
+                            leases.push(lease);
+                        }
+                    }
+                    9 => {
+                        let result = fence.retain_external(generation + 1);
+                        assert!(matches!(
+                            result,
+                            Err(AdmissionError::Closed | AdmissionError::StaleGeneration)
+                        ));
+                    }
                     _ => unreachable!(),
                 }
                 let pending = tickets.iter().filter(|(_, live)| *live).count();
@@ -320,7 +339,7 @@ mod tests {
                 transitions += 1;
             }
         }
-        assert_eq!(transitions, 163840);
+        assert_eq!(transitions, 500000);
         println!("CONTINUATION_FENCE_REFINEMENT traces={TRACES} transitions={transitions}");
     }
 
