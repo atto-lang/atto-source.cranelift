@@ -1,0 +1,35 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, lstatSync, symlinkSync, linkSync, renameSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { rejectedOutputClean } from './borrow-admission-output-v1.mjs';
+
+for (const [name, change, expected] of [
+  ['clean rejection', () => {}, true],
+  ['stray executable', (dir) => writeFileSync(join(dir, 'guest.wasm'), 'partial'), false],
+  ['hidden artifact', (dir) => writeFileSync(join(dir, '.partial'), 'partial'), false],
+  ['nested output', (dir) => mkdirSync(join(dir, 'out')), false],
+  ['source overwritten', (_, src) => writeFileSync(src, 'changed'), false],
+  ['same-length source overwritten', (_, src) => writeFileSync(src, 'other!'), false],
+  ['source removed', (_, src) => rmSync(src), false],
+  ['source replaced with symlink', (_, src, root) => { rmSync(src); writeFileSync(join(root, 'other'), 'source'); symlinkSync(join(root, 'other'), src); }, false],
+  ['source hardlinked outside case', (_, src, root) => linkSync(src, join(root, 'other')), false],
+  ['case directory replaced', (dir, src, root) => { renameSync(dir, join(root, 'original')); mkdirSync(dir); writeFileSync(src, 'source'); }, false],
+  ['case directory removed', (dir) => rmSync(dir, { recursive: true }), false],
+]) {
+  test(name, () => {
+    const root = mkdtempSync(join(tmpdir(), 'atto-output-test-'));
+    try {
+      const dir = join(root, 'case');
+      mkdirSync(dir);
+      const src = join(dir, 'input.atto');
+      writeFileSync(src, 'source');
+      const before = lstatSync(dir);
+      change(dir, src, root);
+      assert.equal(rejectedOutputClean(dir, src, 'source', before), expected);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}

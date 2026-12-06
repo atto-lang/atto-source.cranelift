@@ -1,0 +1,29 @@
+name: Borrow admission output contract
+on:
+  pull_request:
+    paths:
+      - 'tests/borrow-admission-*.mjs'
+      - '.github/workflows/borrow-admission-output-contract.yml'
+permissions:
+  contents: read
+jobs:
+  harness-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Execute exact-head harness-only checks
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='%H %T'
+          node --version
+          node tests/borrow-admission-executable-v1.mjs --self-test
+          node --test tests/borrow-admission-output-v1.test.mjs tests/borrow-admission-harness-output.test.mjs
+          git diff --exit-code HEAD --
+          echo HARNESS_ONLY_NOT_BACKEND_QUALIFICATION

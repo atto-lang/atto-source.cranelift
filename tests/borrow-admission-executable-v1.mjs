@@ -1,10 +1,11 @@
 // Shared executable qualification corpus. No compiler is emulated.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync, mkdirSync, lstatSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, isAbsolute } from 'node:path';
 import { createHash } from 'node:crypto';
+import { rejectedOutputClean } from './borrow-admission-output-v1.mjs';
 
 const profiles = ['explicit-legacy', 'borrow-default-v1'];
 const cell = 'define class ParityCell as\n  pub let int value = 0;\nend\n';
@@ -29,7 +30,7 @@ function cases(profile) {
   return result;
 }
 // Match a semantic ownership diagnostic, not generic parser, name, or arity errors.
-const denied = /(?:E_MUTABILITY|E_BORROW_MUT_REQUIRED|E_BORROW_CONFLICT|(?:read.only|immutable|shared) (?:borrow|binding|loan|parameter|reference)|(?:mutation|write|mutable borrow).{0,90}(?:requires|denied|not allowed|forbidden))/i;
+const denied = /(?:E_MUTABILITY|E_BORROW_MUT_REQUIRED|E_BORROW_CONFLICT|ownership violation: cannot mutate through shared class borrow\b|(?:read.only|immutable|shared) (?:borrow|binding|loan|parameter|reference)|(?:mutation|write|mutable borrow).{0,90}(?:requires|denied|not allowed|forbidden))/i;
 const unrelated = /(?:expected expression|expected non-keyword|NATIVE_OWNERSHIP_INTRINSIC_RESERVED|cannot be redefined|unknown (?:type|function|identifier)|unsupported syntax|syntax error|wrong arity|internal compiler error|traceback|segmentation fault)/i;
 function cleanProcess(r) {
   return !r.error && !r.signal && Number.isInteger(r.status) && typeof r.stdout === 'string' && typeof r.stderr === 'string';
@@ -42,9 +43,13 @@ function guestPassed(r, exit) { return cleanProcess(r) && r.status === exit && r
 function selfTest() {
   const r = (status, stdout = '', stderr = '', extras = {}) => ({ status, stdout, stderr, signal: null, ...extras });
   assert(rejection(r(1, '', 'E_MUTABILITY: cannot mutate read-only binding')));
+  assert(rejection(r(1, '', 'oreslang-llvmc: ownership violation: cannot mutate through shared class borrow [file: explicit-readonly-write.ores]')));
   for (const bad of [
     r(0, '', 'E_MUTABILITY'), r(2, '', 'E_MUTABILITY'), r(1, 'partial IR', 'E_MUTABILITY'),
     r(1, '', 'NATIVE_OWNERSHIP_INTRINSIC_RESERVED: cannot be redefined'),
+    r(1, '', 'ownership violation: unrelated ownership error'),
+    r(1, 'partial IR', 'ownership violation: cannot mutate through shared class borrow'),
+    r(1, '', 'expected expression: ownership violation: cannot mutate through shared class borrow'),
     r(1, '', 'expected expression: E_MUTABILITY'), r(null, '', 'E_MUTABILITY', {signal:'SIGSEGV'}),
     r(1, '', 'E_MUTABILITY', {error:new Error('timeout')}),
   ]) assert(!rejection(bad));
@@ -67,18 +72,23 @@ function run(profile, adapter) {
   assert(isAbsolute(adapter), 'adapter must be an absolute executable path');
   const dir=mkdtempSync(join(tmpdir(),'atto-borrow-admission-'));
   const results=[];
-  const invoke=(phase,path)=>spawnSync(adapter,[phase,path,profile],{encoding:'utf8',timeout:90000,maxBuffer:8*1024*1024,shell:false});
+  // Adapter contract: resolve tool paths independently; all case-local output must stay in cwd.
+  const invoke=(phase,path,cwd)=>spawnSync(adapter,[phase,path,profile],{cwd,encoding:'utf8',timeout:90000,maxBuffer:8*1024*1024,shell:false});
   try {
     for (const c of cases(profile)) {
-      const path=join(dir,c.id+(profile==='explicit-legacy'?'.ores':'.atto'));
+      const caseDir=join(dir,c.id);
+      mkdirSync(caseDir);
+      const path=join(caseDir,c.id+(profile==='explicit-legacy'?'.ores':'.atto'));
       writeFileSync(path,c.source,{flag:'wx'});
-      const build=invoke('compile',path);
+      const originalDirectory=lstatSync(caseDir);
+      const build=invoke('compile',path,caseDir);
       let pass=false, detail='';
       if(c.reject) {
-        pass=rejection(build);
-        if(!pass) detail='expected semantic rejection; status='+build.status+' stderr='+String(build.stderr).slice(0,500);
+        const clean=rejectedOutputClean(caseDir,path,c.source,originalDirectory);
+        pass=rejection(build) && clean;
+        if(!pass) detail=!clean?'rejected compile changed source or left case-local output':'expected semantic rejection; status='+build.status+' stderr='+String(build.stderr).slice(0,500);
       } else if(compiled(build)) {
-        const guest=invoke('execute',path);
+        const guest=invoke('execute',path,caseDir);
         pass=guestPassed(guest,c.exit);
         if(!pass) detail='guest status='+guest.status+' stderr='+String(guest.stderr).slice(0,500);
       } else detail='compile status='+build.status+' stderr='+String(build.stderr).slice(0,500);
