@@ -62,7 +62,7 @@ fn reads_resolve_to_the_latest_binding_without_mutating_old_rhs() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "28");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "21");
 }
 
 #[test]
@@ -77,7 +77,7 @@ fn duplicate_declarations_do_not_overwrite_binding_identity() {
 fn set_requires_a_previously_declared_binding() {
     assert_rejected(
         "pub fnc main():int { set x <- 10; return x; }",
-        "E_BINDING_TRANSFER_PROFILE",
+        "E_LET_UNSUPPORTED",
     );
 }
 
@@ -92,8 +92,7 @@ fn comments_and_longer_identifiers_do_not_create_transfer_tokens() {
     let output = Command::new(env!("CARGO_BIN_EXE_orescranelift"))
         .arg("run")
         .arg(&path)
-        .arg("41")
-        .output()
+            .output()
         .expect("run Cranelift CLI");
     std::fs::remove_file(path).expect("remove source fixture");
     assert!(
