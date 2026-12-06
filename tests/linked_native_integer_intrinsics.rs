@@ -29,23 +29,38 @@ fn linked_helpers_execute_signed_remainder_and_nonnegative_modulus() {
     let modulo = execute(
         "fnc byte_mod(int n): int { return Integer.mod(n, 256); }\npub fnc main(): int { return byte_mod(-257); }",
     );
-    assert_eq!(modulo.status.code(), Some(0), "{}", String::from_utf8_lossy(&modulo.stderr));
+    assert_eq!(
+        modulo.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&modulo.stderr)
+    );
     assert_eq!(modulo.stdout, b"255\n");
     assert!(modulo.stderr.is_empty());
 
     let remainder = execute(
         "fnc byte_rem(int n, int d): int { return Integer.rem(n, d); }\npub fnc main(): int { return byte_rem(-257, 256); }",
     );
-    assert_eq!(remainder.status.code(), Some(0), "{}", String::from_utf8_lossy(&remainder.stderr));
+    assert_eq!(
+        remainder.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&remainder.stderr)
+    );
     assert_eq!(remainder.stdout, b"-1\n");
     assert!(remainder.stderr.is_empty());
 
     // Mod is normalized to a non-negative result even with a negative divisor.
     let negative_divisor = execute(
-        "fnc byte_mod(int n, int d): int { return Integer.mod(n, d); }\\npub fnc main(): int { return byte_mod(-257, -256); }",
+        "fnc byte_mod(int n, int d): int { return Integer.mod(n, d); }\npub fnc main(): int { return byte_mod(-257, -256); }",
     );
-    assert_eq!(negative_divisor.status.code(), Some(0), "{}", String::from_utf8_lossy(&negative_divisor.stderr));
-    assert_eq!(negative_divisor.stdout, b"255\\n");
+    assert_eq!(
+        negative_divisor.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&negative_divisor.stderr)
+    );
+    assert_eq!(negative_divisor.stdout, b"255\n");
     assert!(negative_divisor.stderr.is_empty());
 }
 
@@ -54,7 +69,12 @@ fn linked_remainder_handles_minimum_over_minus_one_and_zero_divisor() {
     let overflow = execute(
         "fnc rem(int n, int d): int { return Integer.rem(n, d); }\npub fnc main(): int { return rem(-9223372036854775808, -1); }",
     );
-    assert_eq!(overflow.status.code(), Some(0), "{}", String::from_utf8_lossy(&overflow.stderr));
+    assert_eq!(
+        overflow.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&overflow.stderr)
+    );
     assert_eq!(overflow.stdout, b"0\n");
 
     let zero = execute(
