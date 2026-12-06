@@ -17,13 +17,17 @@ pub const fn valid(capacity: usize, mask: u64) -> bool {
 }
 
 pub const fn next_init(capacity: usize, mask: u64) -> Option<usize> {
-    if !valid(capacity, mask) { return None; }
+    if !valid(capacity, mask) {
+        return None;
+    }
     let count = mask.count_ones() as usize;
     if count < capacity { Some(count) } else { None }
 }
 
 pub const fn next_drop(capacity: usize, mask: u64) -> Option<usize> {
-    if !valid(capacity, mask) { return None; }
+    if !valid(capacity, mask) {
+        return None;
+    }
     (mask.count_ones() as usize).checked_sub(1)
 }
 
@@ -41,15 +45,23 @@ mod tests {
         let mut ok = cap <= 64;
         for bit in 0..64 {
             if mask & (1u64 << bit) != 0 {
-                if hole || bit >= cap { ok = false; }
+                if hole || bit >= cap {
+                    ok = false;
+                }
                 n += 1;
             } else {
                 hole = true;
             }
         }
         assert_eq!(valid(cap, mask), ok);
-        assert_eq!(next_init(cap, mask), if ok && n < cap { Some(n) } else { None });
-        assert_eq!(next_drop(cap, mask), if ok && n > 0 { Some(n - 1) } else { None });
+        assert_eq!(
+            next_init(cap, mask),
+            if ok && n < cap { Some(n) } else { None }
+        );
+        assert_eq!(
+            next_drop(cap, mask),
+            if ok && n > 0 { Some(n - 1) } else { None }
+        );
         assert_eq!(complete(cap, mask), ok && n == cap);
     }
 
@@ -72,7 +84,9 @@ mod tests {
                     compare(cap, mask ^ (1u64 << bit));
                     cases += 1;
                 }
-                if k < cap { mask |= 1u64 << k; }
+                if k < cap {
+                    mask |= 1u64 << k;
+                }
             }
         }
         for cap in [65, usize::MAX] {

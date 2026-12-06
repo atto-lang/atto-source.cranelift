@@ -598,18 +598,20 @@ mod tests {
         let bin = t.0.join("guest");
         fs::write(&bin, bytes).unwrap();
         fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).unwrap();
-        let status = (0..=20).find_map(|attempt| {
-            match Command::new(&bin).status() {
-                Ok(status) => Some(status),
-                Err(err) if err.raw_os_error() == Some(libc::ETXTBSY) && attempt < 20 => {
-                    // A parallel test's fork can transiently retain the write descriptor
-                    // until exec closes CLOEXEC descriptors. Never retry a guest exit.
-                    std::thread::sleep(std::time::Duration::from_millis(5));
-                    None
+        let status = (0..=20)
+            .find_map(|attempt| {
+                match Command::new(&bin).status() {
+                    Ok(status) => Some(status),
+                    Err(err) if err.raw_os_error() == Some(libc::ETXTBSY) && attempt < 20 => {
+                        // A parallel test's fork can transiently retain the write descriptor
+                        // until exec closes CLOEXEC descriptors. Never retry a guest exit.
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                        None
+                    }
+                    Err(err) => panic!("execute linked test guest: {err}"),
                 }
-                Err(err) => panic!("execute linked test guest: {err}"),
-            }
-        }).expect("bounded executable-busy retries exhausted");
+            })
+            .expect("bounded executable-busy retries exhausted");
         assert_eq!(status.code(), Some(expected));
     }
     // Exercise the actual production raw encoder, not a duplicate encoder.

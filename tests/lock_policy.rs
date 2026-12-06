@@ -153,13 +153,20 @@ fn parse_manifest(text: &str) -> Result<(String, String, BTreeMap<String, String
             "package" | "profile" => {}
             "bin" => {
                 if !matches!(key, "name" | "path" | "test" | "bench")
-                    || bins.last_mut().unwrap().insert(key.to_owned(), value.to_owned()).is_some()
+                    || bins
+                        .last_mut()
+                        .unwrap()
+                        .insert(key.to_owned(), value.to_owned())
+                        .is_some()
                 {
                     return Err("unapproved or duplicate binary field".into());
                 }
             }
             "rust-lints" => {
-                if rust_lints.insert(key.to_owned(), value.to_owned()).is_some() {
+                if rust_lints
+                    .insert(key.to_owned(), value.to_owned())
+                    .is_some()
+                {
                     return Err("duplicate Rust lint field".into());
                 }
             }
@@ -533,8 +540,14 @@ test = false
 bench = false
 "#;
     let both = format!("{old}{canonical}");
-    assert_eq!(validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{both}")), Ok(3));
-    assert_eq!(validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{canonical}{old}")), Ok(3));
+    assert_eq!(
+        validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{both}")),
+        Ok(3)
+    );
+    assert_eq!(
+        validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{canonical}{old}")),
+        Ok(3)
+    );
     for bad in [
         old.to_owned(),
         canonical.to_owned(),
@@ -548,7 +561,10 @@ bench = false
         both.replace("bench = false", "bench = false\nbench = false"),
         both.replace("[[bin]]", "[bin]"),
     ] {
-        assert!(validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{bad}")).is_err(), "{bad}");
+        assert!(
+            validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{bad}")).is_err(),
+            "{bad}"
+        );
     }
 }
 
@@ -558,7 +574,10 @@ fn kani_cfg_registration_cannot_relax_unexpected_cfg_warnings() {
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)", "cfg(feature, values(\"loom\"))"] }
 "#;
-    assert_eq!(validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{policy}")), Ok(3));
+    assert_eq!(
+        validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{policy}")),
+        Ok(3)
+    );
     for bad in [
         policy.replace("warn", "allow"),
         policy.replace("cfg(kani)", "cfg(arbitrary)"),
@@ -568,6 +587,9 @@ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)", "cfg(feature, valu
         format!("{policy}{policy}"),
         policy.replace("[lints.rust]", "[lints.clippy]"),
     ] {
-        assert!(validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{bad}")).is_err(), "{bad}");
+        assert!(
+            validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{bad}")).is_err(),
+            "{bad}"
+        );
     }
 }

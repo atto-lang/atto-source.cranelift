@@ -1,12 +1,14 @@
 //! Closed public scalar helpers: real compiler object output, native linker,
- //! checked ABI results and fail-closed type/graph validation.
+//! checked ABI results and fail-closed type/graph validation.
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 #[test]
 fn closed_public_helpers_native_objects() {
     use std::{fs, process::Command};
     struct Cleanup(std::path::PathBuf);
     impl Drop for Cleanup {
-        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
     }
     let dir = std::env::temp_dir().join(format!("atto-public-helper-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
@@ -18,26 +20,72 @@ fn closed_public_helpers_native_objects() {
     let compiler = env!("CARGO_BIN_EXE_orescranelift");
     let compile = |text: &str| {
         fs::write(&src, text).unwrap();
-        Command::new(compiler).arg("emit-object").arg(&src).output().unwrap()
+        Command::new(compiler)
+            .arg("emit-object")
+            .arg(&src)
+            .output()
+            .unwrap()
     };
     for (source, status, expected) in [
-        ("pub fnc add(int n):int{return n+1;} pub fnc main():int{return add(41);}", 0, 42),
-        ("pub fnc valid(int n):bool{return n>=0 && n<=255;} pub fnc main():int{if valid(255) then return 42; fi return 1;}", 0, 42),
-        ("pub fnc pick(bool ok):int{if ok then return 42; fi return 7;} pub fnc main():int{return pick(false);}", 0, 7),
-        ("pub fnc add(int n):int{const x=n+1;return x;} pub fnc main():int{return add(41);}", 0, 42),
-        ("pub fnc bad(int n):int{return 42/n;} pub fnc main():int{return bad(0);}", 2, -99),
-        ("pub fnc bad(int n):int{return n+1;} pub fnc main():int{return bad(9223372036854775807);}", 1, -99),
-        ("pub fnc bad(int n):bool{return n+1 eq 0;} pub fnc main():int{if false && bad(9223372036854775807) then return 7; fi return 42;}", 0, 42),
+        (
+            "pub fnc add(int n):int{return n+1;} pub fnc main():int{return add(41);}",
+            0,
+            42,
+        ),
+        (
+            "pub fnc valid(int n):bool{return n>=0 && n<=255;} pub fnc main():int{if valid(255) then return 42; fi return 1;}",
+            0,
+            42,
+        ),
+        (
+            "pub fnc pick(bool ok):int{if ok then return 42; fi return 7;} pub fnc main():int{return pick(false);}",
+            0,
+            7,
+        ),
+        (
+            "pub fnc add(int n):int{const x=n+1;return x;} pub fnc main():int{return add(41);}",
+            0,
+            42,
+        ),
+        (
+            "pub fnc bad(int n):int{return 42/n;} pub fnc main():int{return bad(0);}",
+            2,
+            -99,
+        ),
+        (
+            "pub fnc bad(int n):int{return n+1;} pub fnc main():int{return bad(9223372036854775807);}",
+            1,
+            -99,
+        ),
+        (
+            "pub fnc bad(int n):bool{return n+1 eq 0;} pub fnc main():int{if false && bad(9223372036854775807) then return 7; fi return 42;}",
+            0,
+            42,
+        ),
     ] {
         let out = compile(source);
-        assert!(out.status.success(), "{source}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(
+            out.status.success(),
+            "{source}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
         assert!(out.stderr.is_empty() && !out.stdout.is_empty());
         fs::write(&obj, out.stdout).unwrap();
         fs::write(&host, format!("#include <stdint.h>\nextern int32_t oreslang_scalar_entry(int64_t,int64_t,int64_t,int64_t,int64_t*);\nint main(void){{int64_t out=-99;int32_t s=oreslang_scalar_entry(0,0,0,0,&out);return s!={status} || out!={expected};}}\n")).unwrap();
         for opt in ["-O0", "-O2"] {
-            let out = Command::new("cc").args(["-std=c11","-Wall","-Wextra","-Werror",opt]).arg(&host).arg(&obj).arg("-o").arg(&exe).output().unwrap();
+            let out = Command::new("cc")
+                .args(["-std=c11", "-Wall", "-Wextra", "-Werror", opt])
+                .arg(&host)
+                .arg(&obj)
+                .arg("-o")
+                .arg(&exe)
+                .output()
+                .unwrap();
             assert!(out.status.success(), "{source}: {out:?}");
-            assert!(Command::new(&exe).status().unwrap().success(), "{source} {opt}");
+            assert!(
+                Command::new(&exe).status().unwrap().success(),
+                "{source} {opt}"
+            );
         }
         println!("PUBLIC_HELPER_NATIVE_PASS {source}");
     }
