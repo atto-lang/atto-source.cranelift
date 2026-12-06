@@ -559,12 +559,16 @@ fn emit_expr(
                 if arguments.len() != 2 {
                     return Err("E_INTEGER_INTRINSIC_ARITY".into());
                 }
-                let lhs = emit_expr(&arguments[0], builder, scope, refs, failure, depth + 1)?;
-                let rhs = emit_expr(&arguments[1], builder, scope, refs, failure, depth + 1)?;
+                let lhs =
+                    emit_expr(&arguments[0], builder, scope, refs, failure, depth + 1)?;
+                let rhs =
+                    emit_expr(&arguments[1], builder, scope, refs, failure, depth + 1)?;
                 let zero_divisor = builder.ins().icmp_imm_s(IntCC::Equal, rhs, 0);
                 let status = builder.ins().iconst(types::I32, 2);
                 let nonzero = builder.create_block();
-                builder.ins().brif(zero_divisor, failure, &[BlockArg::Value(status)], nonzero, &[]);
+                builder
+                    .ins()
+                    .brif(zero_divisor, failure, &[BlockArg::Value(status)], nonzero, &[]);
                 builder.switch_to_block(nonzero);
                 builder.seal_block(nonzero);
                 let minimum = builder.ins().icmp_imm_s(IntCC::Equal, lhs, i64::MIN);
@@ -574,15 +578,19 @@ fn emit_expr(
                 let safe = builder.create_block();
                 let merge = builder.create_block();
                 builder.append_block_param(merge, types::I64);
-                builder.ins().brif(overflow, merge, &[BlockArg::Value(zero_value)], safe, &[]);
+                builder
+                    .ins()
+                    .brif(overflow, merge, &[BlockArg::Value(zero_value)], safe, &[]);
                 builder.switch_to_block(safe);
                 builder.seal_block(safe);
                 let remainder = builder.ins().srem(lhs, rhs);
                 let value = if name == "Integer.rem" {
                     remainder
                 } else {
-                    let negative = builder.ins().icmp_imm_s(IntCC::SignedLessThan, remainder, 0);
-                    let rhs_positive = builder.ins().icmp_imm_s(IntCC::SignedGreaterThan, rhs, 0);
+                    let negative =
+                        builder.ins().icmp_imm_s(IntCC::SignedLessThan, remainder, 0);
+                    let rhs_positive =
+                        builder.ins().icmp_imm_s(IntCC::SignedGreaterThan, rhs, 0);
                     let add_rhs = builder.ins().iadd(remainder, rhs);
                     let sub_rhs = builder.ins().isub(remainder, rhs);
                     let adjusted = builder.ins().select(rhs_positive, add_rhs, sub_rhs);
@@ -593,7 +601,7 @@ fn emit_expr(
                 builder.seal_block(merge);
                 Ok(builder.block_params(merge)[0])
             } else {
-            if matches!(name.as_str(), "And" | "Or" | "Xor") && scope.contains_key(name) {
+                if matches!(name.as_str(), "And" | "Or" | "Xor") && scope.contains_key(name) {
                 return Err("E_LINK_BOOLEAN_SHADOW".into());
             }
             if !refs.contains_key(name)
@@ -663,7 +671,8 @@ fn emit_expr(
                 .brif(bad, failure, &[BlockArg::Value(status)], continuation, &[]);
             builder.switch_to_block(continuation);
             builder.seal_block(continuation);
-            Ok(result)
+                Ok(result)
+                }
             }
         }
     }
