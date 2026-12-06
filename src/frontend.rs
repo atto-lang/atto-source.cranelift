@@ -5409,8 +5409,26 @@ mod inline_factory_tests {
 #[path = "frontend/value_recur.rs"]
 mod value_recur;
 
+// Give execution-domain admission precedence over unrelated scalar-subset
+// errors (for example E_LET_UNSUPPORTED or an unsupported void entry header).
+// This is a lexer-only pass: comments and quoted literals remain inert, and
+// no AST, IR, JIT or native object is constructed.
+fn preflight_execution_domains(text: &str) -> Result<(), String> {
+    if !(text.contains("cpu") || text.contains("gpu") || text.contains("quantum")
+        || text.contains("task") || text.contains("nb"))
+    {
+        return Ok(());
+    }
+    let mut scan = Parser::new(text)?;
+    while scan.current != Token::End {
+        scan.next()?;
+    }
+    Ok(())
+}
+
 pub fn parse(text: &str) -> Result<Program, String> {
     validate_source_envelope(text)?;
+    preflight_execution_domains(text)?;
     if let Some(result) = value_recur::admit(text) {
         return result;
     }
