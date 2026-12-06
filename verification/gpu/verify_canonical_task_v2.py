@@ -34,6 +34,7 @@ def main():
         "direct-nb-cpu": "pub fnc main():int{return nb cpu { 42 };}",
         "direct-nb-gpu": "pub fnc main():int{return nb gpu { 42 };}",
     }
+    failures = []
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         src = folder / "main.atto"
@@ -48,26 +49,31 @@ def main():
             if mode == "run":
                 require(positive.stdout.strip() == b"42", "wrong scalar result")
             for name, source in {**cases, **direct}.items():
-                src.write_text(source, encoding="utf-8")
-                result = invoke(mode)
-                require(result.returncode == 1 and not result.stdout and bool(result.stderr),
-                        f"{mode}/{name}: expected nonzero diagnostic, zero output; got {result.returncode}")
-                require(list(folder.iterdir()) == [src], f"{mode}/{name}: unexpected artifact")
-                diagnostic = result.stderr.decode("utf-8", errors="strict")
-                if name in direct or name in {"cpu-sync-value", "gpu-sync-value", "gpu-cpu-gpu-nested", "empty-gpu-task-reject"}:
-                    require("EXECUTION_DOMAIN_UNSUPPORTED" in diagnostic, diagnostic)
-                    stage = "DOMAIN"
-                elif "E_LET_UNSUPPORTED" in diagnostic:
-                    require("let Future<int>" in source, diagnostic)
-                    stage = "EARLIER_BINDING"
-                else:
-                    require(any(code in diagnostic for code in (
-                        "EXECUTION_DOMAIN_UNSUPPORTED", "E_UNSUPPORTED_TYPE", "SUSPENSION_UNSUPPORTED",
-                        "suspension_unsupported", "execution_domain_unsupported",
-                    )), diagnostic)
-                    stage = "DOMAIN_OR_TYPE"
-                print(f"CRANELIFT_GPU_V2_REJECT|{mode}|{name}|{stage}|{diagnostic.strip()}")
+                try:
+                    src.write_text(source, encoding="utf-8")
+                    result = invoke(mode)
+                    require(result.returncode == 1 and not result.stdout and bool(result.stderr),
+                            f"{mode}/{name}: expected nonzero diagnostic, zero output; got {result.returncode}")
+                    require(list(folder.iterdir()) == [src], f"{mode}/{name}: unexpected artifact")
+                    diagnostic = result.stderr.decode("utf-8", errors="strict")
+                    if name in direct or name in {"cpu-sync-value", "gpu-sync-value", "gpu-cpu-gpu-nested", "empty-gpu-task-reject"}:
+                        require("EXECUTION_DOMAIN_UNSUPPORTED" in diagnostic, diagnostic)
+                        stage = "DOMAIN"
+                    elif "E_LET_UNSUPPORTED" in diagnostic:
+                        require("let Future<int>" in source, diagnostic)
+                        stage = "EARLIER_BINDING"
+                    else:
+                        require(any(code in diagnostic for code in (
+                            "EXECUTION_DOMAIN_UNSUPPORTED", "E_UNSUPPORTED_TYPE", "SUSPENSION_UNSUPPORTED",
+                            "suspension_unsupported", "execution_domain_unsupported",
+                        )), diagnostic)
+                        stage = "DOMAIN_OR_TYPE"
+                    print(f"CRANELIFT_GPU_V2_REJECT|{mode}|{name}|{stage}|{diagnostic.strip()}")
+                except (RuntimeError, UnicodeError, subprocess.TimeoutExpired) as exc:
+                    failures.append((mode, name, str(exc)))
+                    print(f"CRANELIFT_GPU_V2_FAIL|{mode}|{name}|{exc}", flush=True)
             src.write_text("pub fnc main():int{return 42;} // gpu cpu nb", encoding="utf-8")
+    require(not failures, f"{len(failures)} cases failed precise admission checks: {failures!r}")
     print("CRANELIFT_GPU_V2_PASS cases=10 modes=3 canonical_negatives=30 direct_negatives=18 scalar_controls=3 GPU_GUEST_NOT_EXECUTED")
 
 
