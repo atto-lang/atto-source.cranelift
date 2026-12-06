@@ -213,7 +213,8 @@ fn parse_manifest(text: &str) -> Result<(String, String, BTreeMap<String, String
     if saw_rust_lints {
         let expected = BTreeMap::from([(
             "unexpected_cfgs".to_owned(),
-            r#"{ level = "warn", check-cfg = ['cfg(kani)', 'cfg(feature, values("loom"))'] }"#.to_owned(),
+            r#"{ level = "warn", check-cfg = ['cfg(kani)', 'cfg(feature, values("loom"))'] }"#
+                .to_owned(),
         )]);
         if rust_lints != expected {
             return Err("unapproved Rust lint declaration".into());
