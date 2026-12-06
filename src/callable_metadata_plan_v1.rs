@@ -133,6 +133,29 @@ mod tests {
         println!("METADATA_PERMUTATION_HOST_ONLY paths={} checks={} denied={}",counts[0],counts[1],counts[2]);
     }
     #[test]
+    fn schema_identifier_boundaries() {
+        let mut checks=0;
+        let mut verify=|name:&str,valid:bool| {
+            let schema=[Slot{name,ty:Type::I64,has_default:true}];
+            let p=build(&schema,&[],&[]);
+            if valid {let p=p.unwrap();assert!(p.source_to_slot().is_empty());assert_eq!(p.default_mask(),1);}
+            else {assert_eq!(p,Err(Error::Schema));}
+            checks+=1;
+        };
+        for c in 0u32..256 {
+            let alpha=(65..=90).contains(&c)||(97..=122).contains(&c)||c==95;
+            let digit=(48..=57).contains(&c);
+            let ch=char::from_u32(c).unwrap();
+            verify(&ch.to_string(),alpha);
+            verify(&format!("x{ch}"),alpha||digit);
+        }
+        for n in [127,128,129] {verify(&"a".repeat(n),n<=128);}
+        for n in ["","self","this"] {verify(n,false);}
+        for n in ["Self","This","self_","this1"] {verify(n,true);}
+        assert_eq!(checks,522);
+        println!("METADATA_SCHEMA_HOST_ONLY {checks}");
+    }
+    #[test]
     fn negatives() {
         let mut schema = schema();
         for i in 0..CAP {
