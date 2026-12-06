@@ -169,6 +169,17 @@ impl Fence {
         })
     }
 
+    /// Trusted host: retain before starting physical I/O. Keep this non-cloneable
+    /// lease until the operation itself is terminal, not observer cancellation.
+    pub fn retain_external(&self, generation: u64) -> Result<Execution, AdmissionError> {
+        let mut state = self.state.lock().expect("continuation fence poisoned");
+        if state.closed { return Err(AdmissionError::Closed); }
+        if state.generation != generation { return Err(AdmissionError::StaleGeneration); }
+        if state.executing >= state.free.len() { return Err(AdmissionError::Capacity); }
+        state.executing += 1;
+        Ok(Execution { owner: Arc::clone(&self.state), generation })
+    }
+
     pub fn advance(&self, expected: u64) -> Result<bool, AdmissionError> {
         let mut state = self.state.lock().expect("continuation fence poisoned");
         if state.closed || state.generation != expected || state.executing != 0 {
