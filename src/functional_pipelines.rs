@@ -113,6 +113,51 @@ pub(crate) fn requires_named_boolean_lowering(functions: &[Fn]) -> bool {
     })
 }
 
+fn has_named_integer_intrinsic(expr: &Raw) -> bool {
+    match expr {
+        Raw::Call(name, args) => {
+            matches!(name.as_str(), "Integer.rem" | "Integer.mod")
+                || args.iter().any(has_named_integer_intrinsic)
+        }
+        Raw::Not(v) | Raw::NamedActual(_, v) => has_named_integer_intrinsic(v),
+        Raw::Add(a, b)
+        | Raw::Sub(a, b)
+        | Raw::Mul(a, b)
+        | Raw::Div(a, b)
+        | Raw::Eq(a, b)
+        | Raw::Ne(a, b)
+        | Raw::BitAnd(a, b)
+        | Raw::Shift(_, a, b)
+        | Raw::Lt(a, b)
+        | Raw::Le(a, b)
+        | Raw::Gt(a, b)
+        | Raw::Ge(a, b)
+        | Raw::And(a, b)
+        | Raw::Or(a, b)
+        | Raw::Xor(a, b) => {
+            has_named_integer_intrinsic(a) || has_named_integer_intrinsic(b)
+        }
+        Raw::If(c, y, n) => {
+            has_named_integer_intrinsic(c)
+                || has_named_integer_intrinsic(y)
+                || has_named_integer_intrinsic(n)
+        }
+        Raw::Tuple(values) => values.iter().any(has_named_integer_intrinsic),
+        Raw::TuplePattern(values, _, body) => {
+            values.iter().any(has_named_integer_intrinsic)
+                || has_named_integer_intrinsic(body)
+        }
+        Raw::Literal(_) | Raw::Bool(_) | Raw::Name(_) => false,
+    }
+}
+
+pub(crate) fn requires_named_integer_intrinsic_lowering(functions: &[Fn]) -> bool {
+    functions.iter().any(|f| {
+        has_named_integer_intrinsic(&f.result)
+            || f.locals.iter().any(|(_, v)| has_named_integer_intrinsic(v))
+    })
+}
+
 // Route a completely parsed, closed single-main conditional through the
 // same typed native graph validator as private helper conditionals. Do not
 // use textual syntax guesses or expand the parameterized legacy entry ABI.
