@@ -627,7 +627,8 @@ fn run() -> Result<(), String> {
                 && !source.contains("<|")
                 && !source.contains(": int ->")
                 && (functions.len() > 1
-                    || functional_pipelines::requires_named_boolean_lowering(&functions))))
+                    || functional_pipelines::requires_named_boolean_lowering(&functions)
+                    || functional_pipelines::requires_shift_or_guard_lowering(&functions))))
     {
         // Closed standalone graphs may use the same fully validated object
         // emitter as conditional-return graphs. Imported graphs remain separate.

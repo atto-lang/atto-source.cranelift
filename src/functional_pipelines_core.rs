@@ -25,6 +25,9 @@ pub(crate) enum Raw {
     Eq(Box<Raw>, Box<Raw>),
     Ne(Box<Raw>, Box<Raw>),
     BitAnd(Box<Raw>, Box<Raw>),
+    ShiftLeft(Box<Raw>, Box<Raw>),
+    ShiftLogicalRight(Box<Raw>, Box<Raw>),
+    ShiftArithmeticRight(Box<Raw>, Box<Raw>),
     Lt(Box<Raw>, Box<Raw>),
     Le(Box<Raw>, Box<Raw>),
     Gt(Box<Raw>, Box<Raw>),
@@ -115,6 +118,10 @@ fn lex(text: &str) -> Result<Vec<String>, String> {
             while i < bytes.len() && bytes[i].is_ascii_digit() {
                 i += 1;
             }
+        } else if bytes[i..].starts_with(b"<<<") || bytes[i..].starts_with(b">>>") {
+            // This restricted scalar graph lexer has no generic type grammar.
+            // The primary frontend retains individual generic close delimiters.
+            i += 3;
         } else if bytes[i..].starts_with(b"|>")
             || bytes[i..].starts_with(b"<|")
             || bytes[i..].starts_with(b"->")
@@ -208,6 +215,9 @@ fn raw_nodes(value: &Raw) -> usize {
         | Raw::Eq(a, b)
         | Raw::Ne(a, b)
         | Raw::BitAnd(a, b)
+        | Raw::ShiftLeft(a, b)
+        | Raw::ShiftLogicalRight(a, b)
+        | Raw::ShiftArithmeticRight(a, b)
         | Raw::Lt(a, b)
         | Raw::Le(a, b)
         | Raw::Gt(a, b)
@@ -589,7 +599,8 @@ impl Parser {
             let op = self.peek().to_owned();
             let bp = match op.as_str() {
                 "*" | "/" => 20,
-                "+" | "-" => 14,
+                "+" | "-" => 16,
+                "<<<" | ">>>" | "ashr" => 14,
                 "<" | "<=" | ">" | ">=" => 13,
                 "eq" | "neq" | "==" | "!=" => 12,
                 "&" => 11,
@@ -628,6 +639,18 @@ impl Parser {
                     Box::new(self.expr(bp + 1, depth + 1, pipe.as_deref())?),
                 ),
                 "/" => Raw::Div(
+                    Box::new(lhs),
+                    Box::new(self.expr(bp + 1, depth + 1, pipe.as_deref())?),
+                ),
+                "<<<" => Raw::ShiftLeft(
+                    Box::new(lhs),
+                    Box::new(self.expr(bp + 1, depth + 1, pipe.as_deref())?),
+                ),
+                ">>>" => Raw::ShiftLogicalRight(
+                    Box::new(lhs),
+                    Box::new(self.expr(bp + 1, depth + 1, pipe.as_deref())?),
+                ),
+                "ashr" => Raw::ShiftArithmeticRight(
                     Box::new(lhs),
                     Box::new(self.expr(bp + 1, depth + 1, pipe.as_deref())?),
                 ),

@@ -50,6 +50,9 @@ impl Raw {
             | Self::Eq(a, b)
             | Self::Ne(a, b)
             | Self::BitAnd(a, b)
+            | Self::ShiftLeft(a, b)
+            | Self::ShiftLogicalRight(a, b)
+            | Self::ShiftArithmeticRight(a, b)
             | Self::Lt(a, b)
             | Self::Le(a, b)
             | Self::Gt(a, b)
@@ -87,6 +90,9 @@ fn has_named_boolean_call(expr: &Raw) -> bool {
         | Raw::Eq(a, b)
         | Raw::Ne(a, b)
         | Raw::BitAnd(a, b)
+        | Raw::ShiftLeft(a, b)
+        | Raw::ShiftLogicalRight(a, b)
+        | Raw::ShiftArithmeticRight(a, b)
         | Raw::Lt(a, b)
         | Raw::Le(a, b)
         | Raw::Gt(a, b)
@@ -109,6 +115,26 @@ pub(crate) fn requires_named_boolean_lowering(functions: &[Fn]) -> bool {
     functions.iter().any(|f| {
         has_named_boolean_call(&f.result) || f.locals.iter().any(|(_, v)| has_named_boolean_call(v))
     })
+}
+
+// Only fully parsed typed closed scalar graphs may select this route.
+fn needs_shift_or_guard(expr: &Raw) -> bool {
+    match expr {
+        Raw::ShiftLeft(_, _) | Raw::ShiftLogicalRight(_, _) | Raw::ShiftArithmeticRight(_, _) | Raw::If(_, _, _) => true,
+        Raw::Not(v) | Raw::NamedActual(_, v) => needs_shift_or_guard(v),
+        Raw::Add(a,b) | Raw::Sub(a,b) | Raw::Mul(a,b) | Raw::Div(a,b)
+        | Raw::Eq(a,b) | Raw::Ne(a,b) | Raw::BitAnd(a,b)
+        | Raw::Lt(a,b) | Raw::Le(a,b) | Raw::Gt(a,b) | Raw::Ge(a,b)
+        | Raw::And(a,b) | Raw::Or(a,b) | Raw::Xor(a,b) => needs_shift_or_guard(a) || needs_shift_or_guard(b),
+        Raw::Call(_, args) | Raw::Tuple(args) => args.iter().any(needs_shift_or_guard),
+        Raw::TuplePattern(args, _, body) => args.iter().any(needs_shift_or_guard) || needs_shift_or_guard(body),
+        Raw::Literal(_) | Raw::Bool(_) | Raw::Name(_) => false,
+    }
+}
+pub(crate) fn requires_shift_or_guard_lowering(functions: &[Fn]) -> bool {
+    functions.len() == 1 && functions[0].name == "main" && functions[0].params.is_empty()
+        && (needs_shift_or_guard(&functions[0].result)
+            || functions[0].locals.iter().any(|(_,v)| needs_shift_or_guard(v)))
 }
 
 struct Lower<'a> {
@@ -140,6 +166,9 @@ impl Lower<'_> {
             | Raw::Eq(_, _)
             | Raw::Ne(_, _)
             | Raw::BitAnd(_, _)
+            | Raw::ShiftLeft(_, _)
+            | Raw::ShiftLogicalRight(_, _)
+            | Raw::ShiftArithmeticRight(_, _)
             | Raw::Lt(_, _)
             | Raw::Le(_, _)
             | Raw::Gt(_, _)

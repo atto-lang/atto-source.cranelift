@@ -136,7 +136,8 @@ fn inspect_expression(
             .get(name)
             .copied()
             .ok_or_else(|| "E_LINK_UNBOUND_IDENTIFIER".into()),
-        Raw::Add(a, b) | Raw::Sub(a, b) | Raw::Mul(a, b) | Raw::Div(a, b) | Raw::BitAnd(a, b) => {
+        Raw::Add(a, b) | Raw::Sub(a, b) | Raw::Mul(a, b) | Raw::Div(a, b) | Raw::BitAnd(a, b)
+        | Raw::ShiftLeft(a, b) | Raw::ShiftLogicalRight(a, b) | Raw::ShiftArithmeticRight(a, b) => {
             if child(a)? != Int || child(b)? != Int {
                 return Err("E_LINK_INTEGER_OPERANDS".into());
             }
@@ -431,6 +432,20 @@ fn emit_expr(
             let v = emit_expr(inner, builder, scope, refs, failure, depth + 1)?;
             let flag = builder.ins().icmp_imm_s(IntCC::Equal, v, 0);
             Ok(builder.ins().uextend(types::I64, flag))
+        }
+        Raw::ShiftLeft(a,b) | Raw::ShiftLogicalRight(a,b) | Raw::ShiftArithmeticRight(a,b) => {
+            // Checked before any hardware shift; unsigned >63 includes every
+            // negative signed i64 distance. Preserve left-to-right evaluation.
+            let lhs = emit_expr(a, builder, scope, refs, failure, depth + 1)?;
+            let rhs = emit_expr(b, builder, scope, refs, failure, depth + 1)?;
+            let invalid = builder.ins().icmp_imm_u(IntCC::UnsignedGreaterThan, rhs, 63);
+            fail_on_overflow(builder, invalid, failure);
+            Ok(match expr {
+                Raw::ShiftLeft(_,_) => builder.ins().ishl(lhs,rhs),
+                Raw::ShiftLogicalRight(_,_) => builder.ins().ushr(lhs,rhs),
+                Raw::ShiftArithmeticRight(_,_) => builder.ins().sshr(lhs,rhs),
+                _ => unreachable!(),
+            })
         }
         Raw::BitAnd(a, b) => {
             let lhs = emit_expr(a, builder, scope, refs, failure, depth + 1)?;
