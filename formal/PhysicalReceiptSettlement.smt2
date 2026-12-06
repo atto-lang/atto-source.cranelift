@@ -19,6 +19,7 @@
 (define-fun nextCharge () (_ BitVec 64) (ite admit zero charge))
 (define-fun nextUsed () (_ BitVec 64) (ite admit (bvsub used charge) used))
 (define-fun nextGeneration () (_ BitVec 64) (ite admit (bvadd generation one) generation))
+(define-fun secondAdmit () Bool (and (= owner target) (= nextGeneration presented) (= nextCharge bytes) (distinct nextCharge zero)))
 ; foreign, stale, duplicate and zero-charge acknowledgements deny.
 (push)(assert (distinct owner target))(assert admit)(check-sat)(pop)
 (push)(assert (distinct generation presented))(assert admit)(check-sat)(pop)
@@ -29,6 +30,8 @@
 (push)(assert admit)(assert (or (bvugt nextUsed used) (distinct (bvadd nextUsed charge) used) (not (bvult generation nextGeneration))))(check-sat)(pop)
 ; a previously accepted receipt cannot acknowledge after identical-size reissue.
 (push)(assert admit)(assert (= nextGeneration presented))(check-sat)(pop)
+; A second acknowledgement with the same receipt is denied from the post-ack state.
+(push)(assert admit)(assert secondAdmit)(check-sat)(pop)
 ; last active generation may retire to MAX.
 (push)(assert admit)(assert (= nextGeneration maxgen))(check-sat)(pop)
 ; missing owner check admits foreign receipt.

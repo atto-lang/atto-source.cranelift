@@ -10,8 +10,8 @@ function solve(source,expectedLength){
   assert.equal(lines.length,expectedLength);assert.ok(lines.every(x=>x==='sat'||x==='unsat'));
   return lines;
 }
-assert.deepEqual(solve(model,9),[...Array(6).fill('unsat'),...Array(3).fill('sat')]);
-assert.deepEqual(solve(companion,9),[...Array(7).fill('unsat'),...Array(2).fill('sat')]);
+assert.deepEqual(solve(model,10),[...Array(7).fill('unsat'),...Array(3).fill('sat')]);
+assert.deepEqual(solve(companion,10),[...Array(8).fill('unsat'),...Array(2).fill('sat')]);
 const mutants=[
   ['ignore-owner','(= owner target)','true',0],
   ['ignore-generation','(= generation presented)','true',1],
@@ -20,6 +20,7 @@ const mutants=[
   ['skip-refund','(ite admit (bvsub used charge) used)','used',4],
   ['skip-generation','(ite admit (bvadd generation one) generation)','generation',5],
   ['skip-clear','(ite admit zero charge)','charge',6],
+  ['reuse-original-state-for-second-ack','(define-fun secondAdmit () Bool (and (= owner target) (= nextGen presented) (= nextCharge bytes) (distinct nextCharge zero)))','(define-fun secondAdmit () Bool (and (= owner target) (= generation presented) (= charge bytes) (distinct charge zero)))',7],
 ];
 for(const [name,old,next,index] of mutants){
   // The matching owner/generation expressions also occur in controls, so
@@ -33,7 +34,7 @@ for(const [name,old,next,index] of mutants){
     assert.equal(companion.split(old).length,2,name);
     altered=companion.replace(old,next);
   }
-  assert.equal(solve(altered,9)[index],'sat',name);
+  assert.equal(solve(altered,10)[index],'sat',name);
   console.log('PHYSICAL_RECEIPT_MUTANT_DETECTED',name);
 }
-console.log('PHYSICAL_RECEIPT_PARITY_PASS obligations=13 controls=5 mutations=7 scope=abstract_only');
+console.log('PHYSICAL_RECEIPT_PARITY_PASS obligations=15 controls=5 mutations=8 scope=abstract_only');
