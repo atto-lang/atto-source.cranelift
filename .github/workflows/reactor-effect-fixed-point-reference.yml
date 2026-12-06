@@ -29,8 +29,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
-          test "$(git hash-object tests/reactor_effect_fixed_point_reference.rs)" = 043ace1a6b5a2a4236cb477ae8ac2fccf7e7eccb
-          test "$(git ls-tree HEAD -- tests/reactor_effect_fixed_point_reference.rs)" = "100644 blob 043ace1a6b5a2a4236cb477ae8ac2fccf7e7eccb	tests/reactor_effect_fixed_point_reference.rs"
+          test "$(git hash-object tests/reactor_effect_fixed_point_reference.rs)" = ffe4a805c7b9a905a610cea84fb2dc1df68a502e
+          test "$(git ls-tree HEAD -- tests/reactor_effect_fixed_point_reference.rs)" = "100644 blob ffe4a805c7b9a905a610cea84fb2dc1df68a502e	tests/reactor_effect_fixed_point_reference.rs"
           test -f tests/reactor_effect_fixed_point_reference.rs
           test ! -L tests/reactor_effect_fixed_point_reference.rs
           test -z "$(git status --porcelain --untracked-files=all)"

@@ -41,7 +41,8 @@ fn three_callable_effect_closure_is_fixed_seed_preserving_and_least() {
                     "{effect_name}: two rounds did not reach a fixed point; edges={edges:09b}, seeds={seeds:03b}"
                 );
                 assert_eq!(
-                    after_two & seeds, seeds,
+                    after_two & seeds,
+                    seeds,
                     "{effect_name}: closure dropped a direct effect; edges={edges:09b}, seeds={seeds:03b}"
                 );
 
@@ -72,7 +73,11 @@ fn three_callable_effect_closure_is_fixed_seed_preserving_and_least() {
         let one_hop = step(chain, leaf_seed);
         let two_hops = step(chain, one_hop);
         assert_eq!(one_hop & 1, 0, "{effect_name}: mutation setup invalid");
-        assert_ne!(two_hops & 1, 0, "{effect_name}: two-hop propagation missing");
+        assert_ne!(
+            two_hops & 1,
+            0,
+            "{effect_name}: two-hop propagation missing"
+        );
     }
 
     assert_eq!(configurations, 12_288);
