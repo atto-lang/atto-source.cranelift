@@ -24,6 +24,8 @@ pub mod incremental_native;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub mod incremental_object;
 pub mod isolate;
+/// Checked host-side AoS/SoA/AoSoA physical layout arithmetic. No guest heap ABI.
+pub mod layout;
 /// Bounded lifetime host solver; not guest admission.
 pub mod lifetime_regions_v1;
 pub mod sha256;
