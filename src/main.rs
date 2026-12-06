@@ -267,10 +267,20 @@ fn run() -> Result<(), String> {
     // Explicit trusted-host adapter. No file discovery, JIT or implicit imports.
     if mode == "emit-namespace-provider-object" || mode == "emit-qualified-provider-object-v1" {
         let identity = if mode == "emit-qualified-provider-object-v1" {
-            let package = argv.next().ok_or("missing package")?.into_string().map_err(|_| "invalid package encoding")?;
-            let version = argv.next().ok_or("missing version")?.into_string().map_err(|_| "invalid version encoding")?;
+            let package = argv
+                .next()
+                .ok_or("missing package")?
+                .into_string()
+                .map_err(|_| "invalid package encoding")?;
+            let version = argv
+                .next()
+                .ok_or("missing version")?
+                .into_string()
+                .map_err(|_| "invalid version encoding")?;
             Some((package, version))
-        } else { None };
+        } else {
+            None
+        };
         let namespace = argv
             .next()
             .ok_or("missing namespace")?
@@ -309,7 +319,9 @@ fn run() -> Result<(), String> {
         }
         let source = std::str::from_utf8(&bytes).map_err(|_| "invalid UTF-8")?;
         let object = match identity {
-            Some((package, version)) => namespace_provider::compile_qualified(source, &package, &version, &namespace, &symbol, arity)?,
+            Some((package, version)) => namespace_provider::compile_qualified(
+                source, &package, &version, &namespace, &symbol, arity,
+            )?,
             None => namespace_provider::compile_arity(source, &namespace, &symbol, arity)?,
         };
         return std::io::stdout()

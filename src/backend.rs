@@ -773,7 +773,15 @@ fn prepare_ir_inner(
     placement: Option<&crate::frontend::point_placement::Plan>,
     tagged_numeric: bool,
 ) -> Result<(cranelift_codegen::Context, cranelift_module::FuncId), String> {
-    prepare_ir_named(source, module, linkage, unsigned, placement, tagged_numeric, None)
+    prepare_ir_named(
+        source,
+        module,
+        linkage,
+        unsigned,
+        placement,
+        tagged_numeric,
+        None,
+    )
 }
 fn prepare_ir_named(
     source: &Program,
@@ -1179,7 +1187,11 @@ fn emit_scalar_object(source: &Program, unsigned: bool) -> Result<Vec<u8>, Strin
 pub(crate) fn emit_qualified_provider(source: &Program, export: &str) -> Result<Vec<u8>, String> {
     emit_scalar_object_named(source, false, Some(export))
 }
-fn emit_scalar_object_named(source: &Program, unsigned: bool, export: Option<&str>) -> Result<Vec<u8>, String> {
+fn emit_scalar_object_named(
+    source: &Program,
+    unsigned: bool,
+    export: Option<&str>,
+) -> Result<Vec<u8>, String> {
     let mut flags = settings::builder();
     flags.set("is_pic", "true").map_err(|e| e.to_string())?;
     let isa = cranelift_native::builder()
@@ -1189,7 +1201,15 @@ fn emit_scalar_object_named(source: &Program, unsigned: bool, export: Option<&st
     let builder = ObjectBuilder::new(isa, "atto_scalar", default_libcall_names())
         .map_err(|e| e.to_string())?;
     let mut module = ObjectModule::new(builder);
-    let (mut ctx, id) = prepare_ir_named(source, &mut module, Linkage::Export, unsigned, None, false, export)?;
+    let (mut ctx, id) = prepare_ir_named(
+        source,
+        &mut module,
+        Linkage::Export,
+        unsigned,
+        None,
+        false,
+        export,
+    )?;
     module
         .define_function(id, &mut ctx)
         .map_err(|e| e.to_string())?;
