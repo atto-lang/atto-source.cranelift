@@ -5414,8 +5414,11 @@ mod value_recur;
 // This is a lexer-only pass: comments and quoted literals remain inert, and
 // no AST, IR, JIT or native object is constructed.
 fn preflight_execution_domains(text: &str) -> Result<(), String> {
-    if !(text.contains("cpu") || text.contains("gpu") || text.contains("quantum")
-        || text.contains("task") || text.contains("nb"))
+    if !(text.contains("cpu")
+        || text.contains("gpu")
+        || text.contains("quantum")
+        || text.contains("task")
+        || text.contains("nb"))
     {
         return Ok(());
     }
