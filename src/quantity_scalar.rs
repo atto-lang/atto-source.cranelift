@@ -231,6 +231,8 @@ fn remap(expr: &Expr, slots: &[usize]) -> Result<Expr, String> {
         Expr::Sub(a, b) => Expr::Sub(one(a)?, one(b)?),
         Expr::Mul(a, b) => Expr::Mul(one(a)?, one(b)?),
         Expr::Div(a, b) => Expr::Div(one(a)?, one(b)?),
+        Expr::NamedRem(a, b) => Expr::NamedRem(one(a)?, one(b)?),
+        Expr::NamedMod(a, b) => Expr::NamedMod(one(a)?, one(b)?),
         Expr::Compare(op, a, b) => Expr::Compare(*op, one(a)?, one(b)?),
         Expr::Choose(c, y, n) => Expr::Choose(one(c)?, one(y)?, one(n)?),
         // Only call-site arguments refer to the outer helper's slots.
