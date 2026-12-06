@@ -3,7 +3,7 @@
 **Status: Rust compiler infrastructure only; guest classes, heap ownership,
 full AOT, tracing and browser execution are not implemented by this PR.**
 
-The new `src/layout.rs` defines deterministic fixed-capacity layouts for plain
+The public trusted-host library module `orescranelift::layout` exposes the same bounded planner used by the CLI; it grants no guest feature admission. The new `src/layout.rs` defines deterministic fixed-capacity layouts for plain
 scalar fields. It is an independent prerequisite for future native aggregate
 lowering and does not link Cranelift to Forge. It has no new dependencies.
 
@@ -11,6 +11,7 @@ lowering and does not link Cranelift to Forge. It has no new dependencies.
 | --- | --- | --- |
 | AoS | Aligned fields within each fixed-stride record | Object-major iteration, heterogeneous field access |
 | SoA / inverted class | Per-field contiguous columns, one stable numeric element index | Field-major scans, potential SIMD/vectorization |
+| AoSoA | Fixed-size tiles containing contiguous field lanes, with a checked tile stride | SIMD/cache blocks and bounded partial-tail handling |
 
 The planner checks all offset additions, multiplication, padding and target
 address-width limits **before an allocation or guest pointer exists**. It takes
@@ -18,7 +19,7 @@ an explicit maximum allocation-byte budget, bounds the number of scalar fields
 at 1,024, and rejects invalid field/element indices. It supports 32-bit and
 64-bit target bounds even when the compiler runs on a 64-bit host.
 
-The planner handles plain 1-, 2-, 4- and 8-byte scalars only. It does not
+AoSoA lane widths follow the shared canonical power-of-two ABI: 1, 2, 4, …, 1024 lanes. The final partial tile is allocated as a full tile; field offsets remain bounded by the exact allocation size. Layout choice is immutable for the compiled artifact. The planner handles plain 1-, 2-, 4- and 8-byte scalars only. It does not
 represent borrowed references, owned graph edges, strings, arrays of variable
 extent, object headers or destructor obligations. The allocator must separately
 provide aligned memory, a single owner, generation-fenced handles, bounded
@@ -63,7 +64,7 @@ cargo test --locked --test layout_guest_admission
 cargo clippy --locked --all-targets -- -D warnings
 ```
 
-The Rust unit suite covers AoS/SoA offsets and alignment, 32-bit target
+The Rust unit suite covers AoS/SoA/AoSoA offsets, lane/tile geometry and alignment, 32-bit target
 bounds, hard allocation quotas, arithmetic overflow, empty/oversized
 shapes, out-of-bounds access, zero-capacity regions and static selection.
 The real native CLI test must continue rejecting guest class/inverted-class,
@@ -72,9 +73,29 @@ and `ir`; a checked native scalar positive case remains executable.
 
 All these checks are **NOT_EXECUTED until an exact-head Git source tree has
 run them with nonzero CI steps**. Passing host layout tests, by itself, does
-not certify actor zero-GC, Java/LLVM feature parity, AoS/SoA code generation,
+not certify actor zero-GC, Java/LLVM feature parity, AoS/SoA/AoSoA code generation,
 runtime tracing, native AOT, or WASM/browser support.
 
 Before readiness: attach exact source head/tree, executed Rust tests,
 rustfmt/Clippy results, compiler/guest receipts and independent security
 review. Keep this PR draft until the protected-main policy is effective.
+
+## AoSoA scalar tile geometry proof
+
+The adjacent SMT contract `formal/AoSoAScalarTileGeometry.smt2` models the
+address expression
+
+`tile * tile_stride + field_column_offset + lane * scalar_width`
+
+under explicit integer bounds. Its Rust driver
+`formal/aosoa_tile_geometry.rs` runs the same six proof queries over lane
+widths 1 through 1024 (power-of-two only), and mutates ceiling division to
+floor division to require a partial-tail counterexample for every width
+greater than one.
+
+This is a mathematical-integer geometry proof for the encoded model. It does
+not establish that the Rust planner implementation is equivalent to the
+model, nor does it prove allocation-base alignment, allocator lifetime,
+borrow/alias safety, native pointer validity, or SIMD instruction semantics.
+Those remain separate executable implementation gates. A missing runner,
+zero-step workflow, or absent receipt is NOT_EXECUTED, never proof success.
