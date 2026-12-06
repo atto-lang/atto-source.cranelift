@@ -6,6 +6,7 @@ on:
       - 'src/linked_native*.rs'
       - 'src/main.rs'
       - 'src/backend.rs'
+      - 'src/compiler_artifact_store/linked_session.rs'
       - 'ci/verify-dto-shifts.py'
       - 'formal/dto_shift_publication.smt2'
       - '.github/workflows/dto-linked-shifts.yml'
@@ -34,6 +35,7 @@ jobs:
           git -C "$d" checkout --detach FETCH_HEAD
           test "$(git -C "$d" rev-parse HEAD)" = "$pin"
           cargo build --locked --bin orescranelift
+          cargo test --locked --lib dto_shift_partition_tests
           python3 ci/verify-dto-shifts.py "$PWD/target/debug/orescranelift" "$d"
   formal:
     runs-on: ubuntu-24.04
