@@ -112,7 +112,7 @@ mod tests {
                 let mut total = 0u64;
                 for _ in 0..initial {
                     total += 1;
-                    assert_eq!(q.completed_backedge_needs_poll(), total % 128 == 0);
+                    assert_eq!(q.completed_backedge_needs_poll(), total.is_multiple_of(128));
                 }
                 for _ in 0..8 {
                     q.begin_dispatch();
@@ -120,7 +120,7 @@ mod tests {
                     for local in 1..=partition {
                         total += 1;
                         transitions += 1;
-                        assert_eq!(q.completed_backedge_needs_poll(), total % 128 == 0);
+                        assert_eq!(q.completed_backedge_needs_poll(), total.is_multiple_of(128));
                         assert_eq!(q.completed_backedges(), local);
                         assert_eq!(q.fairness_expired(), local >= 512);
                     }
@@ -129,7 +129,7 @@ mod tests {
                 for local in 1..=640u64 {
                     total += 1;
                     transitions += 1;
-                    assert_eq!(q.completed_backedge_needs_poll(), total % 128 == 0);
+                    assert_eq!(q.completed_backedge_needs_poll(), total.is_multiple_of(128));
                     assert_eq!(q.completed_backedges(), local);
                     assert_eq!(q.fairness_expired(), local >= 512);
                 }
