@@ -70,6 +70,17 @@ pub fn compile_qualified(
     compile_selected(input, namespace, symbol, arity, Some(&export))
 }
 
+// Portable v1 uses the same scalar status/out calling convention, but a
+// distinct common ABI name. The zero-argument profile is deliberately narrow.
+pub fn compile_portable(
+    input: &str, package: &str, version: &str, namespace: &str, symbol: &str,
+) -> Result<Vec<u8>, String> {
+    let legacy = qualified_symbol(package, version, namespace, symbol, 0)?;
+    let export = legacy.strip_suffix("_i64a0").ok_or_else(|| deny("ABI suffix"))?.to_owned()
+        + "_portable_i64a0";
+    compile_selected(input, namespace, symbol, 0, Some(&export))
+}
+
 fn compile_selected(
     input: &str,
     namespace: &str,
@@ -202,6 +213,18 @@ mod tests {
             .is_err()
         );
         println!("QUALIFIED_PROVIDER_IDENTITY_PASS names=180");
+    }
+    #[test]
+    fn portable_provider_native_object() {
+        let source = "namespace billing;\npub fnc value(): int { return 42/3; }\n";
+        let portable = compile_portable(source, "pkg", "1.0.0", "billing", "value").unwrap();
+        let legacy = compile_qualified(source, "pkg", "1.0.0", "billing", "value", 0).unwrap();
+        assert_ne!(portable, legacy);
+        assert!(portable.starts_with(b"\x7fELF"));
+        assert_eq!(portable, compile_portable(source, "pkg", "1.0.0", "billing", "value").unwrap());
+        assert!(compile_portable(&source.replace("pub fnc", "fnc"), "pkg", "1.0.0", "billing", "value").is_err());
+        assert!(compile_portable(&source.replace("()", "(int x)"), "pkg", "1.0.0", "billing", "value").is_err());
+        println!("CLIF_PORTABLE_PROVIDER_OBJECT_PASS");
     }
     #[test]
     fn checked_division_provider_admission() {
