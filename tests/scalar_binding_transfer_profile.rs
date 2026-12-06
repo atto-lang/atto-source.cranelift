@@ -83,7 +83,7 @@ fn set_requires_a_previously_declared_binding() {
 
 #[test]
 fn comments_and_longer_identifiers_do_not_create_transfer_tokens() {
-    let source = "// <- is inert in a comment\npub fnc main(int gpu_count):int { let int x = gpu_count; set x <- x + 1; return x; }";
+    let source = "// <- is inert in a comment\\npub fnc main():int { let int gpu_count = 41; set gpu_count <- gpu_count + 1; return gpu_count; }";
     let path = std::env::temp_dir().join(format!(
         "ores-ssa-binding-ordinary-{}.ores",
         std::process::id()
@@ -92,7 +92,7 @@ fn comments_and_longer_identifiers_do_not_create_transfer_tokens() {
     let output = Command::new(env!("CARGO_BIN_EXE_orescranelift"))
         .arg("run")
         .arg(&path)
-            .output()
+        .output()
         .expect("run Cranelift CLI");
     std::fs::remove_file(path).expect("remove source fixture");
     assert!(
