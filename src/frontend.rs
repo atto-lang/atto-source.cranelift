@@ -4510,6 +4510,11 @@ fn parse_scalar_binding_transfer(text: &str) -> Result<Program, String> {
             p.expect(Token::Word("set"))?;
         }
         let target = name(&mut p)?;
+        if declaration && slots.contains_key(&target) {
+            return Err(format!(
+                "E_BINDING_REDECLARATION: '{target}' already has a source binding in this straight-line SSA profile"
+            ));
+        }
         if !declaration && !slots.contains_key(&target) {
             return Err(ERR.into());
         }
