@@ -15,6 +15,7 @@ pub mod compiler_cache_key;
 mod compiler_cache_key_policy;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod compiler_cache_ledger;
+#[path = "frontend_host.rs"]
 pub mod frontend;
 /// Host-only serialized task polling meter; no guest checkpoint lowering.
 pub mod host_cooperation_gate;

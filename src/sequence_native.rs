@@ -114,7 +114,7 @@ pub(crate) fn emit(source: &str, heap32: bool) -> Result<Vec<u8>, String> {
             .enumerate()
             .map(|(i, _)| {
                 if let Some((addr, _)) = heap {
-                    b.ins().iadd_imm(addr, (i * 8) as i64)
+                    b.ins().iadd_imm_s(addr, (i * 8) as i64)
                 } else {
                     let slot = b.create_sized_stack_slot(StackSlotData::new(
                         StackSlotKind::ExplicitSlot,
@@ -312,7 +312,7 @@ pub(crate) fn emit_growing_host(source: &str) -> Result<Vec<u8>, String> {
         let hi = b.ins().icmp_imm_s(IntCC::SignedGreaterThan, budget, 248);
         let bad = b.ins().bor(lo, hi);
         let null = b.ins().icmp_imm_s(IntCC::Equal, cells, 0);
-        let low = b.ins().band_imm(cells, 7);
+        let low = b.ins().band_imm_s(cells, 7);
         let unaligned = b.ins().icmp_imm_s(IntCC::NotEqual, low, 0);
         let wrong = b.ins().icmp_imm_s(IntCC::NotEqual, extent, 248);
         let bad = b.ins().bor(bad, null);
@@ -352,7 +352,7 @@ pub(crate) fn emit_growing_host(source: &str) -> Result<Vec<u8>, String> {
                     let old = b.ins().load(types::I64, MemFlagsData::new(), meta, 16);
                     let next = b.ins().iadd(cap, cap);
                     let end = b.ins().iadd(used, next);
-                    let bytes = b.ins().imul_imm(end, 8);
+                    let bytes = b.ins().imul_imm_s(end, 8);
                     let max = b.ins().icmp_imm_s(IntCC::Equal, cap, 16);
                     let over = b.ins().icmp(IntCC::UnsignedGreaterThan, bytes, budget);
                     let backing = b.ins().icmp_imm_s(IntCC::UnsignedGreaterThan, end, 31);
@@ -372,15 +372,15 @@ pub(crate) fn emit_growing_host(source: &str) -> Result<Vec<u8>, String> {
                     b.ins().brif(done, commit, &[], move_b, &[]);
                     b.switch_to_block(move_b);
                     let from = b.ins().iadd(old, j);
-                    let from = b.ins().imul_imm(from, 8);
+                    let from = b.ins().imul_imm_s(from, 8);
                     let from = b.ins().iadd(cells, from);
                     let to = b.ins().iadd(used, j);
-                    let to = b.ins().imul_imm(to, 8);
+                    let to = b.ins().imul_imm_s(to, 8);
                     let to = b.ins().iadd(cells, to);
                     let value = b.ins().load(types::I64, MemFlagsData::new(), from, 0);
                     b.ins().store(MemFlagsData::new(), value, to, 0);
                     b.ins().store(MemFlagsData::new(), z, from, 0);
-                    let j = b.ins().iadd_imm(j, 1);
+                    let j = b.ins().iadd_imm_s(j, 1);
                     b.ins().store(MemFlagsData::new(), j, meta, 32);
                     b.ins().jump(loop_b, &[]);
                     b.switch_to_block(commit);
@@ -391,11 +391,11 @@ pub(crate) fn emit_growing_host(source: &str) -> Result<Vec<u8>, String> {
                     b.switch_to_block(append);
                     let base = b.ins().load(types::I64, MemFlagsData::new(), meta, 16);
                     let offset = b.ins().iadd(base, len);
-                    let offset = b.ins().imul_imm(offset, 8);
+                    let offset = b.ins().imul_imm_s(offset, 8);
                     let addr = b.ins().iadd(cells, offset);
                     let value = b.ins().iconst(types::I64, v);
                     b.ins().store(MemFlagsData::new(), value, addr, 0);
-                    let nl = b.ins().iadd_imm(len, 1);
+                    let nl = b.ins().iadd_imm_s(len, 1);
                     b.ins().store(MemFlagsData::new(), nl, meta, 0);
                 }
                 GrowOp::Read(i) | GrowOp::Write(i, _) => {
@@ -411,7 +411,7 @@ pub(crate) fn emit_growing_host(source: &str) -> Result<Vec<u8>, String> {
                     b.switch_to_block(access);
                     let base = b.ins().load(types::I64, MemFlagsData::new(), meta, 16);
                     let offset = b.ins().iadd(base, raw);
-                    let offset = b.ins().imul_imm(offset, 8);
+                    let offset = b.ins().imul_imm_s(offset, 8);
                     let addr = b.ins().iadd(cells, offset);
                     if let GrowOp::Write(_, v) = op {
                         let value = b.ins().iconst(types::I64, v);
