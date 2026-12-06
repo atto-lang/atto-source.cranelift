@@ -239,6 +239,26 @@ mod loom_tests {
         });
     }
     #[test]
+    fn stale_reclaim_races_reused_slot_without_touching_successor() {
+        loom::model(|| {
+            let l = Arc::new(Ledger::<2, 1>::new([3, 5]));
+            let old = l.reserve([Some(1), Some(2)]).unwrap();
+            l.acknowledge_reclaim(&old).unwrap();
+            let next_ledger = l.clone();
+            let successor = thread::spawn(move || {
+                let next = next_ledger.reserve([Some(3), Some(5)]).unwrap();
+                assert_eq!(next_ledger.used(), Ok([3, 5]));
+                thread::yield_now();
+                assert_eq!(next_ledger.used(), Ok([3, 5]));
+                next_ledger.acknowledge_reclaim(&next).unwrap();
+            });
+            assert_eq!(l.acknowledge_reclaim(&old), Err(LedgerError::InvalidReceipt));
+            successor.join().unwrap();
+            assert_eq!(l.used(), Ok([0, 0]));
+            assert_eq!(l.acknowledge_reclaim(&old), Err(LedgerError::InvalidReceipt));
+        });
+    }
+    #[test]
     fn disjoint_pools_and_foreign_receipts() {
         loom::model(|| {
             let l = Arc::new(Ledger::<2, 2>::new([2, 2]));
