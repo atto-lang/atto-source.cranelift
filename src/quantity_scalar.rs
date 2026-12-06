@@ -753,7 +753,9 @@ impl<'a> Quantities<'a> {
             self.p.expect(Token::Punct(b'.'))?;
             let operation = self.p.name()?;
             if !matches!(operation.as_str(), "rem" | "mod") {
-                return Err(format!("unsupported Integer operation in plain helper: {operation}"));
+                return Err(format!(
+                    "unsupported Integer operation in plain helper: {operation}"
+                ));
             }
             self.p.expect(Token::Punct(b'('))?;
             let lhs = self.expr(0, depth + 1)?;
@@ -766,7 +768,11 @@ impl<'a> Quantities<'a> {
                 return Err("E_VERIFY_UNPROVEN: named integer divisor may be zero".into());
             }
             let range = if operation == "mod" {
-                Range { lo: 0, hi: i64::MAX, holes: 0 }
+                Range {
+                    lo: 0,
+                    hi: i64::MAX,
+                    holes: 0,
+                }
             } else {
                 Range::FULL
             };
