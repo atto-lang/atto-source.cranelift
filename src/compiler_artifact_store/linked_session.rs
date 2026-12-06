@@ -93,6 +93,9 @@ fn raw(out: &mut Vec<u8>, e: &Raw) {
         Raw::Sub(a, b) => binary(out, 16, a, b),
         Raw::Mul(a, b) => binary(out, 17, a, b),
         Raw::Div(a, b) => binary(out, 22, a, b),
+        Raw::ShiftLeft(a, b) => binary(out, 23, a, b),
+        Raw::ShiftLogicalRight(a, b) => binary(out, 24, a, b),
+        Raw::ShiftArithmeticRight(a, b) => binary(out, 25, a, b),
         Raw::Call(n, a) => {
             out.push(18);
             text(out, n);
@@ -391,6 +394,26 @@ impl PersistentLinkedSession {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dto_shift_cache_tags_distinct_and_stable() {
+        let a = || Box::new(Raw::Literal(-214));
+        let b = || Box::new(Raw::Literal(8));
+        for (node,tag) in [
+            (Raw::Div(a(),b()),22u8),
+            (Raw::ShiftLeft(a(),b()),23),
+            (Raw::ShiftLogicalRight(a(),b()),24),
+            (Raw::ShiftArithmeticRight(a(),b()),25),
+        ] {
+            let mut key = Vec::new();
+            raw(&mut key,&node);
+            let mut expected=vec![tag,0];
+            expected.extend_from_slice(&(-214i64).to_be_bytes());
+            expected.push(0);
+            expected.extend_from_slice(&8i64.to_be_bytes());
+            assert_eq!(key,expected);
+        }
+    }
+
     use super::*;
     use crate::{compiler_cache_ledger, sha256::sha256};
     use std::{

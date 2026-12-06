@@ -4,6 +4,7 @@ on:
     paths:
       - 'src/functional_pipelines*.rs'
       - 'src/linked_native_core.rs'
+      - 'src/compiler_artifact_store/linked_session.rs'
       - 'src/main.rs'
       - 'verification/dto-shift-contract.smt2'
       - 'verification/verify-dto-native-shifts.sh'
@@ -27,6 +28,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EXPECTED"
           git rev-parse HEAD HEAD^{tree}
           cargo build --locked --bin orescranelift
+          cargo test --locked --lib dto_shift_cache_tags_distinct_and_stable -- --nocapture
           bash verification/verify-dto-native-shifts.sh target/debug/orescranelift
   proof:
     runs-on: ubuntu-24.04
