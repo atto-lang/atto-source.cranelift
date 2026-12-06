@@ -8,7 +8,6 @@ pub struct ParkingEffects {
     pub runtime_park: bool,
     pub unresolved: bool,
 }
-
 impl ParkingEffects {
     pub fn requires_resumable_frame(self) -> bool {
         self.explicit_suspend || self.runtime_park || self.unresolved
