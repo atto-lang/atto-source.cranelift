@@ -63,6 +63,9 @@ def main():
                     elif "E_LET_UNSUPPORTED" in diagnostic:
                         require("let Future<int>" in source, diagnostic)
                         stage = "EARLIER_BINDING"
+                    elif name == "empty-gpu-task-reject":
+                        require("unexpected token" in diagnostic and "void" in source, diagnostic)
+                        stage = "EARLIER_ENTRY_SIGNATURE"
                     else:
                         require(any(code in diagnostic for code in (
                             "EXECUTION_DOMAIN_UNSUPPORTED", "E_UNSUPPORTED_TYPE", "SUSPENSION_UNSUPPORTED",
