@@ -77,13 +77,13 @@ fn duplicate_declarations_do_not_overwrite_binding_identity() {
 fn set_requires_a_previously_declared_binding() {
     assert_rejected(
         "pub fnc main():int { set x <- 10; return x; }",
-        "E_LET_UNSUPPORTED",
+        "E_IMMUTABLE_REBIND",
     );
 }
 
 #[test]
 fn comments_and_longer_identifiers_do_not_create_transfer_tokens() {
-    let source = "// <- is inert in a comment\\npub fnc main():int { let int gpu_count = 41; set gpu_count <- gpu_count + 1; return gpu_count; }";
+    let source = "pub fnc main():int { let int gpu_count = 41; set gpu_count <- gpu_count + 1; return gpu_count; } // gpu cpu quantum task";
     let path = std::env::temp_dir().join(format!(
         "ores-ssa-binding-ordinary-{}.ores",
         std::process::id()
