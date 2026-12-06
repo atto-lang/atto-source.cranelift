@@ -1,6 +1,4 @@
-//! Fail-closed, bounded *subset* of Oreslang. Not a general Oreslang parser.
-#[path = "frontend/actor_scalar_signature.rs"]
-pub mod actor_scalar_signature;
+// Fail-closed, bounded subset of Oreslang. Not a general Oreslang parser.
 #[path = "frontend/attached_scalar_values.rs"]
 pub(crate) mod attached_scalar_values;
 #[path = "closed_option.rs"]
@@ -219,7 +217,7 @@ pub enum TraceStep {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Token<'a> {
+pub(crate) enum Token<'a> {
     Word(&'a str),
     Number(&'a str),
     Quoted(&'a str),
@@ -357,16 +355,16 @@ struct NamedAggregate {
     fields: std::collections::BTreeMap<String, (bool, i64)>,
 }
 
-struct Parser<'a> {
+pub(crate) struct Parser<'a> {
     input: &'a str,
     pos: usize,
     newline_before_current: bool,
-    current: Token<'a>,
+    pub(crate) current: Token<'a>,
     nodes: usize,
     parameters: Vec<String>,
     mutex_scan: bool,
-    strict_fixed_arrays: bool,
-    closed_growing_array_profile: bool,
+    pub(crate) strict_fixed_arrays: bool,
+    pub(crate) closed_growing_array_profile: bool,
     closed_option_profile: bool,
     reusable_slot_profile: bool,
     point_placement_profile: bool,
@@ -439,7 +437,7 @@ pub(crate) fn skip_block_comment(bytes: &[u8], start: usize) -> Result<usize, St
 }
 
 impl<'a> Parser<'a> {
-    fn new(input: &'a str) -> Result<Self, String> {
+    pub(crate) fn new(input: &'a str) -> Result<Self, String> {
         Self::with_mutex_scan(input, false)
     }
 
@@ -550,7 +548,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn next(&mut self) -> Result<(), String> {
+    pub(crate) fn next(&mut self) -> Result<(), String> {
         let previous_end = self.pos;
         let b = self.input.as_bytes();
         let preceded_by_sync = self.current == Token::Word("sync");
@@ -1304,7 +1302,7 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    fn aggregate_name(&mut self) -> Result<String, String> {
+    pub(crate) fn aggregate_name(&mut self) -> Result<String, String> {
         let name = self.name()?;
         Self::validate_aggregate_name(&name)?;
         Ok(name)
@@ -4852,12 +4850,12 @@ fn parse_leading_scalar_lambda(text: &str) -> Result<Program, String> {
     }
     let mut hidden = Vec::new();
     for (n, index) in captures {
-        if !scope.contains_key(&n) {
+        if let std::collections::btree_map::Entry::Vacant(e) = scope.entry(n) {
             let slot = arity + hidden.len();
             if slot >= 8 {
                 return Err(ERR.into());
             }
-            scope.insert(n, slot);
+            e.insert(slot);
             hidden.push(p.node(Expr::Local(index))?);
         }
     }
@@ -5417,17 +5415,19 @@ pub fn parse(text: &str) -> Result<Program, String> {
         return result;
     }
     // Dispatch only after the ordinary lexer has authenticated the prefix.
-    if let Ok(parser) = Parser::new(text) {
-        if parser.current == Token::Word("const") && parser.next_significant_word_is("Pattern") {
-            return parser.finite_matcher_program();
-        }
+    if let Ok(parser) = Parser::new(text)
+        && parser.current == Token::Word("const")
+        && parser.next_significant_word_is("Pattern")
+    {
+        return parser.finite_matcher_program();
     }
     // Token-authenticated complete grammar only; unadmitted forms preserve
     // the existing parser and its capability denials.
-    if text.contains('|') && text.contains("fnc") {
-        if let Ok(program) = parse_inline_factory(text) {
-            return Ok(program);
-        }
+    if text.contains('|')
+        && text.contains("fnc")
+        && let Ok(program) = parse_inline_factory(text)
+    {
+        return Ok(program);
     }
     if (text.contains('<') || text.contains('•')) && leading_lambda_ahead(text).unwrap_or(false) {
         return parse_leading_scalar_lambda(text);
@@ -7306,7 +7306,6 @@ mod canonical_stdout_scalar_admission_tests {
 
 #[path = "frontend/native_readonly.rs"]
 pub(crate) mod native_readonly;
-pub(crate) mod sequence_native;
 
 // Closed hosted literal profile; existing pure scalar admission is unchanged.
 pub(crate) fn hosted_stdio_plan(source: &str) -> Result<(Vec<Vec<u8>>, i64), String> {

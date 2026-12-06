@@ -20,6 +20,7 @@
 (define-fun nextUsed () (_ BitVec 64) (ite admit (bvsub used charge) used))
 (define-fun nextGen () (_ BitVec 64) (ite admit (bvadd generation one) generation))
 (define-fun nextCharge () (_ BitVec 64) (ite admit zero charge))
+(define-fun secondAdmit () Bool (and (= owner target) (= nextGen presented) (= nextCharge bytes) (distinct nextCharge zero)))
 ; Each authentication component is necessary.
 (push)(assert (distinct owner target))(assert admit)(check-sat)(pop)
 (push)(assert (distinct generation presented))(assert admit)(check-sat)(pop)
@@ -29,6 +30,8 @@
 (push)(assert admit)(assert (distinct (bvadd nextUsed charge) used))(check-sat)(pop)
 (push)(assert admit)(assert (not (bvult generation nextGen)))(check-sat)(pop)
 (push)(assert admit)(assert (distinct nextCharge zero))(check-sat)(pop)
+; A second acknowledgement using the post-ack state is denied.
+(push)(assert admit)(assert secondAdmit)(check-sat)(pop)
 ; Foreign denied and last active generation settlement reachable.
 (push)(assert (distinct owner target))(assert (not admit))(check-sat)(pop)
 (push)(assert admit)(assert (= nextGen maxgen))(check-sat)(pop)

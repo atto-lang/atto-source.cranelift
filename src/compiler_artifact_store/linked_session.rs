@@ -617,10 +617,7 @@ mod tests {
         let bin = t.0.join("guest");
         fs::write(&bin, bytes).unwrap();
         fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).unwrap();
-        assert_eq!(
-            execute_fixture(&bin, || {}).unwrap().code(),
-            Some(expected)
-        );
+        assert_eq!(execute_fixture(&bin, || {}).unwrap().code(), Some(expected));
     }
 
     #[test]

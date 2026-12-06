@@ -14,7 +14,7 @@ fn deny(reason: &str) -> String {
 fn compile(input: &str, namespace: &str, symbol: &str) -> Result<Vec<u8>, String> {
     compile_arity(input, namespace, symbol, 0)
 }
-pub(crate) fn compile_arity(
+pub fn compile_arity(
     input: &str,
     namespace: &str,
     symbol: &str,
@@ -26,11 +26,24 @@ pub(crate) fn compile_arity(
 // Versioned ABI symbol, with reversible hex fields and separators outside
 // the hex alphabet. Body digest intentionally absent for compatible updates.
 // The caller must authenticate package provenance, target and artifact digest.
-pub(crate) fn qualified_symbol(package: &str, version: &str, namespace: &str, symbol: &str, arity: usize) -> Result<String, String> {
-    if !ident(package) || !ident(namespace) || !ident(symbol) || symbol == "main"
-        || version.is_empty() || version.len() > 64
-        || !version.bytes().all(|c| c.is_ascii_alphanumeric() || b".-+".contains(&c))
-        || arity > 4 {
+pub(crate) fn qualified_symbol(
+    package: &str,
+    version: &str,
+    namespace: &str,
+    symbol: &str,
+    arity: usize,
+) -> Result<String, String> {
+    if !ident(package)
+        || !ident(namespace)
+        || !ident(symbol)
+        || symbol == "main"
+        || version.is_empty()
+        || version.len() > 64
+        || !version
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b".-+".contains(&c))
+        || arity > 4
+    {
         return Err(deny("invalid qualified provider identity"));
     }
     use std::fmt::Write;
@@ -45,12 +58,25 @@ pub(crate) fn qualified_symbol(package: &str, version: &str, namespace: &str, sy
     Ok(out)
 }
 
-pub(crate) fn compile_qualified(input: &str, package: &str, version: &str, namespace: &str, symbol: &str, arity: usize) -> Result<Vec<u8>, String> {
+pub fn compile_qualified(
+    input: &str,
+    package: &str,
+    version: &str,
+    namespace: &str,
+    symbol: &str,
+    arity: usize,
+) -> Result<Vec<u8>, String> {
     let export = qualified_symbol(package, version, namespace, symbol, arity)?;
     compile_selected(input, namespace, symbol, arity, Some(&export))
 }
 
-fn compile_selected(input: &str, namespace: &str, symbol: &str, arity: usize, export: Option<&str>) -> Result<Vec<u8>, String> {
+fn compile_selected(
+    input: &str,
+    namespace: &str,
+    symbol: &str,
+    arity: usize,
+    export: Option<&str>,
+) -> Result<Vec<u8>, String> {
     if input.len() > 4096
         || input.contains('\0')
         || !ident(namespace)
@@ -140,23 +166,38 @@ mod tests {
                 for ns in ["billing", "billing_x"] {
                     for symbol in ["value", "value_x"] {
                         for arity in 0..=4 {
-                            assert!(names.insert(qualified_symbol(package, version, ns, symbol, arity).unwrap()));
+                            assert!(names.insert(
+                                qualified_symbol(package, version, ns, symbol, arity).unwrap()
+                            ));
                         }
                     }
                 }
             }
         }
         assert_eq!(names.len(), 180);
-        for (p,v) in [("", "1"), ("a/b", "1"), ("a", ""), ("a", "1_2")] {
+        for (p, v) in [("", "1"), ("a/b", "1"), ("a", ""), ("a", "1_2")] {
             assert!(qualified_symbol(p, v, "billing", "value", 0).is_err());
         }
         let src = "namespace billing;\npub fnc value(): int { return 42; }\n";
-        let a = compile_qualified(src,"pkg","1.0.0","billing","value",0).unwrap();
-        let b = compile_qualified(src,"pkg","2.0.0","billing","value",0).unwrap();
-        assert_ne!(a,b);
-        assert_eq!(a,compile_qualified(src,"pkg","1.0.0","billing","value",0).unwrap());
-        assert!(compile_qualified(src,"pkg","1.0.0","billing","value",1).is_err());
-        assert!(compile_qualified(&src.replace("pub fnc","fnc"),"pkg","1.0.0","billing","value",0).is_err());
+        let a = compile_qualified(src, "pkg", "1.0.0", "billing", "value", 0).unwrap();
+        let b = compile_qualified(src, "pkg", "2.0.0", "billing", "value", 0).unwrap();
+        assert_ne!(a, b);
+        assert_eq!(
+            a,
+            compile_qualified(src, "pkg", "1.0.0", "billing", "value", 0).unwrap()
+        );
+        assert!(compile_qualified(src, "pkg", "1.0.0", "billing", "value", 1).is_err());
+        assert!(
+            compile_qualified(
+                &src.replace("pub fnc", "fnc"),
+                "pkg",
+                "1.0.0",
+                "billing",
+                "value",
+                0
+            )
+            .is_err()
+        );
         println!("QUALIFIED_PROVIDER_IDENTITY_PASS names=180");
     }
     #[test]

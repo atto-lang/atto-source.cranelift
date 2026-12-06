@@ -42,7 +42,11 @@ impl<const P: usize, const S: usize> Ledger<P, S> {
             caps,
             state: Mutex::new(State {
                 used: [0; P],
-                entries: [Entry { charges: [0; P], generation: 1, active: false }; S],
+                entries: [Entry {
+                    charges: [0; P],
+                    generation: 1,
+                    active: false,
+                }; S],
             }),
         }
     }
@@ -59,7 +63,10 @@ impl<const P: usize, const S: usize> Ledger<P, S> {
                 return Err(LedgerError::Exhausted);
             }
         }
-        let s = state.entries.iter().position(|e| !e.active && e.generation != u64::MAX)
+        let s = state
+            .entries
+            .iter()
+            .position(|e| !e.active && e.generation != u64::MAX)
             .ok_or(LedgerError::Exhausted)?;
         let generation = state.entries[s].generation;
         for (p, amount) in request.iter().enumerate() {
@@ -68,7 +75,11 @@ impl<const P: usize, const S: usize> Ledger<P, S> {
             state.used[p] += amount;
         }
         state.entries[s].active = true;
-        Ok(Receipt { ledger: self, slot: s, generation })
+        Ok(Receipt {
+            ledger: self,
+            slot: s,
+            generation,
+        })
     }
     /// Trusted caller must establish physical reclaim first. Repeated/foreign
     /// acknowledgements are rejected without altering any pool.
@@ -85,7 +96,9 @@ impl<const P: usize, const S: usize> Ledger<P, S> {
             state.used[p] -= charge;
         }
         state.entries[receipt.slot] = Entry {
-            charges: [0; P], generation: e.generation + 1, active: false,
+            charges: [0; P],
+            generation: e.generation + 1,
+            active: false,
         };
         Ok(())
     }
@@ -98,15 +111,27 @@ mod tests {
     fn boundary_atomicity_and_receipt_identity() {
         let l = Ledger::<3, 2>::new([u64::MAX, 4, 5]);
         let foreign = Ledger::<3, 2>::new([u64::MAX, 4, 5]);
-        assert_eq!(l.reserve([None; 3]).unwrap_err(), LedgerError::EmptySelection);
+        assert_eq!(
+            l.reserve([None; 3]).unwrap_err(),
+            LedgerError::EmptySelection
+        );
         let a = l.reserve([Some(u64::MAX), Some(3), None]).unwrap();
         assert_eq!(l.used(), Ok([u64::MAX, 3, 0]));
-        assert_eq!(l.reserve([Some(0), Some(2), Some(3)]).unwrap_err(), LedgerError::Exhausted);
-        assert_eq!(l.reserve([Some(1), Some(0), Some(0)]).unwrap_err(), LedgerError::Exhausted);
+        assert_eq!(
+            l.reserve([Some(0), Some(2), Some(3)]).unwrap_err(),
+            LedgerError::Exhausted
+        );
+        assert_eq!(
+            l.reserve([Some(1), Some(0), Some(0)]).unwrap_err(),
+            LedgerError::Exhausted
+        );
         assert_eq!(l.used(), Ok([u64::MAX, 3, 0]));
         let b = l.reserve([None, Some(1), Some(5)]).unwrap();
         assert_eq!(l.reserve([Some(0); 3]).unwrap_err(), LedgerError::Exhausted);
-        assert_eq!(foreign.acknowledge_reclaim(&a), Err(LedgerError::InvalidReceipt));
+        assert_eq!(
+            foreign.acknowledge_reclaim(&a),
+            Err(LedgerError::InvalidReceipt)
+        );
         assert_eq!(foreign.used(), Ok([0; 3]));
         l.acknowledge_reclaim(&a).unwrap();
         let z = l.reserve([Some(0), None, None]).unwrap();
@@ -123,7 +148,10 @@ mod tests {
         let r = l.reserve([Some(u64::MAX), Some(2)]).unwrap();
         l.acknowledge_reclaim(&r).unwrap();
         assert_eq!(l.used(), Ok([0; 2]));
-        assert_eq!(l.reserve([Some(1), None]).unwrap_err(), LedgerError::Exhausted);
+        assert_eq!(
+            l.reserve([Some(1), None]).unwrap_err(),
+            LedgerError::Exhausted
+        );
         assert_eq!(l.acknowledge_reclaim(&r), Err(LedgerError::InvalidReceipt));
     }
     #[test]
@@ -144,7 +172,10 @@ mod tests {
                             l.acknowledge_reclaim(&r).unwrap();
                             1
                         }
-                        Err(e) => { assert_eq!(e, LedgerError::Exhausted); 0 }
+                        Err(e) => {
+                            assert_eq!(e, LedgerError::Exhausted);
+                            0
+                        }
                     }
                 };
                 let a = s.spawn(move || worker([Some(2), Some(1), None], [2, 1, 0]));
@@ -163,7 +194,13 @@ mod tests {
             let b = s.spawn(|| l.acknowledge_reclaim(&r));
             let outcomes = [a.join().unwrap(), b.join().unwrap()];
             assert_eq!(outcomes.iter().filter(|x| x.is_ok()).count(), 1);
-            assert_eq!(outcomes.iter().filter(|x| **x == Err(LedgerError::InvalidReceipt)).count(), 1);
+            assert_eq!(
+                outcomes
+                    .iter()
+                    .filter(|x| **x == Err(LedgerError::InvalidReceipt))
+                    .count(),
+                1
+            );
         });
         assert_eq!(l.used(), Ok([0; 2]));
     }
@@ -179,30 +216,52 @@ mod loom_tests {
             let l = Arc::new(Ledger::<3, 2>::new([2, 2, 2]));
             let a = l.clone();
             let b = l.clone();
-            let x = thread::spawn(move || {
-                match a.reserve([Some(2), Some(1), None]) {
-                    Ok(r) => {
-                        assert_eq!(a.used(), Ok([2, 1, 0]));
-                        thread::yield_now();
-                        a.acknowledge_reclaim(&r).unwrap();
-                        assert_eq!(a.acknowledge_reclaim(&r), Err(LedgerError::InvalidReceipt));
-                    }
-                    Err(e) => assert_eq!(e, LedgerError::Exhausted),
+            let x = thread::spawn(move || match a.reserve([Some(2), Some(1), None]) {
+                Ok(r) => {
+                    assert_eq!(a.used(), Ok([2, 1, 0]));
+                    thread::yield_now();
+                    a.acknowledge_reclaim(&r).unwrap();
+                    assert_eq!(a.acknowledge_reclaim(&r), Err(LedgerError::InvalidReceipt));
                 }
+                Err(e) => assert_eq!(e, LedgerError::Exhausted),
             });
-            let y = thread::spawn(move || {
-                match b.reserve([Some(1), None, Some(2)]) {
-                    Ok(r) => {
-                        assert_eq!(b.used(), Ok([1, 0, 2]));
-                        thread::yield_now();
-                        b.acknowledge_reclaim(&r).unwrap();
-                    }
-                    Err(e) => assert_eq!(e, LedgerError::Exhausted),
+            let y = thread::spawn(move || match b.reserve([Some(1), None, Some(2)]) {
+                Ok(r) => {
+                    assert_eq!(b.used(), Ok([1, 0, 2]));
+                    thread::yield_now();
+                    b.acknowledge_reclaim(&r).unwrap();
                 }
+                Err(e) => assert_eq!(e, LedgerError::Exhausted),
             });
             x.join().unwrap();
             y.join().unwrap();
             assert_eq!(l.used(), Ok([0; 3]));
+        });
+    }
+    #[test]
+    fn stale_reclaim_races_reused_slot_without_touching_successor() {
+        loom::model(|| {
+            let l = Arc::new(Ledger::<2, 1>::new([3, 5]));
+            let old = l.reserve([Some(1), Some(2)]).unwrap();
+            l.acknowledge_reclaim(&old).unwrap();
+            let next_ledger = l.clone();
+            let successor = thread::spawn(move || {
+                let next = next_ledger.reserve([Some(3), Some(5)]).unwrap();
+                assert_eq!(next_ledger.used(), Ok([3, 5]));
+                thread::yield_now();
+                assert_eq!(next_ledger.used(), Ok([3, 5]));
+                next_ledger.acknowledge_reclaim(&next).unwrap();
+            });
+            assert_eq!(
+                l.acknowledge_reclaim(&old),
+                Err(LedgerError::InvalidReceipt)
+            );
+            successor.join().unwrap();
+            assert_eq!(l.used(), Ok([0, 0]));
+            assert_eq!(
+                l.acknowledge_reclaim(&old),
+                Err(LedgerError::InvalidReceipt)
+            );
         });
     }
     #[test]
@@ -215,7 +274,10 @@ mod loom_tests {
             let foreign = f.clone();
             let x = thread::spawn(move || {
                 let r = a.reserve([Some(2), None]).unwrap();
-                assert_eq!(foreign.acknowledge_reclaim(&r), Err(LedgerError::InvalidReceipt));
+                assert_eq!(
+                    foreign.acknowledge_reclaim(&r),
+                    Err(LedgerError::InvalidReceipt)
+                );
                 assert_eq!(a.used().unwrap()[0], 2);
                 a.acknowledge_reclaim(&r).unwrap();
             });

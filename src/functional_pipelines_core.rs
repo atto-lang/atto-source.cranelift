@@ -9,6 +9,8 @@ const MAX_SET_JOINS: usize = 16;
 const MAX_DEPTH: usize = 32;
 const MAX_EXPANSION: usize = 2048;
 
+type IndexMetadata = Vec<Option<Vec<(String, IndexBindingKind)>>>;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ScalarType {
     Int,
@@ -124,7 +126,7 @@ fn lex(text: &str) -> Result<Vec<String>, String> {
             || bytes[i..].starts_with(b">=")
         {
             i += 2;
-        } else if b"(){}[]:,;+-*/=!|^&<>".contains(&bytes[i]) {
+        } else if b"(){}[]:,;+-*/=!|^&<>?".contains(&bytes[i]) {
             i += 1;
         } else {
             return Err("E_PIPE_LEX_UNSUPPORTED".into());
@@ -462,11 +464,8 @@ impl Parser {
                     if locals.len() >= 4 {
                         return Err("E_PIPE_LOCAL_LIMIT".into());
                     }
-                    if self.eat("val") || self.eat("const") {
-                        self.need("int")?;
-                    } else {
-                        self.need("int")?;
-                    }
+                    let _ = self.eat("val") || self.eat("const");
+                    self.need("int")?;
                     let name = self.name()?;
                     if matches!(name.as_str(), "_" | "self" | "arguments")
                         || locals.iter().any(|(n, _)| n == &name)
@@ -598,6 +597,7 @@ impl Parser {
                 "xor" => 7,
                 "or" | "||" => 6,
                 "|>" | "<|" => 5,
+                "?" => 4,
                 _ => 0,
             };
             if bp == 0 || bp < min {
@@ -605,6 +605,16 @@ impl Parser {
             }
             self.at += 1;
             lhs = match op.as_str() {
+                // Complete ternary only: missing ':' rejects, never
+                // reinterpret postfix propagation. The false arm recurses
+                // at the same binding power for right-associative nesting.
+                // Reuse checked, lazy Raw::If instead of evaluating branches.
+                "?" => {
+                    let yes = self.expr(0, depth + 1, None)?;
+                    self.need(":")?;
+                    let no = self.expr(bp, depth + 1, None)?;
+                    Raw::If(Box::new(lhs), Box::new(yes), Box::new(no))
+                }
                 "+" => Raw::Add(
                     Box::new(lhs),
                     Box::new(self.expr(bp + 1, depth + 1, pipe.as_deref())?),
@@ -1082,9 +1092,7 @@ impl Parser {
         self.parse_with_index_metadata()
             .map(|(functions, route, _)| (functions, route))
     }
-    fn parse_with_index_metadata(
-        mut self,
-    ) -> Result<(Vec<Fn>, bool, Vec<Option<Vec<(String, IndexBindingKind)>>>), String> {
+    fn parse_with_index_metadata(mut self) -> Result<(Vec<Fn>, bool, IndexMetadata), String> {
         let mut fns = Vec::new();
         let mut index_metadata = Vec::new();
         while self.peek() != "<eof>" {
@@ -1157,16 +1165,6 @@ impl Parser {
         }
         Ok((fns, self.source_tuple_or_named, index_metadata))
     }
-}
-
-/// Host-only source identity metadata from the same parser and lowered graph.
-pub(crate) fn parse_index_native(
-    source: &str,
-) -> Result<(Vec<Fn>, Vec<Option<Vec<(String, IndexBindingKind)>>>), String> {
-    validate_source_envelope(source)?;
-    let (functions, _, metadata) =
-        Parser::new(source, LINKED_MAX_ARITY)?.parse_with_index_metadata()?;
-    Ok((functions, metadata))
 }
 
 /// Compiler-only symbol: the source lexer cannot spell '$'.

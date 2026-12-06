@@ -1,10 +1,10 @@
 name: Physical receipt accounting induction
 on:
   pull_request:
-    paths: ['formal/PhysicalReceiptAccountingReference.mjs', 'formal/PhysicalReceiptAccountingInduction.smt2', '.github/workflows/physical-receipt-accounting.yml']
+    paths: ['formal/PhysicalReceiptAccountingReference.mjs', 'formal/PhysicalReceiptAccountingInduction.smt2', 'formal/verify_physical_receipt_mutations.py', '.github/workflows/physical-receipt-accounting.yml']
   push:
     branches: [main]
-    paths: ['formal/PhysicalReceiptAccountingReference.mjs', 'formal/PhysicalReceiptAccountingInduction.smt2', '.github/workflows/physical-receipt-accounting.yml']
+    paths: ['formal/PhysicalReceiptAccountingReference.mjs', 'formal/PhysicalReceiptAccountingInduction.smt2', 'formal/verify_physical_receipt_mutations.py', '.github/workflows/physical-receipt-accounting.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -31,5 +31,8 @@ jobs:
           cat "$RUNNER_TEMP/receipt-proof.out"
           { for i in {1..8}; do echo unsat; done; for i in {1..5}; do echo sat; done; } | diff - "$RUNNER_TEMP/receipt-proof.out"
           node formal/PhysicalReceiptAccountingReference.mjs
+          test "$(git hash-object formal/verify_physical_receipt_mutations.py)" = 7fff32c80a42936bffb6ee88bd1f28ee9d2166f9
+          python3 -I formal/verify_physical_receipt_mutations.py
+          python3 -I -O formal/verify_physical_receipt_mutations.py
           test -z "$(git status --porcelain --untracked-files=all)"
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
