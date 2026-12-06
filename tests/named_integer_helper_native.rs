@@ -31,14 +31,24 @@ fn private_helpers_execute_named_rem_and_mod() {
     let modulo = execute(
         "fnc byte_mod(int n): int { return Integer.mod(n, 256); }\npub fnc main(): int { return byte_mod(-257); }",
     );
-    assert_eq!(modulo.status.code(), Some(0), "{}", String::from_utf8_lossy(&modulo.stderr));
+    assert_eq!(
+        modulo.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&modulo.stderr)
+    );
     assert_eq!(modulo.stdout, b"255\n");
     assert!(modulo.stderr.is_empty());
 
     let remainder = execute(
         "fnc byte_rem(int n, int d): int { return Integer.rem(n, d); }\npub fnc main(): int { return byte_rem(-257, 256); }",
     );
-    assert_eq!(remainder.status.code(), Some(0), "{}", String::from_utf8_lossy(&remainder.stderr));
+    assert_eq!(
+        remainder.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&remainder.stderr)
+    );
     assert_eq!(remainder.stdout, b"-1\n");
     assert!(remainder.stderr.is_empty());
 }
@@ -48,7 +58,12 @@ fn helper_intrinsics_preserve_i64_corner_cases_and_zero_divisor_trap() {
     let minimum = execute(
         "fnc remainder(int n, int d): int { return Integer.rem(n, d); }\npub fnc main(): int { return remainder(-9223372036854775808, -1); }",
     );
-    assert_eq!(minimum.status.code(), Some(0), "{}", String::from_utf8_lossy(&minimum.stderr));
+    assert_eq!(
+        minimum.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&minimum.stderr)
+    );
     assert_eq!(minimum.stdout, b"0\n");
 
     let zero = execute(
@@ -57,8 +72,12 @@ fn helper_intrinsics_preserve_i64_corner_cases_and_zero_divisor_trap() {
     assert_eq!(zero.status.code(), Some(1));
     assert!(zero.stdout.is_empty());
     assert!(
-        String::from_utf8_lossy(&zero.stderr).to_ascii_lowercase().contains("divisor")
-            || String::from_utf8_lossy(&zero.stderr).to_ascii_lowercase().contains("division"),
+        String::from_utf8_lossy(&zero.stderr)
+            .to_ascii_lowercase()
+            .contains("divisor")
+            || String::from_utf8_lossy(&zero.stderr)
+                .to_ascii_lowercase()
+                .contains("division"),
         "{}",
         String::from_utf8_lossy(&zero.stderr)
     );
