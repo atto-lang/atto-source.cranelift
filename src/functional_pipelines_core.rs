@@ -9,6 +9,8 @@ const MAX_SET_JOINS: usize = 16;
 const MAX_DEPTH: usize = 32;
 const MAX_EXPANSION: usize = 2048;
 
+type IndexMetadata = Vec<Option<Vec<(String, IndexBindingKind)>>>;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ScalarType {
     Int,
@@ -462,11 +464,8 @@ impl Parser {
                     if locals.len() >= 4 {
                         return Err("E_PIPE_LOCAL_LIMIT".into());
                     }
-                    if self.eat("val") || self.eat("const") {
-                        self.need("int")?;
-                    } else {
-                        self.need("int")?;
-                    }
+                    let _ = self.eat("val") || self.eat("const");
+                    self.need("int")?;
                     let name = self.name()?;
                     if matches!(name.as_str(), "_" | "self" | "arguments")
                         || locals.iter().any(|(n, _)| n == &name)
@@ -1093,9 +1092,7 @@ impl Parser {
         self.parse_with_index_metadata()
             .map(|(functions, route, _)| (functions, route))
     }
-    fn parse_with_index_metadata(
-        mut self,
-    ) -> Result<(Vec<Fn>, bool, Vec<Option<Vec<(String, IndexBindingKind)>>>), String> {
+    fn parse_with_index_metadata(mut self) -> Result<(Vec<Fn>, bool, IndexMetadata), String> {
         let mut fns = Vec::new();
         let mut index_metadata = Vec::new();
         while self.peek() != "<eof>" {
@@ -1171,9 +1168,7 @@ impl Parser {
 }
 
 /// Host-only source identity metadata from the same parser and lowered graph.
-pub(crate) fn parse_index_native(
-    source: &str,
-) -> Result<(Vec<Fn>, Vec<Option<Vec<(String, IndexBindingKind)>>>), String> {
+pub(crate) fn parse_index_native(source: &str) -> Result<(Vec<Fn>, IndexMetadata), String> {
     validate_source_envelope(source)?;
     let (functions, _, metadata) =
         Parser::new(source, LINKED_MAX_ARITY)?.parse_with_index_metadata()?;
