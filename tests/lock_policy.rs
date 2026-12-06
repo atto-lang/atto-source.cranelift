@@ -163,7 +163,10 @@ fn parse_manifest(text: &str) -> Result<(String, String, BTreeMap<String, String
                 }
             }
             "rust-lints" => {
-                if rust_lints.insert(key.to_owned(), value.to_owned()).is_some() {
+                if rust_lints
+                    .insert(key.to_owned(), value.to_owned())
+                    .is_some()
+                {
                     return Err("duplicate Rust lint field".into());
                 }
             }
