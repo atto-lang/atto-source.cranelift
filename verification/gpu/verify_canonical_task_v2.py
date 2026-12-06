@@ -33,6 +33,7 @@ def main():
         "direct-nb": "pub fnc main():int{return nb { 42 };}",
         "direct-nb-cpu": "pub fnc main():int{return nb cpu { 42 };}",
         "direct-nb-gpu": "pub fnc main():int{return nb gpu { 42 };}",
+        "direct-empty-gpu-task": "pub fnc main():int{do gpu task {}; return 42;}",
     }
     failures = []
     with tempfile.TemporaryDirectory() as tmp:
@@ -56,7 +57,7 @@ def main():
                             f"{mode}/{name}: expected nonzero diagnostic, zero output; got {result.returncode}")
                     require(list(folder.iterdir()) == [src], f"{mode}/{name}: unexpected artifact")
                     diagnostic = result.stderr.decode("utf-8", errors="strict")
-                    if name in direct or name in {"cpu-sync-value", "gpu-sync-value", "gpu-cpu-gpu-nested", "empty-gpu-task-reject"}:
+                    if name in direct or name in {"cpu-sync-value", "gpu-sync-value", "gpu-cpu-gpu-nested"}:
                         require("EXECUTION_DOMAIN_UNSUPPORTED" in diagnostic, diagnostic)
                         stage = "DOMAIN"
                     elif "E_LET_UNSUPPORTED" in diagnostic:
