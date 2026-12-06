@@ -262,6 +262,18 @@ fn run() -> Result<(), String> {
             .write_all(facts.as_bytes())
             .map_err(|e| e.to_string());
     }
+    if mode == "emit-qualified-consumer-object-v1" {
+        let mut bindings=Vec::new();
+        for arg in argv {
+            if bindings.len()==8{return Err("E_QUALIFIED_CONSUMER: binding budget".into());}
+            bindings.push(arg.into_string().map_err(|_|"invalid binding encoding")?);
+        }
+        let mut bytes=Vec::new();
+        std::io::stdin().lock().take(4097).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
+        let source=std::str::from_utf8(&bytes).map_err(|_|"invalid UTF-8")?;
+        let object=linked_native::emit_qualified_consumer(source,&bindings)?;
+        return std::io::stdout().lock().write_all(&object).map_err(|e|e.to_string());
+    }
     // Explicit trusted-host adapter. No file discovery, JIT or implicit imports.
     if mode == "emit-namespace-provider-object" || mode == "emit-qualified-provider-object-v1" {
         let identity = if mode == "emit-qualified-provider-object-v1" {
