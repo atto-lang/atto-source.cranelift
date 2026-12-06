@@ -219,7 +219,7 @@ pub enum TraceStep {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Token<'a> {
+pub(crate) enum Token<'a> {
     Word(&'a str),
     Number(&'a str),
     Quoted(&'a str),
@@ -357,16 +357,16 @@ struct NamedAggregate {
     fields: std::collections::BTreeMap<String, (bool, i64)>,
 }
 
-struct Parser<'a> {
+pub(crate) struct Parser<'a> {
     input: &'a str,
     pos: usize,
     newline_before_current: bool,
-    current: Token<'a>,
+    pub(crate) current: Token<'a>,
     nodes: usize,
     parameters: Vec<String>,
     mutex_scan: bool,
-    strict_fixed_arrays: bool,
-    closed_growing_array_profile: bool,
+    pub(crate) strict_fixed_arrays: bool,
+    pub(crate) closed_growing_array_profile: bool,
     closed_option_profile: bool,
     reusable_slot_profile: bool,
     point_placement_profile: bool,
@@ -439,7 +439,7 @@ pub(crate) fn skip_block_comment(bytes: &[u8], start: usize) -> Result<usize, St
 }
 
 impl<'a> Parser<'a> {
-    fn new(input: &'a str) -> Result<Self, String> {
+    pub(crate) fn new(input: &'a str) -> Result<Self, String> {
         Self::with_mutex_scan(input, false)
     }
 
@@ -550,7 +550,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn next(&mut self) -> Result<(), String> {
+    pub(crate) fn next(&mut self) -> Result<(), String> {
         let previous_end = self.pos;
         let b = self.input.as_bytes();
         let preceded_by_sync = self.current == Token::Word("sync");
@@ -1304,7 +1304,7 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    fn aggregate_name(&mut self) -> Result<String, String> {
+    pub(crate) fn aggregate_name(&mut self) -> Result<String, String> {
         let name = self.name()?;
         Self::validate_aggregate_name(&name)?;
         Ok(name)
@@ -7308,7 +7308,6 @@ mod canonical_stdout_scalar_admission_tests {
 
 #[path = "frontend/native_readonly.rs"]
 pub(crate) mod native_readonly;
-pub(crate) mod sequence_native;
 
 // Closed hosted literal profile; existing pure scalar admission is unchanged.
 pub(crate) fn hosted_stdio_plan(source: &str) -> Result<(Vec<Vec<u8>>, i64), String> {

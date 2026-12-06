@@ -6,6 +6,8 @@ mod counted_static_ready;
 pub mod critical_gate;
 mod frontend;
 mod guarded_i32;
+#[path = "frontend/sequence_native.rs"]
+mod sequence_frontend;
 mod sequence_native;
 // Internal analysis only; no guest parking lowering.
 mod functional_pipelines;

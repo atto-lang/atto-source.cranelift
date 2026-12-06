@@ -633,3 +633,4 @@ fn compile_functions(functions: Vec<Fn>) -> Result<Program, String> {
 }
 
 include!("functional_pipelines_core.rs");
+include!("functional_pipelines_index.rs");

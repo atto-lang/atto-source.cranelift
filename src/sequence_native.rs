@@ -1,6 +1,6 @@
 //! Native object emission only; no JIT. Fixed scalar stack slots, signed checks,
 //! and output-only host ABI. Profile-local index status 10.
-use crate::frontend::sequence_native::{self, Index, Op};
+use crate::sequence_frontend::{self as sequence_native, Index, Op};
 use cranelift_codegen::ir::{
     AbiParam, InstBuilder, StackSlotData, StackSlotKind, condcodes::IntCC, types,
 };
