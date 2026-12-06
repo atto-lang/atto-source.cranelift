@@ -1,5 +1,5 @@
 // Shared checked per-function Cranelift IR construction.
-use crate::functional_pipelines::{Fn as ScalarFn, NAMED_STAGE, Raw, ScalarType};
+use crate::functional_pipelines::{Fn as ScalarFn, NAMED_STAGE, Raw, ScalarType, ShiftOp};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::instructions::BlockArg;
 use cranelift_codegen::ir::{AbiParam, Block, FuncRef, InstBuilder, MemFlagsData, Value, types};
@@ -136,7 +136,7 @@ fn inspect_expression(
             .get(name)
             .copied()
             .ok_or_else(|| "E_LINK_UNBOUND_IDENTIFIER".into()),
-        Raw::Add(a, b) | Raw::Sub(a, b) | Raw::Mul(a, b) | Raw::Div(a, b) | Raw::BitAnd(a, b) => {
+        Raw::Add(a, b) | Raw::Sub(a, b) | Raw::Mul(a, b) | Raw::Div(a, b) | Raw::BitAnd(a, b) | Raw::Shift(_, a, b) => {
             if child(a)? != Int || child(b)? != Int {
                 return Err("E_LINK_INTEGER_OPERANDS".into());
             }
@@ -431,6 +431,22 @@ fn emit_expr(
             let v = emit_expr(inner, builder, scope, refs, failure, depth + 1)?;
             let flag = builder.ins().icmp_imm_s(IntCC::Equal, v, 0);
             Ok(builder.ins().uextend(types::I64, flag))
+        }
+        Raw::Shift(op, a, b) => {
+            let lhs = emit_expr(a, builder, scope, refs, failure, depth + 1)?;
+            let rhs = emit_expr(b, builder, scope, refs, failure, depth + 1)?;
+            // Reject negative and oversized counts before any masked shift.
+            let invalid = builder.ins().icmp_imm_s(IntCC::UnsignedGreaterThanOrEqual, rhs, 64);
+            let status = builder.ins().iconst(types::I32, 9);
+            let valid = builder.create_block();
+            builder.ins().brif(invalid, failure, &[BlockArg::Value(status)], valid, &[]);
+            builder.switch_to_block(valid);
+            builder.seal_block(valid);
+            Ok(match op {
+                ShiftOp::Left => builder.ins().ishl(lhs, rhs),
+                ShiftOp::LogicalRight => builder.ins().ushr(lhs, rhs),
+                ShiftOp::ArithmeticRight => builder.ins().sshr(lhs, rhs),
+            })
         }
         Raw::BitAnd(a, b) => {
             let lhs = emit_expr(a, builder, scope, refs, failure, depth + 1)?;
