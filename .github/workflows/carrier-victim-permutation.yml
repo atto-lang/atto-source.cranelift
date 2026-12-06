@@ -1,10 +1,10 @@
 name: Carrier victim permutation arithmetic
 on:
   pull_request:
-    paths: ['formal/CarrierVictimPermutation.smt2', 'src/carrier_topology.rs', '.github/workflows/carrier-victim-permutation.yml']
+    paths: ['formal/CarrierVictimPermutation.smt2', 'formal/CarrierVictimMaxLanes.smt2', 'src/carrier_topology.rs', '.github/workflows/carrier-victim-permutation.yml']
   push:
     branches: [main]
-    paths: ['formal/CarrierVictimPermutation.smt2', 'src/carrier_topology.rs', '.github/workflows/carrier-victim-permutation.yml']
+    paths: ['formal/CarrierVictimPermutation.smt2', 'formal/CarrierVictimMaxLanes.smt2', 'src/carrier_topology.rs', '.github/workflows/carrier-victim-permutation.yml']
 permissions:
   contents: read
 jobs:
@@ -32,6 +32,14 @@ jobs:
           cat "$RUNNER_TEMP/proof.out"
           echo "Z3_TRANSCRIPT_END"
           printf '%s\n' unsat unsat unsat unsat unsat unsat sat sat sat | diff - "$RUNNER_TEMP/proof.out"
+      - name: Verify the 512-lane boundary
+        run: |
+          set -euo pipefail
+          test "$(git hash-object formal/CarrierVictimMaxLanes.smt2)" = "$(git rev-parse HEAD:formal/CarrierVictimMaxLanes.smt2)"
+          timeout 60 z3 -smt2 formal/CarrierVictimMaxLanes.smt2 > "$RUNNER_TEMP/max.out" 2> "$RUNNER_TEMP/max.err"
+          test ! -s "$RUNNER_TEMP/max.err"
+          printf '%s\n' unsat unsat unsat unsat unsat sat sat sat | diff - "$RUNNER_TEMP/max.out"
+          cat "$RUNNER_TEMP/max.out"
       - name: Execute actual carrier topology planner tests
         run: |
           set -euo pipefail
