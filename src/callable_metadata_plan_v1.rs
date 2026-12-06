@@ -83,6 +83,56 @@ mod tests {
         }
     }
     #[test]
+    fn mixed_required_and_ordered_subsets() {
+        const TYPES: [Type;3] = [Type::I64,Type::Boolean,Type::String];
+        let all=(1u32<<CAP)-1;
+        let mut checked=0;
+        let mut denied=0;
+        for mask in 0..=all {
+            let required=1u32<<(mask as usize%CAP);
+            let schema: [Slot<'static>; CAP]=std::array::from_fn(|j| Slot {
+                name:NAMES[j],ty:TYPES[j%3],has_default:required&(1u32<<j)==0
+            });
+            for reverse in [false,true] {
+                let order: Vec<usize>=(0..CAP).map(|i|if reverse{CAP-1-i}else{i})
+                    .filter(|&j|mask&(1u32<<j)!=0).collect();
+                let items: Vec<_>=order.iter().map(|&j|Item{name:NAMES[j],ty:TYPES[j%3]}).collect();
+                let p=build(&schema,&items,&["args"]);
+                if mask&required==0 {assert_eq!(p,Err(Error::Missing));denied+=1;}
+                else {let p=p.unwrap();assert_eq!(p.source_to_slot(),order.as_slice());assert_eq!(p.default_mask(),all^mask);}
+                checked+=1;
+            }
+        }
+        assert_eq!((checked,denied),(131072,81920));
+        fn visit(order:&mut Vec<usize>,mask:u32,counts:&mut [usize;3]) {
+            counts[0]+=1;
+            let mut schema: [Slot<'static>;CAP]=std::array::from_fn(|j|Slot{name:NAMES[j],ty:TYPES[j%3],has_default:true});
+            let mut items:Vec<_>=order.iter().map(|&j|Item{name:NAMES[j],ty:TYPES[j%3]}).collect();
+            fn check(schema:&[Slot<'_>],items:&[Item<'_>],expected:Option<Error>,order:&[usize],mask:u32,counts:&mut [usize;3]){
+                let p=build(schema,items,&["args"]);counts[1]+=1;
+                if let Some(e)=expected {assert_eq!(p,Err(e));counts[2]+=1;}
+                else {let p=p.unwrap();assert_eq!(p.source_to_slot(),order);assert_eq!(p.default_mask(),65535^mask);}
+            }
+            check(&schema,&items,None,order,mask,counts);
+            schema[0].has_default=false;schema[15].has_default=false;
+            check(&schema,&items,if mask&0x8001==0x8001{None}else{Some(Error::Missing)},order,mask,counts);
+            schema[0].has_default=true;schema[15].has_default=true;
+            items.push(Item{name:"unknown",ty:Type::I64});check(&schema,&items,Some(Error::Unknown),order,mask,counts);items.pop();
+            if let Some(&last)=order.last(){
+                items.push(items[0]);check(&schema,&items,Some(Error::Duplicate),order,mask,counts);items.pop();
+                let n=items.len()-1;items[n].ty=TYPES[(last+1)%3];
+                check(&schema,&items,Some(Error::Type),order,mask,counts);
+            }
+            for j in [0usize,2,4,6,9,11,13,15] {
+                let bit=1u32<<j;if mask&bit!=0{continue;}
+                order.push(j);visit(order,mask|bit,counts);order.pop();
+            }
+        }
+        let mut counts=[0;3];visit(&mut Vec::new(),0,&mut counts);
+        assert_eq!(counts,[109601,548003,354244]);
+        println!("METADATA_PERMUTATION_HOST_ONLY paths={} checks={} denied={}",counts[0],counts[1],counts[2]);
+    }
+    #[test]
     fn negatives() {
         let mut schema = schema();
         for i in 0..CAP {
