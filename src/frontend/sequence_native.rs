@@ -1,5 +1,5 @@
 //! Closed sequence grammar using the ordinary frontend lexer, not source rewriting.
-use super::{Parser, Token};
+use crate::frontend::{Parser, Token};
 fn bad() -> String {
     "E_UNSUPPORTED: bounded scalar sequence profile".into()
 }

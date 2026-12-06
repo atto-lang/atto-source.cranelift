@@ -15,6 +15,7 @@ pub mod compiler_cache_key;
 mod compiler_cache_key_policy;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod compiler_cache_ledger;
+#[path = "frontend_host.rs"]
 pub mod frontend;
 /// Host-only serialized task polling meter; no guest checkpoint lowering.
 pub mod host_cooperation_gate;
@@ -36,7 +37,7 @@ pub use compiler_artifact_store::{
 
 // Host-only linked scalar compiler, not enabled by the default CLI cache.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-#[path = "functional_pipelines_core.rs"]
+#[path = "functional_pipelines_host.rs"]
 mod functional_pipelines;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[path = "linked_native_host.rs"]
@@ -69,3 +70,6 @@ pub mod phase_locked_interval;
 
 /// Trusted serialized virtual timer queue; not guest scheduling.
 pub mod virtual_timer_host;
+
+/// Advisory carrier locality ranking; not guest placement.
+pub mod carrier_topology;

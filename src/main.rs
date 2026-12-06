@@ -6,6 +6,8 @@ mod counted_static_ready;
 pub mod critical_gate;
 mod frontend;
 mod guarded_i32;
+#[path = "frontend/sequence_native.rs"]
+mod sequence_frontend;
 mod sequence_native;
 // Internal analysis only; no guest parking lowering.
 mod functional_pipelines;
@@ -592,14 +594,13 @@ fn run() -> Result<(), String> {
     if generic_program.is_none()
         && path.extension().and_then(|ext| ext.to_str()) == Some("atto")
         && let Ok((functions, source_tuple_or_named)) =
-            functional_pipelines::parse_cli_linked_native(source).map_err(|reason| {
+            functional_pipelines::parse_cli_linked_native(source).inspect_err(|reason| {
                 if matches!(
                     reason.as_str(),
                     "E_PIPE_SOURCE_LIMIT" | "E_PIPE_TOKEN_LIMIT" | "E_PIPE_FUNCTION_LIMIT"
                 ) {
                     standalone_budget_error = Some(reason.clone());
                 }
-                reason
             })
         && ((source_tuple_or_named && functional_pipelines::requires_tuple_lowering(&functions))
             || (!source.contains("|>")

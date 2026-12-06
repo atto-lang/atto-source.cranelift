@@ -1,0 +1,48 @@
+; Atomic selected-slot abstraction for arbitrary finite sibling counts.
+; Authenticated slot identity, atomic transitions and fixed capacity assumed.
+; Not a runtime refinement, scheduler progress or memory-model proof.
+(set-logic QF_LIA)
+(declare-const slots Int)
+(declare-const cap Int)
+(declare-const others Int)
+(declare-const slot Int)
+(declare-const issuer Int)
+(declare-const phase Int)
+(declare-const gen Int)
+(declare-const presented Int)
+(declare-const op Int)
+(define-fun maxgen () Int 18446744073709551615)
+(define-fun occupied ((p Int)) Int (ite (= p 0) 0 1))
+(define-fun used ((p Int)) Int (+ others (occupied p)))
+(define-fun inv ((p Int) (g Int)) Bool
+ (and (<= 0 p 2) (<= 0 g maxgen) (=> (not (= p 0)) (> g 0))
+      (<= 0 (used p) cap)))
+; 0 admit, 1 cancel, 2 physical exit; other operations stutter.
+(define-fun admit () Bool (and (= op 0) (= phase 0) (< gen maxgen) (< (used phase) cap)))
+(define-fun auth () Bool (and (= issuer slot) (= presented gen)))
+(define-fun cancel () Bool (and (= op 1) (= phase 1) auth))
+(define-fun retire () Bool (and (= op 2) (not (= phase 0)) auth))
+(define-fun accepted () Bool (or admit cancel retire))
+(define-fun p2 () Int (ite admit 1 (ite cancel 2 (ite retire 0 phase))))
+(define-fun g2 () Int (+ gen (ite admit 1 0)))
+(assert (and (> slots 0) (<= 0 slot) (< slot slots) (<= 0 cap slots)
+             (<= 0 others) (< others slots)))
+; 1: initial state.
+(push)(assert (= others 0))(assert (not (inv 0 0)))(check-sat)(pop)
+(assert (inv phase gen))
+; 2-10: inductive safety, accounting, identity and exhaustion.
+(push)(assert (not (inv p2 g2)))(check-sat)(pop)
+(push)(assert (= op 1))(assert (distinct (used p2) (used phase)))(check-sat)(pop)
+(push)(assert retire)(assert (distinct (used p2) (- (used phase) 1)))(check-sat)(pop)
+(push)(assert admit)(assert (distinct (used p2) (+ (used phase) 1)))(check-sat)(pop)
+(push)(assert (or (= op 1) (= op 2)))(assert (distinct issuer slot))(assert (or (distinct p2 phase) (distinct g2 gen)))(check-sat)(pop)
+(push)(assert (or (= op 1) (= op 2)))(assert (distinct presented gen))(assert (or (distinct p2 phase) (distinct g2 gen)))(check-sat)(pop)
+(push)(assert (not accepted))(assert (or (distinct p2 phase) (distinct g2 gen)))(check-sat)(pop)
+(push)(assert (= gen maxgen))(assert admit)(check-sat)(pop)
+(push)(assert (or (< g2 gen) (and admit (distinct g2 (+ gen 1))) (and (not admit) (distinct g2 gen))))(check-sat)(pop)
+; 11-15: positive transition and denied-event witnesses.
+(push)(assert admit)(check-sat)(pop)
+(push)(assert cancel)(check-sat)(pop)
+(push)(assert retire)(assert (= phase 2))(check-sat)(pop)
+(push)(assert (= op 2))(assert (= phase 2))(assert (distinct issuer slot))(assert (= presented gen))(assert (not accepted))(check-sat)(pop)
+(push)(assert (= op 2))(assert (= phase 2))(assert (= issuer slot))(assert (< presented gen))(assert (not accepted))(check-sat)(pop)
