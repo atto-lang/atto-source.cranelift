@@ -26,7 +26,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
-          test "$(git hash-object src/multi_pool_reservation_ledger_v1.rs)" = e9cc41f65b56199f647dfc9c4914e1556dfda0b3
+          test "$(git hash-object src/multi_pool_reservation_ledger_v1.rs)" = a57a14ed2c62367a42e0859fe8b2b26d534680a8
           rustc --version
           rustc --edition 2021 --test -C opt-level="$OPT" -D warnings src/multi_pool_reservation_ledger_v1.rs -o "$RUNNER_TEMP/multi-pool"
           "$RUNNER_TEMP/multi-pool" --nocapture | tee "$RUNNER_TEMP/native"
@@ -45,7 +45,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
-          test "$(git hash-object src/multi_pool_reservation_ledger_v1.rs)" = e9cc41f65b56199f647dfc9c4914e1556dfda0b3
+          test "$(git hash-object src/multi_pool_reservation_ledger_v1.rs)" = a57a14ed2c62367a42e0859fe8b2b26d534680a8
           test "$(git hash-object verification/multi-pool-ledger-loom/Cargo.toml)" = d4abc77e2276066966211b7055273ead964778c4
           test "$(git hash-object verification/multi-pool-ledger-loom/Cargo.lock)" = 83ae342f0f2c344937aee843cf8b8e3098fff360
           rustc --version

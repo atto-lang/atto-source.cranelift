@@ -252,10 +252,16 @@ mod loom_tests {
                 assert_eq!(next_ledger.used(), Ok([3, 5]));
                 next_ledger.acknowledge_reclaim(&next).unwrap();
             });
-            assert_eq!(l.acknowledge_reclaim(&old), Err(LedgerError::InvalidReceipt));
+            assert_eq!(
+                l.acknowledge_reclaim(&old),
+                Err(LedgerError::InvalidReceipt)
+            );
             successor.join().unwrap();
             assert_eq!(l.used(), Ok([0, 0]));
-            assert_eq!(l.acknowledge_reclaim(&old), Err(LedgerError::InvalidReceipt));
+            assert_eq!(
+                l.acknowledge_reclaim(&old),
+                Err(LedgerError::InvalidReceipt)
+            );
         });
     }
     #[test]
