@@ -73,3 +73,9 @@ pub mod virtual_timer_host;
 
 /// Advisory carrier locality ranking; not guest placement.
 pub mod carrier_topology;
+
+// Validated trusted-host provider API; raw export names remain internal.
+mod namespace_provider;
+pub use namespace_provider::{
+    compile_arity as compile_namespace_provider, compile_qualified as compile_qualified_provider,
+};

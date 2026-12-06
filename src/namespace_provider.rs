@@ -14,7 +14,7 @@ fn deny(reason: &str) -> String {
 fn compile(input: &str, namespace: &str, symbol: &str) -> Result<Vec<u8>, String> {
     compile_arity(input, namespace, symbol, 0)
 }
-pub(crate) fn compile_arity(
+pub fn compile_arity(
     input: &str,
     namespace: &str,
     symbol: &str,
@@ -58,7 +58,7 @@ pub(crate) fn qualified_symbol(
     Ok(out)
 }
 
-pub(crate) fn compile_qualified(
+pub fn compile_qualified(
     input: &str,
     package: &str,
     version: &str,
