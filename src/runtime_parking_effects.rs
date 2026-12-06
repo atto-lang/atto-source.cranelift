@@ -376,14 +376,14 @@ mod tests {
                 })
                 .collect();
 
-            for i in 0..4 {
-                reachable[i][i] = true;
+            for (i, row) in reachable.iter_mut().enumerate() {
+                row[i] = true;
             }
             let mut edge = 0usize;
-            for from in 0..4 {
-                for to in (from + 1)..4 {
+            for (from, row) in reachable.iter_mut().enumerate() {
+                for cell in row.iter_mut().skip(from + 1) {
                     if graph & (1 << edge) != 0 {
-                        reachable[from][to] = true;
+                        *cell = true;
                     }
                     edge += 1;
                 }
@@ -420,7 +420,7 @@ mod tests {
                             expected |= bits;
                         }
                         // A one-hop approximation must fail on nontrivial paths.
-                        if nodes[i].calls.iter().any(|target| *target == Some(j)) {
+                        if nodes[i].calls.contains(&Some(j)) {
                             one_hop |= bits;
                         }
                     }
