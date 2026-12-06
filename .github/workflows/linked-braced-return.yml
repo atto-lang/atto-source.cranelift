@@ -1,4 +1,7 @@
 name: Linked Cranelift braced return guest qualification
+concurrency:
+  group: linked-braced-return-${{ github.ref }}
+  cancel-in-progress: true
 on: [push, pull_request]
 permissions:
   contents: read
@@ -11,6 +14,11 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - name: Enforce Rust formatting and whitespace
+        run: |
+          set -euo pipefail
+          cargo fmt --all -- --check
+          git diff --check
       - name: Exact checkout and linked native guest execution
         env:
           EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
