@@ -251,4 +251,94 @@ mod tests {
             "parking graph edge budget exceeded"
         );
     }
+
+    #[test]
+    fn exhaustive_three_callable_graphs_match_independent_transitive_closure() {
+        fn mask(bits: usize) -> ParkingEffects {
+            ParkingEffects {
+                explicit_suspend: bits & 1 != 0,
+                runtime_park: bits & 2 != 0,
+                unresolved: bits & 4 != 0,
+            }
+        }
+        let mut checked = 0;
+        let mut one_hop_counterexamples = 0;
+        for graph in 0usize..512 {
+            let mut reachable = [[false; 3]; 3];
+            let mut nodes: Vec<_> = (0..3)
+                .map(|i| {
+                    let calls = (0..3)
+                        .filter(|&j| graph & (1 << (3 * i + j)) != 0)
+                        .map(Some)
+                        .collect();
+                    node(mask(0), calls)
+                })
+                .collect();
+            for (i, row) in reachable.iter_mut().enumerate() {
+                for (j, entry) in row.iter_mut().enumerate() {
+                    *entry = i == j || graph & (1 << (3 * i + j)) != 0;
+                }
+            }
+            // Independent Floyd-Warshall reachability, not the production worklist.
+            for k in 0..3 {
+                let via = reachable[k];
+                for row in &mut reachable {
+                    if row[k] {
+                        for (entry, &through) in row.iter_mut().zip(&via) {
+                            *entry |= through;
+                        }
+                    }
+                }
+            }
+            for labels in 0usize..512 {
+                let local = [labels & 7, (labels >> 3) & 7, (labels >> 6) & 7];
+                for (n, &bits) in nodes.iter_mut().zip(&local) {
+                    n.direct = mask(bits);
+                }
+                let actual = infer_parking(&nodes).unwrap();
+                for (i, row) in reachable.iter().enumerate() {
+                    let mut expected = 0;
+                    let mut one_hop = local[i];
+                    for (j, &bits) in local.iter().enumerate() {
+                        if row[j] {
+                            expected |= bits;
+                        }
+                        if graph & (1 << (3 * i + j)) != 0 {
+                            one_hop |= bits;
+                        }
+                    }
+                    assert_eq!(actual[i], mask(expected), "graph={graph} labels={labels} root={i}");
+                    assert_eq!(actual[i].requires_resumable_frame(), expected != 0);
+                    assert_eq!(actual[i].requires_suspend_annotation(), expected & 1 != 0);
+                    assert_eq!(actual[i].safe_with_exclusive_loan(), expected == 0);
+                    one_hop_counterexamples += usize::from(one_hop != expected);
+                    checked += 1;
+                }
+            }
+            // Also exercise actual unresolved calls rather than only direct flags.
+            for external in 0usize..8 {
+                for (i, n) in nodes.iter_mut().enumerate() {
+                    n.direct = mask(0);
+                    n.calls.retain(Option::is_some);
+                    if external & (1 << i) != 0 {
+                        n.calls.push(None);
+                    }
+                }
+                let actual = infer_parking(&nodes).unwrap();
+                for (i, row) in reachable.iter().enumerate() {
+                    let unresolved = row
+                        .iter()
+                        .enumerate()
+                        .any(|(j, &reached)| reached && external & (1 << j) != 0);
+                    assert_eq!(actual[i], mask(if unresolved { 4 } else { 0 }));
+                    checked += 1;
+                }
+            }
+        }
+        assert_eq!(checked, 798_720);
+        assert!(
+            one_hop_counterexamples > 0,
+            "oracle must reject one-hop inference"
+        );
+    }
 }
