@@ -58,6 +58,18 @@ pub(crate) fn qualified_symbol(
     Ok(out)
 }
 
+// Separate versioned ABI tag; the admitted zero-argument signed scalar
+// lowering already returns 0/1/2 and commits output only on success.
+pub(crate) fn portable_symbol(package:&str,version:&str,namespace:&str,symbol:&str)->Result<String,String>{
+    let name=qualified_symbol(package,version,namespace,symbol,0)?;
+    let stem=name.strip_suffix("_i64a0").ok_or_else(||deny("unexpected symbol encoding"))?;
+    Ok(format!("{stem}_portable_i64a0"))
+}
+pub fn compile_portable(input:&str,package:&str,version:&str,namespace:&str,symbol:&str)->Result<Vec<u8>,String>{
+    let name=portable_symbol(package,version,namespace,symbol)?;
+    compile_selected(input,namespace,symbol,0,Some(&name))
+}
+
 pub fn compile_qualified(
     input: &str,
     package: &str,
