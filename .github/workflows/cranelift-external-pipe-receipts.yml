@@ -27,5 +27,6 @@ jobs:
             grep -Fx 'CRANELIFT_EXTERNAL_SOCKET_PASS cases=128 receipts=256' "$RUNNER_TEMP/receipt"
           done
           rustc --edition=2021 --test -C opt-level=2 'src/select_continuation_fence.rs' -o "$RUNNER_TEMP/fence"
-          timeout 120 "$RUNNER_TEMP/fence"
+          timeout 120 "$RUNNER_TEMP/fence" --nocapture | tee "$RUNNER_TEMP/fence.log"
+          grep -Fx 'CONTINUATION_FENCE_REFINEMENT traces=100000 transitions=500000' "$RUNNER_TEMP/fence.log"
           git diff --exit-code HEAD --
