@@ -5469,10 +5469,16 @@ pub fn parse(text: &str) -> Result<Program, String> {
         return Ok(program);
     }
     // An arrow dispatch hint is not authority; the pilot checks the entire source.
-    if text.contains("<-")
-        && let Ok(program) = parse_scalar_binding_transfer(text)
-    {
-        return Ok(program);
+    if text.contains("<-") {
+        match parse_scalar_binding_transfer(text) {
+            Ok(program) => return Ok(program),
+            // This is a source-identity violation in the recognized transfer
+            // profile, not a reason to retry through the older scalar parser.
+            Err(error) if error.starts_with("E_BINDING_REDECLARATION:") => {
+                return Err(error);
+            }
+            Err(_) => {}
+        }
     }
     let parser = Parser::new(text)?;
     // A private function before main selects the existing bounded typed
