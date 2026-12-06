@@ -39,6 +39,14 @@ fn linked_helpers_execute_signed_remainder_and_nonnegative_modulus() {
     assert_eq!(remainder.status.code(), Some(0), "{}", String::from_utf8_lossy(&remainder.stderr));
     assert_eq!(remainder.stdout, b"-1\n");
     assert!(remainder.stderr.is_empty());
+
+    // Mod is normalized to a non-negative result even with a negative divisor.
+    let negative_divisor = execute(
+        "fnc byte_mod(int n, int d): int { return Integer.mod(n, d); }\\npub fnc main(): int { return byte_mod(-257, -256); }",
+    );
+    assert_eq!(negative_divisor.status.code(), Some(0), "{}", String::from_utf8_lossy(&negative_divisor.stderr));
+    assert_eq!(negative_divisor.stdout, b"255\\n");
+    assert!(negative_divisor.stderr.is_empty());
 }
 
 #[test]
