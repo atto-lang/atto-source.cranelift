@@ -79,3 +79,23 @@ runtime tracing, native AOT, or WASM/browser support.
 Before readiness: attach exact source head/tree, executed Rust tests,
 rustfmt/Clippy results, compiler/guest receipts and independent security
 review. Keep this PR draft until the protected-main policy is effective.
+
+## AoSoA scalar tile geometry proof
+
+The adjacent SMT contract `formal/AoSoAScalarTileGeometry.smt2` models the
+address expression
+
+`tile * tile_stride + field_column_offset + lane * scalar_width`
+
+under explicit integer bounds. Its Rust driver
+`formal/aosoa_tile_geometry.rs` runs the same six proof queries over lane
+widths 1 through 1024 (power-of-two only), and mutates ceiling division to
+floor division to require a partial-tail counterexample for every width
+greater than one.
+
+This is a mathematical-integer geometry proof for the encoded model. It does
+not establish that the Rust planner implementation is equivalent to the
+model, nor does it prove allocation-base alignment, allocator lifetime,
+borrow/alias safety, native pointer validity, or SIMD instruction semantics.
+Those remain separate executable implementation gates. A missing runner,
+zero-step workflow, or absent receipt is NOT_EXECUTED, never proof success.
