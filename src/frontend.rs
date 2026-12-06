@@ -4852,12 +4852,12 @@ fn parse_leading_scalar_lambda(text: &str) -> Result<Program, String> {
     }
     let mut hidden = Vec::new();
     for (n, index) in captures {
-        if !scope.contains_key(&n) {
+        if let std::collections::btree_map::Entry::Vacant(e) = scope.entry(n) {
             let slot = arity + hidden.len();
             if slot >= 8 {
                 return Err(ERR.into());
             }
-            scope.insert(n, slot);
+            e.insert(slot);
             hidden.push(p.node(Expr::Local(index))?);
         }
     }
@@ -5417,17 +5417,19 @@ pub fn parse(text: &str) -> Result<Program, String> {
         return result;
     }
     // Dispatch only after the ordinary lexer has authenticated the prefix.
-    if let Ok(parser) = Parser::new(text) {
-        if parser.current == Token::Word("const") && parser.next_significant_word_is("Pattern") {
-            return parser.finite_matcher_program();
-        }
+    if let Ok(parser) = Parser::new(text)
+        && parser.current == Token::Word("const")
+        && parser.next_significant_word_is("Pattern")
+    {
+        return parser.finite_matcher_program();
     }
     // Token-authenticated complete grammar only; unadmitted forms preserve
     // the existing parser and its capability denials.
-    if text.contains('|') && text.contains("fnc") {
-        if let Ok(program) = parse_inline_factory(text) {
-            return Ok(program);
-        }
+    if text.contains('|')
+        && text.contains("fnc")
+        && let Ok(program) = parse_inline_factory(text)
+    {
+        return Ok(program);
     }
     if (text.contains('<') || text.contains('•')) && leading_lambda_ahead(text).unwrap_or(false) {
         return parse_leading_scalar_lambda(text);

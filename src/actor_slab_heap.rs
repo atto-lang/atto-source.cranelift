@@ -1827,10 +1827,10 @@ pub mod conformance {
                 let w = freed[next() as usize % freed.len()];
                 let r = h.free(word(w));
                 out.push(r.map_or_else(fail, |_| 0));
-                if r.is_ok() {
-                    if let Some(i) = live.iter().position(|&l| l == w) {
-                        live.swap_remove(i);
-                    }
+                if r.is_ok()
+                    && let Some(i) = live.iter().position(|&l| l == w)
+                {
+                    live.swap_remove(i);
                 }
             } else if v <= 11 {
                 match h.allocate_handle(sizes[1 + next() as usize % 12], 8) {
