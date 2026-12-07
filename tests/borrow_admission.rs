@@ -16,11 +16,18 @@ impl Fixture {
     fn new(id: &str, extension: &str, source: &str) -> Self {
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().canonicalize().expect("temp directory");
-        let dir = root.join(format!("atto-stage0-borrow-{id}-{}-{n}", std::process::id()));
+        let dir = root.join(format!(
+            "atto-stage0-borrow-{id}-{}-{n}",
+            std::process::id()
+        ));
         fs::create_dir(&dir).expect("create isolated fixture directory");
         let path = dir.join(format!("{id}.{extension}"));
         fs::write(&path, source).expect("write source fixture");
-        Self { dir, source: path, original: source.to_owned() }
+        Self {
+            dir,
+            source: path,
+            original: source.to_owned(),
+        }
     }
 
     fn invoke(&self, mode: &str) -> Output {
@@ -38,9 +45,16 @@ impl Fixture {
             .map(|entry| entry.expect("read directory entry").path())
             .collect::<Vec<_>>();
         entries.sort();
-        assert_eq!(entries, vec![self.source.clone()], "compiler left case-local artifacts");
+        assert_eq!(
+            entries,
+            vec![self.source.clone()],
+            "compiler left case-local artifacts"
+        );
         let metadata = fs::symlink_metadata(&self.source).expect("source metadata");
-        assert!(metadata.file_type().is_file(), "source became a symlink or special file");
+        assert!(
+            metadata.file_type().is_file(),
+            "source became a symlink or special file"
+        );
         assert_eq!(
             fs::read(&self.source).expect("read original source"),
             self.original.as_bytes(),
@@ -71,7 +85,10 @@ fn assert_stage0_fails_closed(id: &str, source: &str) {
             "{id}/{mode}: unsupported class syntax was admitted; stdout={}, stderr={stderr}",
             String::from_utf8_lossy(&output.stdout)
         );
-        assert!(output.stdout.is_empty(), "{id}/{mode}: compiler emitted output");
+        assert!(
+            output.stdout.is_empty(),
+            "{id}/{mode}: compiler emitted output"
+        );
         assert!(
             stderr.contains("DECL_KIND_UNSUPPORTED"),
             "{id}/{mode}: rejection was not the documented stage-0 capability boundary: {stderr}"
@@ -80,7 +97,10 @@ fn assert_stage0_fails_closed(id: &str, source: &str) {
             stderr.contains("stage-0") && stderr.contains("scalar fnc main"),
             "{id}/{mode}: diagnostic did not explain the capability boundary: {stderr}"
         );
-        assert!(!stderr.contains("panicked at"), "{id}/{mode}: compiler panicked: {stderr}");
+        assert!(
+            !stderr.contains("panicked at"),
+            "{id}/{mode}: compiler panicked: {stderr}"
+        );
         fixture.assert_source_only_and_unchanged();
     }
 }
