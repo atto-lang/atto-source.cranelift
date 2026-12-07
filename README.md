@@ -6,7 +6,7 @@ Cranelift-based code generation and native compilation backend for AttoLang.
 
 ## Native backend design role
 
-**Cranelift — rapid, lightweight native execution.** Cranelift is the fast-iteration backend: prioritize compilation latency, compiler footprint and rapid dynamic execution over aggressive optimization or extensive adaptive runtime policy.
+**Rapid native engine — Cranelift.** Motto: “Write, compile, execute.” Cranelift is the fast-iteration backend: prioritize compilation latency, compiler footprint and rapid dynamic execution over aggressive optimization or extensive adaptive runtime policy.
 
 Prefer compact core/alloc/std-lib implementations with predictable, lightweight defaults and explicit optional tuning. Incremental compilation, interactive tooling, embeddable execution, controlled hot-loading and JIT/AOT code generation are design priorities; sealed AOT must never fall back to runtime compilation.
 
