@@ -265,7 +265,10 @@ fn run() -> Result<(), String> {
             .map_err(|e| e.to_string());
     }
     // Explicit trusted-host adapter. No file discovery, JIT or implicit imports.
-    if mode == "emit-namespace-provider-object" || mode == "emit-qualified-provider-object-v1" || mode == "emit-portable-provider-object-v1" {
+    if mode == "emit-namespace-provider-object"
+        || mode == "emit-qualified-provider-object-v1"
+        || mode == "emit-portable-provider-object-v1"
+    {
         let identity = if mode != "emit-namespace-provider-object" {
             let package = argv
                 .next()
@@ -320,8 +323,12 @@ fn run() -> Result<(), String> {
         let source = std::str::from_utf8(&bytes).map_err(|_| "invalid UTF-8")?;
         let object = match identity {
             Some((package, version)) if mode == "emit-portable-provider-object-v1" => {
-                if arity != 0 { return Err("E_NAMESPACE_ARITY: portable v1 requires zero arguments".into()); }
-                namespace_provider::compile_portable(source, &package, &version, &namespace, &symbol)?
+                if arity != 0 {
+                    return Err("E_NAMESPACE_ARITY: portable v1 requires zero arguments".into());
+                }
+                namespace_provider::compile_portable(
+                    source, &package, &version, &namespace, &symbol,
+                )?
             }
             Some((package, version)) => namespace_provider::compile_qualified(
                 source, &package, &version, &namespace, &symbol, arity,
