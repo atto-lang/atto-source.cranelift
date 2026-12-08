@@ -183,6 +183,18 @@ impl Lower<'_> {
                 Box::new(self.lowered(b, env, used, order, depth + 1)?),
             ),
             Raw::Div(_, _) => return Err("E_PIPE_DIV_REQUIRES_LINKED_NATIVE".into()),
+            Raw::Call(name, args) if matches!(name.as_str(), "Integer.rem" | "Integer.mod") => {
+                if args.len() != 2 {
+                    return Err("E_INTEGER_INTRINSIC_ARITY".into());
+                }
+                let lhs = Box::new(self.lowered(&args[0], env, used, order, depth + 1)?);
+                let rhs = Box::new(self.lowered(&args[1], env, used, order, depth + 1)?);
+                if name == "Integer.rem" {
+                    Expr::NamedRem(lhs, rhs)
+                } else {
+                    Expr::NamedMod(lhs, rhs)
+                }
+            }
             Raw::Call(name, args) => {
                 let mut params = Vec::new();
                 for arg in args {
