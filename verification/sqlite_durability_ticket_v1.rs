@@ -6,7 +6,9 @@ use std::{ffi::{CString,c_char,c_int,c_void},ptr::NonNull,marker::PhantomData,rc
 #[repr(C)] struct Policy{interval:u64,threshold:u64,retry_base:u64,retry_cap:u64,max_pages:c_int,max_bytes:u64}
 #[repr(C)] struct Mutation{status:c_int,version:i64,sequence:i64}
 #[repr(C)] struct Turn{id:u64,tick:c_int}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)] #[repr(C)] struct Receipt{id:u64,ticket:u64,target:u64,outcome:c_int}
 unsafe extern "C"{
+ fn atto_snapshot_scheduler_collect(s:*mut Scheduler,t:u64,out:*mut Receipt,capacity:usize,count:*mut usize)->c_int;
  fn atto_snapshot_budget_create(n:u64,b:*mut *mut Budget)->c_int;
  fn atto_snapshot_budget_destroy(b:*mut *mut Budget)->c_int;
  fn atto_snapshot_driver_open_dynamic(path:*const c_char,p:Policy,t:u64,b:*mut Budget,extra:u64,out:*mut *mut Driver)->c_int;
@@ -49,6 +51,22 @@ impl Drop for Host{fn drop(&mut self){unsafe{atto_snapshot_scheduler_destroy(sel
   assert_eq!(h.put(id,1,"b"),0);let later=h.request(id,1,10);h.publish(2);
   assert_eq!(h.wait(id,a,2),1);assert_eq!(h.wait(id,b,2),2);assert_eq!(h.wait(id,k,2),3);assert_eq!(h.wait(id,later,2),0);
   h.publish(3);assert_eq!(h.wait(id,later,3),1);for t in [a,b,k,later]{h.release(id,t);}
+ }
+ std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]fn collect_receipts(){
+ let dir=std::env::temp_dir().join(format!("atto-receipt-rust-{}",std::process::id()));std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();let path=dir.join("db");let c=CString::new(path.to_str().unwrap()).unwrap();
+ {let mut h=Host::new();let id=h.attach(&c,0);let a=h.request(id,0,10);assert_eq!(h.put(id,1,"a"),0);let b=h.request(id,1,2);let d=h.request(id,1,10);h.cancel(id,d,1);
+ let mut out=[Receipt{id:0,ticket:0,target:0,outcome:-1};64];let mut count=0;
+ for expected in [Receipt{id,ticket:a,target:0,outcome:1},Receipt{id,ticket:b,target:1,outcome:2},Receipt{id,ticket:d,target:1,outcome:3}]{
+  assert_eq!(unsafe{atto_snapshot_scheduler_collect(h.sched.as_ptr(),2,out.as_mut_ptr(),1,&mut count)},0);assert_eq!(count,1);assert_eq!(out[0],expected);
+ }
+ assert_eq!(unsafe{atto_snapshot_scheduler_collect(h.sched.as_ptr(),2,out.as_mut_ptr(),64,&mut count)},0);assert_eq!(count,3);
+ assert_eq!(out[..count].iter().map(|x|x.ticket).collect::<Vec<_>>(),vec![a,b,d]);
+ for receipt in &out[..count]{h.release(receipt.id,receipt.ticket);}
+ let status=unsafe{atto_snapshot_scheduler_collect(h.sched.as_ptr(),2,out.as_mut_ptr(),64,&mut count)};assert_ne!(status,0);assert_eq!(count,0);
+ let next=h.request(id,2,20);h.publish(2);assert_eq!(unsafe{atto_snapshot_scheduler_collect(h.sched.as_ptr(),2,out.as_mut_ptr(),64,&mut count)},0);assert_eq!(count,1);assert_eq!(out[0],Receipt{id,ticket:next,target:1,outcome:1});h.release(id,next);
  }
  std::fs::remove_dir_all(dir).unwrap();
 }
