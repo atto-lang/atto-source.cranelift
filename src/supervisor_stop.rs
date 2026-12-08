@@ -18,7 +18,11 @@ static NEXT_LEDGER_DOMAIN: AtomicU64 = AtomicU64::new(1);
 fn reserve_domain(counter: &AtomicU64) -> Result<u64, &'static str> {
     counter
         .try_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
-            if next == 0 { None } else { next.checked_add(1) }
+            if next == 0 {
+                None
+            } else {
+                next.checked_add(1)
+            }
         })
         .map_err(|_| "supervisor ledger domain exhausted")
 }
@@ -292,7 +296,9 @@ mod tests {
                     for _ in 0..128 {
                         match reserve_domain(&counter) {
                             Ok(id) => issued.lock().unwrap().push(id),
-                            Err(_) => { denied.fetch_add(1, Ordering::Relaxed); }
+                            Err(_) => {
+                                denied.fetch_add(1, Ordering::Relaxed);
+                            }
                         }
                     }
                 });
