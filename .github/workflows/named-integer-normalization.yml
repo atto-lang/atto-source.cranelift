@@ -1,0 +1,37 @@
+name: Named integer normalization proof
+on:
+  pull_request:
+    paths: ['formal/NamedIntegerNormalization.smt2', 'formal/NamedIntegerNormalizationBV.smt2', '.github/workflows/named-integer-normalization.yml']
+  push:
+    branches: [main]
+    paths: ['formal/NamedIntegerNormalization.smt2', 'formal/NamedIntegerNormalizationBV.smt2', '.github/workflows/named-integer-normalization.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify immutable source and replay all obligations
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/NamedIntegerNormalization.smt2)" = ae8b4b17414d1592501e8493c68a764a320ef004
+          sudo apt-get update -qq
+          sudo apt-get install -y z3
+          timeout 60s z3 -smt2 formal/NamedIntegerNormalization.smt2 > "$RUNNER_TEMP/proof.out" 2> "$RUNNER_TEMP/proof.err"
+          test ! -s "$RUNNER_TEMP/proof.err"
+          cat "$RUNNER_TEMP/proof.out"
+          printf '%s\n' unsat unsat unsat unsat unsat sat sat sat | diff - "$RUNNER_TEMP/proof.out"
+          test "$(git hash-object formal/NamedIntegerNormalizationBV.smt2)" = b0be94e45b7e552e857744b63890ab810fee1ada
+          timeout 60s z3 -smt2 formal/NamedIntegerNormalizationBV.smt2 > "$RUNNER_TEMP/proof-bv.out" 2> "$RUNNER_TEMP/proof-bv.err"
+          test ! -s "$RUNNER_TEMP/proof-bv.err"
+          cat "$RUNNER_TEMP/proof-bv.out"
+          printf '%s\n' unsat unsat unsat unsat sat sat sat | diff - "$RUNNER_TEMP/proof-bv.out"
