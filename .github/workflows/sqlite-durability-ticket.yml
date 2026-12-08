@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: atto-lang/atto-db
-          ref: b579ac7aa0bc90ad734a8b517ffddf4bc913a840
+          ref: 906ee0d0748e95ba58ee4d9d9549cfbde2514091
           path: .sqlite-provider
           persist-credentials: false
       - name: Execute pinned ticket witness
@@ -27,7 +27,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED"
-          test "$(git -C .sqlite-provider rev-parse HEAD)" = "b579ac7aa0bc90ad734a8b517ffddf4bc913a840"
+          test "$(git -C .sqlite-provider rev-parse HEAD)" = "906ee0d0748e95ba58ee4d9d9549cfbde2514091"
           cc -std=c11 -Wall -Wextra -Werror -O2 -I.sqlite-provider/native -c .sqlite-provider/native/sqlite_local_store.c -o /tmp/store.o
           cc -std=c11 -Wall -Wextra -Werror -O2 -I.sqlite-provider/native -c .sqlite-provider/native/sqlite_scheduled_snapshot.c -o /tmp/driver.o
           rustc --edition=2024 -D warnings --test verification/sqlite_durability_ticket_v1.rs -C link-arg=/tmp/store.o -C link-arg=/tmp/driver.o -l sqlite3 -o /tmp/witness
