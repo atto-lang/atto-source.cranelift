@@ -24,7 +24,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED"
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
-          test "$(git hash-object formal/HostArrayWordAddress.smt2)" = a6aced99bf19ed811d209ad7283f830dea944a09
+          test "$(git hash-object formal/HostArrayWordAddress.smt2)" = af9fb4915681d03df4ce51e032252bdc2499208a
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends z3
           z3 --version
