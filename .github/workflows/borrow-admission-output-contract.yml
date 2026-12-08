@@ -8,6 +8,7 @@ permissions:
   contents: read
 jobs:
   harness-contract:
+    if: ${{ github.event.pull_request.head.repo.id == github.repository_id }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -21,9 +22,10 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
-          git log -1 --format='%H %T'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
           node --version
           node tests/borrow-admission-executable-v1.mjs --self-test
           node --test tests/borrow-admission-output-v1.test.mjs tests/borrow-admission-harness-output.test.mjs
-          git diff --exit-code HEAD --
+          test -z "$(git status --porcelain --untracked-files=all)"
           echo HARNESS_ONLY_NOT_BACKEND_QUALIFICATION
