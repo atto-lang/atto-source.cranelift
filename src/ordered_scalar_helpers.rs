@@ -127,8 +127,8 @@ mod production_order_refinement {
                 assert_eq!(ordered.iter().copied().collect::<BTreeSet<_>>().len(),4);
                 let rank=|i:usize|ordered.iter().position(|n|*n==names[i]).unwrap();
                 assert_eq!(rank(3),3);
-                for i in 0..4 {for j in 0..4 {
-                    if graph[i][j] {assert!(rank(j)<rank(i),"dependency order {bits}");}
+                for (i,row) in graph.iter().enumerate() {for (j,&edge) in row.iter().enumerate() {
+                    if edge {assert!(rank(j)<rank(i),"dependency order {bits}");}
                 }}
                 accepted+=1;
             }
@@ -159,7 +159,7 @@ mod production_order_five_vertices {
             }
             // Independent bitset closure, with no production ordering logic.
             let mut closure=[0u8;5];
-            for i in 0..5 {for j in 0..5 {if graph[i][j] {closure[i]|=1<<j;}}}
+            for (i,row) in graph.iter().enumerate() {for (j,&edge) in row.iter().enumerate() {if edge {closure[i]|=1<<j;}}}
             for k in 0..5 {for i in 0..5 {if closure[i]&(1<<k)!=0 {closure[i]|=closure[k];}}}
             let result=order(&decls);
             if closure[4]&15!=15 {
@@ -177,7 +177,7 @@ mod production_order_five_vertices {
                     rank[i]=pos;
                 }
                 assert_eq!(rank[4],4);
-                for i in 0..5 {for j in 0..5 {if graph[i][j] {assert!(rank[j]<rank[i],"order {bits}");}}}
+                for (i,row) in graph.iter().enumerate() {for (j,&edge) in row.iter().enumerate() {if edge {assert!(rank[j]<rank[i],"order {bits}");}}}
                 admitted+=1;
             }
         }
