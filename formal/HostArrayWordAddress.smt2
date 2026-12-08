@@ -6,6 +6,7 @@
 (declare-const len (_ BitVec 64))
 (declare-const idx (_ BitVec 64))
 (declare-const j (_ BitVec 64))
+(declare-const k (_ BitVec 64))
 (define-fun zero () (_ BitVec 64) (_ bv0 64))
 (define-fun one () (_ BitVec 64) (_ bv1 64))
 (define-fun base () (_ BitVec 64) (bvsub cap one))
@@ -34,7 +35,7 @@
 (push)(assert copy-ok)(assert (not (inside copy-from)))(check-sat)(pop)
 (push)(assert copy-ok)(assert (not (inside copy-to)))(check-sat)(pop)
 ; Destination does not alias any byte of the old active region.
-(push)(assert copy-ok)(assert (not (bvult (bvadd (word copy-from) (_ bv7 64)) (word copy-to))))(check-sat)(pop)
+(push)(assert copy-ok)(assert (bvult k cap))(assert (not (bvult (bvadd (word (bvadd base k)) (_ bv7 64)) (word copy-to))))(check-sat)(pop)
 ; Appending after either a growth or a non-growth admission is in bounds.
 (push)(assert append-ok)(assert (not (inside (bvadd append-base len))))(check-sat)(pop)
 ; Maximum length cannot admit another append.
