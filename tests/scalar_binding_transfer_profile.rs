@@ -23,8 +23,14 @@ fn run_source(source: &str, mode: &str) -> Output {
 fn assert_rejected(source: &str, diagnostic: &str) {
     for mode in ["run", "ir"] {
         let output = run_source(source, mode);
-        assert!(!output.status.success(), "{mode} unexpectedly accepted {source}");
-        assert!(output.stdout.is_empty(), "{mode} emitted output for {source}");
+        assert!(
+            !output.status.success(),
+            "{mode} unexpectedly accepted {source}"
+        );
+        assert!(
+            output.stdout.is_empty(),
+            "{mode} emitted output for {source}"
+        );
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
             stderr.contains(diagnostic),

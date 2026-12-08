@@ -94,11 +94,16 @@ fn raw(out: &mut Vec<u8>, e: &Raw) {
         Raw::Mul(a, b) => binary(out, 17, a, b),
         Raw::Div(a, b) => binary(out, 22, a, b),
         // Append distinct tags; preserve all existing partition encodings.
-        Raw::Shift(op, a, b) => binary(out, match op {
-            ShiftOp::Left => 23,
-            ShiftOp::LogicalRight => 24,
-            ShiftOp::ArithmeticRight => 25,
-        }, a, b),
+        Raw::Shift(op, a, b) => binary(
+            out,
+            match op {
+                ShiftOp::Left => 23,
+                ShiftOp::LogicalRight => 24,
+                ShiftOp::ArithmeticRight => 25,
+            },
+            a,
+            b,
+        ),
         Raw::Call(n, a) => {
             out.push(18);
             text(out, n);
@@ -957,17 +962,24 @@ mod dto_shift_partition_tests {
     #[test]
     fn shift_kind_and_operand_order_have_distinct_cache_encodings() {
         let mut encodings = std::collections::BTreeSet::new();
-        for op in [ShiftOp::Left, ShiftOp::LogicalRight, ShiftOp::ArithmeticRight] {
-            for (a,b) in [(1,63),(63,1)] {
-                let value=Raw::Shift(op,Box::new(Raw::Literal(a)),Box::new(Raw::Literal(b)));
-                let mut bytes=Vec::new();
-                raw(&mut bytes,&value);
+        for op in [
+            ShiftOp::Left,
+            ShiftOp::LogicalRight,
+            ShiftOp::ArithmeticRight,
+        ] {
+            for (a, b) in [(1, 63), (63, 1)] {
+                let value = Raw::Shift(op, Box::new(Raw::Literal(a)), Box::new(Raw::Literal(b)));
+                let mut bytes = Vec::new();
+                raw(&mut bytes, &value);
                 assert!(encodings.insert(bytes));
             }
         }
-        assert_eq!(encodings.len(),6);
-        let mut old=Vec::new();
-        raw(&mut old,&Raw::Div(Box::new(Raw::Literal(1)),Box::new(Raw::Literal(63))));
+        assert_eq!(encodings.len(), 6);
+        let mut old = Vec::new();
+        raw(
+            &mut old,
+            &Raw::Div(Box::new(Raw::Literal(1)), Box::new(Raw::Literal(63))),
+        );
         assert!(!encodings.contains(&old));
     }
 }

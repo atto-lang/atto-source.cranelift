@@ -165,19 +165,46 @@ fn actual_clif_checked_atomic_machine_code() {
     assert_eq!(invoke(sub, &c, i64::MIN), Err(()));
     assert_eq!(c.load(Ordering::SeqCst), 0);
     // The emitted entry only supports SC arithmetic, not order-code admission.
-    let values=[i64::MIN,i64::MIN+1,i64::MIN/2,-2,-1,0,1,2,i64::MAX/2,i64::MAX-1,i64::MAX];
-    let mut cases=0;
-    for a in values { for b in values { for (entry,subtract) in [(add,false),(sub,true)] {
-        c.store(a,Ordering::SeqCst);
-        let wide=if subtract{i128::from(a)-i128::from(b)}else{i128::from(a)+i128::from(b)};
-        let expected=i64::try_from(wide);
-        match expected {
-            Ok(next)=>{assert_eq!(invoke(entry,&c,b),Ok(a));assert_eq!(c.load(Ordering::SeqCst),next);},
-            Err(_)=>{assert_eq!(invoke(entry,&c,b),Err(()));assert_eq!(c.load(Ordering::SeqCst),a);}
+    let values = [
+        i64::MIN,
+        i64::MIN + 1,
+        i64::MIN / 2,
+        -2,
+        -1,
+        0,
+        1,
+        2,
+        i64::MAX / 2,
+        i64::MAX - 1,
+        i64::MAX,
+    ];
+    let mut cases = 0;
+    for a in values {
+        for b in values {
+            for (entry, subtract) in [(add, false), (sub, true)] {
+                c.store(a, Ordering::SeqCst);
+                let wide = if subtract {
+                    i128::from(a) - i128::from(b)
+                } else {
+                    i128::from(a) + i128::from(b)
+                };
+                let expected = i64::try_from(wide);
+                match expected {
+                    Ok(next) => {
+                        assert_eq!(invoke(entry, &c, b), Ok(a));
+                        assert_eq!(c.load(Ordering::SeqCst), next);
+                    }
+                    Err(_) => {
+                        assert_eq!(invoke(entry, &c, b), Err(()));
+                        assert_eq!(c.load(Ordering::SeqCst), a);
+                    }
+                }
+                cases += 1;
+            }
         }
-        cases+=1;
-    }}}
-    assert_eq!(cases,242);println!("CLIF_ATOMIC_WIDE_PASS cases={cases}");
+    }
+    assert_eq!(cases, 242);
+    println!("CLIF_ATOMIC_WIDE_PASS cases={cases}");
     race(add, false);
     race(sub, true);
 }
