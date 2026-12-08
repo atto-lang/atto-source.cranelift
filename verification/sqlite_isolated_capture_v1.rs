@@ -21,7 +21,7 @@ impl Driver{
 }
 impl Drop for Driver{fn drop(&mut self){unsafe{atto_snapshot_driver_close(self.0.as_ptr())}}}
 #[test] fn isolated_cut(){
- let dir=std::env::temp_dir().join(format!("atto-isolated-rust-{}",std::process::id()));std::fs::create_dir(&dir).unwrap();let path=dir.join("db");let c=CString::new(path.to_str().unwrap()).unwrap();
+ let dir=std::env::temp_dir().join(format!("atto-isolated-rust-{}",std::process::id()));std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(),0o700).create(&dir).unwrap();let path=dir.join("db");let c=CString::new(path.to_str().unwrap()).unwrap();
  {let mut d=Driver::open(&c);assert_eq!(d.put(1,"base"),0);d.flush(1);assert_eq!(d.put(2,"captured"),0);assert_eq!(d.tick(2,1),9);assert_eq!(d.put(3,"later"),0);assert_eq!(d.state(),(3,1));d.flush(3);assert_eq!(d.state(),(3,2));}
  {let mut d=Driver::open(&c);assert_eq!(d.put(1,"base"),1);assert_eq!(d.put(1,"captured"),1);assert_eq!(d.put(1,"later"),0);d.flush(1);}
  {let mut d=Driver::open(&c);assert_eq!(d.put(1,"later"),1);}
