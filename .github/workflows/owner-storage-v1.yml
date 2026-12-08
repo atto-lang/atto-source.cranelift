@@ -21,3 +21,4 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EXPECTED"
           rustc --edition=2024 --test -D warnings tests/owner_storage_v1_standalone.rs -o "$RUNNER_TEMP/owner"
           "$RUNNER_TEMP/owner"
+          bash tests/owner_storage_v1_compile_fail.sh

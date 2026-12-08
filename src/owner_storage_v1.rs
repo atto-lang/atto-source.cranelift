@@ -2,6 +2,8 @@
 //! No raw guest pointer, JIT lowering, actor scheduling or native ABI claim.
 use crate::layout::{plan_layout, AddressWidth, LayoutMode, LayoutPlan, ScalarField};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::marker::PhantomData;
+use std::rc::Rc;
 
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_FIELDS: usize = 64;
@@ -141,7 +143,7 @@ impl OwnerStorage {
     /// The shared borrow pins the entire owner. No raw storage escapes.
     pub fn read_lease(&self, row: Row, field: usize) -> Result<ReadLease<'_>, Error> {
         let (start, end) = self.validate_row(row, field)?;
-        Ok(ReadLease { bytes: &self.bytes[start..end], kind: self.schema.fields[field].kind })
+        Ok(ReadLease { bytes: &self.bytes[start..end], kind: self.schema.fields[field].kind, thread_bound: PhantomData })
     }
     /// Exclusive borrow forbids structural mutation, other leases and owner
     /// destruction until release/drop, including on normal Rust unwinding.
@@ -149,7 +151,7 @@ impl OwnerStorage {
         let (start, end) = self.validate_row(row, field)?;
         if !self.schema.fields[field].mutable { return Err(Error::Immutable); }
         let kind = self.schema.fields[field].kind;
-        Ok(WriteLease { bytes: &mut self.bytes[start..end], kind })
+        Ok(WriteLease { bytes: &mut self.bytes[start..end], kind, thread_bound: PhantomData })
     }
 }
 fn decode(bytes: &[u8], kind: ScalarField) -> Value {
@@ -160,11 +162,11 @@ fn decode(bytes: &[u8], kind: ScalarField) -> Value {
         _ => unreachable!("validated scalar kind"),
     }
 }
-pub struct ReadLease<'a> { bytes: &'a [u8], kind: ScalarField }
+pub struct ReadLease<'a> { bytes: &'a [u8], kind: ScalarField, thread_bound: PhantomData<Rc<()>> }
 impl ReadLease<'_> {
     pub fn read(&self) -> Value { decode(self.bytes, self.kind) }
 }
-pub struct WriteLease<'a> { bytes: &'a mut [u8], kind: ScalarField }
+pub struct WriteLease<'a> { bytes: &'a mut [u8], kind: ScalarField, thread_bound: PhantomData<Rc<()>> }
 impl WriteLease<'_> {
     pub fn read(&self) -> Value { decode(self.bytes, self.kind) }
     pub fn write(&mut self, value: Value) -> Result<(), Error> {
