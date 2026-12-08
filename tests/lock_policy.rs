@@ -622,3 +622,46 @@ fn sqlite_feature_is_exactly_opt_in_and_dependency_free() {
         assert!(validate(FIXTURE_LOCK, &bad).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn exact_binary_aliases_preserve_lock_policy() {
+    let old = r#"
+[[bin]]
+name = "orescranelift"
+path = "src/main.rs"
+"#;
+    let canonical = r#"
+[[bin]]
+name = "attoc-cranelift"
+path = "src/attoc_cranelift.rs"
+test = false
+bench = false
+"#;
+    let both = format!("{old}{canonical}");
+    assert_eq!(
+        validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{both}")),
+        Ok(3)
+    );
+    assert_eq!(
+        validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{canonical}{old}")),
+        Ok(3)
+    );
+    for bad in [
+        old.to_owned(),
+        canonical.to_owned(),
+        format!("{old}{old}"),
+        format!("{both}{old}"),
+        both.replace("src/attoc_cranelift.rs", "build.rs"),
+        both.replace("attoc-cranelift", "other"),
+        both.replace("test = false", "test = true"),
+        both.replace("bench = false", "bench = true"),
+        both.replace("bench = false", "bench = false\nrequired-features = []"),
+        both.replace("bench = false", "bench = false\nbench = false"),
+        both.replace("[[bin]]", "[bin]"),
+    ] {
+        assert!(
+            validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{bad}")).is_err(),
+            "{bad}"
+        );
+    }
+}
