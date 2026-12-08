@@ -17,6 +17,9 @@ pub(crate) enum ScalarType {
     Bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ShiftOp { Left, LogicalRight, ArithmeticRight }
+
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum Raw {
     Literal(i64),
@@ -25,6 +28,7 @@ pub(crate) enum Raw {
     Eq(Box<Raw>, Box<Raw>),
     Ne(Box<Raw>, Box<Raw>),
     BitAnd(Box<Raw>, Box<Raw>),
+    Shift(ShiftOp, Box<Raw>, Box<Raw>),
     Lt(Box<Raw>, Box<Raw>),
     Le(Box<Raw>, Box<Raw>),
     Gt(Box<Raw>, Box<Raw>),
@@ -115,6 +119,8 @@ fn lex(text: &str) -> Result<Vec<String>, String> {
             while i < bytes.len() && bytes[i].is_ascii_digit() {
                 i += 1;
             }
+        } else if bytes[i..].starts_with(b"<<<") || bytes[i..].starts_with(b">>>") {
+            i += 3;
         } else if bytes[i..].starts_with(b"|>")
             || bytes[i..].starts_with(b"<|")
             || bytes[i..].starts_with(b"->")
@@ -208,6 +214,7 @@ fn raw_nodes(value: &Raw) -> usize {
         | Raw::Eq(a, b)
         | Raw::Ne(a, b)
         | Raw::BitAnd(a, b)
+        | Raw::Shift(_, a, b)
         | Raw::Lt(a, b)
         | Raw::Le(a, b)
         | Raw::Gt(a, b)
@@ -589,7 +596,8 @@ impl Parser {
             let op = self.peek().to_owned();
             let bp = match op.as_str() {
                 "*" | "/" => 20,
-                "+" | "-" => 14,
+                "+" | "-" => 16,
+                "<<<" | ">>>" | "ashr" => 14,
                 "<" | "<=" | ">" | ">=" => 13,
                 "eq" | "neq" | "==" | "!=" => 12,
                 "&" => 11,
@@ -628,6 +636,15 @@ impl Parser {
                     Box::new(self.expr(bp + 1, depth + 1, pipe.as_deref())?),
                 ),
                 "/" => Raw::Div(
+                    Box::new(lhs),
+                    Box::new(self.expr(bp + 1, depth + 1, pipe.as_deref())?),
+                ),
+                "<<<" | ">>>" | "ashr" => Raw::Shift(
+                    match op.as_str() {
+                        "<<<" => ShiftOp::Left,
+                        ">>>" => ShiftOp::LogicalRight,
+                        _ => ShiftOp::ArithmeticRight,
+                    },
                     Box::new(lhs),
                     Box::new(self.expr(bp + 1, depth + 1, pipe.as_deref())?),
                 ),

@@ -1271,6 +1271,8 @@ impl Compiled {
             Err("E_REFINEMENT_VIOLATION".into())
         } else if status == 8 {
             Err("E_I32_OVERFLOW".into())
+        } else if status == 9 {
+            Err("E_SHIFT_DISTANCE".into())
         } else {
             Err("invalid generated native status".into())
         }

@@ -4516,6 +4516,11 @@ fn parse_scalar_binding_transfer(text: &str) -> Result<Program, String> {
         // Canonical lexer emits a contiguous <- token; trivia and bullet
         // cannot manufacture an ownership transfer.
         let arrow = p.take(Token::Word("<-"))?;
+        if declaration && !arrow && slots.contains_key(&target) {
+            return Err(format!(
+                "E_BINDING_REDECLARATION: '{target}' already has a source binding in this straight-line SSA profile"
+            ));
+        }
         if arrow {
             saw_arrow = true;
         } else {
@@ -5409,8 +5414,26 @@ mod inline_factory_tests {
 #[path = "frontend/value_recur.rs"]
 mod value_recur;
 
+// Give execution-domain admission precedence over unrelated scalar-subset
+// errors (for example E_LET_UNSUPPORTED or an unsupported void entry header).
+// This is a lexer-only pass: comments and quoted literals remain inert, and
+// no AST, IR, JIT or native object is constructed.
+fn preflight_execution_domains(text: &str) -> Result<(), String> {
+    if !(text.contains("cpu") || text.contains("gpu") || text.contains("quantum")
+        || text.contains("task") || text.contains("nb"))
+    {
+        return Ok(());
+    }
+    let mut scan = Parser::new(text)?;
+    while scan.current != Token::End {
+        scan.next()?;
+    }
+    Ok(())
+}
+
 pub fn parse(text: &str) -> Result<Program, String> {
     validate_source_envelope(text)?;
+    preflight_execution_domains(text)?;
     if let Some(result) = value_recur::admit(text) {
         return result;
     }
@@ -5446,10 +5469,16 @@ pub fn parse(text: &str) -> Result<Program, String> {
         return Ok(program);
     }
     // An arrow dispatch hint is not authority; the pilot checks the entire source.
-    if text.contains("<-")
-        && let Ok(program) = parse_scalar_binding_transfer(text)
-    {
-        return Ok(program);
+    if text.contains("<-") {
+        match parse_scalar_binding_transfer(text) {
+            Ok(program) => return Ok(program),
+            // This is a source-identity violation in the recognized transfer
+            // profile, not a reason to retry through the older scalar parser.
+            Err(error) if error.starts_with("E_BINDING_REDECLARATION:") => {
+                return Err(error);
+            }
+            Err(_) => {}
+        }
     }
     let parser = Parser::new(text)?;
     // A private function before main selects the existing bounded typed
