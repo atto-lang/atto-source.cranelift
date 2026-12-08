@@ -1,7 +1,8 @@
 //! Trusted-host owned physical storage using the existing checked layout planner.
 //! No raw guest pointer, JIT lowering, actor scheduling or native ABI claim.
 use crate::layout::{plan_layout, AddressWidth, LayoutMode, LayoutPlan, ScalarField};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
 use std::marker::PhantomData;
 use std::rc::Rc;
 
@@ -88,6 +89,14 @@ impl OwnerStorage {
         }
         Ok(Self { schema, layout, bytes: bytes.into_boxed_slice(), identity, generation: 1, length: 0 })
     }
+    /// Trusted host scope: the cancellation handle can be signalled by a
+    /// different thread, but owner access and leases remain thread-bound.
+    /// A fresh scope receives a distinct, non-resettable cancellation flag.
+    pub fn open_scope(&mut self) -> (OwnerScope<'_>, CancellationHandle) {
+        let flag = Arc::new(AtomicBool::new(false));
+        (OwnerScope { owner: self, flag: Arc::clone(&flag), thread_bound: PhantomData },
+         CancellationHandle { flag })
+    }
     pub fn generation(&self) -> u64 { self.generation }
     pub fn len(&self) -> u64 { self.length }
     pub fn capacity(&self) -> u64 { self.layout.capacity() }
@@ -172,6 +181,57 @@ impl OwnerStorage {
         Ok(WriteLease { bytes: &mut self.bytes[start..end], kind, thread_bound: PhantomData })
     }
 }
+/// A signal-only capability. No owner bytes, lease or reset API.
+#[derive(Clone)]
+pub struct CancellationHandle { flag: Arc<AtomicBool> }
+impl CancellationHandle {
+    /// Returns true only on the first cancellation request.
+    pub fn cancel(&self) -> bool { !self.flag.swap(true, Ordering::SeqCst) }
+    pub fn is_cancelled(&self) -> bool { self.flag.load(Ordering::SeqCst) }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ScopeError { Cancelled, Storage(Error) }
+impl From<Error> for ScopeError {
+    fn from(error: Error) -> Self { Self::Storage(error) }
+}
+
+/// Host-only cooperative scope. An admission that observes an uncancelled
+/// flag linearizes before a concurrent cancellation. Subsequent admissions
+/// are denied. Existing leases remain valid and borrow the scope, so neither
+/// scope nor owner can be destroyed while they are still used.
+pub struct OwnerScope<'a> {
+    owner: &'a mut OwnerStorage,
+    flag: Arc<AtomicBool>,
+    thread_bound: PhantomData<Rc<()>>,
+}
+impl OwnerScope<'_> {
+    fn admit(&self) -> Result<(), ScopeError> {
+        if self.flag.load(Ordering::SeqCst) { Err(ScopeError::Cancelled) } else { Ok(()) }
+    }
+    pub fn row(&self, index: u64, generation: u64) -> Result<Row, ScopeError> {
+        self.admit()?;
+        Ok(self.owner.row(index, generation)?)
+    }
+    pub fn append(&mut self, generation: u64, expected_row: u64, values: &[Value]) -> Result<Row, ScopeError> {
+        self.admit()?;
+        Ok(self.owner.append(generation, expected_row, values)?)
+    }
+    pub fn append_zeroed_row(&mut self, generation: u64, expected_row: u64) -> Result<Row, ScopeError> {
+        self.admit()?;
+        Ok(self.owner.append_zeroed_row(generation, expected_row)?)
+    }
+    pub fn read_lease(&self, row: Row, field: usize) -> Result<ReadLease<'_>, ScopeError> {
+        self.admit()?;
+        Ok(self.owner.read_lease(row, field)?)
+    }
+    pub fn write_lease(&mut self, row: Row, field: usize) -> Result<WriteLease<'_>, ScopeError> {
+        self.admit()?;
+        Ok(self.owner.write_lease(row, field)?)
+    }
+    pub fn finish(self) {}
+}
+
 fn decode(bytes: &[u8], kind: ScalarField) -> Value {
     match kind {
         ScalarField::Bool => Value::Bool(bytes[0] != 0),
@@ -308,6 +368,51 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn cancellation_preserves_borrowed_pins_and_fences_new_admission() {
+        for mode in [LayoutMode::Aos, LayoutMode::Soa, LayoutMode::AoSoa { lanes: 4 }] {
+            for width in [AddressWidth::Bits32, AddressWidth::Bits64] {
+                for i in 0..32 {
+                    let mut owner = OwnerStorage::new(schema(), 2, mode, width).unwrap();
+                    let values = [Value::I64(i), Value::Bool(true), Value::F64Bits(3)];
+                    let (mut scope, cancel) = owner.open_scope();
+                    let row = scope.append(1, 0, &values).unwrap();
+                    assert_eq!(scope.row(0,2), Ok(row));
+                    assert!(matches!(scope.row(0,1), Err(ScopeError::Storage(Error::Stale))));
+                    {
+                        let mut write = scope.write_lease(row, 0).unwrap();
+                        let signal = cancel.clone();
+                        std::thread::scope(|threads| {
+                            let task = threads.spawn(move || signal.cancel());
+                            assert!(task.join().unwrap());
+                        });
+                        assert_eq!(write.read(), Value::I64(i));
+                        write.write(Value::I64(i+1)).unwrap();
+                        assert_eq!(write.read(), Value::I64(i+1));
+                    }
+                    assert!(cancel.is_cancelled());
+                    assert!(!cancel.cancel());
+                    assert!(matches!(scope.read_lease(row,0), Err(ScopeError::Cancelled)));
+                    assert!(matches!(scope.write_lease(row,0), Err(ScopeError::Cancelled)));
+                    assert_eq!(scope.row(0,2), Err(ScopeError::Cancelled));
+                    assert_eq!(scope.append(2,1,&values), Err(ScopeError::Cancelled));
+                    assert_eq!(scope.append_zeroed_row(2,1), Err(ScopeError::Cancelled));
+                    scope.finish();
+                    assert_eq!((owner.len(),owner.generation()),(1,2));
+                    let (mut replacement, next) = owner.open_scope();
+                    assert!(!next.is_cancelled());
+                    assert!(!cancel.cancel());
+                    let read = replacement.read_lease(row,0).unwrap();
+                    assert_eq!(read.read(),Value::I64(i+1));
+                    assert_eq!(replacement.read_lease(row,1).unwrap().read(),Value::Bool(true));
+                    let row2 = replacement.append_zeroed_row(2,1).unwrap();
+                    assert_eq!(replacement.read_lease(row2,0).unwrap().read(),Value::I64(0));
+                    replacement.finish();
+                }
+            }
+        }
+    }
+
     #[test]
     fn generation_exhaustion_and_unwind_cleanup() {
         let mut owner = OwnerStorage::new(schema(), 2, LayoutMode::Aos, AddressWidth::Bits64).unwrap();
