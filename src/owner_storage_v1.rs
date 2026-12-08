@@ -1,9 +1,9 @@
 //! Trusted-host owned physical storage using the existing checked layout planner.
 //! No raw guest pointer, JIT lowering, actor scheduling or native ABI claim.
-use crate::layout::{plan_layout, AddressWidth, LayoutMode, LayoutPlan, ScalarField};
-use std::sync::atomic::{AtomicU64, Ordering};
+use crate::layout::{AddressWidth, LayoutMode, LayoutPlan, ScalarField, plan_layout};
 use std::marker::PhantomData;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_FIELDS: usize = 64;
@@ -45,7 +45,15 @@ pub struct Schema {
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
-    Schema, Capacity, Stale, Foreign, Bounds, Immutable, Kind, Exhausted, Geometry,
+    Schema,
+    Capacity,
+    Stale,
+    Foreign,
+    Bounds,
+    Immutable,
+    Kind,
+    Exhausted,
+    Geometry,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Row {
@@ -62,37 +70,79 @@ pub struct OwnerStorage {
     length: u64,
 }
 impl OwnerStorage {
-    pub fn new(schema: Schema, capacity: u64, mode: LayoutMode, width: AddressWidth)
-        -> Result<Self, Error> {
+    pub fn new(
+        schema: Schema,
+        capacity: u64,
+        mode: LayoutMode,
+        width: AddressWidth,
+    ) -> Result<Self, Error> {
         let valid = |s: &str| !s.is_empty() && s.len() < 64 && !s.contains('\0');
-        if !valid(&schema.nominal) || schema.fields.is_empty() || schema.fields.len() > MAX_FIELDS ||
-            schema.fields.iter().enumerate().any(|(i, f)| !valid(&f.name) ||
-                !matches!(f.kind, ScalarField::I64 | ScalarField::Bool | ScalarField::F64) ||
-                schema.fields[..i].iter().any(|p| p.name == f.name)) {
+        if !valid(&schema.nominal)
+            || schema.fields.is_empty()
+            || schema.fields.len() > MAX_FIELDS
+            || schema.fields.iter().enumerate().any(|(i, f)| {
+                !valid(&f.name)
+                    || !matches!(
+                        f.kind,
+                        ScalarField::I64 | ScalarField::Bool | ScalarField::F64
+                    )
+                    || schema.fields[..i].iter().any(|p| p.name == f.name)
+            })
+        {
             return Err(Error::Schema);
         }
-        if capacity == 0 { return Err(Error::Capacity); }
+        if capacity == 0 {
+            return Err(Error::Capacity);
+        }
         let kinds: Vec<_> = schema.fields.iter().map(|f| f.kind).collect();
-        let layout = plan_layout(&kinds, capacity, mode, width, MAX_BYTES).map_err(|_| Error::Geometry)?;
+        let layout =
+            plan_layout(&kinds, capacity, mode, width, MAX_BYTES).map_err(|_| Error::Geometry)?;
         let extent = usize::try_from(layout.allocation_bytes()).map_err(|_| Error::Geometry)?;
         let mut bytes = Vec::new();
-        bytes.try_reserve_exact(extent).map_err(|_| Error::Capacity)?;
+        bytes
+            .try_reserve_exact(extent)
+            .map_err(|_| Error::Capacity)?;
         bytes.resize(extent, 0);
         let mut identity = NEXT_OWNER.load(Ordering::Relaxed);
         loop {
             let next = identity.checked_add(1).ok_or(Error::Exhausted)?;
-            match NEXT_OWNER.compare_exchange_weak(identity, next, Ordering::Relaxed, Ordering::Relaxed) {
+            match NEXT_OWNER.compare_exchange_weak(
+                identity,
+                next,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
                 Ok(_) => break,
                 Err(actual) => identity = actual,
             }
         }
-        Ok(Self { schema, layout, bytes: bytes.into_boxed_slice(), identity, generation: 1, length: 0 })
+        Ok(Self {
+            schema,
+            layout,
+            bytes: bytes.into_boxed_slice(),
+            identity,
+            generation: 1,
+            length: 0,
+        })
     }
-    pub fn generation(&self) -> u64 { self.generation }
-    pub fn len(&self) -> u64 { self.length }
-    pub fn is_empty(&self) -> bool { self.length == 0 }
-    pub fn validate_empty(&self, schema: &Schema, capacity: u64, generation: u64) -> Result<(), Error> {
-        if generation != self.generation { return Err(Error::Stale); }
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+    pub fn len(&self) -> u64 {
+        self.length
+    }
+    pub fn is_empty(&self) -> bool {
+        self.length == 0
+    }
+    pub fn validate_empty(
+        &self,
+        schema: &Schema,
+        capacity: u64,
+        generation: u64,
+    ) -> Result<(), Error> {
+        if generation != self.generation {
+            return Err(Error::Stale);
+        }
         if schema != &self.schema || capacity != self.layout.capacity() || !self.is_empty() {
             return Err(Error::Schema);
         }
@@ -100,78 +150,145 @@ impl OwnerStorage {
     }
     fn range(&self, row: u64, field: usize) -> Result<(usize, usize), Error> {
         let f = self.schema.fields.get(field).ok_or(Error::Bounds)?;
-        let start = usize::try_from(self.layout.field_offset(field, row).map_err(|_| Error::Bounds)?)
-            .map_err(|_| Error::Geometry)?;
+        let start = usize::try_from(
+            self.layout
+                .field_offset(field, row)
+                .map_err(|_| Error::Bounds)?,
+        )
+        .map_err(|_| Error::Geometry)?;
         let width = f.kind.bytes() as usize;
         let end = start.checked_add(width).ok_or(Error::Geometry)?;
-        if end > self.bytes.len() { return Err(Error::Geometry); }
+        if end > self.bytes.len() {
+            return Err(Error::Geometry);
+        }
         Ok((start, end))
     }
-    pub fn append(&mut self, generation: u64, expected_row: u64, values: &[Value])
-        -> Result<Row, Error> {
-        if generation != self.generation { return Err(Error::Stale); }
-        if expected_row != self.length { return Err(Error::Bounds); }
-        if self.length >= self.layout.capacity() { return Err(Error::Capacity); }
-        if values.len() != self.schema.fields.len() { return Err(Error::Schema); }
+    pub fn append(
+        &mut self,
+        generation: u64,
+        expected_row: u64,
+        values: &[Value],
+    ) -> Result<Row, Error> {
+        if generation != self.generation {
+            return Err(Error::Stale);
+        }
+        if expected_row != self.length {
+            return Err(Error::Bounds);
+        }
+        if self.length >= self.layout.capacity() {
+            return Err(Error::Capacity);
+        }
+        if values.len() != self.schema.fields.len() {
+            return Err(Error::Schema);
+        }
         let next = self.generation.checked_add(1).ok_or(Error::Exhausted)?;
         // Preflight every payload and cell before the first byte write. Fixed
         // scratch space; no dynamic allocation or fallible operation after preflight.
         let mut ranges = [(0usize, 0usize); MAX_FIELDS];
         for (i, value) in values.iter().enumerate() {
-            if value.kind() != self.schema.fields[i].kind { return Err(Error::Kind); }
+            if value.kind() != self.schema.fields[i].kind {
+                return Err(Error::Kind);
+            }
             ranges[i] = self.range(expected_row, i)?;
         }
         for (i, value) in values.iter().enumerate() {
             let (start, end) = ranges[i];
-            self.bytes[start..end].copy_from_slice(&value.bits()[..end-start]);
+            self.bytes[start..end].copy_from_slice(&value.bits()[..end - start]);
         }
         self.length += 1;
         self.generation = next;
-        Ok(Row { owner: self.identity, generation: next, index: expected_row })
+        Ok(Row {
+            owner: self.identity,
+            generation: next,
+            index: expected_row,
+        })
     }
     pub fn row(&self, index: u64, generation: u64) -> Result<Row, Error> {
-        if generation != self.generation { return Err(Error::Stale); }
-        if index >= self.length { return Err(Error::Bounds); }
-        Ok(Row { owner: self.identity, generation, index })
+        if generation != self.generation {
+            return Err(Error::Stale);
+        }
+        if index >= self.length {
+            return Err(Error::Bounds);
+        }
+        Ok(Row {
+            owner: self.identity,
+            generation,
+            index,
+        })
     }
     fn validate_row(&self, row: Row, field: usize) -> Result<(usize, usize), Error> {
-        if row.owner != self.identity { return Err(Error::Foreign); }
-        if row.generation != self.generation { return Err(Error::Stale); }
-        if row.index >= self.length { return Err(Error::Bounds); }
+        if row.owner != self.identity {
+            return Err(Error::Foreign);
+        }
+        if row.generation != self.generation {
+            return Err(Error::Stale);
+        }
+        if row.index >= self.length {
+            return Err(Error::Bounds);
+        }
         self.range(row.index, field)
     }
     /// The shared borrow pins the entire owner. No raw storage escapes.
     pub fn read_lease(&self, row: Row, field: usize) -> Result<ReadLease<'_>, Error> {
         let (start, end) = self.validate_row(row, field)?;
-        Ok(ReadLease { bytes: &self.bytes[start..end], kind: self.schema.fields[field].kind, thread_bound: PhantomData })
+        Ok(ReadLease {
+            bytes: &self.bytes[start..end],
+            kind: self.schema.fields[field].kind,
+            thread_bound: PhantomData,
+        })
     }
     /// Exclusive borrow forbids structural mutation, other leases and owner
     /// destruction until release/drop, including on normal Rust unwinding.
     pub fn write_lease(&mut self, row: Row, field: usize) -> Result<WriteLease<'_>, Error> {
         let (start, end) = self.validate_row(row, field)?;
-        if !self.schema.fields[field].mutable { return Err(Error::Immutable); }
+        if !self.schema.fields[field].mutable {
+            return Err(Error::Immutable);
+        }
         let kind = self.schema.fields[field].kind;
-        Ok(WriteLease { bytes: &mut self.bytes[start..end], kind, thread_bound: PhantomData })
+        Ok(WriteLease {
+            bytes: &mut self.bytes[start..end],
+            kind,
+            thread_bound: PhantomData,
+        })
     }
 }
 fn decode(bytes: &[u8], kind: ScalarField) -> Value {
     match kind {
         ScalarField::Bool => Value::Bool(bytes[0] != 0),
-        ScalarField::I64 => Value::I64(i64::from_le_bytes(bytes.try_into().expect("validated cell"))),
-        ScalarField::F64 => Value::F64Bits(u64::from_le_bytes(bytes.try_into().expect("validated cell"))),
+        ScalarField::I64 => Value::I64(i64::from_le_bytes(
+            bytes.try_into().expect("validated cell"),
+        )),
+        ScalarField::F64 => Value::F64Bits(u64::from_le_bytes(
+            bytes.try_into().expect("validated cell"),
+        )),
         _ => unreachable!("validated scalar kind"),
     }
 }
-pub struct ReadLease<'a> { bytes: &'a [u8], kind: ScalarField, thread_bound: PhantomData<Rc<()>> }
-impl ReadLease<'_> {
-    pub fn read(&self) -> Value { decode(self.bytes, self.kind) }
+pub struct ReadLease<'a> {
+    bytes: &'a [u8],
+    kind: ScalarField,
+    thread_bound: PhantomData<Rc<()>>,
 }
-pub struct WriteLease<'a> { bytes: &'a mut [u8], kind: ScalarField, thread_bound: PhantomData<Rc<()>> }
+impl ReadLease<'_> {
+    pub fn read(&self) -> Value {
+        decode(self.bytes, self.kind)
+    }
+}
+pub struct WriteLease<'a> {
+    bytes: &'a mut [u8],
+    kind: ScalarField,
+    thread_bound: PhantomData<Rc<()>>,
+}
 impl WriteLease<'_> {
-    pub fn read(&self) -> Value { decode(self.bytes, self.kind) }
+    pub fn read(&self) -> Value {
+        decode(self.bytes, self.kind)
+    }
     pub fn write(&mut self, value: Value) -> Result<(), Error> {
-        if value.kind() != self.kind { return Err(Error::Kind); }
-        self.bytes.copy_from_slice(&value.bits()[..self.bytes.len()]);
+        if value.kind() != self.kind {
+            return Err(Error::Kind);
+        }
+        self.bytes
+            .copy_from_slice(&value.bits()[..self.bytes.len()]);
         Ok(())
     }
 }
@@ -180,24 +297,49 @@ impl WriteLease<'_> {
 mod tests {
     use super::*;
     fn schema() -> Schema {
-        Schema { nominal: "Particle".into(), exported: false, fields: vec![
-            Field { name: "id".into(), kind: ScalarField::I64, mutable: true },
-            Field { name: "enabled".into(), kind: ScalarField::Bool, mutable: false },
-            Field { name: "weight".into(), kind: ScalarField::F64, mutable: true },
-        ] }
+        Schema {
+            nominal: "Particle".into(),
+            exported: false,
+            fields: vec![
+                Field {
+                    name: "id".into(),
+                    kind: ScalarField::I64,
+                    mutable: true,
+                },
+                Field {
+                    name: "enabled".into(),
+                    kind: ScalarField::Bool,
+                    mutable: false,
+                },
+                Field {
+                    name: "weight".into(),
+                    kind: ScalarField::F64,
+                    mutable: true,
+                },
+            ],
+        }
     }
     #[test]
     fn mixed_scalars_transactional_across_layouts() {
-        for mode in [LayoutMode::Aos, LayoutMode::Soa, LayoutMode::AoSoa { lanes: 4 }] {
+        for mode in [
+            LayoutMode::Aos,
+            LayoutMode::Soa,
+            LayoutMode::AoSoa { lanes: 4 },
+        ] {
             for width in [AddressWidth::Bits32, AddressWidth::Bits64] {
                 let mut owner = OwnerStorage::new(schema(), 5, mode, width).unwrap();
                 assert_eq!(owner.validate_empty(&schema(), 5, 1), Ok(()));
                 let before = owner.bytes.clone();
-                assert_eq!(owner.append(1, 0, &[Value::I64(11), Value::Bool(true), Value::I64(12)]), Err(Error::Kind));
+                assert_eq!(
+                    owner.append(1, 0, &[Value::I64(11), Value::Bool(true), Value::I64(12)]),
+                    Err(Error::Kind)
+                );
                 assert_eq!(owner.bytes, before);
                 assert_eq!((owner.len(), owner.generation()), (0, 1));
                 let nan = Value::F64Bits(0x7ff8_0000_0000_0042);
-                let row = owner.append(1, 0, &[Value::I64(11), Value::Bool(true), nan]).unwrap();
+                let row = owner
+                    .append(1, 0, &[Value::I64(11), Value::Bool(true), nan])
+                    .unwrap();
                 assert!(matches!(owner.write_lease(row, 1), Err(Error::Immutable)));
                 assert_eq!(owner.read_lease(row, 2).unwrap().read(), nan);
                 let mut lease = owner.write_lease(row, 0).unwrap();
@@ -205,9 +347,18 @@ mod tests {
                 assert_eq!(lease.read(), Value::I64(11));
                 lease.write(Value::I64(42)).unwrap();
                 assert_eq!(owner.read_lease(row, 0).unwrap().read(), Value::I64(42));
-                let other = owner.append(2, 1, &[Value::I64(-1), Value::Bool(false), Value::F64Bits(1 << 63)]).unwrap();
+                let other = owner
+                    .append(
+                        2,
+                        1,
+                        &[Value::I64(-1), Value::Bool(false), Value::F64Bits(1 << 63)],
+                    )
+                    .unwrap();
                 assert!(matches!(owner.read_lease(row, 0), Err(Error::Stale)));
-                assert_eq!(owner.read_lease(other, 2).unwrap().read(), Value::F64Bits(1 << 63));
+                assert_eq!(
+                    owner.read_lease(other, 2).unwrap().read(),
+                    Value::F64Bits(1 << 63)
+                );
             }
         }
     }
@@ -215,7 +366,8 @@ mod tests {
     fn nominal_capacity_generation_and_foreign_authority() {
         let mut a = OwnerStorage::new(schema(), 1, LayoutMode::Soa, AddressWidth::Bits32).unwrap();
         let mut b = OwnerStorage::new(schema(), 1, LayoutMode::Soa, AddressWidth::Bits32).unwrap();
-        let mut wrong = schema(); wrong.nominal = "Other".into();
+        let mut wrong = schema();
+        wrong.nominal = "Other".into();
         assert_eq!(a.validate_empty(&wrong, 1, 1), Err(Error::Schema));
         assert_eq!(a.validate_empty(&schema(), 2, 1), Err(Error::Schema));
         let values = [Value::I64(1), Value::Bool(false), Value::F64Bits(2)];
@@ -230,7 +382,8 @@ mod tests {
     }
     #[test]
     fn generation_exhaustion_and_unwind_cleanup() {
-        let mut owner = OwnerStorage::new(schema(), 2, LayoutMode::Aos, AddressWidth::Bits64).unwrap();
+        let mut owner =
+            OwnerStorage::new(schema(), 2, LayoutMode::Aos, AddressWidth::Bits64).unwrap();
         let values = [Value::I64(1), Value::Bool(true), Value::F64Bits(3)];
         let row = owner.append(1, 0, &values).unwrap();
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
