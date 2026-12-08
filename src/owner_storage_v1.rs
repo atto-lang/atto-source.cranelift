@@ -459,7 +459,7 @@ mod tests {
 
     #[test]
     fn inherited_scope_cancellation_preserves_existing_child_lease() {
-        for mode in [LayoutMode::Aos, LayoutMode::Soa, LayoutMode::AoSoA { lanes: 4 }] {
+        for mode in [LayoutMode::Aos, LayoutMode::Soa, LayoutMode::AoSoa { lanes: 4 }] {
             for width in [AddressWidth::Bits32, AddressWidth::Bits64] {
                 for _ in 0..32 {
                     let mut owner=OwnerStorage::new(schema(),2,mode,width).unwrap();
