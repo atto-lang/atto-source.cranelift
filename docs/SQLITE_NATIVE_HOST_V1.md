@@ -1,0 +1,3 @@
+# Native SQLite mutation host v1
+
+Opt-in Linux 64-bit feature, derived from atto-source.rs #1630 source blob 38dcc8cc679b4a89c0a3a4593390501fad6e8bcf, with only the Rust 2024 unsafe extern syntax adaptation. Pinned public provider atto-db #45 72a78b82f57f25788572b9ed740622c277ff281b. The native static archive and SQLite must be supplied at link time. Default build unchanged. Trusted runtime authenticates owner/path, serializes and dispatches blocking native calls, and allocates unique IDs. No guest import, JIT/AOT lowering, network or scheduler qualification. Standalone host tests cover bounded inputs, takeover, replay, resource closure and actual SQLite mutation. Full Cargo integration not yet qualified.
