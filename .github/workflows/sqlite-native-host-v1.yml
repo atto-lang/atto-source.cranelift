@@ -34,6 +34,7 @@ jobs:
           trap 'rm -rf "$d"' EXIT
           cc -std=c11 -Wall -Wextra -Werror -O2 -I.sqlite-provider/native -c .sqlite-provider/native/sqlite_local_store.c -o "$d/store.o"
           cc -std=c11 -Wall -Wextra -Werror -O2 -I.sqlite-provider/native -c .sqlite-provider/native/sqlite_owned_gate.c -o "$d/gate.o"
-          ar rcs "$d/libatto_sqlite_host.a" "$d/store.o" "$d/gate.o"
+          cc -std=c11 -Wall -Wextra -Werror -O2 -I.sqlite-provider/native -c .sqlite-provider/native/sqlite_receipt_auth.c -o "$d/auth.o"
+          ar rcs "$d/libatto_sqlite_host.a" "$d/store.o" "$d/gate.o" "$d/auth.o"
           rustc --edition=2024 -D warnings --test src/sqlite_fenced_host_v1.rs -L native="$d" -o "$d/native"
           "$d/native"
