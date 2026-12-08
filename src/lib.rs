@@ -15,6 +15,7 @@ pub mod compiler_cache_key;
 mod compiler_cache_key_policy;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod compiler_cache_ledger;
+#[path = "frontend_host.rs"]
 pub mod frontend;
 /// Host-only serialized task polling meter; no guest checkpoint lowering.
 pub mod host_cooperation_gate;
@@ -23,6 +24,8 @@ pub mod incremental_native;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub mod incremental_object;
 pub mod isolate;
+/// Checked host-side AoS/SoA/AoSoA physical layout arithmetic. No guest heap ABI.
+pub mod layout;
 /// Bounded lifetime host solver; not guest admission.
 pub mod lifetime_regions_v1;
 pub mod sha256;
@@ -36,7 +39,7 @@ pub use compiler_artifact_store::{
 
 // Host-only linked scalar compiler, not enabled by the default CLI cache.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-#[path = "functional_pipelines_core.rs"]
+#[path = "functional_pipelines_host.rs"]
 mod functional_pipelines;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[path = "linked_native_host.rs"]
@@ -72,3 +75,15 @@ pub mod virtual_timer_host;
 
 /// Advisory carrier locality ranking; not guest placement.
 pub mod carrier_topology;
+
+// Validated trusted-host provider API; raw export names remain internal.
+mod namespace_provider;
+pub use namespace_provider::{
+    compile_arity as compile_namespace_provider, compile_qualified as compile_qualified_provider,
+};
+
+/// Trusted host owner-backed scalar storage, not guest lowering.
+pub mod owner_storage_v1;
+
+/// Fixed trusted-host AOT cell kernels; not arbitrary guest pointer admission.
+pub mod owner_storage_aot_v1;

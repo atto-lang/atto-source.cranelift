@@ -1,0 +1,38 @@
+name: Checked atomic i64 CAS reference
+on:
+  pull_request:
+    paths:
+      - 'formal/checked_atomic_cas_i64.smt2'
+      - 'formal/replay_checked_atomic_cas_i64_mutations.sh'
+      - '.github/workflows/checked-atomic-cas-i64.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Replay exact named bit-vector obligations
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/checked_atomic_cas_i64.smt2)" = b954370920a6576d27764148a4904c276ac01939
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          timeout 90s z3 -smt2 formal/checked_atomic_cas_i64.smt2 > "$RUNNER_TEMP/cas-i64.out" 2> "$RUNNER_TEMP/cas-i64.err"
+          test ! -s "$RUNNER_TEMP/cas-i64.err"
+          printf '%s\n' overflow_equivalence unsat success_exact unsat overflow_no_publication unsat retry_no_publication unsat retry_rank unsat zero_budget_no_retry unsat overflow_wrap_mutant sat stale_compare_mutant sat aba_success_cover sat negative_overflow_cover sat | diff -u - "$RUNNER_TEMP/cas-i64.out"
+          cat "$RUNNER_TEMP/cas-i64.out"
+          test "$(git hash-object formal/replay_checked_atomic_cas_i64_mutations.sh)" = aba2d447704c237d9fefbf876fcfcf703c1fff61
+          bash -n formal/replay_checked_atomic_cas_i64_mutations.sh
+          bash formal/replay_checked_atomic_cas_i64_mutations.sh formal/checked_atomic_cas_i64.smt2
+          test -z "$(git status --porcelain --untracked-files=all)"
+          echo CHECKED_ATOMIC_CAS_I64_REFERENCE_ONLY_PASS
