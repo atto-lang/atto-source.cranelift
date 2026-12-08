@@ -169,6 +169,19 @@ impl ReadLease<'_> {
 pub struct WriteLease<'a> { bytes: &'a mut [u8], kind: ScalarField, thread_bound: PhantomData<Rc<()>> }
 impl WriteLease<'_> {
     pub fn read(&self) -> Value { decode(self.bytes, self.kind) }
+    // Test-only invocation boundary; never expose a raw cell to safe callers.
+    // SAFETY: entry must be the fixed matching kernel, with no retained pointer
+    // or extra accesses; its executable mapping must remain live for the call.
+    #[cfg(test)]
+    #[allow(dead_code)]
+    pub(crate) unsafe fn invoke_test_kernel(&mut self, entry: unsafe extern "C" fn(*mut u8,u64)->u64,
+        value: Value) -> Result<Value,Error> {
+        if value.kind()!=self.kind { return Err(Error::Kind); }
+        let bits=u64::from_le_bytes(value.bits());
+        let result=unsafe { entry(self.bytes.as_mut_ptr(),bits) };
+        if result!=bits { return Err(Error::Kind); }
+        Ok(decode(self.bytes,self.kind))
+    }
     pub fn write(&mut self, value: Value) -> Result<(), Error> {
         if value.kind() != self.kind { return Err(Error::Kind); }
         self.bytes.copy_from_slice(&value.bits()[..self.bytes.len()]);
