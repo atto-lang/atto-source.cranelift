@@ -1,7 +1,7 @@
 //! Trusted-host owned physical storage using the existing checked layout planner.
 //! No raw guest pointer, JIT lowering, actor scheduling or native ABI claim.
 use crate::layout::{plan_layout, AddressWidth, LayoutMode, LayoutPlan, ScalarField};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::marker::PhantomData;
 use std::rc::Rc;
@@ -93,9 +93,9 @@ impl OwnerStorage {
     /// different thread, but owner access and leases remain thread-bound.
     /// A fresh scope receives a distinct, non-resettable cancellation flag.
     pub fn open_scope(&mut self) -> (OwnerScope<'_>, CancellationHandle) {
-        let flag = Arc::new(AtomicBool::new(false));
-        (OwnerScope { owner: self, flag: Arc::clone(&flag), thread_bound: PhantomData },
-         CancellationHandle { flag })
+        let state = Arc::new(ScopeSignal::new(None, 1));
+        (OwnerScope { owner: self, state: Arc::clone(&state), thread_bound: PhantomData },
+         CancellationHandle { state })
     }
     pub fn generation(&self) -> u64 { self.generation }
     pub fn len(&self) -> u64 { self.length }
@@ -181,17 +181,46 @@ impl OwnerStorage {
         Ok(WriteLease { bytes: &mut self.bytes[start..end], kind, thread_bound: PhantomData })
     }
 }
+const SIGNAL_ACTIVE: u8 = 0;
+const SIGNAL_CANCELLED: u8 = 1;
+const SIGNAL_EXITED: u8 = 2;
+const MAX_SCOPE_DEPTH: u8 = 64;
+
+struct ScopeSignal {
+    phase: AtomicU8,
+    parent: Option<Arc<ScopeSignal>>,
+    depth: u8,
+}
+impl ScopeSignal {
+    fn new(parent: Option<Arc<ScopeSignal>>, depth: u8) -> Self {
+        Self { phase: AtomicU8::new(SIGNAL_ACTIVE), parent, depth }
+    }
+    fn admits(&self) -> bool {
+        // Immutable ancestry and monotonic phases: a successful scan
+        // linearizes at the first load. No allocation on this path.
+        let mut cursor = Some(self);
+        while let Some(state) = cursor {
+            if state.phase.load(Ordering::SeqCst) != SIGNAL_ACTIVE { return false; }
+            cursor = state.parent.as_deref();
+        }
+        true
+    }
+}
 /// A signal-only capability. No owner bytes, lease or reset API.
 #[derive(Clone)]
-pub struct CancellationHandle { flag: Arc<AtomicBool> }
+pub struct CancellationHandle { state: Arc<ScopeSignal> }
 impl CancellationHandle {
-    /// Returns true only on the first cancellation request.
-    pub fn cancel(&self) -> bool { !self.flag.swap(true, Ordering::SeqCst) }
-    pub fn is_cancelled(&self) -> bool { self.flag.load(Ordering::SeqCst) }
+    /// Returns true only for the exact active-to-cancelled transition.
+    pub fn cancel(&self) -> bool {
+        self.state.phase.compare_exchange(SIGNAL_ACTIVE, SIGNAL_CANCELLED,
+            Ordering::SeqCst, Ordering::SeqCst).is_ok()
+    }
+    /// Admission is sealed by own or ancestor cancellation or exit.
+    pub fn is_cancelled(&self) -> bool { !self.state.admits() }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ScopeError { Cancelled, Storage(Error) }
+pub enum ScopeError { Cancelled, DepthLimit, Storage(Error) }
 impl From<Error> for ScopeError {
     fn from(error: Error) -> Self { Self::Storage(error) }
 }
@@ -202,12 +231,22 @@ impl From<Error> for ScopeError {
 /// scope nor owner can be destroyed while they are still used.
 pub struct OwnerScope<'a> {
     owner: &'a mut OwnerStorage,
-    flag: Arc<AtomicBool>,
+    state: Arc<ScopeSignal>,
     thread_bound: PhantomData<Rc<()>>,
 }
 impl OwnerScope<'_> {
     fn admit(&self) -> Result<(), ScopeError> {
-        if self.flag.load(Ordering::SeqCst) { Err(ScopeError::Cancelled) } else { Ok(()) }
+        if self.state.admits() { Ok(()) } else { Err(ScopeError::Cancelled) }
+    }
+    /// A child exclusively reborrows the owner. The parent cannot finish
+    /// or access storage while the child remains borrowed. The depth cap is
+    /// a host candidate policy, not a language-wide limit.
+    pub fn open_child(&mut self) -> Result<(OwnerScope<'_>, CancellationHandle), ScopeError> {
+        self.admit()?;
+        if self.state.depth >= MAX_SCOPE_DEPTH { return Err(ScopeError::DepthLimit); }
+        let state = Arc::new(ScopeSignal::new(Some(Arc::clone(&self.state)), self.state.depth + 1));
+        Ok((OwnerScope { owner: &mut *self.owner, state: Arc::clone(&state), thread_bound: PhantomData },
+            CancellationHandle { state }))
     }
     pub fn row(&self, index: u64, generation: u64) -> Result<Row, ScopeError> {
         self.admit()?;
@@ -230,6 +269,11 @@ impl OwnerScope<'_> {
         Ok(self.owner.write_lease(row, field)?)
     }
     pub fn finish(self) {}
+}
+impl Drop for OwnerScope<'_> {
+    fn drop(&mut self) {
+        self.state.phase.store(SIGNAL_EXITED, Ordering::SeqCst);
+    }
 }
 
 fn decode(bytes: &[u8], kind: ScalarField) -> Value {
@@ -413,6 +457,70 @@ mod tests {
         }
     }
 
+    #[test]
+    fn inherited_scope_cancellation_preserves_existing_child_lease() {
+        for mode in [LayoutMode::Aos, LayoutMode::Soa, LayoutMode::AoSoA { lanes: 4 }] {
+            for width in [AddressWidth::Bits32, AddressWidth::Bits64] {
+                for _ in 0..32 {
+                    let mut owner=OwnerStorage::new(schema(),2,mode,width).unwrap();
+                    let (mut parent, signal)=owner.open_scope();
+                    let row=parent.append(1,0,&[Value::I64(17),Value::Bool(true),Value::F64Bits(3)]).unwrap();
+                    let (mut child, child_signal)=parent.open_child().unwrap();
+                    let (mut grandchild, grandchild_signal)=child.open_child().unwrap();
+                    {
+                        let mut lease=grandchild.write_lease(row,0).unwrap();
+                        let cross=signal.clone();
+                        assert!(std::thread::spawn(move || cross.cancel()).join().unwrap());
+                        assert!(grandchild_signal.is_cancelled());
+                        assert_eq!(lease.read(),Value::I64(17));
+                        lease.write(Value::I64(29)).unwrap();
+                    }
+                    assert!(matches!(grandchild.read_lease(row,0),Err(ScopeError::Cancelled)));
+                    assert!(matches!(grandchild.open_child(),Err(ScopeError::Cancelled)));
+                    grandchild.finish();
+                    assert!(!grandchild_signal.cancel());
+                    assert!(child_signal.is_cancelled());
+                    assert!(matches!(child.append_zeroed_row(2,1),Err(ScopeError::Cancelled)));
+                    child.finish();
+                    assert!(!child_signal.cancel());
+                    assert!(matches!(parent.open_child(),Err(ScopeError::Cancelled)));
+                    parent.finish();
+                    let (replacement,fresh)=owner.open_scope();
+                    assert!(!signal.cancel() && !fresh.is_cancelled());
+                    assert_eq!(replacement.read_lease(row,0).unwrap().read(),Value::I64(29));
+                    replacement.finish();
+                    assert!(!fresh.cancel()); // uncancelled exit is terminal too
+                }
+            }
+        }
+    }
+    #[test]
+    fn scope_depth_and_unwind_exit_are_terminal() {
+        fn descend(scope: &mut OwnerScope<'_>, depth: u8) {
+            if depth == MAX_SCOPE_DEPTH {
+                assert!(matches!(scope.open_child(),Err(ScopeError::DepthLimit)));
+                return;
+            }
+            let (mut child,handle)=scope.open_child().unwrap();
+            descend(&mut child,depth+1);
+            child.finish();
+            assert!(!handle.cancel());
+        }
+        let mut owner=OwnerStorage::new(schema(),2,LayoutMode::Aos,AddressWidth::Bits64).unwrap();
+        let (mut root,handle)=owner.open_scope();
+        descend(&mut root,1);
+        let mut escaped=None;
+        let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let (_child,signal)=root.open_child().unwrap();
+            escaped=Some(signal);
+            panic!("scope unwind control");
+        }));
+        assert!(result.is_err());
+        assert!(!escaped.unwrap().cancel());
+        assert!(!handle.is_cancelled());
+        root.finish();
+        assert!(!handle.cancel());
+    }
     #[test]
     fn generation_exhaustion_and_unwind_cleanup() {
         let mut owner = OwnerStorage::new(schema(), 2, LayoutMode::Aos, AddressWidth::Bits64).unwrap();
