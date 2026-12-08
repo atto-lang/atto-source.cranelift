@@ -82,3 +82,9 @@ pub use namespace_provider::{
     compile_arity as compile_namespace_provider, compile_portable as compile_portable_provider,
     compile_qualified as compile_qualified_provider,
 };
+
+/// Trusted host owner-backed scalar storage, not guest lowering.
+pub mod owner_storage_v1;
+
+/// Fixed trusted-host AOT cell kernels; not arbitrary guest pointer admission.
+pub mod owner_storage_aot_v1;
