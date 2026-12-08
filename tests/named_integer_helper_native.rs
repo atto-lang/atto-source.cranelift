@@ -10,20 +10,38 @@ use std::{
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
+struct Fixture(PathBuf);
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 fn execute(source: &str) -> Output {
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    let path: PathBuf = std::env::temp_dir().join(format!(
-        "atto-cranelift-named-int-helper-{}-{id}.atto",
+    let directory = std::env::temp_dir().join(format!(
+        "atto-cranelift-named-int-helper-{}-{id}",
         std::process::id()
     ));
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder
+        .create(&directory)
+        .expect("create private guest directory");
+    let fixture = Fixture(directory);
+    let path = fixture.0.join("guest.atto");
     fs::write(&path, source).expect("write temporary guest");
-    let output = Command::new(env!("CARGO_BIN_EXE_orescranelift"))
+    Command::new(env!("CARGO_BIN_EXE_orescranelift"))
         .arg("run")
         .arg(&path)
+        .current_dir(&fixture.0)
         .output()
-        .expect("run real Cranelift CLI");
-    fs::remove_file(&path).expect("remove temporary guest");
-    output
+        .expect("run real Cranelift CLI")
 }
 
 #[test]
@@ -81,4 +99,45 @@ fn helper_intrinsics_preserve_i64_corner_cases_and_zero_divisor_trap() {
         "{}",
         String::from_utf8_lossy(&zero.stderr)
     );
+}
+
+#[test]
+fn helper_intrinsics_match_widened_signed_oracle() {
+    let cases = [
+        (i64::MIN, i64::MIN),
+        (i64::MIN, -1),
+        (i64::MIN, 3),
+        (i64::MIN + 1, i64::MAX),
+        (-257, -256),
+        (-257, 256),
+        (-1, i64::MIN),
+        (0, i64::MIN),
+        (1, i64::MIN),
+        (257, -256),
+        (i64::MAX, i64::MIN),
+        (i64::MAX, -1),
+    ];
+    for (n, d) in cases {
+        for operation in ["rem", "mod"] {
+            let wide_n = i128::from(n);
+            let wide_d = i128::from(d);
+            let expected = if operation == "rem" {
+                wide_n % wide_d
+            } else {
+                wide_n.rem_euclid(wide_d)
+            };
+            let source = format!(
+                "fnc helper(int n, int d): int {{ return Integer.{operation}(n, d); }}\npub fnc main(): int {{ return helper({n}, {d}); }}"
+            );
+            let result = execute(&source);
+            assert_eq!(
+                result.status.code(),
+                Some(0),
+                "{operation}({n}, {d}): {}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            assert_eq!(result.stdout, format!("{expected}\n").as_bytes());
+            assert!(result.stderr.is_empty());
+        }
+    }
 }
