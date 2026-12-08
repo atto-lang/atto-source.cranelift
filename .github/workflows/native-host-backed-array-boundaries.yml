@@ -32,7 +32,7 @@ jobs:
           for count in (16,17):
               ops = ['v.add(100);','v.set(0,-9223372036854775808);']
               ops.extend(f'v.add({100+i});' for i in range(1,count))
-              ops.extend(['v.set(15,9223372036854775807);','stdio.println(v.get(chosen));','stdio.println(v.get(0));','stdio.println(v.get(15));','stdio.println(v.size());'])
+              ops.extend(['v.set(15,9223372036854775807);','stdio.println(v.get(chosen));','stdio.println(v.get(0));','stdio.println(v.get(15));','stdio.println(v.size);'])
               source = 'fnc index():int{return 0;} pub fnc main():void{let mut Array<int> v = new Array<int>(); val int chosen=index(); '+ ' '.join(ops)+' return;}'
               (root / f'full-{count}.atto').write_text(source)
           PY
