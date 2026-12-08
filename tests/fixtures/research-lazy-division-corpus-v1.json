@@ -1,0 +1,511 @@
+{
+  "schema": "atto.research-lazy-division.v1",
+  "source": "// oreslang:checked-i64-v1\npub fnc choose(int flag, int a, int b): int { return flag eq 0 ? 42 : a / b; }\npub fnc main(): int { return 0; }\n",
+  "scope": "Candidate checked signed i64 conditional semantics; no execution receipts",
+  "cases": [
+    {
+      "flag": "0",
+      "a": "-9223372036854775808",
+      "b": "-9223372036854775808",
+      "expected": "42",
+      "fault": null
+    },
+    {
+      "flag": "0",
+      "a": "-9223372036854775808",
+      "b": "-1",
+      "expected": "42",
+      "fault": null
+    },
+    {
+      "flag": "0",
+      "a": "-9223372036854775808",
+      "b": "0",
+      "expected": "42",
+      "fault": null
+    },
+    {
+      "flag": "0",
+      "a": "-9223372036854775808",
+      "b": "1",
+      "expected": "42",
+      "fault": null
+    },
+    {
+      "flag": "0",
+      "a": "-9223372036854775808",
+      "b": "2",
+      "expected": "42",
+      "fault": null
+    },
+    {
+      "flag": "0",
+      "a": "-9223372036854775808",
+      "b": "9223372036854775807",
+      "expected": "42",
+      "fault": null
+    },
+    {
+      "flag": "0",
+      "a": "-1",
+      "b": "-9223372036854775808",
+      "expected": "42",
+      "fault": null
+    },
+    {
+      "flag": "0",
+      "a": "-1",
+      "b": "-1",
+      "expected": "42",
+      "fault": null
+    },
+    {
+      "flag": "0",
+      "a": "-1",
+      "b": "0",
+      "expected": "42",
+      "fault": null
+    },
+    {
+      "flag": "0",
+      "a": "-1",
+      "b": "1",
+      "expected": "42",
+      "fault": null
+    },
+    {
+      "flag": "0",
+      "a": "-1",
+      "b": "2",
+      "expected": "42",
+      "fault": null
+    },
+    {
+      "flag": "0",
+      "a": "-1",
+      "b": "9223372036854775807",
+      "expected": "42",
+      "fault": null
+    },
+    {
+      "flag": "0",
+      "a": "0",
+      "b": "-9223372036854775808",
+      "expected": "42",
+      "fault": null
+    },
+    {
+      "flag": "0",
+      "a": "0",
+      "b": "-1",
+      "expected": "42",
+      "fault": null
+    },
+    {
+      "flag": "0",
+      "a": "0",
+      "b": "0",
+      "expected": "42",
+      "fault": null
+    },
+    {
+      "flag": "0",
+      "a": "0",
+      "b": "1",
+      "expected": "42",
+      "fault": null
+    },
+    {
+      "flag": "0",
+      "a": "0",
+      "b": "2",
+      "expected": "42",
+      "fault": null
+    },
+    {
+      "flag": "0",
+      "a": "0",
+      "b": "9223372036854775807",
+      "expected": "42",
+      "fault": null
+    },
+    {
+      "flag": "0",
+      "a": "1",
+      "b": "-9223372036854775808",
+      "expected": "42",
+      "fault": null
+    },
+    {
+      "flag": "0",
+      "a": "1",
+      "b": "-1",
+      "expected": "42",
+      "fault": null
+    },
+    {
+      "flag": "0",
+      "a": "1",
+      "b": "0",
+      "expected": "42",
+      "fault": null
+    },
+    {
+      "flag": "0",
+      "a": "1",
+      "b": "1",
+      "expected": "42",
+      "fault": null
+    },
+    {
+      "flag": "0",
+      "a": "1",
+      "b": "2",
+      "expected": "42",
+      "fault": null
+    },
+    {
+      "flag": "0",
+      "a": "1",
+      "b": "9223372036854775807",
+      "expected": "42",
+      "fault": null
+    },
+    {
+      "flag": "0",
+      "a": "2",
+      "b": "-9223372036854775808",
+      "expected": "42",
+      "fault": null
+    },
+    {
+      "flag": "0",
+      "a": "2",
+      "b": "-1",
+      "expected": "42",
+      "fault": null
+    },
+    {
+      "flag": "0",
+      "a": "2",
+      "b": "0",
+      "expected": "42",
+      "fault": null
+    },
+    {
+      "flag": "0",
+      "a": "2",
+      "b": "1",
+      "expected": "42",
+      "fault": null
+    },
+    {
+      "flag": "0",
+      "a": "2",
+      "b": "2",
+      "expected": "42",
+      "fault": null
+    },
+    {
+      "flag": "0",
+      "a": "2",
+      "b": "9223372036854775807",
+      "expected": "42",
+      "fault": null
+    },
+    {
+      "flag": "0",
+      "a": "9223372036854775807",
+      "b": "-9223372036854775808",
+      "expected": "42",
+      "fault": null
+    },
+    {
+      "flag": "0",
+      "a": "9223372036854775807",
+      "b": "-1",
+      "expected": "42",
+      "fault": null
+    },
+    {
+      "flag": "0",
+      "a": "9223372036854775807",
+      "b": "0",
+      "expected": "42",
+      "fault": null
+    },
+    {
+      "flag": "0",
+      "a": "9223372036854775807",
+      "b": "1",
+      "expected": "42",
+      "fault": null
+    },
+    {
+      "flag": "0",
+      "a": "9223372036854775807",
+      "b": "2",
+      "expected": "42",
+      "fault": null
+    },
+    {
+      "flag": "0",
+      "a": "9223372036854775807",
+      "b": "9223372036854775807",
+      "expected": "42",
+      "fault": null
+    },
+    {
+      "flag": "1",
+      "a": "-9223372036854775808",
+      "b": "-9223372036854775808",
+      "expected": "1",
+      "fault": null
+    },
+    {
+      "flag": "1",
+      "a": "-9223372036854775808",
+      "b": "-1",
+      "expected": null,
+      "fault": "integer_overflow"
+    },
+    {
+      "flag": "1",
+      "a": "-9223372036854775808",
+      "b": "0",
+      "expected": null,
+      "fault": "division_by_zero"
+    },
+    {
+      "flag": "1",
+      "a": "-9223372036854775808",
+      "b": "1",
+      "expected": "-9223372036854775808",
+      "fault": null
+    },
+    {
+      "flag": "1",
+      "a": "-9223372036854775808",
+      "b": "2",
+      "expected": "-4611686018427387904",
+      "fault": null
+    },
+    {
+      "flag": "1",
+      "a": "-9223372036854775808",
+      "b": "9223372036854775807",
+      "expected": "-1",
+      "fault": null
+    },
+    {
+      "flag": "1",
+      "a": "-1",
+      "b": "-9223372036854775808",
+      "expected": "0",
+      "fault": null
+    },
+    {
+      "flag": "1",
+      "a": "-1",
+      "b": "-1",
+      "expected": "1",
+      "fault": null
+    },
+    {
+      "flag": "1",
+      "a": "-1",
+      "b": "0",
+      "expected": null,
+      "fault": "division_by_zero"
+    },
+    {
+      "flag": "1",
+      "a": "-1",
+      "b": "1",
+      "expected": "-1",
+      "fault": null
+    },
+    {
+      "flag": "1",
+      "a": "-1",
+      "b": "2",
+      "expected": "0",
+      "fault": null
+    },
+    {
+      "flag": "1",
+      "a": "-1",
+      "b": "9223372036854775807",
+      "expected": "0",
+      "fault": null
+    },
+    {
+      "flag": "1",
+      "a": "0",
+      "b": "-9223372036854775808",
+      "expected": "0",
+      "fault": null
+    },
+    {
+      "flag": "1",
+      "a": "0",
+      "b": "-1",
+      "expected": "0",
+      "fault": null
+    },
+    {
+      "flag": "1",
+      "a": "0",
+      "b": "0",
+      "expected": null,
+      "fault": "division_by_zero"
+    },
+    {
+      "flag": "1",
+      "a": "0",
+      "b": "1",
+      "expected": "0",
+      "fault": null
+    },
+    {
+      "flag": "1",
+      "a": "0",
+      "b": "2",
+      "expected": "0",
+      "fault": null
+    },
+    {
+      "flag": "1",
+      "a": "0",
+      "b": "9223372036854775807",
+      "expected": "0",
+      "fault": null
+    },
+    {
+      "flag": "1",
+      "a": "1",
+      "b": "-9223372036854775808",
+      "expected": "0",
+      "fault": null
+    },
+    {
+      "flag": "1",
+      "a": "1",
+      "b": "-1",
+      "expected": "-1",
+      "fault": null
+    },
+    {
+      "flag": "1",
+      "a": "1",
+      "b": "0",
+      "expected": null,
+      "fault": "division_by_zero"
+    },
+    {
+      "flag": "1",
+      "a": "1",
+      "b": "1",
+      "expected": "1",
+      "fault": null
+    },
+    {
+      "flag": "1",
+      "a": "1",
+      "b": "2",
+      "expected": "0",
+      "fault": null
+    },
+    {
+      "flag": "1",
+      "a": "1",
+      "b": "9223372036854775807",
+      "expected": "0",
+      "fault": null
+    },
+    {
+      "flag": "1",
+      "a": "2",
+      "b": "-9223372036854775808",
+      "expected": "0",
+      "fault": null
+    },
+    {
+      "flag": "1",
+      "a": "2",
+      "b": "-1",
+      "expected": "-2",
+      "fault": null
+    },
+    {
+      "flag": "1",
+      "a": "2",
+      "b": "0",
+      "expected": null,
+      "fault": "division_by_zero"
+    },
+    {
+      "flag": "1",
+      "a": "2",
+      "b": "1",
+      "expected": "2",
+      "fault": null
+    },
+    {
+      "flag": "1",
+      "a": "2",
+      "b": "2",
+      "expected": "1",
+      "fault": null
+    },
+    {
+      "flag": "1",
+      "a": "2",
+      "b": "9223372036854775807",
+      "expected": "0",
+      "fault": null
+    },
+    {
+      "flag": "1",
+      "a": "9223372036854775807",
+      "b": "-9223372036854775808",
+      "expected": "0",
+      "fault": null
+    },
+    {
+      "flag": "1",
+      "a": "9223372036854775807",
+      "b": "-1",
+      "expected": "-9223372036854775807",
+      "fault": null
+    },
+    {
+      "flag": "1",
+      "a": "9223372036854775807",
+      "b": "0",
+      "expected": null,
+      "fault": "division_by_zero"
+    },
+    {
+      "flag": "1",
+      "a": "9223372036854775807",
+      "b": "1",
+      "expected": "9223372036854775807",
+      "fault": null
+    },
+    {
+      "flag": "1",
+      "a": "9223372036854775807",
+      "b": "2",
+      "expected": "4611686018427387903",
+      "fault": null
+    },
+    {
+      "flag": "1",
+      "a": "9223372036854775807",
+      "b": "9223372036854775807",
+      "expected": "1",
+      "fault": null
+    }
+  ]
+}

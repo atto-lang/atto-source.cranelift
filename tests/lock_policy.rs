@@ -213,7 +213,8 @@ fn parse_manifest(text: &str) -> Result<(String, String, BTreeMap<String, String
     if saw_rust_lints {
         let expected = BTreeMap::from([(
             "unexpected_cfgs".to_owned(),
-            r#"{ level = "warn", check-cfg = ['cfg(kani)'] }"#.to_owned(),
+            r#"{ level = "warn", check-cfg = ['cfg(kani)', 'cfg(feature, values("loom"))'] }"#
+                .to_owned(),
         )]);
         if rust_lints != expected {
             return Err("unapproved Rust lint declaration".into());
@@ -565,7 +566,7 @@ bench = false
 fn kani_cfg_registration_is_exact_and_keeps_unknown_cfg_warnings() {
     let canonical = r#"
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(feature, values("loom"))'] }
 "#;
     assert_eq!(
         validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{canonical}")),
@@ -575,6 +576,9 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
         canonical.replace("warn", "allow"),
         canonical.replace("cfg(kani)", "cfg(unknown)"),
         canonical.replace("cfg(kani)", "cfg(any())"),
+        canonical.replace(r#"values("loom")"#, "values(any())"),
+        canonical.replace(r#"values("loom")"#, r#"values("other")"#),
+        canonical.replace(r#", 'cfg(feature, values("loom"))'"#, ""),
         canonical.replace("unexpected_cfgs", "dead_code"),
         format!("{canonical}dead_code = \"allow\"\n"),
         format!("{canonical}{canonical}"),

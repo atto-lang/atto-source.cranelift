@@ -14,11 +14,68 @@ fn deny(reason: &str) -> String {
 fn compile(input: &str, namespace: &str, symbol: &str) -> Result<Vec<u8>, String> {
     compile_arity(input, namespace, symbol, 0)
 }
-pub(crate) fn compile_arity(
+pub fn compile_arity(
     input: &str,
     namespace: &str,
     symbol: &str,
     arity: usize,
+) -> Result<Vec<u8>, String> {
+    compile_selected(input, namespace, symbol, arity, None)
+}
+
+// Versioned ABI symbol, with reversible hex fields and separators outside
+// the hex alphabet. Body digest intentionally absent for compatible updates.
+// The caller must authenticate package provenance, target and artifact digest.
+pub(crate) fn qualified_symbol(
+    package: &str,
+    version: &str,
+    namespace: &str,
+    symbol: &str,
+    arity: usize,
+) -> Result<String, String> {
+    if !ident(package)
+        || !ident(namespace)
+        || !ident(symbol)
+        || symbol == "main"
+        || version.is_empty()
+        || version.len() > 64
+        || !version
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b".-+".contains(&c))
+        || arity > 4
+    {
+        return Err(deny("invalid qualified provider identity"));
+    }
+    use std::fmt::Write;
+    let mut out = String::from("atto_pkg_v1");
+    for field in [package, version, namespace, symbol] {
+        out.push('_');
+        for byte in field.bytes() {
+            write!(&mut out, "{byte:02x}").map_err(|e| e.to_string())?;
+        }
+    }
+    write!(&mut out, "_i64a{arity}").map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+pub fn compile_qualified(
+    input: &str,
+    package: &str,
+    version: &str,
+    namespace: &str,
+    symbol: &str,
+    arity: usize,
+) -> Result<Vec<u8>, String> {
+    let export = qualified_symbol(package, version, namespace, symbol, arity)?;
+    compile_selected(input, namespace, symbol, arity, Some(&export))
+}
+
+fn compile_selected(
+    input: &str,
+    namespace: &str,
+    symbol: &str,
+    arity: usize,
+    export: Option<&str>,
 ) -> Result<Vec<u8>, String> {
     if input.len() > 4096
         || input.contains('\0')
@@ -92,11 +149,57 @@ pub(crate) fn compile_arity(
     if !closed(&program.result, 0, &mut 0, arity) {
         return Err(deny("closed integer expression required"));
     }
-    crate::backend::emit_object(&program)
+    match export {
+        Some(name) => crate::backend::emit_qualified_provider(&program, name),
+        None => crate::backend::emit_object(&program),
+    }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn qualified_identity_and_object() {
+        use std::collections::BTreeSet;
+        let mut names = BTreeSet::new();
+        for package in ["a", "a_b", "ab"] {
+            for version in ["1.0.0", "2.0.0", "1.0.0+build"] {
+                for ns in ["billing", "billing_x"] {
+                    for symbol in ["value", "value_x"] {
+                        for arity in 0..=4 {
+                            assert!(names.insert(
+                                qualified_symbol(package, version, ns, symbol, arity).unwrap()
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(names.len(), 180);
+        for (p, v) in [("", "1"), ("a/b", "1"), ("a", ""), ("a", "1_2")] {
+            assert!(qualified_symbol(p, v, "billing", "value", 0).is_err());
+        }
+        let src = "namespace billing;\npub fnc value(): int { return 42; }\n";
+        let a = compile_qualified(src, "pkg", "1.0.0", "billing", "value", 0).unwrap();
+        let b = compile_qualified(src, "pkg", "2.0.0", "billing", "value", 0).unwrap();
+        assert_ne!(a, b);
+        assert_eq!(
+            a,
+            compile_qualified(src, "pkg", "1.0.0", "billing", "value", 0).unwrap()
+        );
+        assert!(compile_qualified(src, "pkg", "1.0.0", "billing", "value", 1).is_err());
+        assert!(
+            compile_qualified(
+                &src.replace("pub fnc", "fnc"),
+                "pkg",
+                "1.0.0",
+                "billing",
+                "value",
+                0
+            )
+            .is_err()
+        );
+        println!("QUALIFIED_PROVIDER_IDENTITY_PASS names=180");
+    }
     #[test]
     fn exact_admission_and_native_object() {
         let src = "namespace billing;\npub fnc function0(): int { return 42; }\n";

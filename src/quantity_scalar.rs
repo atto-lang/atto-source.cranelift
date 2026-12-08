@@ -231,6 +231,8 @@ fn remap(expr: &Expr, slots: &[usize]) -> Result<Expr, String> {
         Expr::Sub(a, b) => Expr::Sub(one(a)?, one(b)?),
         Expr::Mul(a, b) => Expr::Mul(one(a)?, one(b)?),
         Expr::Div(a, b) => Expr::Div(one(a)?, one(b)?),
+        Expr::NamedRem(a, b) => Expr::NamedRem(one(a)?, one(b)?),
+        Expr::NamedMod(a, b) => Expr::NamedMod(one(a)?, one(b)?),
         Expr::Compare(op, a, b) => Expr::Compare(*op, one(a)?, one(b)?),
         Expr::Choose(c, y, n) => Expr::Choose(one(c)?, one(y)?, one(n)?),
         // Only call-site arguments refer to the outer helper's slots.
@@ -741,6 +743,54 @@ impl<'a> Quantities<'a> {
                 },
                 compact,
                 true,
+            );
+        }
+        // Named signed-integer intrinsics are also accepted inside the
+        // bounded private-helper grammar. Keep this on the same typed Expr IR
+        // as the main frontend so helper argument remapping cannot erase it.
+        if self.p.current == Token::Word("Integer") && self.p.next_significant_is(b'.') {
+            self.p.next()?;
+            self.p.expect(Token::Punct(b'.'))?;
+            let operation = self.p.name()?;
+            if !matches!(operation.as_str(), "rem" | "mod") {
+                return Err(format!(
+                    "unsupported Integer operation in plain helper: {operation}"
+                ));
+            }
+            self.p.expect(Token::Punct(b'('))?;
+            let lhs = self.expr(0, depth + 1)?;
+            self.p.expect(Token::Punct(b','))?;
+            let rhs = self.expr(0, depth + 1)?;
+            self.p.expect(Token::Punct(b')'))?;
+            Self::scalar(&lhs)?;
+            Self::scalar(&rhs)?;
+            if self.strict && rhs.range.has(0) {
+                return Err("E_VERIFY_UNPROVEN: named integer divisor may be zero".into());
+            }
+            let range = if operation == "mod" {
+                Range {
+                    lo: 0,
+                    hi: i64::MAX,
+                    holes: 0,
+                }
+            } else {
+                Range::FULL
+            };
+            let expr = self.p.node(if operation == "rem" {
+                Expr::NamedRem(Box::new(lhs.expr), Box::new(rhs.expr))
+            } else {
+                Expr::NamedMod(Box::new(lhs.expr), Box::new(rhs.expr))
+            })?;
+            return self.postfix(
+                Typed {
+                    expr,
+                    dim: SCALAR,
+                    scale: Scale::ONE,
+                    range,
+                    width: Width::I64,
+                },
+                false,
+                false,
             );
         }
         if let Token::Word(name) = self.p.current

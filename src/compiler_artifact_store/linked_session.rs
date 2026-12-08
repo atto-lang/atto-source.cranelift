@@ -5,7 +5,7 @@
 use super::{ArtifactStore, authority::Authority, receipt};
 use crate::{
     compiler_cache_key as key,
-    functional_pipelines::{Fn as ScalarFn, Raw, ScalarType},
+    functional_pipelines::{Fn as ScalarFn, Raw, ScalarType, ShiftOp},
     linked_native::aot_objects::{self, Abi, ObjectBuild},
     sha256::hex_digest,
 };
@@ -93,6 +93,17 @@ fn raw(out: &mut Vec<u8>, e: &Raw) {
         Raw::Sub(a, b) => binary(out, 16, a, b),
         Raw::Mul(a, b) => binary(out, 17, a, b),
         Raw::Div(a, b) => binary(out, 22, a, b),
+        // Append distinct tags; preserve all existing partition encodings.
+        Raw::Shift(op, a, b) => binary(
+            out,
+            match op {
+                ShiftOp::Left => 23,
+                ShiftOp::LogicalRight => 24,
+                ShiftOp::ArithmeticRight => 25,
+            },
+            a,
+            b,
+        ),
         Raw::Call(n, a) => {
             out.push(18);
             text(out, n);
@@ -617,10 +628,7 @@ mod tests {
         let bin = t.0.join("guest");
         fs::write(&bin, bytes).unwrap();
         fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).unwrap();
-        assert_eq!(
-            execute_fixture(&bin, || {}).unwrap().code(),
-            Some(expected)
-        );
+        assert_eq!(execute_fixture(&bin, || {}).unwrap().code(), Some(expected));
     }
 
     #[test]
@@ -945,5 +953,33 @@ mod tests {
         assert_eq!((c.compiled, c.reused), (1, 2));
         execute(&exe, 43);
         println!("CLIF_LINK_TRANSACTION|failed_initial=absent|failed_edit=preserved|guest=42/43");
+    }
+}
+
+#[cfg(test)]
+mod dto_shift_partition_tests {
+    use super::*;
+    #[test]
+    fn shift_kind_and_operand_order_have_distinct_cache_encodings() {
+        let mut encodings = std::collections::BTreeSet::new();
+        for op in [
+            ShiftOp::Left,
+            ShiftOp::LogicalRight,
+            ShiftOp::ArithmeticRight,
+        ] {
+            for (a, b) in [(1, 63), (63, 1)] {
+                let value = Raw::Shift(op, Box::new(Raw::Literal(a)), Box::new(Raw::Literal(b)));
+                let mut bytes = Vec::new();
+                raw(&mut bytes, &value);
+                assert!(encodings.insert(bytes));
+            }
+        }
+        assert_eq!(encodings.len(), 6);
+        let mut old = Vec::new();
+        raw(
+            &mut old,
+            &Raw::Div(Box::new(Raw::Literal(1)), Box::new(Raw::Literal(63))),
+        );
+        assert!(!encodings.contains(&old));
     }
 }
