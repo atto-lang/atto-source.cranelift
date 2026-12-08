@@ -1,0 +1,32 @@
+name: Ordered shutdown publication reference
+on:
+  pull_request:
+    paths:
+      - 'formal/OrderedShutdownPublicationReference.mjs'
+      - 'formal/OrderedShutdownPublicationReference.md'
+      - '.github/workflows/ordered-shutdown-publication-reference.yml'
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify reference blob and exact transcript
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/OrderedShutdownPublicationReference.mjs)" = e333459468044084de9b41ccabd70870f352839e
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE_BEFORE %H %T'
+          actual="$(timeout 30s node formal/OrderedShutdownPublicationReference.mjs)"
+          printf '%s\n' "$actual"
+          test "$actual" = '{"vectors":256,"schedules":6144,"prefixes":24576,"duplicateRejections":98304,"invalidRejections":36864,"mutants":{"arrivalOrder":4671,"early":6048,"selfSuppress":3240}}'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'

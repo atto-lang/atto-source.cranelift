@@ -369,11 +369,13 @@ mod tests {
     }
     #[test]
     fn canonical_prefix_conditional_has_typed_lazy_join() {
-        for flag in ["true","false"] {
-            let src=format!("fnc pick(bool enabled,int a,int b): int {{ return if enabled then a else b fi; }} fnc main(): int {{ return pick({flag},42,7); }}");
-            let out=emit(&src,"src/branch.atto").unwrap();
-            assert_eq!(out,emit(&src,"src/branch.atto").unwrap());
-            assert_eq!(out.matches(r#""op":"branch""#).count(),1);
+        for flag in ["true", "false"] {
+            let src = format!(
+                "fnc pick(bool enabled,int a,int b): int {{ return if enabled then a else b fi; }} fnc main(): int {{ return pick({flag},42,7); }}"
+            );
+            let out = emit(&src, "src/branch.atto").unwrap();
+            assert_eq!(out, emit(&src, "src/branch.atto").unwrap());
+            assert_eq!(out.matches(r#""op":"branch""#).count(), 1);
             assert!(out.contains(r#""params":["bool","int","int"]"#));
             assert!(out.contains(r#""op":"Call","target":"pick""#));
         }
@@ -383,12 +385,21 @@ mod tests {
             "fnc main():int{return if 1 then 42 else 7 fi;}",
             "fnc main():int{return if true then 42 else false fi;}",
             "fnc main():int{return if true then 42 else missing fi;}",
-        ] { assert!(emit(bad,"src/invalid.atto").is_err(),"{bad}"); }
+        ] {
+            assert!(emit(bad, "src/invalid.atto").is_err(), "{bad}");
+        }
     }
     #[test]
     fn cfg_and_declarations_share_lossless_unit_identity() {
-        for unit in ["logical".to_string(), "main.ores".to_string(), "src/日本😀".to_string(),
-                     "src/é".to_string(), "src/e\u{301}".to_string(), "x".repeat(4096), "é".repeat(600)] {
+        for unit in [
+            "logical".to_string(),
+            "main.ores".to_string(),
+            "src/日本😀".to_string(),
+            "src/é".to_string(),
+            "src/e\u{301}".to_string(),
+            "x".repeat(4096),
+            "é".repeat(600),
+        ] {
             let cfg = emit(CHAIN, &unit).unwrap();
             let facts = crate::index_declarations_v1::emit(CHAIN, &unit).unwrap();
             let field = format!(r#""unit":{}"#, q(&unit));
@@ -396,7 +407,9 @@ mod tests {
             assert!(facts.contains(&field), "{unit}");
             assert_eq!(cfg, emit(CHAIN, &unit).unwrap());
         }
-        for bad in ["", "/a", "a/", "a//b", "a/./b", "a/../b", "a:b", "a\\\\b", "a\u{85}b"] {
+        for bad in [
+            "", "/a", "a/", "a//b", "a/./b", "a/../b", "a:b", "a\\\\b", "a\u{85}b",
+        ] {
             assert!(emit(CHAIN, bad).is_err());
             assert!(crate::index_declarations_v1::emit(CHAIN, bad).is_err());
         }
@@ -411,11 +424,7 @@ mod tests {
         ] {
             assert!(emit(bad, "main.atto").is_err(), "{bad}");
         }
-        for bad in [
-            "../main.atto",
-            "src//main.atto",
-            "src/a:b.atto",
-        ] {
+        for bad in ["../main.atto", "src//main.atto", "src/a:b.atto"] {
             assert!(emit(CHAIN, bad).is_err(), "{bad}");
         }
     }

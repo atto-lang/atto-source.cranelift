@@ -1,0 +1,56 @@
+name: Cranelift linked DTO shift qualification
+on:
+  pull_request:
+    paths:
+      - 'src/functional_pipelines*.rs'
+      - 'src/linked_native*.rs'
+      - 'src/main.rs'
+      - 'src/backend.rs'
+      - 'src/compiler_artifact_store/linked_session.rs'
+      - 'ci/verify-dto-shifts.py'
+      - 'formal/dto_shift_publication.smt2'
+      - '.github/workflows/dto-linked-shifts.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Build exact compiler and run native fixtures
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          git rev-parse HEAD HEAD^{tree}
+          d="$RUNNER_TEMP/dto"
+          pin=64d44bf8696553e5a1d6976b13af69f9e0aaed17
+          git init "$d"
+          git -C "$d" fetch --no-tags --depth=1 https://github.com/atto-lang/atto-db.git "$pin"
+          git -C "$d" checkout --detach FETCH_HEAD
+          test "$(git -C "$d" rev-parse HEAD)" = "$pin"
+          cargo build --locked --bin orescranelift
+          cargo test --locked --lib dto_shift_partition_tests
+          python3 ci/verify-dto-shifts.py "$PWD/target/debug/orescranelift" "$d"
+  formal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Exact solver receipt
+        run: |
+          set -eu
+          sudo apt-get update
+          sudo apt-get install -y z3
+          timeout 30 z3 -smt2 formal/dto_shift_publication.smt2 > /tmp/actual
+          printf 'unsat\nunsat\nunsat\nunsat\nsat\nsat\n' > /tmp/expected
+          cat /tmp/actual
+          cmp /tmp/actual /tmp/expected

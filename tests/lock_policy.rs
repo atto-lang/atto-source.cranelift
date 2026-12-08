@@ -108,6 +108,8 @@ fn parse_manifest(text: &str) -> Result<(String, String, BTreeMap<String, String
     let mut direct = BTreeMap::new();
     let mut dev_fast = BTreeMap::new();
     let mut saw_dev_fast = false;
+    let mut saw_rust_lints = false;
+    let mut rust_lints = BTreeMap::new();
     let mut bins: Vec<BTreeMap<String, String>> = Vec::new();
     for raw in text.lines() {
         let line = raw.trim();
@@ -126,6 +128,10 @@ fn parse_manifest(text: &str) -> Result<(String, String, BTreeMap<String, String
                 "[profile.dev-fast]" if !saw_dev_fast => {
                     saw_dev_fast = true;
                     "dev-fast"
+                }
+                "[lints.rust]" if !saw_rust_lints => {
+                    saw_rust_lints = true;
+                    "rust-lints"
                 }
                 _ => return Err("unapproved manifest section".into()),
             };
@@ -146,21 +152,22 @@ fn parse_manifest(text: &str) -> Result<(String, String, BTreeMap<String, String
             }
             "package" | "profile" => {}
             "bin" => {
-                if !matches!(key, "name" | "path" | "test" | "bench") {
-                    return Err("unapproved binary field".into());
-                }
-                if bins
-                    .last_mut()
-                    .ok_or("binary field without table")?
-                    .insert(key.into(), value.into())
-                    .is_some()
-                {
+                let bin = bins.last_mut().ok_or("missing binary table")?;
+                if bin.insert(key.to_owned(), value.to_owned()).is_some() {
                     return Err("duplicate binary field".into());
                 }
             }
             "dev-fast" => {
                 if dev_fast.insert(key.to_owned(), value.to_owned()).is_some() {
                     return Err("duplicate dev-fast profile field".into());
+                }
+            }
+            "rust-lints" => {
+                if rust_lints
+                    .insert(key.to_owned(), value.to_owned())
+                    .is_some()
+                {
+                    return Err("duplicate Rust lint field".into());
                 }
             }
             "dependencies" => {
@@ -172,9 +179,7 @@ fn parse_manifest(text: &str) -> Result<(String, String, BTreeMap<String, String
         }
     }
     if !bins.is_empty() {
-        // Only the existing two backend entry points are admitted. This is not
-        // permission to add arbitrary executables, build flags or dependencies.
-        let expected = vec![
+        let expected = [
             BTreeMap::from([
                 ("name".to_owned(), "\"orescranelift\"".to_owned()),
                 ("path".to_owned(), "\"src/main.rs\"".to_owned()),
@@ -186,8 +191,8 @@ fn parse_manifest(text: &str) -> Result<(String, String, BTreeMap<String, String
                 ("bench".to_owned(), "false".to_owned()),
             ]),
         ];
-        if bins != expected {
-            return Err("unapproved binary declarations".into());
+        if bins.len() != 2 || !expected.iter().all(|bin| bins.contains(bin)) {
+            return Err("unapproved binary targets".into());
         }
     }
     if saw_dev_fast {
@@ -203,6 +208,16 @@ fn parse_manifest(text: &str) -> Result<(String, String, BTreeMap<String, String
         ]);
         if dev_fast != expected {
             return Err("unapproved dev-fast profile".into());
+        }
+    }
+    if saw_rust_lints {
+        let expected = BTreeMap::from([(
+            "unexpected_cfgs".to_owned(),
+            r#"{ level = "warn", check-cfg = ['cfg(kani)', 'cfg(feature, values("loom"))'] }"#
+                .to_owned(),
+        )]);
+        if rust_lints != expected {
+            return Err("unapproved Rust lint declaration".into());
         }
     }
     Ok((
@@ -513,11 +528,12 @@ overflow-checks = true
 }
 
 #[test]
-fn binary_alias_tables_are_exact_and_cannot_admit_new_targets() {
-    let bins = r#"
+fn binary_alias_tables_are_exact_and_do_not_relax_dependency_policy() {
+    let canonical = r#"
 [[bin]]
 name = "orescranelift"
 path = "src/main.rs"
+
 [[bin]]
 name = "attoc-cranelift"
 path = "src/attoc_cranelift.rs"
@@ -525,20 +541,50 @@ test = false
 bench = false
 "#;
     assert_eq!(
-        validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{bins}")),
+        validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{canonical}")),
         Ok(3)
     );
-    for altered in [
-        bins.replace("src/main.rs", "src/other.rs"),
-        bins.replace("attoc-cranelift", "extra-compiler"),
-        bins.replace("test = false", "test = true"),
-        bins.replace("bench = false", "bench = true"),
-        bins.replace("bench = false", "bench = false\nrequired-features = [\"extra\"]"),
-        bins.replace("bench = false", "bench = false\nbench = false"),
-        bins.replace("bench = false", ""),
-        format!("{bins}[[bin]]\nname = \"extra\"\npath = \"src/extra.rs\"\n"),
-        bins.split("[[bin]]").nth(1).map(|b| format!("[[bin]]{b}")).unwrap(),
+    for changed in [
+        canonical.replace("src/attoc_cranelift.rs", "src/other.rs"),
+        canonical.replace("test = false", "test = true"),
+        canonical.replace("bench = false", "bench = false\nrequired-features = []"),
+        canonical.replace("test = false", "test = false\ntest = false"),
+        canonical.replace("attoc-cranelift", "orescranelift"),
+        canonical
+            .split("[[bin]]")
+            .take(2)
+            .collect::<Vec<_>>()
+            .join("[[bin]]"),
+        format!("{canonical}[[bin]]\nname = \"extra\"\npath = \"src/extra.rs\"\n"),
+        format!("{canonical}[build-dependencies]\nextra = \"*\"\n"),
     ] {
-        assert!(validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{altered}")).is_err());
+        assert!(validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{changed}")).is_err());
+    }
+}
+
+#[test]
+fn kani_cfg_registration_is_exact_and_keeps_unknown_cfg_warnings() {
+    let canonical = r#"
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(feature, values("loom"))'] }
+"#;
+    assert_eq!(
+        validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{canonical}")),
+        Ok(3)
+    );
+    for changed in [
+        canonical.replace("warn", "allow"),
+        canonical.replace("cfg(kani)", "cfg(unknown)"),
+        canonical.replace("cfg(kani)", "cfg(any())"),
+        canonical.replace(r#"values("loom")"#, "values(any())"),
+        canonical.replace(r#"values("loom")"#, r#"values("other")"#),
+        canonical.replace(r#", 'cfg(feature, values("loom"))'"#, ""),
+        canonical.replace("unexpected_cfgs", "dead_code"),
+        format!("{canonical}dead_code = \"allow\"\n"),
+        format!("{canonical}{canonical}"),
+        "\n[lints.rust]\n".to_owned(),
+        "\n[lints.clippy]\nall = \"allow\"\n".to_owned(),
+    ] {
+        assert!(validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{changed}")).is_err());
     }
 }

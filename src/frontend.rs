@@ -1,6 +1,4 @@
-//! Fail-closed, bounded *subset* of Oreslang. Not a general Oreslang parser.
-#[path = "frontend/actor_scalar_signature.rs"]
-pub mod actor_scalar_signature;
+// Fail-closed, bounded subset of Oreslang. Not a general Oreslang parser.
 #[path = "frontend/attached_scalar_values.rs"]
 pub(crate) mod attached_scalar_values;
 #[path = "closed_option.rs"]
@@ -219,7 +217,7 @@ pub enum TraceStep {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Token<'a> {
+pub(crate) enum Token<'a> {
     Word(&'a str),
     Number(&'a str),
     Quoted(&'a str),
@@ -357,15 +355,16 @@ struct NamedAggregate {
     fields: std::collections::BTreeMap<String, (bool, i64)>,
 }
 
-struct Parser<'a> {
+pub(crate) struct Parser<'a> {
     input: &'a str,
     pos: usize,
     newline_before_current: bool,
-    current: Token<'a>,
+    pub(crate) current: Token<'a>,
     nodes: usize,
     parameters: Vec<String>,
     mutex_scan: bool,
-    strict_fixed_arrays: bool,
+    pub(crate) strict_fixed_arrays: bool,
+    pub(crate) closed_growing_array_profile: bool,
     closed_option_profile: bool,
     reusable_slot_profile: bool,
     point_placement_profile: bool,
@@ -438,7 +437,7 @@ pub(crate) fn skip_block_comment(bytes: &[u8], start: usize) -> Result<usize, St
 }
 
 impl<'a> Parser<'a> {
-    fn new(input: &'a str) -> Result<Self, String> {
+    pub(crate) fn new(input: &'a str) -> Result<Self, String> {
         Self::with_mutex_scan(input, false)
     }
 
@@ -458,6 +457,7 @@ impl<'a> Parser<'a> {
             parameters: Vec::new(),
             mutex_scan,
             strict_fixed_arrays: false,
+            closed_growing_array_profile: false,
             closed_option_profile: false,
             reusable_slot_profile: false,
             point_placement_profile: false,
@@ -548,7 +548,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn next(&mut self) -> Result<(), String> {
+    pub(crate) fn next(&mut self) -> Result<(), String> {
         let previous_end = self.pos;
         let b = self.input.as_bytes();
         let preceded_by_sync = self.current == Token::Word("sync");
@@ -618,7 +618,9 @@ impl<'a> Parser<'a> {
             self.current = Token::Word("<-");
             return Ok(());
         }
-        if (self.attached_struct_target || self.finite_matcher_profile) && self.input[start..].starts_with("->") {
+        if (self.attached_struct_target || self.finite_matcher_profile)
+            && self.input[start..].starts_with("->")
+        {
             self.pos += 2;
             self.current = Token::Word("->");
             return Ok(());
@@ -836,6 +838,7 @@ impl<'a> Parser<'a> {
             if self.current == Token::Word("new")
                 && !self.mutex_scan
                 && !self.point_placement_profile
+                && !self.closed_growing_array_profile
             {
                 return Err("E_ACTOR_MEMORY_GUEST_UNSUPPORTED: class allocation requires actor-owned heap, typed Ref32 and ownership lowering".into());
             }
@@ -845,7 +848,10 @@ impl<'a> Parser<'a> {
                 ));
             }
             // Match requires a typed CFG and exhaustive pattern lowering.
-            if !self.closed_option_profile && !self.finite_matcher_profile && self.current == Token::Word("match") {
+            if !self.closed_option_profile
+                && !self.finite_matcher_profile
+                && self.current == Token::Word("match")
+            {
                 return Err(format!(
                     "MATCH_DEFAULT_BACKEND_UNSUPPORTED: typed patterns, checked fallback and exhaustiveness require CFG lowering at byte {start}"
                 ));
@@ -1296,7 +1302,7 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    fn aggregate_name(&mut self) -> Result<String, String> {
+    pub(crate) fn aggregate_name(&mut self) -> Result<String, String> {
         let name = self.name()?;
         Self::validate_aggregate_name(&name)?;
         Ok(name)
@@ -2564,17 +2570,29 @@ impl<'a> Parser<'a> {
         while self.take(Token::Word("const"))? {
             self.expect(Token::Word("Pattern"))?;
             let array = self.take(Token::Punct(b'['))?;
-            if array { self.expect(Token::Punct(b']'))?; }
+            if array {
+                self.expect(Token::Punct(b']'))?;
+            }
             let name = self.name()?;
-            if constants.len() >= 128 || constants.contains_key(&name) || is_java_v1_reserved_parameter_name(&name)
-                || matches!(name.as_str(), "_" | "Pattern" | "main" | "on" | "eq" | "when") {
+            if constants.len() >= 128
+                || constants.contains_key(&name)
+                || is_java_v1_reserved_parameter_name(&name)
+                || matches!(
+                    name.as_str(),
+                    "_" | "Pattern" | "main" | "on" | "eq" | "when"
+                )
+            {
                 return Err("E_PATTERN_NAME: duplicate, reserved or excessive descriptor".into());
             }
             self.expect(Token::Punct(b'='))?;
-            if array { self.expect(Token::Punct(b'['))?; }
+            if array {
+                self.expect(Token::Punct(b'['))?;
+            }
             let mut entries = Vec::new();
             loop {
-                if entries.len() >= 64 { return Err("E_PATTERN_LIMIT: Pattern array exceeds 64".into()); }
+                if entries.len() >= 64 {
+                    return Err("E_PATTERN_LIMIT: Pattern array exceeds 64".into());
+                }
                 let mut values = Vec::new();
                 if self.take(Token::Word("on"))? {
                     values.push(self.conditional_selector()?);
@@ -2582,38 +2600,63 @@ impl<'a> Parser<'a> {
                     self.expect(Token::Word("match"))?;
                     self.expect(Token::Punct(b'|'))?;
                     let parameter = self.name()?;
-                    if parameter == name || constants.contains_key(&parameter) || is_java_v1_reserved_parameter_name(&parameter)
-                        || matches!(parameter.as_str(), "_" | "Pattern" | "on" | "eq" | "when") {
+                    if parameter == name
+                        || constants.contains_key(&parameter)
+                        || is_java_v1_reserved_parameter_name(&parameter)
+                        || matches!(parameter.as_str(), "_" | "Pattern" | "on" | "eq" | "when")
+                    {
                         return Err("E_PATTERN_NAME: reserved or shadowed matcher parameter".into());
                     }
                     self.expect(Token::Punct(b'|'))?;
                     self.expect(Token::Word("->"))?;
                     loop {
-                        if values.len() >= 64 { return Err("E_PATTERN_LIMIT: matcher alternatives exceed 64".into()); }
+                        if values.len() >= 64 {
+                            return Err("E_PATTERN_LIMIT: matcher alternatives exceed 64".into());
+                        }
                         if self.current != Token::Word(&parameter) {
-                            return Err("E_PATTERN_NAME: matcher must compare its own subject".into());
+                            return Err(
+                                "E_PATTERN_NAME: matcher must compare its own subject".into()
+                            );
                         }
                         self.next()?;
                         if !self.take(Token::Word("eq"))? {
-                            if self.current != Token::Punct(b'=') || self.input.as_bytes().get(self.pos) != Some(&b'=') {
-                                return Err("E_PATTERN_TYPE: matcher requires exact integer equality".into());
+                            if self.current != Token::Punct(b'=')
+                                || self.input.as_bytes().get(self.pos) != Some(&b'=')
+                            {
+                                return Err(
+                                    "E_PATTERN_TYPE: matcher requires exact integer equality"
+                                        .into(),
+                                );
                             }
-                            self.next()?; self.expect(Token::Punct(b'='))?;
+                            self.next()?;
+                            self.expect(Token::Punct(b'='))?;
                         }
-                        let value = self.conditional_selector().map_err(|_| "E_PATTERN_TYPE: matcher requires signed i64 literal")?;
-                        if values.contains(&value) { return Err("E_PATTERN_DUPLICATE: duplicate matcher alternative".into()); }
+                        let value = self
+                            .conditional_selector()
+                            .map_err(|_| "E_PATTERN_TYPE: matcher requires signed i64 literal")?;
+                        if values.contains(&value) {
+                            return Err("E_PATTERN_DUPLICATE: duplicate matcher alternative".into());
+                        }
                         values.push(value);
-                        if self.current != Token::Punct(b'|') { break; }
+                        if self.current != Token::Punct(b'|') {
+                            break;
+                        }
                         if self.input.as_bytes().get(self.pos) != Some(&b'|') {
                             return Err("E_PATTERN_SYNTAX: matcher requires contiguous ||".into());
                         }
-                        self.next()?; self.expect(Token::Punct(b'|'))?;
+                        self.next()?;
+                        self.expect(Token::Punct(b'|'))?;
                     }
                 }
                 entries.push(values);
-                if !array || !self.take(Token::Punct(b','))? { break; }
+                if !array || !self.take(Token::Punct(b','))? {
+                    break;
+                }
             }
-            if array { self.expect(Token::Punct(b']'))?; arrays.insert(name.clone()); }
+            if array {
+                self.expect(Token::Punct(b']'))?;
+                arrays.insert(name.clone());
+            }
             self.expect(Token::Punct(b';'))?;
             constants.insert(name, entries);
         }
@@ -2624,7 +2667,11 @@ impl<'a> Parser<'a> {
         if !self.take(Token::Punct(b')'))? {
             self.expect(Token::Word("int"))?;
             let name = self.name()?;
-            if constants.contains_key(&name) || is_java_v1_reserved_parameter_name(&name) || name == "_" || name == "Pattern" {
+            if constants.contains_key(&name)
+                || is_java_v1_reserved_parameter_name(&name)
+                || name == "_"
+                || name == "Pattern"
+            {
                 return Err("E_PATTERN_NAME: parameter shadows descriptor or reserved name".into());
             }
             self.parameters.push(name);
@@ -2638,7 +2685,7 @@ impl<'a> Parser<'a> {
         self.expect(Token::Punct(b'<'))?;
         self.expect(Token::Word("int"))?;
         self.expect(Token::Punct(b'>'))?;
-        let subject = self.expr(0,0)?;
+        let subject = self.expr(0, 0)?;
         validate_ast_depth(&subject)?;
         self.expect(Token::Word("over"))?;
         self.local_initializers.push(subject);
@@ -2647,45 +2694,73 @@ impl<'a> Parser<'a> {
         let result = loop {
             if self.take(Token::Word("_"))? {
                 self.expect(Token::Word("->"))?;
-                let result = self.expr(0,0)?;
+                let result = self.expr(0, 0)?;
                 self.take(Token::Punct(b';'))?;
                 self.expect(Token::Word("end"))?;
                 break result;
             }
-            if arms.len() >= 64 { return Err("E_PATTERN_LIMIT: arm budget".into()); }
+            if arms.len() >= 64 {
+                return Err("E_PATTERN_LIMIT: arm budget".into());
+            }
             let values = if self.take(Token::Word("on"))? {
                 vec![self.conditional_selector()?]
             } else {
                 let name = self.name()?;
-                let entries = constants.get(&name).ok_or("E_PATTERN_NAME: unknown descriptor")?;
+                let entries = constants
+                    .get(&name)
+                    .ok_or("E_PATTERN_NAME: unknown descriptor")?;
                 let index = if arrays.contains(&name) {
                     self.expect(Token::Punct(b'['))?;
                     let n = self.conditional_selector()?;
                     self.expect(Token::Punct(b']'))?;
                     usize::try_from(n).map_err(|_| "E_PATTERN_INDEX: index out of range")?
-                } else { 0 };
-                entries.get(index).ok_or("E_PATTERN_INDEX: index out of range")?.clone()
+                } else {
+                    0
+                };
+                entries
+                    .get(index)
+                    .ok_or("E_PATTERN_INDEX: index out of range")?
+                    .clone()
             };
             for &value in &values {
-                if !seen.insert(value) { return Err("E_PATTERN_DUPLICATE: overlapping matcher arm".into()); }
-                if seen.len() > 256 { return Err("E_PATTERN_LIMIT: expanded arm budget".into()); }
+                if !seen.insert(value) {
+                    return Err("E_PATTERN_DUPLICATE: overlapping matcher arm".into());
+                }
+                if seen.len() > 256 {
+                    return Err("E_PATTERN_LIMIT: expanded arm budget".into());
+                }
             }
             self.expect(Token::Word("->"))?;
-            let value = self.expr(0,0)?;
-            let test = self.literal_membership(&values,0)?;
-            arms.push((test,value));
-            if !self.take(Token::Punct(b','))? { self.expect(Token::Punct(b';'))?; }
+            let value = self.expr(0, 0)?;
+            let test = self.literal_membership(&values, 0)?;
+            arms.push((test, value));
+            if !self.take(Token::Punct(b','))? {
+                self.expect(Token::Punct(b';'))?;
+            }
         };
-        if arms.is_empty() { return Err("E_PATTERN_SYNTAX: matcher requires a non-fallback arm".into()); }
+        if arms.is_empty() {
+            return Err("E_PATTERN_SYNTAX: matcher requires a non-fallback arm".into());
+        }
         self.expect(Token::Punct(b';'))?;
         self.expect(Token::Punct(b'}'))?;
-        if self.current != Token::End { return Err("E_PATTERN_SYNTAX: trailing source".into()); }
-        let mut result=result;
-        for (test,value) in arms.into_iter().rev() {
-            result=self.node(Expr::Choose(Box::new(test),Box::new(value),Box::new(result)))?;
+        if self.current != Token::End {
+            return Err("E_PATTERN_SYNTAX: trailing source".into());
+        }
+        let mut result = result;
+        for (test, value) in arms.into_iter().rev() {
+            result = self.node(Expr::Choose(
+                Box::new(test),
+                Box::new(value),
+                Box::new(result),
+            ))?;
         }
         validate_ast_depth(&result)?;
-        Ok(Program { parameters:self.parameters, locals:self.local_initializers,result,trace_steps:Vec::new() })
+        Ok(Program {
+            parameters: self.parameters,
+            locals: self.local_initializers,
+            result,
+            trace_steps: Vec::new(),
+        })
     }
 
     fn program(mut self) -> Result<Program, String> {
@@ -4441,6 +4516,11 @@ fn parse_scalar_binding_transfer(text: &str) -> Result<Program, String> {
         // Canonical lexer emits a contiguous <- token; trivia and bullet
         // cannot manufacture an ownership transfer.
         let arrow = p.take(Token::Word("<-"))?;
+        if declaration && !arrow && slots.contains_key(&target) {
+            return Err(format!(
+                "E_BINDING_REDECLARATION: '{target}' already has a source binding in this straight-line SSA profile"
+            ));
+        }
         if arrow {
             saw_arrow = true;
         } else {
@@ -4552,137 +4632,243 @@ fn requests_measure_prelude(text: &str) -> Result<bool, String> {
 // bindings and a leading result head. Ordinary source keeps its parser.
 fn leading_lambda_ahead(text: &str) -> Result<bool, String> {
     let mut p = Parser::new(text)?;
-    for token in [Token::Word("pub"),Token::Word("fnc"),Token::Word("main"),
-        Token::Punct(b'('),Token::Punct(b')'),Token::Punct(b':'),
-        Token::Word("int"),Token::Punct(b'{')] {
-        if !p.take(token)? { return Ok(false); }
+    for token in [
+        Token::Word("pub"),
+        Token::Word("fnc"),
+        Token::Word("main"),
+        Token::Punct(b'('),
+        Token::Punct(b')'),
+        Token::Punct(b':'),
+        Token::Word("int"),
+        Token::Punct(b'{'),
+    ] {
+        if !p.take(token)? {
+            return Ok(false);
+        }
     }
     for _ in 0..=8 {
-        if !p.take(Token::Word("const"))? || !matches!(p.current,Token::Word(_)) { return Ok(false); }
+        if !p.take(Token::Word("const"))? || !matches!(p.current, Token::Word(_)) {
+            return Ok(false);
+        }
         p.next()?;
-        if !p.take(Token::Punct(b'='))? { return Ok(false); }
-        if p.current == Token::Punct(b'<') { return Ok(true); }
-        if p.take(Token::Word("int"))? { return Ok(p.current == Token::Word("•")); }
+        if !p.take(Token::Punct(b'='))? {
+            return Ok(false);
+        }
+        if p.current == Token::Punct(b'<') {
+            return Ok(true);
+        }
+        if p.take(Token::Word("int"))? {
+            return Ok(p.current == Token::Word("•"));
+        }
         p.take(Token::Punct(b'-'))?;
-        if !matches!(p.current,Token::Number(_)) { return Ok(false); }
+        if !matches!(p.current, Token::Number(_)) {
+            return Ok(false);
+        }
         p.next()?;
-        if !p.take(Token::Punct(b';'))? { return Ok(false); }
+        if !p.take(Token::Punct(b';'))? {
+            return Ok(false);
+        }
     }
     Ok(false)
 }
 
-fn parse_leading_scalar_lambda(text: &str) -> Result<Program,String> {
+fn parse_leading_scalar_lambda(text: &str) -> Result<Program, String> {
     const ERR: &str = "E_LEADING_LAMBDA_PROFILE";
-    type Scope = std::collections::BTreeMap<String,usize>;
-    fn binding(p:&mut Parser<'_>)->Result<String,String>{
-        let Token::Word(n)=p.current else { return Err(ERR.into()); };
+    type Scope = std::collections::BTreeMap<String, usize>;
+    fn binding(p: &mut Parser<'_>) -> Result<String, String> {
+        let Token::Word(n) = p.current else {
+            return Err(ERR.into());
+        };
         if !n.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-            || !n.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_')
+            || !n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
             || is_java_v1_reserved_parameter_name(n)
-            || matches!(n,"main"|"int"|"bool"|"boolean"|"self"|"arguments"|"set"|"match"|"end"|"const"|"val"|"let"|"return"|"fnc"|"pub"|"true"|"false"|"ref"|"deref"|"unref") {
+            || matches!(
+                n,
+                "main"
+                    | "int"
+                    | "bool"
+                    | "boolean"
+                    | "self"
+                    | "arguments"
+                    | "set"
+                    | "match"
+                    | "end"
+                    | "const"
+                    | "val"
+                    | "let"
+                    | "return"
+                    | "fnc"
+                    | "pub"
+                    | "true"
+                    | "false"
+                    | "ref"
+                    | "deref"
+                    | "unref"
+            )
+        {
             return Err(ERR.into());
         }
         p.name()
     }
-    fn literal(p:&mut Parser<'_>,negative:bool)->Result<Expr,String>{
-        let Token::Number(n)=p.current else { return Err(ERR.into()); };
-        let digits=integer_digits(n)?;
-        let value=if negative { format!("-{digits}").parse::<i64>() } else { digits.parse::<i64>() }
-            .map_err(|_|ERR.to_owned())?;
+    fn literal(p: &mut Parser<'_>, negative: bool) -> Result<Expr, String> {
+        let Token::Number(n) = p.current else {
+            return Err(ERR.into());
+        };
+        let digits = integer_digits(n)?;
+        let value = if negative {
+            format!("-{digits}").parse::<i64>()
+        } else {
+            digits.parse::<i64>()
+        }
+        .map_err(|_| ERR.to_owned())?;
         p.next()?;
         p.node(Expr::Literal(value))
     }
-    fn scalar(p:&mut Parser<'_>,scope:&Scope,budget:&mut usize,min:u8,depth:usize)->Result<Expr,String>{
-        *budget+=1;
-        if *budget>128||depth>16{return Err(ERR.into());}
-        let mut left=if p.take(Token::Punct(b'('))? {
-            let v=scalar(p,scope,budget,0,depth+1)?;
-            p.expect(Token::Punct(b')'))?;v
-        }else if p.take(Token::Punct(b'-'))? {
-            if matches!(p.current,Token::Number(n) if integer_digits(n).is_ok_and(|s|s.parse::<u64>().ok()==Some(1u64<<63))) {
-                literal(p,true)?
-            }else{
-                let v=scalar(p,scope,budget,30,depth+1)?;
+    fn scalar(
+        p: &mut Parser<'_>,
+        scope: &Scope,
+        budget: &mut usize,
+        min: u8,
+        depth: usize,
+    ) -> Result<Expr, String> {
+        *budget += 1;
+        if *budget > 128 || depth > 16 {
+            return Err(ERR.into());
+        }
+        let mut left = if p.take(Token::Punct(b'('))? {
+            let v = scalar(p, scope, budget, 0, depth + 1)?;
+            p.expect(Token::Punct(b')'))?;
+            v
+        } else if p.take(Token::Punct(b'-'))? {
+            if matches!(p.current,Token::Number(n) if integer_digits(n).is_ok_and(|s|s.parse::<u64>().ok()==Some(1u64<<63)))
+            {
+                literal(p, true)?
+            } else {
+                let v = scalar(p, scope, budget, 30, depth + 1)?;
                 p.node(Expr::Neg(Box::new(v)))?
             }
-        }else if matches!(p.current,Token::Number(_)){literal(p,false)?}
-        else{
-            let n=binding(p)?;
+        } else if matches!(p.current, Token::Number(_)) {
+            literal(p, false)?
+        } else {
+            let n = binding(p)?;
             p.node(Expr::Local(*scope.get(&n).ok_or(ERR)?))?
         };
-        loop{
-            let (op,prec)=match p.current{
-                Token::Punct(b'*')=>(b'*',20),
-                Token::Punct(b'+')=>(b'+',10),
-                Token::Punct(b'-')=>(b'-',10),
-                _=>return Ok(left)
+        loop {
+            let (op, prec) = match p.current {
+                Token::Punct(b'*') => (b'*', 20),
+                Token::Punct(b'+') => (b'+', 10),
+                Token::Punct(b'-') => (b'-', 10),
+                _ => return Ok(left),
             };
-            if prec<min{return Ok(left);}
-            *budget+=1;if *budget>128{return Err(ERR.into());}
+            if prec < min {
+                return Ok(left);
+            }
+            *budget += 1;
+            if *budget > 128 {
+                return Err(ERR.into());
+            }
             p.next()?;
-            let right=scalar(p,scope,budget,prec+1,depth+1)?;
-            left=p.node(match op{
-                b'*'=>Expr::Mul(Box::new(left),Box::new(right)),
-                b'+'=>Expr::Add(Box::new(left),Box::new(right)),
-                _=>Expr::Sub(Box::new(left),Box::new(right))
+            let right = scalar(p, scope, budget, prec + 1, depth + 1)?;
+            left = p.node(match op {
+                b'*' => Expr::Mul(Box::new(left), Box::new(right)),
+                b'+' => Expr::Add(Box::new(left), Box::new(right)),
+                _ => Expr::Sub(Box::new(left), Box::new(right)),
             })?;
         }
     }
-    let mut p=Parser::new(text)?;
-    for token in [Token::Word("pub"),Token::Word("fnc"),Token::Word("main"),
-        Token::Punct(b'('),Token::Punct(b')'),Token::Punct(b':'),
-        Token::Word("int"),Token::Punct(b'{')] { p.expect(token)?; }
-    let mut locals=Vec::new();
-    let mut captures=Vec::<(String,usize)>::new();
-    let callable=loop{
+    let mut p = Parser::new(text)?;
+    for token in [
+        Token::Word("pub"),
+        Token::Word("fnc"),
+        Token::Word("main"),
+        Token::Punct(b'('),
+        Token::Punct(b')'),
+        Token::Punct(b':'),
+        Token::Word("int"),
+        Token::Punct(b'{'),
+    ] {
+        p.expect(token)?;
+    }
+    let mut locals = Vec::new();
+    let mut captures = Vec::<(String, usize)>::new();
+    let callable = loop {
         p.expect(Token::Word("const"))?;
-        let n=binding(&mut p)?;
-        if captures.iter().any(|(name,_)|name==&n){return Err(ERR.into());}
-        p.expect(Token::Punct(b'='))?;
-        if p.take(Token::Punct(b'<'))?{
-            p.expect(Token::Word("int"))?;p.expect(Token::Punct(b'>'))?;break n;
+        let n = binding(&mut p)?;
+        if captures.iter().any(|(name, _)| name == &n) {
+            return Err(ERR.into());
         }
-        if p.take(Token::Word("int"))?{p.expect(Token::Word("•"))?;break n;}
-        if captures.len()>=8{return Err(ERR.into());}
-        let negative=p.take(Token::Punct(b'-'))?;
-        let value=literal(&mut p,negative)?;
+        p.expect(Token::Punct(b'='))?;
+        if p.take(Token::Punct(b'<'))? {
+            p.expect(Token::Word("int"))?;
+            p.expect(Token::Punct(b'>'))?;
+            break n;
+        }
+        if p.take(Token::Word("int"))? {
+            p.expect(Token::Word("•"))?;
+            break n;
+        }
+        if captures.len() >= 8 {
+            return Err(ERR.into());
+        }
+        let negative = p.take(Token::Punct(b'-'))?;
+        let value = literal(&mut p, negative)?;
         p.expect(Token::Punct(b';'))?;
-        captures.push((n,locals.len()));locals.push(value);
+        captures.push((n, locals.len()));
+        locals.push(value);
     };
-    let mut scope=Scope::new();
-    let mut arity=0;
-    let pipe_end=p.pos;
+    let mut scope = Scope::new();
+    let mut arity = 0;
+    let pipe_end = p.pos;
     p.expect(Token::Punct(b'|'))?;
-    if p.current==Token::Punct(b'|')&&p.pos==pipe_end+1{
+    if p.current == Token::Punct(b'|') && p.pos == pipe_end + 1 {
         p.next()?;
-    }else{
-        loop{
-            let n=if p.take(Token::Word("int"))?{binding(&mut p)?}
-                else{let n=binding(&mut p)?;p.expect(Token::Punct(b':'))?;p.expect(Token::Word("int"))?;n};
-            if arity>=8||scope.insert(n,arity).is_some(){return Err(ERR.into());}
-            arity+=1;
-            if !p.take(Token::Punct(b','))?{break;}
+    } else {
+        loop {
+            let n = if p.take(Token::Word("int"))? {
+                binding(&mut p)?
+            } else {
+                let n = binding(&mut p)?;
+                p.expect(Token::Punct(b':'))?;
+                p.expect(Token::Word("int"))?;
+                n
+            };
+            if arity >= 8 || scope.insert(n, arity).is_some() {
+                return Err(ERR.into());
+            }
+            arity += 1;
+            if !p.take(Token::Punct(b','))? {
+                break;
+            }
         }
         p.expect(Token::Punct(b'|'))?;
     }
     // Canonical scalar lexer splits ->; require adjacent source bytes.
-    let dash_end=p.pos;
+    let dash_end = p.pos;
     p.expect(Token::Punct(b'-'))?;
-    if p.current!=Token::Punct(b'>')||p.pos!=dash_end+1{return Err(ERR.into());}
+    if p.current != Token::Punct(b'>') || p.pos != dash_end + 1 {
+        return Err(ERR.into());
+    }
     p.next()?;
-    let block=p.take(Token::Punct(b'{'))?;
-    if block{p.expect(Token::Word("return"))?;}
-    let mut hidden=Vec::new();
-    for (n,index) in captures{
-        if !scope.contains_key(&n){
-            let slot=arity+hidden.len();
-            if slot>=8{return Err(ERR.into());}
-            scope.insert(n,slot);
+    let block = p.take(Token::Punct(b'{'))?;
+    if block {
+        p.expect(Token::Word("return"))?;
+    }
+    let mut hidden = Vec::new();
+    for (n, index) in captures {
+        if let std::collections::btree_map::Entry::Vacant(e) = scope.entry(n) {
+            let slot = arity + hidden.len();
+            if slot >= 8 {
+                return Err(ERR.into());
+            }
+            e.insert(slot);
             hidden.push(p.node(Expr::Local(index))?);
         }
     }
-    let body=scalar(&mut p,&scope,&mut 0,0,0)?;
-    if block{p.expect(Token::Punct(b';'))?;p.expect(Token::Punct(b'}'))?;}
+    let body = scalar(&mut p, &scope, &mut 0, 0, 0)?;
+    if block {
+        p.expect(Token::Punct(b';'))?;
+        p.expect(Token::Punct(b'}'))?;
+    }
     p.expect(Token::Punct(b';'))?;
     p.expect(Token::Word("return"))?;
     // Compose direct scoped calls without substituting argument expressions:
@@ -4696,80 +4882,145 @@ fn parse_leading_scalar_lambda(text: &str) -> Result<Program,String> {
         calls: usize,
     }
     impl Terminal<'_> {
-        fn parse(&mut self,p:&mut Parser<'_>,min:u8,depth:usize)->Result<Expr,String>{
-            self.budget+=1;
-            if self.budget>128||depth>16{return Err(ERR.into());}
-            let mut left=if p.take(Token::Punct(b'('))? {
-                let value=self.parse(p,0,depth+1)?;
+        fn parse(&mut self, p: &mut Parser<'_>, min: u8, depth: usize) -> Result<Expr, String> {
+            self.budget += 1;
+            if self.budget > 128 || depth > 16 {
+                return Err(ERR.into());
+            }
+            let mut left = if p.take(Token::Punct(b'('))? {
+                let value = self.parse(p, 0, depth + 1)?;
                 p.expect(Token::Punct(b')'))?;
                 value
-            }else{
-                if binding(p)?!=self.callable{return Err(ERR.into());}
-                self.calls+=1;
-                if self.calls>16{return Err(ERR.into());}
+            } else {
+                if binding(p)? != self.callable {
+                    return Err(ERR.into());
+                }
+                self.calls += 1;
+                if self.calls > 16 {
+                    return Err(ERR.into());
+                }
                 p.expect(Token::Punct(b'('))?;
-                let mut args=Vec::new();
-                for i in 0..self.arity{
-                    if i!=0{p.expect(Token::Punct(b','))?;}
-                    args.push(scalar(p,&Scope::new(),&mut self.budget,0,0)?);
+                let mut args = Vec::new();
+                for i in 0..self.arity {
+                    if i != 0 {
+                        p.expect(Token::Punct(b','))?;
+                    }
+                    args.push(scalar(p, &Scope::new(), &mut self.budget, 0, 0)?);
                 }
                 p.expect(Token::Punct(b')'))?;
                 args.extend_from_slice(self.hidden);
-                p.node(Expr::ScopedCall(args,vec![],Box::new(self.body.clone())))?
+                p.node(Expr::ScopedCall(args, vec![], Box::new(self.body.clone())))?
             };
-            loop{
-                let (op,prec)=match p.current{
-                    Token::Punct(b'*')=>(b'*',20),
-                    Token::Punct(b'+')=>(b'+',10),
-                    Token::Punct(b'-')=>(b'-',10),
-                    _=>return Ok(left)
+            loop {
+                let (op, prec) = match p.current {
+                    Token::Punct(b'*') => (b'*', 20),
+                    Token::Punct(b'+') => (b'+', 10),
+                    Token::Punct(b'-') => (b'-', 10),
+                    _ => return Ok(left),
                 };
-                if prec<min{return Ok(left);}
-                self.budget+=1;
-                if self.budget>128{return Err(ERR.into());}
+                if prec < min {
+                    return Ok(left);
+                }
+                self.budget += 1;
+                if self.budget > 128 {
+                    return Err(ERR.into());
+                }
                 p.next()?;
-                let right=self.parse(p,prec+1,depth+1)?;
-                left=p.node(match op{
-                    b'*'=>Expr::Mul(Box::new(left),Box::new(right)),
-                    b'+'=>Expr::Add(Box::new(left),Box::new(right)),
-                    _=>Expr::Sub(Box::new(left),Box::new(right))
+                let right = self.parse(p, prec + 1, depth + 1)?;
+                left = p.node(match op {
+                    b'*' => Expr::Mul(Box::new(left), Box::new(right)),
+                    b'+' => Expr::Add(Box::new(left), Box::new(right)),
+                    _ => Expr::Sub(Box::new(left), Box::new(right)),
                 })?;
             }
         }
     }
-    let result=Terminal{callable:&callable,arity,hidden:&hidden,body:&body,budget:0,calls:0}.parse(&mut p,0,0)?;
+    let result = Terminal {
+        callable: &callable,
+        arity,
+        hidden: &hidden,
+        body: &body,
+        budget: 0,
+        calls: 0,
+    }
+    .parse(&mut p, 0, 0)?;
     p.expect(Token::Punct(b';'))?;
-    p.expect(Token::Punct(b'}'))?;p.expect(Token::End)?;
+    p.expect(Token::Punct(b'}'))?;
+    p.expect(Token::End)?;
     validate_ast_depth(&result)?;
-    Ok(Program{parameters:vec![],locals,result,trace_steps:vec![]})
+    Ok(Program {
+        parameters: vec![],
+        locals,
+        result,
+        trace_steps: vec![],
+    })
 }
 
 #[cfg(test)]
 mod leading_scalar_lambda_tests {
     use super::*;
     #[test]
-    fn typed_scalar_frame_and_shadowing(){
+    fn typed_scalar_frame_and_shadowing() {
         let p=parse("pub fnc main(): int { const offset = 2; const f = int • |int x| -> x + offset; return f(40); }").unwrap();
-        assert_eq!(p.locals,vec![Expr::Literal(2)]);
-        assert_eq!(p.result,Expr::ScopedCall(vec![Expr::Literal(40),Expr::Local(0)],vec![],Box::new(Expr::Add(Box::new(Expr::Local(0)),Box::new(Expr::Local(1))))));
-        let p=parse("pub fnc main(): int { const x = 99; const f = <int> |int x| -> x; return f(42); }").unwrap();
-        assert_eq!(p.result,Expr::ScopedCall(vec![Expr::Literal(42)],vec![],Box::new(Expr::Local(0))));
+        assert_eq!(p.locals, vec![Expr::Literal(2)]);
+        assert_eq!(
+            p.result,
+            Expr::ScopedCall(
+                vec![Expr::Literal(40), Expr::Local(0)],
+                vec![],
+                Box::new(Expr::Add(
+                    Box::new(Expr::Local(0)),
+                    Box::new(Expr::Local(1))
+                ))
+            )
+        );
+        let p = parse(
+            "pub fnc main(): int { const x = 99; const f = <int> |int x| -> x; return f(42); }",
+        )
+        .unwrap();
+        assert_eq!(
+            p.result,
+            Expr::ScopedCall(vec![Expr::Literal(42)], vec![], Box::new(Expr::Local(0)))
+        );
     }
     #[test]
-    fn repeated_calls_and_unused_argument_arithmetic_keep_scoped_frames(){
-        for prefix in ["<int>","int •"]{
-            let program=parse(&format!("pub fnc main(): int {{ const f = {prefix} |int x| -> x; return f(3)+f(2)*f(13); }}")).unwrap();
-            let frame=|n|Expr::ScopedCall(vec![Expr::Literal(n)],vec![],Box::new(Expr::Local(0)));
-            assert_eq!(program.result,Expr::Add(Box::new(frame(3)),Box::new(Expr::Mul(Box::new(frame(2)),Box::new(frame(13))))));
+    fn repeated_calls_and_unused_argument_arithmetic_keep_scoped_frames() {
+        for prefix in ["<int>", "int •"] {
+            let program = parse(&format!(
+                "pub fnc main(): int {{ const f = {prefix} |int x| -> x; return f(3)+f(2)*f(13); }}"
+            ))
+            .unwrap();
+            let frame =
+                |n| Expr::ScopedCall(vec![Expr::Literal(n)], vec![], Box::new(Expr::Local(0)));
+            assert_eq!(
+                program.result,
+                Expr::Add(
+                    Box::new(frame(3)),
+                    Box::new(Expr::Mul(Box::new(frame(2)), Box::new(frame(13))))
+                )
+            );
             let program=parse(&format!("pub fnc main(): int {{ const f = {prefix} |int x,int y| -> x; return f(42,9223372036854775807+1); }}")).unwrap();
-            assert_eq!(program.result,Expr::ScopedCall(vec![Expr::Literal(42),Expr::Add(Box::new(Expr::Literal(i64::MAX)),Box::new(Expr::Literal(1)))],vec![],Box::new(Expr::Local(0))));
-            for terminal in ["f(1)+other(2)","f(1)+f()","f(f(1))","f(1)+f(true)"]{
+            assert_eq!(
+                program.result,
+                Expr::ScopedCall(
+                    vec![
+                        Expr::Literal(42),
+                        Expr::Add(
+                            Box::new(Expr::Literal(i64::MAX)),
+                            Box::new(Expr::Literal(1))
+                        )
+                    ],
+                    vec![],
+                    Box::new(Expr::Local(0))
+                )
+            );
+            for terminal in ["f(1)+other(2)", "f(1)+f()", "f(f(1))", "f(1)+f(true)"] {
                 assert!(parse(&format!("pub fnc main(): int {{ const f = {prefix} |int x| -> x; return {terminal}; }}")).is_err(),"{terminal}");
             }
         }
     }
     #[test]
-    fn malformed_and_escaping_heads_are_denied(){
+    fn malformed_and_escaping_heads_are_denied() {
         for s in [
             "const f = <int> x -> x; return f(42);",
             "const f = int • |int x| : int -> x; return f(42);",
@@ -4777,209 +5028,432 @@ mod leading_scalar_lambda_tests {
             "const f = <int> |int x| -> x; return f();",
             "const f = <int> |int x| -> x+missing; return f(42);",
             "const f = <int> |int x| - > x; return f(42);",
-            "const f = <int> | | -> 42; return f();"
-        ]{assert!(parse(&format!("pub fnc main(): int {{ {s} }}")).is_err(),"{s}");}
+            "const f = <int> | | -> 42; return f();",
+        ] {
+            assert!(
+                parse(&format!("pub fnc main(): int {{ {s} }}")).is_err(),
+                "{s}"
+            );
+        }
     }
 }
 
 // Scalar replacement of one pure factory and its direct-call-only results.
 // This complete grammar is an optional isolated lane, never a general callable ABI.
-fn parse_inline_factory(text:&str)->Result<Program,String>{
-    const ERR:&str="E_INLINE_FACTORY_PROFILE";
-    type Scope = std::collections::BTreeMap<String,usize>;
-    fn binding(p:&mut Parser<'_>)->Result<String,String>{
-        let Token::Word(n)=p.current else { return Err(ERR.into()); };
+fn parse_inline_factory(text: &str) -> Result<Program, String> {
+    const ERR: &str = "E_INLINE_FACTORY_PROFILE";
+    type Scope = std::collections::BTreeMap<String, usize>;
+    fn binding(p: &mut Parser<'_>) -> Result<String, String> {
+        let Token::Word(n) = p.current else {
+            return Err(ERR.into());
+        };
         if !n.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-            || !n.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_')
+            || !n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
             || is_java_v1_reserved_parameter_name(n)
-            || matches!(n,"main"|"int"|"bool"|"boolean"|"self"|"arguments"|"set"|"match"|"end"|"const"|"val"|"let"|"return"|"fnc"|"pub"|"true"|"false"|"ref"|"deref"|"unref") {
+            || matches!(
+                n,
+                "main"
+                    | "int"
+                    | "bool"
+                    | "boolean"
+                    | "self"
+                    | "arguments"
+                    | "set"
+                    | "match"
+                    | "end"
+                    | "const"
+                    | "val"
+                    | "let"
+                    | "return"
+                    | "fnc"
+                    | "pub"
+                    | "true"
+                    | "false"
+                    | "ref"
+                    | "deref"
+                    | "unref"
+            )
+        {
             return Err(ERR.into());
         }
         p.name()
     }
-    fn literal(p:&mut Parser<'_>,negative:bool)->Result<Expr,String>{
-        let Token::Number(n)=p.current else { return Err(ERR.into()); };
-        let digits=integer_digits(n)?;
-        let value=if negative { format!("-{digits}").parse::<i64>() } else { digits.parse::<i64>() }
-            .map_err(|_|ERR.to_owned())?;
+    fn literal(p: &mut Parser<'_>, negative: bool) -> Result<Expr, String> {
+        let Token::Number(n) = p.current else {
+            return Err(ERR.into());
+        };
+        let digits = integer_digits(n)?;
+        let value = if negative {
+            format!("-{digits}").parse::<i64>()
+        } else {
+            digits.parse::<i64>()
+        }
+        .map_err(|_| ERR.to_owned())?;
         p.next()?;
         p.node(Expr::Literal(value))
     }
-    fn scalar(p:&mut Parser<'_>,scope:&Scope,budget:&mut usize,min:u8,depth:usize)->Result<Expr,String>{
-        *budget+=1;
-        if *budget>128||depth>16{return Err(ERR.into());}
-        let mut left=if p.take(Token::Punct(b'('))? {
-            let v=scalar(p,scope,budget,0,depth+1)?;
-            p.expect(Token::Punct(b')'))?;v
-        }else if p.take(Token::Punct(b'-'))? {
-            if matches!(p.current,Token::Number(n) if integer_digits(n).is_ok_and(|s|s.parse::<u64>().ok()==Some(1u64<<63))) {
-                literal(p,true)?
-            }else{
-                let v=scalar(p,scope,budget,30,depth+1)?;
+    fn scalar(
+        p: &mut Parser<'_>,
+        scope: &Scope,
+        budget: &mut usize,
+        min: u8,
+        depth: usize,
+    ) -> Result<Expr, String> {
+        *budget += 1;
+        if *budget > 128 || depth > 16 {
+            return Err(ERR.into());
+        }
+        let mut left = if p.take(Token::Punct(b'('))? {
+            let v = scalar(p, scope, budget, 0, depth + 1)?;
+            p.expect(Token::Punct(b')'))?;
+            v
+        } else if p.take(Token::Punct(b'-'))? {
+            if matches!(p.current,Token::Number(n) if integer_digits(n).is_ok_and(|s|s.parse::<u64>().ok()==Some(1u64<<63)))
+            {
+                literal(p, true)?
+            } else {
+                let v = scalar(p, scope, budget, 30, depth + 1)?;
                 p.node(Expr::Neg(Box::new(v)))?
             }
-        }else if matches!(p.current,Token::Number(_)){literal(p,false)?}
-        else{
-            let n=binding(p)?;
+        } else if matches!(p.current, Token::Number(_)) {
+            literal(p, false)?
+        } else {
+            let n = binding(p)?;
             p.node(Expr::Local(*scope.get(&n).ok_or(ERR)?))?
         };
-        loop{
-            let (op,prec)=match p.current{
-                Token::Punct(b'*')=>(b'*',20),
-                Token::Punct(b'+')=>(b'+',10),
-                Token::Punct(b'-')=>(b'-',10),
-                _=>return Ok(left)
+        loop {
+            let (op, prec) = match p.current {
+                Token::Punct(b'*') => (b'*', 20),
+                Token::Punct(b'+') => (b'+', 10),
+                Token::Punct(b'-') => (b'-', 10),
+                _ => return Ok(left),
             };
-            if prec<min{return Ok(left);}
-            *budget+=1;if *budget>128{return Err(ERR.into());}
+            if prec < min {
+                return Ok(left);
+            }
+            *budget += 1;
+            if *budget > 128 {
+                return Err(ERR.into());
+            }
             p.next()?;
-            let right=scalar(p,scope,budget,prec+1,depth+1)?;
-            left=p.node(match op{
-                b'*'=>Expr::Mul(Box::new(left),Box::new(right)),
-                b'+'=>Expr::Add(Box::new(left),Box::new(right)),
-                _=>Expr::Sub(Box::new(left),Box::new(right))
+            let right = scalar(p, scope, budget, prec + 1, depth + 1)?;
+            left = p.node(match op {
+                b'*' => Expr::Mul(Box::new(left), Box::new(right)),
+                b'+' => Expr::Add(Box::new(left), Box::new(right)),
+                _ => Expr::Sub(Box::new(left), Box::new(right)),
             })?;
         }
     }
 
-    fn arrow(p:&mut Parser<'_>)->Result<(),String>{
-        let at=p.pos;
+    fn arrow(p: &mut Parser<'_>) -> Result<(), String> {
+        let at = p.pos;
         p.expect(Token::Punct(b'-'))?;
-        if p.current!=Token::Punct(b'>')||p.pos!=at+1{return Err(ERR.into());}
+        if p.current != Token::Punct(b'>') || p.pos != at + 1 {
+            return Err(ERR.into());
+        }
         p.next()
     }
-    let mut p=Parser::new(text)?;
+    let mut p = Parser::new(text)?;
     p.expect(Token::Word("fnc"))?;
-    let factory=binding(&mut p)?;
+    let factory = binding(&mut p)?;
     p.expect(Token::Punct(b'('))?;
-    let mut names=Vec::new();
-    loop{
+    let mut names = Vec::new();
+    loop {
         p.expect(Token::Word("int"))?;
-        let n=binding(&mut p)?;
-        if names.len()>=7||names.contains(&n){return Err(ERR.into());}
+        let n = binding(&mut p)?;
+        if names.len() >= 7 || names.contains(&n) {
+            return Err(ERR.into());
+        }
         names.push(n);
-        if !p.take(Token::Punct(b','))?{break;}
+        if !p.take(Token::Punct(b','))? {
+            break;
+        }
     }
-    for t in [Token::Punct(b')'),Token::Punct(b':'),Token::Word("fnc"),Token::Punct(b'('),
-        Token::Word("int"),Token::Punct(b')')]{p.expect(t)?;}
+    for t in [
+        Token::Punct(b')'),
+        Token::Punct(b':'),
+        Token::Word("fnc"),
+        Token::Punct(b'('),
+        Token::Word("int"),
+        Token::Punct(b')'),
+    ] {
+        p.expect(t)?;
+    }
     arrow(&mut p)?;
-    for t in [Token::Word("int"),Token::Punct(b'{'),Token::Word("return"),Token::Punct(b'|')]{p.expect(t)?;}
+    for t in [
+        Token::Word("int"),
+        Token::Punct(b'{'),
+        Token::Word("return"),
+        Token::Punct(b'|'),
+    ] {
+        p.expect(t)?;
+    }
     // Contextual int formal, with optional explicit int spelling.
-    let typed=p.take(Token::Word("int"))?;
-    let arg=binding(&mut p)?;
-    if !typed&&p.take(Token::Punct(b':'))?{p.expect(Token::Word("int"))?;}
+    let typed = p.take(Token::Word("int"))?;
+    let arg = binding(&mut p)?;
+    if !typed && p.take(Token::Punct(b':'))? {
+        p.expect(Token::Word("int"))?;
+    }
     p.expect(Token::Punct(b'|'))?;
-    if p.take(Token::Punct(b':'))?{p.expect(Token::Word("int"))?;}
+    if p.take(Token::Punct(b':'))? {
+        p.expect(Token::Word("int"))?;
+    }
     arrow(&mut p)?;
-    let mut scope=Scope::new();
+    let mut scope = Scope::new();
     // The invocation argument is the first slot, captures are independent
     // immutable locals of the caller. Shadowing resolves to the argument.
-    for (i,n) in names.iter().enumerate(){scope.insert(n.clone(),i+1);}
-    scope.insert(arg,0);
-    let body=scalar(&mut p,&scope,&mut 0,0,0)?;
+    for (i, n) in names.iter().enumerate() {
+        scope.insert(n.clone(), i + 1);
+    }
+    scope.insert(arg, 0);
+    let body = scalar(&mut p, &scope, &mut 0, 0, 0)?;
     p.expect(Token::Punct(b';'))?;
     p.expect(Token::Punct(b'}'))?;
-    for t in [Token::Word("pub"),Token::Word("fnc"),Token::Word("main"),
-        Token::Punct(b'('),Token::Punct(b')'),Token::Punct(b':'),Token::Word("int"),Token::Punct(b'{')]{p.expect(t)?;}
-    let mut slots=std::collections::BTreeMap::<String,Vec<Expr>>::new();
-    let mut locals=Vec::new();
-    let mut budget=0;
-    while p.take(Token::Word("val"))?{
-        let n=binding(&mut p)?;
-        if n==factory||slots.contains_key(&n)||slots.len()>=8{return Err(ERR.into());}
+    for t in [
+        Token::Word("pub"),
+        Token::Word("fnc"),
+        Token::Word("main"),
+        Token::Punct(b'('),
+        Token::Punct(b')'),
+        Token::Punct(b':'),
+        Token::Word("int"),
+        Token::Punct(b'{'),
+    ] {
+        p.expect(t)?;
+    }
+    let mut slots = std::collections::BTreeMap::<String, Vec<Expr>>::new();
+    let mut locals = Vec::new();
+    let mut budget = 0;
+    while p.take(Token::Word("val"))? {
+        let n = binding(&mut p)?;
+        if n == factory || slots.contains_key(&n) || slots.len() >= 8 {
+            return Err(ERR.into());
+        }
         p.expect(Token::Punct(b'='))?;
-        if binding(&mut p)?!=factory{return Err(ERR.into());}
+        if binding(&mut p)? != factory {
+            return Err(ERR.into());
+        }
         p.expect(Token::Punct(b'('))?;
-        let mut captures=Vec::new();
-        for i in 0..names.len(){
-            if i!=0{p.expect(Token::Punct(b','))?;}
+        let mut captures = Vec::new();
+        for i in 0..names.len() {
+            if i != 0 {
+                p.expect(Token::Punct(b','))?;
+            }
             // Evaluate every argument exactly once, at the definition site,
             // even if the returned callback does not reference it.
-            let value=scalar(&mut p,&Scope::new(),&mut budget,0,0)?;
+            let value = scalar(&mut p, &Scope::new(), &mut budget, 0, 0)?;
             validate_ast_depth(&value)?;
             captures.push(p.node(Expr::Local(locals.len()))?);
             locals.push(value);
         }
         p.expect(Token::Punct(b')'))?;
         p.expect(Token::Punct(b';'))?;
-        slots.insert(n,captures);
+        slots.insert(n, captures);
     }
-    if slots.is_empty(){return Err(ERR.into());}
+    if slots.is_empty() {
+        return Err(ERR.into());
+    }
     p.expect(Token::Word("return"))?;
-    fn terminal(p:&mut Parser<'_>,slots:&std::collections::BTreeMap<String,Vec<Expr>>,
-        body:&Expr,budget:&mut usize,calls:&mut usize,min:u8,depth:usize)->Result<Expr,String>{
-        *budget+=1;if *budget>128||depth>16{return Err(ERR.into());}
-        let mut left=if p.take(Token::Punct(b'('))?{
-            let v=terminal(p,slots,body,budget,calls,0,depth+1)?;
-            p.expect(Token::Punct(b')'))?;v
-        }else if p.take(Token::Punct(b'-'))?{
-            if matches!(p.current,Token::Number(n) if integer_digits(n).is_ok_and(|s|s.parse::<u64>().ok()==Some(1u64<<63))){
-                literal(p,true)?
-            }else{let v=terminal(p,slots,body,budget,calls,30,depth+1)?;p.node(Expr::Neg(Box::new(v)))?}
-        }else if matches!(p.current,Token::Number(_)){literal(p,false)?}
-        else{
-            let n=binding(p)?;let hidden=slots.get(&n).ok_or(ERR)?;
-            *calls+=1;if *calls>16{return Err(ERR.into());}
-            p.expect(Token::Punct(b'('))?;
-            let arg=scalar(p,&Scope::new(),budget,0,0)?;
+    fn terminal(
+        p: &mut Parser<'_>,
+        slots: &std::collections::BTreeMap<String, Vec<Expr>>,
+        body: &Expr,
+        budget: &mut usize,
+        calls: &mut usize,
+        min: u8,
+        depth: usize,
+    ) -> Result<Expr, String> {
+        *budget += 1;
+        if *budget > 128 || depth > 16 {
+            return Err(ERR.into());
+        }
+        let mut left = if p.take(Token::Punct(b'('))? {
+            let v = terminal(p, slots, body, budget, calls, 0, depth + 1)?;
             p.expect(Token::Punct(b')'))?;
-            let mut args=vec![arg];args.extend_from_slice(hidden);
-            p.node(Expr::ScopedCall(args,vec![],Box::new(body.clone())))?
+            v
+        } else if p.take(Token::Punct(b'-'))? {
+            if matches!(p.current,Token::Number(n) if integer_digits(n).is_ok_and(|s|s.parse::<u64>().ok()==Some(1u64<<63)))
+            {
+                literal(p, true)?
+            } else {
+                let v = terminal(p, slots, body, budget, calls, 30, depth + 1)?;
+                p.node(Expr::Neg(Box::new(v)))?
+            }
+        } else if matches!(p.current, Token::Number(_)) {
+            literal(p, false)?
+        } else {
+            let n = binding(p)?;
+            let hidden = slots.get(&n).ok_or(ERR)?;
+            *calls += 1;
+            if *calls > 16 {
+                return Err(ERR.into());
+            }
+            p.expect(Token::Punct(b'('))?;
+            // Nested direct invocations evaluate in the caller scope.
+            // Share the terminal depth, node and call limits across the tree.
+            let arg = terminal(p, slots, body, budget, calls, 0, depth + 1)?;
+            p.expect(Token::Punct(b')'))?;
+            let mut args = vec![arg];
+            args.extend_from_slice(hidden);
+            p.node(Expr::ScopedCall(args, vec![], Box::new(body.clone())))?
         };
-        loop{
-            let (op,prec)=match p.current{
-                Token::Punct(b'*')=>(b'*',20),Token::Punct(b'+')=>(b'+',10),
-                Token::Punct(b'-')=>(b'-',10),_=>return Ok(left)};
-            if prec<min{return Ok(left);}
-            *budget+=1;if *budget>128{return Err(ERR.into());}
+        loop {
+            let (op, prec) = match p.current {
+                Token::Punct(b'*') => (b'*', 20),
+                Token::Punct(b'+') => (b'+', 10),
+                Token::Punct(b'-') => (b'-', 10),
+                _ => return Ok(left),
+            };
+            if prec < min {
+                return Ok(left);
+            }
+            *budget += 1;
+            if *budget > 128 {
+                return Err(ERR.into());
+            }
             p.next()?;
-            let right=terminal(p,slots,body,budget,calls,prec+1,depth+1)?;
-            left=p.node(match op{b'*'=>Expr::Mul(Box::new(left),Box::new(right)),
-                b'+'=>Expr::Add(Box::new(left),Box::new(right)),_=>Expr::Sub(Box::new(left),Box::new(right))})?;
+            let right = terminal(p, slots, body, budget, calls, prec + 1, depth + 1)?;
+            left = p.node(match op {
+                b'*' => Expr::Mul(Box::new(left), Box::new(right)),
+                b'+' => Expr::Add(Box::new(left), Box::new(right)),
+                _ => Expr::Sub(Box::new(left), Box::new(right)),
+            })?;
         }
     }
-    let mut calls=0;
-    let result=terminal(&mut p,&slots,&body,&mut 0,&mut calls,0,0)?;
-    if calls==0{return Err(ERR.into());}
-    p.expect(Token::Punct(b';'))?;p.expect(Token::Punct(b'}'))?;p.expect(Token::End)?;
+    let mut calls = 0;
+    let result = terminal(&mut p, &slots, &body, &mut 0, &mut calls, 0, 0)?;
+    if calls == 0 {
+        return Err(ERR.into());
+    }
+    p.expect(Token::Punct(b';'))?;
+    p.expect(Token::Punct(b'}'))?;
+    p.expect(Token::End)?;
     validate_ast_depth(&result)?;
-    Ok(Program{parameters:vec![],locals,result,trace_steps:vec![]})
+    Ok(Program {
+        parameters: vec![],
+        locals,
+        result,
+        trace_steps: vec![],
+    })
 }
 
 #[cfg(test)]
-mod inline_factory_tests{
+mod inline_factory_tests {
     use super::*;
-    const FACTORY:&str="fnc make_adder(int offset):fnc(int)->int{return |n|:int -> n+offset;}";
+    const FACTORY: &str = "fnc make_adder(int offset):fnc(int)->int{return |n|:int -> n+offset;}";
     #[test]
-    fn independent_factory_slots(){
+    fn independent_factory_slots() {
         let p=parse(&format!("{FACTORY} pub fnc main():int{{val a=make_adder(1);val b=make_adder(10);return a(21)+b(10);}}")).unwrap();
-        assert_eq!(p.locals,vec![Expr::Literal(1),Expr::Literal(10)]);
-        let body=Expr::Add(Box::new(Expr::Local(0)),Box::new(Expr::Local(1)));
-        assert_eq!(p.result,Expr::Add(Box::new(Expr::ScopedCall(vec![Expr::Literal(21),Expr::Local(0)],vec![],Box::new(body.clone()))),
-            Box::new(Expr::ScopedCall(vec![Expr::Literal(10),Expr::Local(1)],vec![],Box::new(body)))));
+        assert_eq!(p.locals, vec![Expr::Literal(1), Expr::Literal(10)]);
+        let body = Expr::Add(Box::new(Expr::Local(0)), Box::new(Expr::Local(1)));
+        assert_eq!(
+            p.result,
+            Expr::Add(
+                Box::new(Expr::ScopedCall(
+                    vec![Expr::Literal(21), Expr::Local(0)],
+                    vec![],
+                    Box::new(body.clone())
+                )),
+                Box::new(Expr::ScopedCall(
+                    vec![Expr::Literal(10), Expr::Local(1)],
+                    vec![],
+                    Box::new(body)
+                ))
+            )
+        );
     }
     #[test]
-    fn no_escape_or_unproved_effect(){
-        for tail in ["val a=make_adder(1);return a;","val a=make_adder(true);return a(41);",
-            "val a=make_adder(1);return a(41,1);","val a=make_adder(1);val b=a;return a(41);",
-            "val a=make_adder(1);return a(a(41));","val a=make_adder(1);return other(41);"]{
-            assert!(parse(&format!("{FACTORY} pub fnc main():int{{{tail}}}")).is_err(),"{tail}");
+    fn nested_calls_use_caller_slots_and_share_admission_limits() {
+        let program = parse(&format!(
+            "{FACTORY} pub fnc main():int{{val a=make_adder(1);val b=make_adder(2);return a(b(39));}}"
+        )).unwrap();
+        let body = Expr::Add(Box::new(Expr::Local(0)), Box::new(Expr::Local(1)));
+        let inner = Expr::ScopedCall(
+            vec![Expr::Literal(39), Expr::Local(1)],
+            vec![],
+            Box::new(body.clone()),
+        );
+        assert_eq!(
+            program.result,
+            Expr::ScopedCall(vec![inner, Expr::Local(0)], vec![], Box::new(body))
+        );
+        let too_deep = "a(".repeat(17) + "1" + &")".repeat(17);
+        assert!(
+            parse(&format!(
+                "{FACTORY} pub fnc main():int{{val a=make_adder(1);return {too_deep};}}"
+            ))
+            .is_err()
+        );
+        let too_many = vec!["a(1)"; 17].join("+");
+        assert!(
+            parse(&format!(
+                "{FACTORY} pub fnc main():int{{val a=make_adder(1);return {too_many};}}"
+            ))
+            .is_err()
+        );
+    }
+    #[test]
+    fn no_escape_or_unproved_effect() {
+        for tail in [
+            "val a=make_adder(1);return a;",
+            "val a=make_adder(true);return a(41);",
+            "val a=make_adder(1);return a(41,1);",
+            "val a=make_adder(1);val b=a;return a(41);",
+            "val a=make_adder(1);return a(other(41));",
+            "val a=make_adder(1);return a(a());",
+            "val a=make_adder(1);return other(41);",
+        ] {
+            assert!(
+                parse(&format!("{FACTORY} pub fnc main():int{{{tail}}}")).is_err(),
+                "{tail}"
+            );
         }
     }
+}
+
+#[path = "frontend/value_recur.rs"]
+mod value_recur;
+
+// Give execution-domain admission precedence over unrelated scalar-subset
+// errors (for example E_LET_UNSUPPORTED or an unsupported void entry header).
+// This is a lexer-only pass: comments and quoted literals remain inert, and
+// no AST, IR, JIT or native object is constructed.
+fn preflight_execution_domains(text: &str) -> Result<(), String> {
+    if !(text.contains("cpu")
+        || text.contains("gpu")
+        || text.contains("quantum")
+        || text.contains("task")
+        || text.contains("nb"))
+    {
+        return Ok(());
+    }
+    let mut scan = Parser::new(text)?;
+    while scan.current != Token::End {
+        scan.next()?;
+    }
+    Ok(())
 }
 
 pub fn parse(text: &str) -> Result<Program, String> {
     validate_source_envelope(text)?;
+    preflight_execution_domains(text)?;
+    if let Some(result) = value_recur::admit(text) {
+        return result;
+    }
     // Dispatch only after the ordinary lexer has authenticated the prefix.
-    if let Ok(parser) = Parser::new(text) {
-        if parser.current == Token::Word("const") && parser.next_significant_word_is("Pattern") {
-            return parser.finite_matcher_program();
-        }
+    if let Ok(parser) = Parser::new(text)
+        && parser.current == Token::Word("const")
+        && parser.next_significant_word_is("Pattern")
+    {
+        return parser.finite_matcher_program();
     }
     // Token-authenticated complete grammar only; unadmitted forms preserve
     // the existing parser and its capability denials.
-    if text.contains('|') && text.contains("fnc") {
-        if let Ok(program)=parse_inline_factory(text){return Ok(program);}
+    if text.contains('|')
+        && text.contains("fnc")
+        && let Ok(program) = parse_inline_factory(text)
+    {
+        return Ok(program);
     }
     if (text.contains('<') || text.contains('•')) && leading_lambda_ahead(text).unwrap_or(false) {
         return parse_leading_scalar_lambda(text);
@@ -4998,10 +5472,16 @@ pub fn parse(text: &str) -> Result<Program, String> {
         return Ok(program);
     }
     // An arrow dispatch hint is not authority; the pilot checks the entire source.
-    if text.contains("<-")
-        && let Ok(program) = parse_scalar_binding_transfer(text)
-    {
-        return Ok(program);
+    if text.contains("<-") {
+        match parse_scalar_binding_transfer(text) {
+            Ok(program) => return Ok(program),
+            // This is a source-identity violation in the recognized transfer
+            // profile, not a reason to retry through the older scalar parser.
+            Err(error) if error.starts_with("E_BINDING_REDECLARATION:") => {
+                return Err(error);
+            }
+            Err(_) => {}
+        }
     }
     let parser = Parser::new(text)?;
     // A private function before main selects the existing bounded typed
@@ -5022,7 +5502,8 @@ pub fn parse(text: &str) -> Result<Program, String> {
     // the fused scalar lowering. Preserve all ordinary parser denials otherwise.
     if original.is_err()
         && ((text.contains("trap!") && text.contains("match"))
-            || (text.contains("trap") && text.contains("Option")
+            || (text.contains("trap")
+                && text.contains("Option")
                 && (text.contains("is_ok") || text.contains("is_err"))))
         && let Ok(program) = closed_option::parse(text)
     {
@@ -6857,78 +7338,148 @@ mod canonical_stdout_scalar_admission_tests {
 
 #[path = "frontend/native_readonly.rs"]
 pub(crate) mod native_readonly;
-pub(crate) mod sequence_native;
 
 // Closed hosted literal profile; existing pure scalar admission is unchanged.
 pub(crate) fn hosted_stdio_plan(source: &str) -> Result<(Vec<Vec<u8>>, i64), String> {
-    fn deny() -> String { "E_HOSTED_STDIO_PROFILE: unsupported literal record or envelope".into() }
-    fn expect(p: &mut Parser<'_>, t: Token<'_>) -> Result<(),String> {
-        if p.current != t { return Err(deny()); }
+    fn deny() -> String {
+        "E_HOSTED_STDIO_PROFILE: unsupported literal record or envelope".into()
+    }
+    fn expect(p: &mut Parser<'_>, t: Token<'_>) -> Result<(), String> {
+        if p.current != t {
+            return Err(deny());
+        }
         p.next()
     }
-    fn integer(p: &mut Parser<'_>) -> Result<i64,String> {
-        let neg=p.take(Token::Punct(b'-'))?;
-        let Token::Number(raw)=p.current else {return Err(deny())};
-        if raw.len()>64 || raw.starts_with('_') || raw.ends_with('_') || raw.contains("__") ||
-            !raw.bytes().all(|b| b.is_ascii_digit()||b==b'_') {return Err(deny())}
-        let digits=raw.replace('_',"");
-        let text=if neg {format!("-{digits}")}else{digits};
-        let n=text.parse::<i64>().map_err(|_|deny())?;
-        p.next()?;Ok(n)
+    fn integer(p: &mut Parser<'_>) -> Result<i64, String> {
+        let neg = p.take(Token::Punct(b'-'))?;
+        let Token::Number(raw) = p.current else {
+            return Err(deny());
+        };
+        if raw.len() > 64
+            || raw.starts_with('_')
+            || raw.ends_with('_')
+            || raw.contains("__")
+            || !raw.bytes().all(|b| b.is_ascii_digit() || b == b'_')
+        {
+            return Err(deny());
+        }
+        let digits = raw.replace('_', "");
+        let text = if neg { format!("-{digits}") } else { digits };
+        let n = text.parse::<i64>().map_err(|_| deny())?;
+        p.next()?;
+        Ok(n)
     }
-    fn value(p:&mut Parser<'_>)->Result<String,String>{
+    fn value(p: &mut Parser<'_>) -> Result<String, String> {
         match p.current {
-            Token::Word("true")=>{p.next()?;Ok("true".into())}
-            Token::Word("false")=>{p.next()?;Ok("false".into())}
-            Token::Quoted(raw)=>{
-                if !raw.starts_with('"')||!raw.ends_with('"')||raw.len()<2{return Err(deny())}
-                let mut chars=raw[1..raw.len()-1].chars();let mut out=String::new();
-                while let Some(ch)=chars.next(){
-                    if ch.is_control(){return Err(deny())}
-                    if ch!='\\'{out.push(ch);continue}
-                    match chars.next(){
-                        Some('n')=>out.push('\n'),Some('r')=>out.push('\r'),Some('t')=>out.push('\t'),
-                        Some('\\')=>out.push('\\'),Some('"')=>out.push('"'),
-                        Some('u')=>{
-                            let mut n=0u32;for _ in 0..4{n=n*16+chars.next().and_then(|c|c.to_digit(16)).ok_or_else(deny)?;}
+            Token::Word("true") => {
+                p.next()?;
+                Ok("true".into())
+            }
+            Token::Word("false") => {
+                p.next()?;
+                Ok("false".into())
+            }
+            Token::Quoted(raw) => {
+                if !raw.starts_with('"') || !raw.ends_with('"') || raw.len() < 2 {
+                    return Err(deny());
+                }
+                let mut chars = raw[1..raw.len() - 1].chars();
+                let mut out = String::new();
+                while let Some(ch) = chars.next() {
+                    if ch.is_control() {
+                        return Err(deny());
+                    }
+                    if ch != '\\' {
+                        out.push(ch);
+                        continue;
+                    }
+                    match chars.next() {
+                        Some('n') => out.push('\n'),
+                        Some('r') => out.push('\r'),
+                        Some('t') => out.push('\t'),
+                        Some('\\') => out.push('\\'),
+                        Some('"') => out.push('"'),
+                        Some('u') => {
+                            let mut n = 0u32;
+                            for _ in 0..4 {
+                                n = n * 16
+                                    + chars.next().and_then(|c| c.to_digit(16)).ok_or_else(deny)?;
+                            }
                             out.push(char::from_u32(n).ok_or_else(deny)?);
                         }
-                        _=>return Err(deny())
+                        _ => return Err(deny()),
                     }
                 }
-                p.next()?;Ok(out)
+                p.next()?;
+                Ok(out)
             }
-            _=>Ok(integer(p)?.to_string())
+            _ => Ok(integer(p)?.to_string()),
         }
     }
-    if source.len()>16384{return Err(deny())}
-    let mut p=Parser::new(source)?;
+    if source.len() > 16384 {
+        return Err(deny());
+    }
+    let mut p = Parser::new(source)?;
     p.take(Token::Word("pub"))?;
-    for t in [Token::Word("fnc"),Token::Word("main"),Token::Punct(b'('),Token::Punct(b')'),Token::Punct(b':'),Token::Word("int"),Token::Punct(b'{')]{expect(&mut p,t)?}
-    let mut records=Vec::new();let mut total=0usize;
-    while p.take(Token::Word("stdio"))? {
-        expect(&mut p,Token::Punct(b'.'))?;
-        let (space,lf)=match p.current{Token::Word("print")=>(false,false),Token::Word("println")=>(false,true),Token::Word("log")=>(true,true),_=>return Err(deny())};
-        p.next()?;expect(&mut p,Token::Punct(b'('))?;
-        let mut record=String::new();let mut count=0;
-        if !p.take(Token::Punct(b')'))?{
-            loop{
-                if count==32{return Err(deny())}
-                if count>0&&space{record.push(' ')}
-                record.push_str(&value(&mut p)?);count+=1;
-                if !p.take(Token::Punct(b','))?{break}
-            }
-            expect(&mut p,Token::Punct(b')'))?;
-        }
-        expect(&mut p,Token::Punct(b';'))?;
-        if lf{record.push('\n')}
-        total=total.checked_add(record.len()).ok_or_else(deny)?;
-        if total>16384||records.len()>=256{return Err(deny())}
-        if !record.is_empty(){records.push(record.into_bytes())}
+    for t in [
+        Token::Word("fnc"),
+        Token::Word("main"),
+        Token::Punct(b'('),
+        Token::Punct(b')'),
+        Token::Punct(b':'),
+        Token::Word("int"),
+        Token::Punct(b'{'),
+    ] {
+        expect(&mut p, t)?
     }
-    expect(&mut p,Token::Word("return"))?;
-    let result=integer(&mut p)?;
-    expect(&mut p,Token::Punct(b';'))?;expect(&mut p,Token::Punct(b'}'))?;
-    if p.current!=Token::End||!(0..=63).contains(&result){return Err(deny())}
-    Ok((records,result))
+    let mut records = Vec::new();
+    let mut total = 0usize;
+    while p.take(Token::Word("stdio"))? {
+        expect(&mut p, Token::Punct(b'.'))?;
+        let (space, lf) = match p.current {
+            Token::Word("print") => (false, false),
+            Token::Word("println") => (false, true),
+            Token::Word("log") => (true, true),
+            _ => return Err(deny()),
+        };
+        p.next()?;
+        expect(&mut p, Token::Punct(b'('))?;
+        let mut record = String::new();
+        let mut count = 0;
+        if !p.take(Token::Punct(b')'))? {
+            loop {
+                if count == 32 {
+                    return Err(deny());
+                }
+                if count > 0 && space {
+                    record.push(' ')
+                }
+                record.push_str(&value(&mut p)?);
+                count += 1;
+                if !p.take(Token::Punct(b','))? {
+                    break;
+                }
+            }
+            expect(&mut p, Token::Punct(b')'))?;
+        }
+        expect(&mut p, Token::Punct(b';'))?;
+        if lf {
+            record.push('\n')
+        }
+        total = total.checked_add(record.len()).ok_or_else(deny)?;
+        if total > 16384 || records.len() >= 256 {
+            return Err(deny());
+        }
+        if !record.is_empty() {
+            records.push(record.into_bytes())
+        }
+    }
+    expect(&mut p, Token::Word("return"))?;
+    let result = integer(&mut p)?;
+    expect(&mut p, Token::Punct(b';'))?;
+    expect(&mut p, Token::Punct(b'}'))?;
+    if p.current != Token::End || !(0..=63).contains(&result) {
+        return Err(deny());
+    }
+    Ok((records, result))
 }

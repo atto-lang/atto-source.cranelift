@@ -1,0 +1,60 @@
+name: General parallel-copy dependency progress
+on:
+  pull_request:
+    paths: ['formal/ScalarParallelCopyProgress.smt2', '.github/workflows/scalar-parallel-copy-progress.yml']
+  push:
+    paths: ['formal/ScalarParallelCopyProgress.smt2', '.github/workflows/scalar-parallel-copy-progress.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install Z3
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends z3
+      - name: Verify rank and actual mutations
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git hash-object formal/ScalarParallelCopyProgress.smt2)" = ccbe166e032def4d2f697530c30c8d8b6c4e8dbf
+          python3 -I - <<'PY'
+          from pathlib import Path
+          import subprocess
+          data = Path("formal/ScalarParallelCopyProgress.smt2").read_bytes()
+          def solve(source):
+              p = subprocess.run(["z3","-in","-smt2"],input=source,capture_output=True,check=True,timeout=60)
+              result = p.stdout.decode().splitlines()
+              if p.stderr or len(result)!=13 or any(x not in ("sat","unsat") for x in result):
+                  raise SystemExit("invalid transcript "+repr(result)+repr(p.stderr))
+              return result
+          baseline=solve(data)
+          if baseline!=["unsat"]*10+["sat"]*3:
+              raise SystemExit("baseline mismatch "+repr(baseline))
+          print("baseline"," ".join(baseline))
+          mutations=[
+              ("omit_distinct_bound",b"(<= b (- a x y))",b"(<= b a)",3),
+              ("omit_cycle_redirect",b"(- c (ite save 1 0) (ite move drop 0))",b"(- c (ite move drop 0))",5),
+              ("omit_temp_charge",b"(+ t (ite save 1 0) (- (ite (and move (= kind 2)) 1 0)))",b"(- t (ite (and move (= kind 2)) 1 0))",6),
+              ("underweight_rank",b"(* 2 a)",b"a",6),
+              ("allow_missing_source",b"(=> (= c (- p e t)) (= drop 1))",b"true",2),
+          ]
+          for name,old,new,q in mutations:
+              if data.count(old)!=1:
+                  raise SystemExit("ambiguous "+name)
+              result=solve(data.replace(old,new,1))
+              if result[q-1]!="sat":
+                  raise SystemExit("undetected "+name+" "+repr(result))
+              print(name," ".join(result))
+          print("PARALLEL_COPY_PROGRESS_PASS obligations=10 controls=3 mutations=5 queries=78")
+          PY
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'

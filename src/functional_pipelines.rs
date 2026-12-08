@@ -50,6 +50,7 @@ impl Raw {
             | Self::Eq(a, b)
             | Self::Ne(a, b)
             | Self::BitAnd(a, b)
+            | Self::Shift(_, a, b)
             | Self::Lt(a, b)
             | Self::Le(a, b)
             | Self::Gt(a, b)
@@ -87,6 +88,7 @@ fn has_named_boolean_call(expr: &Raw) -> bool {
         | Raw::Eq(a, b)
         | Raw::Ne(a, b)
         | Raw::BitAnd(a, b)
+        | Raw::Shift(_, a, b)
         | Raw::Lt(a, b)
         | Raw::Le(a, b)
         | Raw::Gt(a, b)
@@ -109,6 +111,15 @@ pub(crate) fn requires_named_boolean_lowering(functions: &[Fn]) -> bool {
     functions.iter().any(|f| {
         has_named_boolean_call(&f.result) || f.locals.iter().any(|(_, v)| has_named_boolean_call(v))
     })
+}
+
+// Route a completely parsed, closed single-main conditional through the
+// same typed native graph validator as private helper conditionals. Do not
+// use textual syntax guesses or expand the parameterized legacy entry ABI.
+pub(crate) fn requires_closed_conditional_lowering(functions: &[Fn]) -> bool {
+    matches!(functions, [f] if f.name == "main" && f.params.is_empty()
+        && f.return_type == ScalarType::Int && f.locals.is_empty()
+        && matches!(&f.result, Raw::If(..)))
 }
 
 struct Lower<'a> {
@@ -140,6 +151,7 @@ impl Lower<'_> {
             | Raw::Eq(_, _)
             | Raw::Ne(_, _)
             | Raw::BitAnd(_, _)
+            | Raw::Shift(_, _, _)
             | Raw::Lt(_, _)
             | Raw::Le(_, _)
             | Raw::Gt(_, _)
@@ -632,4 +644,5 @@ fn compile_functions(functions: Vec<Fn>) -> Result<Program, String> {
     })
 }
 
+include!("functional_pipelines_index.rs");
 include!("functional_pipelines_core.rs");
