@@ -1,8 +1,10 @@
-name: Carrier rotation permutation (MODEL_ONLY)
+name: Carrier rotation model and actual topology qualification
 on:
   pull_request:
     paths:
       - 'formal/CarrierRotationPermutation.smt2'
+      - 'formal/CarrierRotationSignedNormalization.smt2'
+      - 'verification/carrier-topology-oracle.rs'
       - 'tests/carrier-rotation-reference.mjs'
       - 'src/carrier_topology.rs'
       - '.github/workflows/carrier-rotation-permutation.yml'
@@ -42,4 +44,18 @@ jobs:
           test ! -s "$RUNNER_TEMP/rotation.err"
           cat "$RUNNER_TEMP/rotation.out"
           printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat sat sat | diff -u - "$RUNNER_TEMP/rotation.out"
+          test -z "$(git status --porcelain --untracked-files=all)"
+      - name: Replay signed normalization model and actual topology oracle
+        run: |
+          set -euo pipefail
+          test "$(git hash-object --no-filters formal/CarrierRotationSignedNormalization.smt2)" = 58000c82c65fb6437669efe99fc690800b586839
+          timeout 60s z3 -smt2 formal/CarrierRotationSignedNormalization.smt2 > "$RUNNER_TEMP/normalization.out" 2> "$RUNNER_TEMP/normalization.err"
+          test ! -s "$RUNNER_TEMP/normalization.err"
+          printf '%s\n' unsat unsat unsat unsat unsat sat sat sat sat sat | diff -u - "$RUNNER_TEMP/normalization.out"
+          rustc --version
+          for opt in 0 3; do
+            rustc --edition=2021 -C opt-level="$opt" -C overflow-checks=yes verification/carrier-topology-oracle.rs -o "$RUNNER_TEMP/carrier-topology-$opt"
+            timeout 180s "$RUNNER_TEMP/carrier-topology-$opt" | tee "$RUNNER_TEMP/carrier-topology-$opt.log"
+            grep -Fx 'CARRIER_TOPOLOGY_ACTUAL_PASS checks=15704064' "$RUNNER_TEMP/carrier-topology-$opt.log"
+          done
           test -z "$(git status --porcelain --untracked-files=all)"
