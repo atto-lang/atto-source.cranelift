@@ -81,3 +81,6 @@ mod namespace_provider;
 pub use namespace_provider::{
     compile_arity as compile_namespace_provider, compile_qualified as compile_qualified_provider,
 };
+
+/// Trusted host owner-backed scalar storage, not guest lowering.
+pub mod owner_storage_v1;
