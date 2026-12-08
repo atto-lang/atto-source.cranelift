@@ -36,7 +36,10 @@ impl Fixture {
             let _ = fs::remove_dir(&directory);
             panic!("write temporary guest: {error}");
         }
-        Self { directory, source: source_path }
+        Self {
+            directory,
+            source: source_path,
+        }
     }
 }
 
@@ -136,4 +139,17 @@ fn linked_remainder_handles_minimum_over_minus_one_and_zero_divisor() {
         "{}",
         String::from_utf8_lossy(&zero.stderr)
     );
+}
+
+#[test]
+fn linked_integer_intrinsics_reject_boolean_operands_and_wrong_arity() {
+    for expr in ["Integer.rem(true, 2)", "Integer.mod(1, false)", "Integer.rem(1)"] {
+        let source = format!(
+            "fnc calc(int n): int {{ return {expr}; }}\npub fnc main(): int {{ return calc(1); }}"
+        );
+        let output = execute(&source);
+        assert_eq!(output.status.code(), Some(1), "{expr}");
+        assert!(output.stdout.is_empty(), "{expr}");
+        assert!(!output.stderr.is_empty(), "{expr}");
+    }
 }
