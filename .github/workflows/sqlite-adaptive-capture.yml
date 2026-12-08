@@ -1,0 +1,34 @@
+name: SQLite adaptive capture host witness
+on:
+  pull_request:
+    paths:
+      - 'verification/sqlite_adaptive_capture_v1.rs'
+      - '.github/workflows/sqlite-adaptive-capture.yml'
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: atto-lang/atto-db
+          ref: ef0dad6ddac96279e96d9d80cc8b70a92788d1d2
+          path: .sqlite-provider
+          persist-credentials: false
+      - name: Execute exact adaptive capture witness
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          test "$(git -C .sqlite-provider rev-parse HEAD)" = "ef0dad6ddac96279e96d9d80cc8b70a92788d1d2"
+          cc -std=c11 -Wall -Wextra -Werror -O2 -I.sqlite-provider/native -c .sqlite-provider/native/sqlite_local_store.c -o /tmp/store.o
+          cc -std=c11 -Wall -Wextra -Werror -O2 -I.sqlite-provider/native -c .sqlite-provider/native/sqlite_scheduled_snapshot.c -o /tmp/driver.o
+          rustc --edition=2024 -D warnings --test verification/sqlite_adaptive_capture_v1.rs -C link-arg=/tmp/store.o -C link-arg=/tmp/driver.o -l sqlite3 -o /tmp/witness
+          /tmp/witness
