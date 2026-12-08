@@ -1,0 +1,20 @@
+name: Production scalar dependency ordering refinement
+on:
+  pull_request:
+    paths: ['src/ordered_scalar_helpers.rs','src/frontend.rs','Cargo.toml','Cargo.lock','.github/workflows/ordered-scalar-production-closure.yml']
+permissions: {contents: read}
+jobs:
+  refinement:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Run production graph correspondence and native regression
+        run: |
+          set -euo pipefail
+          cargo test --locked --lib production_order_refinement:: -- --nocapture | tee "$RUNNER_TEMP/order.log"
+          grep -E '^PRODUCTION_ORDER_REFINEMENT cases=65536 accepted=[0-9]+ fallback=[0-9]+ rejected=[0-9]+$' "$RUNNER_TEMP/order.log"
+          cargo test --locked --lib shared_scalar_call_order_native_incremental -- --nocapture
