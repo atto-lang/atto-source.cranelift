@@ -67,6 +67,15 @@ fn shared_scalar_call_order_native_incremental() {
         assert!(session.build("pub fnc main(): int { return missing; }",false).is_err());
         assert_eq!(session.build(source,false).unwrap().bytes,cold.bytes);
     }
+    for bad in [
+        "pub fnc main():int{return a();} fnc a():int{return a();}",
+        "fnc a():int{return b();} pub fnc main():int{return a();} fnc b():int{return a();}",
+        "pub fnc main():int{return missing();} fnc a():int{return 1;}",
+        "pub fnc main():int{return a();} fnc a(int x):int{return x;}",
+        "fnc a():int{return 1;} fnc a():int{return 2;} pub fnc main():int{return a();}",
+        "fnc a():int{return main();} pub fnc main():int{return a();}",
+    ] { assert!(session.build(bad,false).is_err(),"{bad}"); }
+    assert_eq!(session.build(CASES[47].1,false).unwrap().bytes,clean.build(CASES[47].1,true).unwrap().bytes);
     assert_eq!(executed,144);
     println!("CRANELIFT_SHARED_SCALAR_PASS cases=48 invocations={executed} rollback=48");
 }

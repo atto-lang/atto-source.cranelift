@@ -5,6 +5,8 @@ pub(crate) mod attached_scalar_values;
 mod closed_option;
 #[path = "quantity_scalar.rs"]
 mod quantity_scalar;
+#[path = "ordered_scalar_helpers.rs"]
+mod ordered_scalar_helpers;
 #[path = "quoted_source.rs"]
 mod quoted_source;
 // Use the same line boundaries as the Java/Rust source lexer and the
@@ -5483,6 +5485,7 @@ pub fn parse(text: &str) -> Result<Program, String> {
             Err(_) => {}
         }
     }
+    if let Some(result) = ordered_scalar_helpers::admit(text) { return result; }
     let parser = Parser::new(text)?;
     // A private function before main selects the existing bounded typed
     // helper grammar, not an unchecked retry after an authoritative denial.
