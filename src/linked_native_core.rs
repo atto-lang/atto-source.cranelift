@@ -180,6 +180,17 @@ fn inspect_expression(
             Ok(y)
         }
         Raw::Call(target, args) => {
+            // Built-in integer intrinsics have no user-declaration dependency,
+            // but both operands must pass the ordinary typed expression budget.
+            if matches!(target.as_str(), "Integer.rem" | "Integer.mod") {
+                if args.len() != 2 {
+                    return Err("E_INTEGER_INTRINSIC_ARITY".into());
+                }
+                if child(&args[0])? != Int || child(&args[1])? != Int {
+                    return Err("E_LINK_INTEGER_OPERANDS".into());
+                }
+                return Ok(Int);
+            }
             // Non-callable lexical names must not fall through to an ordinary
             // declaration or the intrinsic solely because the spelling matches.
             if matches!(target.as_str(), "And" | "Or" | "Xor") && scope.contains_key(target) {
