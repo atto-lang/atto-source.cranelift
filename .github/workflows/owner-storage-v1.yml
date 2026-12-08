@@ -1,7 +1,7 @@
 name: Owner-backed physical storage v1
 on:
   pull_request:
-    paths: ['src/owner_storage_v1.rs', 'src/layout.rs', 'tests/owner_storage_v1_standalone.rs', '.github/workflows/owner-storage-v1.yml']
+    paths: ['src/owner_storage_v1.rs', 'src/layout.rs', 'tests/owner_storage_v1_standalone.rs', 'tests/owner_storage_v1_compile_fail.sh', 'formal/OwnerPrefixTransactionV1.smt2', '.github/workflows/owner-storage-v1.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,3 +22,17 @@ jobs:
           rustc --edition=2024 --test -D warnings tests/owner_storage_v1_standalone.rs -o "$RUNNER_TEMP/owner"
           "$RUNNER_TEMP/owner"
           bash tests/owner_storage_v1_compile_fail.sh
+      - name: Optimized storage regression
+        run: |
+          set -euo pipefail
+          rustc --edition=2024 --test -D warnings -C opt-level=3 -C overflow-checks=yes tests/owner_storage_v1_standalone.rs -o "$RUNNER_TEMP/owner-opt"
+          "$RUNNER_TEMP/owner-opt"
+      - name: Execute owner prefix transaction model
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 -T:30 formal/OwnerPrefixTransactionV1.smt2 > "$RUNNER_TEMP/actual"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat sat sat sat > "$RUNNER_TEMP/expected"
+          diff -u "$RUNNER_TEMP/expected" "$RUNNER_TEMP/actual"
+          cat "$RUNNER_TEMP/actual"

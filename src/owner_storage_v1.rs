@@ -90,6 +90,7 @@ impl OwnerStorage {
     }
     pub fn generation(&self) -> u64 { self.generation }
     pub fn len(&self) -> u64 { self.length }
+    pub fn capacity(&self) -> u64 { self.layout.capacity() }
     pub fn is_empty(&self) -> bool { self.length == 0 }
     pub fn validate_empty(&self, schema: &Schema, capacity: u64, generation: u64) -> Result<(), Error> {
         if generation != self.generation { return Err(Error::Stale); }
@@ -128,6 +129,23 @@ impl OwnerStorage {
         self.length += 1;
         self.generation = next;
         Ok(Row { owner: self.identity, generation: next, index: expected_row })
+    }
+    /// Zero initialization uses the same transactional append path as an
+    /// explicit payload. The fixed stack scratch introduces no allocation.
+    /// Exclusive ownership excludes all live leases during publication.
+    pub fn append_zeroed_row(&mut self, generation: u64, expected_row: u64)
+        -> Result<Row, Error> {
+        let mut values = [Value::I64(0); MAX_FIELDS];
+        for (dst, field) in values.iter_mut().zip(&self.schema.fields) {
+            *dst = match field.kind {
+                ScalarField::I64 => Value::I64(0),
+                ScalarField::Bool => Value::Bool(false),
+                ScalarField::F64 => Value::F64Bits(0),
+                _ => return Err(Error::Schema),
+            };
+        }
+        let count = self.schema.fields.len();
+        self.append(generation, expected_row, &values[..count])
     }
     pub fn row(&self, index: u64, generation: u64) -> Result<Row, Error> {
         if generation != self.generation { return Err(Error::Stale); }
@@ -240,6 +258,55 @@ mod tests {
         let x = a.read_lease(ra, 0).unwrap();
         let y = a.read_lease(ra, 1).unwrap();
         assert_eq!((x.read(), y.read()), (Value::I64(1), Value::Bool(false)));
+    }
+    #[test]
+    fn zeroed_append_and_initialized_prefix_stress() {
+        const CAP: u64 = 8193;
+        for mode in [LayoutMode::Aos, LayoutMode::Soa, LayoutMode::AoSoa { lanes: 4 }] {
+            for width in [AddressWidth::Bits32, AddressWidth::Bits64] {
+                let mut owner = OwnerStorage::new(schema(), CAP, mode, width).unwrap();
+                assert_eq!(owner.capacity(), CAP);
+                assert!(matches!(owner.row(0, 1), Err(Error::Bounds)));
+                let before = owner.bytes.clone();
+                assert_eq!(owner.append_zeroed_row(0, 0), Err(Error::Stale));
+                assert_eq!(owner.append_zeroed_row(1, 1), Err(Error::Bounds));
+                assert_eq!(owner.bytes, before);
+                let mut previous = None;
+                for i in 0..CAP {
+                    let row = owner.append_zeroed_row(i + 1, i).unwrap();
+                    if let Some(old) = previous {
+                        assert!(matches!(owner.read_lease(old, 0), Err(Error::Stale)));
+                    }
+                    previous = Some(row);
+                    assert_eq!(owner.len(), i + 1);
+                    assert_eq!(owner.generation(), i + 2);
+                    assert_eq!(owner.read_lease(row, 0).unwrap().read(), Value::I64(0));
+                    assert_eq!(owner.read_lease(row, 1).unwrap().read(), Value::Bool(false));
+                    assert_eq!(owner.read_lease(row, 2).unwrap().read(), Value::F64Bits(0));
+                    assert!(matches!(owner.write_lease(row, 1), Err(Error::Immutable)));
+                    owner.write_lease(row, 0).unwrap().write(Value::I64(i as i64)).unwrap();
+                    owner.write_lease(row, 2).unwrap().write(Value::F64Bits(i | (1 << 63))).unwrap();
+                    assert!(matches!(owner.row(i + 1, i + 2), Err(Error::Bounds)));
+                }
+                for i in 0..16384 {
+                    let index = i % CAP;
+                    let row = owner.row(index, CAP + 1).unwrap();
+                    assert_eq!(owner.read_lease(row, 0).unwrap().read(), Value::I64(index as i64));
+                    assert_eq!(owner.read_lease(row, 2).unwrap().read(), Value::F64Bits(index | (1 << 63)));
+                }
+                let prior = owner.bytes.clone();
+                assert_eq!(owner.append_zeroed_row(CAP + 1, CAP), Err(Error::Capacity));
+                assert_eq!((owner.len(), owner.generation()), (CAP, CAP + 1));
+                assert_eq!(owner.bytes, prior);
+                owner.generation = u64::MAX;
+                assert_eq!(owner.append_zeroed_row(u64::MAX, CAP), Err(Error::Capacity));
+                let mut exhausted = OwnerStorage::new(schema(), 1, mode, width).unwrap();
+                exhausted.generation = u64::MAX;
+                assert_eq!(exhausted.append_zeroed_row(u64::MAX, 0), Err(Error::Exhausted));
+                assert_eq!(exhausted.len(), 0);
+                assert!(exhausted.bytes.iter().all(|&b| b == 0));
+            }
+        }
     }
     #[test]
     fn generation_exhaustion_and_unwind_cleanup() {
