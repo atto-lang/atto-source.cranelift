@@ -1,10 +1,10 @@
 name: Multi-pool concurrent rollback
 on:
   pull_request:
-    paths: ['verification/multi-pool-concurrent-rollback.cpp', '.github/workflows/multi-pool-concurrent-rollback.yml']
+    paths: ['verification/multi-pool-concurrent-rollback.cpp', 'verification/multi-pool-concurrent-admission.cpp', '.github/workflows/multi-pool-concurrent-rollback.yml']
   push:
     branches: [main]
-    paths: ['verification/multi-pool-concurrent-rollback.cpp', '.github/workflows/multi-pool-concurrent-rollback.yml']
+    paths: ['verification/multi-pool-concurrent-rollback.cpp', 'verification/multi-pool-concurrent-admission.cpp', '.github/workflows/multi-pool-concurrent-rollback.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,6 +33,7 @@ jobs:
           h="$RUNNER_TEMP/provider/src/main/cpp/oreslang/runtime"
           test "$(git hash-object "$h/MultiPoolReservationLedgerV1.hpp")" = 88677b213ef1f0fde8b7924d93df7208a49593d5
           test "$(git hash-object "$h/MultiPoolScopedAllocationV1.hpp")" = ef24c41f1b1bae1f0f8bae1050bd70ff4cd3257e
+          test "$(git hash-object --no-filters 'verification/multi-pool-concurrent-admission.cpp')" = ef7c1ba3b11d272e10ca87bdbb79dd6e21ef5d34
           for profile in debug optimized sanitize thread; do
             case "$profile" in
               debug) cxx=g++; flags=(-O0);;
@@ -43,6 +44,9 @@ jobs:
             "$cxx" -std=c++20 -Wall -Wextra -Werror -pthread "${flags[@]}" -I"$h" 'verification/multi-pool-concurrent-rollback.cpp' -o "$RUNNER_TEMP/concurrent-$profile"
             TSAN_OPTIONS=halt_on_error=1 timeout 60 "$RUNNER_TEMP/concurrent-$profile" | tee "$RUNNER_TEMP/concurrent-$profile.log"
             grep -Fx 'CONCURRENT_ROLLBACK_PASS cases=192 callbacks=512 denied=1024 readmitted=192' "$RUNNER_TEMP/concurrent-$profile.log"
+            "$cxx" -std=c++20 -Wall -Wextra -Werror -pthread "${flags[@]}" -I"$h" 'verification/multi-pool-concurrent-admission.cpp' -o "$RUNNER_TEMP/admission-$profile"
+            TSAN_OPTIONS=halt_on_error=1 timeout 60 "$RUNNER_TEMP/admission-$profile" | tee "$RUNNER_TEMP/admission-$profile.log"
+            grep -Fx 'CONCURRENT_ADMISSION_PASS cases=576 granted=320 denied=832 replays=320' "$RUNNER_TEMP/admission-$profile.log"
           done
           git diff --exit-code HEAD --
           git -C "$RUNNER_TEMP/provider" diff --exit-code HEAD --
