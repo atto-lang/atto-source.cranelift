@@ -1,10 +1,10 @@
 name: Multi-pool concurrent rollback
 on:
   pull_request:
-    paths: ['verification/multi-pool-concurrent-rollback.cpp', 'verification/multi-pool-concurrent-admission.cpp', 'verification/multi-pool-many-owner.cpp', '.github/workflows/multi-pool-concurrent-rollback.yml']
+    paths: ['verification/multi-pool-concurrent-rollback.cpp', 'verification/multi-pool-concurrent-admission.cpp', 'verification/multi-pool-many-owner.cpp', 'verification/multi-pool-generation-boundary.cpp', '.github/workflows/multi-pool-concurrent-rollback.yml']
   push:
     branches: [main]
-    paths: ['verification/multi-pool-concurrent-rollback.cpp', 'verification/multi-pool-concurrent-admission.cpp', 'verification/multi-pool-many-owner.cpp', '.github/workflows/multi-pool-concurrent-rollback.yml']
+    paths: ['verification/multi-pool-concurrent-rollback.cpp', 'verification/multi-pool-concurrent-admission.cpp', 'verification/multi-pool-many-owner.cpp', 'verification/multi-pool-generation-boundary.cpp', '.github/workflows/multi-pool-concurrent-rollback.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -35,6 +35,14 @@ jobs:
           h="$RUNNER_TEMP/provider/src/main/cpp/oreslang/runtime"
           test "$(git hash-object --no-filters "$h/MultiPoolReservationLedgerV1.hpp")" = 88677b213ef1f0fde8b7924d93df7208a49593d5
           test "$(git hash-object --no-filters "$h/MultiPoolScopedAllocationV1.hpp")" = ef24c41f1b1bae1f0f8bae1050bd70ff4cd3257e
+          test "$(git hash-object --no-filters 'verification/multi-pool-generation-boundary.cpp')" = 83e674cfb9c1729ebfda6191e29a8744e1159cb8
+          test "$(git hash-object --no-filters "$h/MultiPoolReservationLedgerV1.hpp")" = 88677b213ef1f0fde8b7924d93df7208a49593d5
+          mkdir -p "$RUNNER_TEMP/seeded" "$RUNNER_TEMP/generation-harness"
+          test "$(grep -Fc 'std::uint64_t generation = 1;' "$h/MultiPoolReservationLedgerV1.hpp")" = 1
+          sed 's/std::uint64_t generation = 1;/std::uint64_t generation = std::numeric_limits<std::uint64_t>::max() - 2;/' "$h/MultiPoolReservationLedgerV1.hpp" > "$RUNNER_TEMP/seeded/MultiPoolReservationLedgerV1.hpp"
+          test "$(git hash-object --no-filters "$RUNNER_TEMP/seeded/MultiPoolReservationLedgerV1.hpp")" = c759d52cff204cf4b22e80b816325b600246e65a
+          cp 'verification/multi-pool-generation-boundary.cpp' "$RUNNER_TEMP/generation-harness/test.cpp"
+          test "$(git hash-object --no-filters "$RUNNER_TEMP/generation-harness/test.cpp")" = 83e674cfb9c1729ebfda6191e29a8744e1159cb8
           for profile in debug optimized sanitize thread; do
             case "$profile" in
               debug) cxx=g++; flags=(-O0);;
@@ -51,6 +59,9 @@ jobs:
             "$cxx" -std=c++20 -Wall -Wextra -Werror -pthread "${flags[@]}" -I"$h" 'verification/multi-pool-many-owner.cpp' -o "$RUNNER_TEMP/many-owner-$profile"
             TSAN_OPTIONS=halt_on_error=1 timeout 60 "$RUNNER_TEMP/many-owner-$profile" | tee "$RUNNER_TEMP/many-owner-$profile.log"
             grep -Fx 'MANY_OWNER_PASS cases=64 attempts=960 grants=148 denials=812 moved=148 stale=148 max=1' "$RUNNER_TEMP/many-owner-$profile.log"
+            "$cxx" -std=c++20 -Wall -Wextra -Werror -pthread "${flags[@]}" -I"$RUNNER_TEMP/seeded" "$RUNNER_TEMP/generation-harness/test.cpp" -o "$RUNNER_TEMP/generation-$profile"
+            TSAN_OPTIONS=halt_on_error=1 timeout 60 "$RUNNER_TEMP/generation-$profile" | tee "$RUNNER_TEMP/generation-$profile.log"
+            grep -Fx 'GENERATION_BOUNDARY_PASS cases=64 wins=64 duplicate_denied=448 retired=128' "$RUNNER_TEMP/generation-$profile.log"
           done
           git diff --exit-code HEAD --
           git -C "$RUNNER_TEMP/provider" diff --exit-code HEAD --
