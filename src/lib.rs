@@ -77,5 +77,6 @@ pub mod carrier_topology;
 // Validated trusted-host provider API; raw export names remain internal.
 mod namespace_provider;
 pub use namespace_provider::{
-    compile_arity as compile_namespace_provider, compile_qualified as compile_qualified_provider,
+    compile_arity as compile_namespace_provider, compile_portable as compile_portable_provider,
+    compile_qualified as compile_qualified_provider,
 };
