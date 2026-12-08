@@ -555,77 +555,124 @@ fn emit_expr(
             Ok(value)
         }
         Raw::Call(name, arguments) => {
-            if matches!(name.as_str(), "And" | "Or" | "Xor") && scope.contains_key(name) {
-                return Err("E_LINK_BOOLEAN_SHADOW".into());
-            }
-            if !refs.contains_key(name)
-                && let Some(expanded) = named_reduction(name, arguments)?
-            {
-                return emit_expr(&expanded, builder, scope, refs, failure, depth);
-            }
-            let (func_ref, formals) = refs.get(name).ok_or("E_LINK_UNBOUND_CALLEE")?;
-            let func_ref = *func_ref;
-            let mut slots = vec![None; arguments.len()];
-            // Evaluate in lexical order; SSA values survive nested calls and
-            // only the final call operand list is placed in formal order.
-            for (argument, slot) in bind_actuals(arguments, formals)? {
-                slots[slot] = Some(emit_expr(
-                    argument,
-                    builder,
-                    scope,
-                    refs,
-                    failure,
-                    depth + 1,
-                )?);
-            }
-            let mut values = slots
-                .into_iter()
-                .collect::<Option<Vec<_>>>()
-                .ok_or("E_LINK_NAMED_INCOMPLETE")?;
-            // The helper has an independent native function body, not an
-            // expanded/inlined syntax tree. A parameter may be read repeatedly
-            // without re-evaluating any argument.
-            if name == NAMED_STAGE {
-                // Arguments are evaluated first, exactly once. Only the
-                // compiler-created helper can hold the private depth slot.
-                let next = if let Some(current) = scope.get(NAMED_DEPTH).copied() {
-                    let limit = builder.ins().icmp_imm_s(
-                        IntCC::UnsignedGreaterThanOrEqual,
-                        current,
-                        MAX_NAMED_EDGES,
-                    );
-                    let status = builder.ins().iconst(types::I32, 6);
-                    let continuation = builder.create_block();
-                    builder.ins().brif(
-                        limit,
-                        failure,
-                        &[BlockArg::Value(status)],
-                        continuation,
-                        &[],
-                    );
-                    builder.switch_to_block(continuation);
-                    builder.seal_block(continuation);
-                    builder.ins().iadd_imm_s(current, 1)
+            if matches!(name.as_str(), "Integer.rem" | "Integer.mod") {
+                if arguments.len() != 2 {
+                    return Err("E_INTEGER_INTRINSIC_ARITY".into());
+                }
+                let lhs =
+                    emit_expr(&arguments[0], builder, scope, refs, failure, depth + 1)?;
+                let rhs =
+                    emit_expr(&arguments[1], builder, scope, refs, failure, depth + 1)?;
+                let zero_divisor = builder.ins().icmp_imm_s(IntCC::Equal, rhs, 0);
+                let status = builder.ins().iconst(types::I32, 2);
+                let nonzero = builder.create_block();
+                builder
+                    .ins()
+                    .brif(zero_divisor, failure, &[BlockArg::Value(status)], nonzero, &[]);
+                builder.switch_to_block(nonzero);
+                builder.seal_block(nonzero);
+                let minimum = builder.ins().icmp_imm_s(IntCC::Equal, lhs, i64::MIN);
+                let minus_one = builder.ins().icmp_imm_s(IntCC::Equal, rhs, -1);
+                let overflow = builder.ins().band(minimum, minus_one);
+                let zero_value = builder.ins().iconst(types::I64, 0);
+                let safe = builder.create_block();
+                let merge = builder.create_block();
+                builder.append_block_param(merge, types::I64);
+                builder
+                    .ins()
+                    .brif(overflow, merge, &[BlockArg::Value(zero_value)], safe, &[]);
+                builder.switch_to_block(safe);
+                builder.seal_block(safe);
+                let remainder = builder.ins().srem(lhs, rhs);
+                let value = if name == "Integer.rem" {
+                    remainder
                 } else {
-                    builder.ins().iconst(types::I64, 0)
+                    let negative =
+                        builder.ins().icmp_imm_s(IntCC::SignedLessThan, remainder, 0);
+                    let rhs_positive =
+                        builder.ins().icmp_imm_s(IntCC::SignedGreaterThan, rhs, 0);
+                    let add_rhs = builder.ins().iadd(remainder, rhs);
+                    let sub_rhs = builder.ins().isub(remainder, rhs);
+                    let adjusted = builder.ins().select(rhs_positive, add_rhs, sub_rhs);
+                    builder.ins().select(negative, adjusted, remainder)
                 };
-                values.push(next);
+                builder.ins().jump(merge, &[BlockArg::Value(value)]);
+                builder.switch_to_block(merge);
+                builder.seal_block(merge);
+                Ok(builder.block_params(merge)[0])
+            } else {
+                if matches!(name.as_str(), "And" | "Or" | "Xor") && scope.contains_key(name) {
+                    return Err("E_LINK_BOOLEAN_SHADOW".into());
+                }
+                if !refs.contains_key(name)
+                    && let Some(expanded) = named_reduction(name, arguments)?
+                {
+                    return emit_expr(&expanded, builder, scope, refs, failure, depth);
+                }
+                let (func_ref, formals) = refs.get(name).ok_or("E_LINK_UNBOUND_CALLEE")?;
+                let func_ref = *func_ref;
+                let mut slots = vec![None; arguments.len()];
+                // Evaluate in lexical order; SSA values survive nested calls and
+                // only the final call operand list is placed in formal order.
+                for (argument, slot) in bind_actuals(arguments, formals)? {
+                    slots[slot] = Some(emit_expr(
+                        argument,
+                        builder,
+                        scope,
+                        refs,
+                        failure,
+                        depth + 1,
+                    )?);
+                }
+                let mut values = slots
+                    .into_iter()
+                    .collect::<Option<Vec<_>>>()
+                    .ok_or("E_LINK_NAMED_INCOMPLETE")?;
+                // The helper has an independent native function body, not an
+                // expanded/inlined syntax tree. A parameter may be read repeatedly
+                // without re-evaluating any argument.
+                if name == NAMED_STAGE {
+                    // Arguments are evaluated first, exactly once. Only the
+                    // compiler-created helper can hold the private depth slot.
+                    let next = if let Some(current) = scope.get(NAMED_DEPTH).copied() {
+                        let limit = builder.ins().icmp_imm_s(
+                            IntCC::UnsignedGreaterThanOrEqual,
+                            current,
+                            MAX_NAMED_EDGES,
+                        );
+                        let status = builder.ins().iconst(types::I32, 6);
+                        let continuation = builder.create_block();
+                        builder.ins().brif(
+                            limit,
+                            failure,
+                            &[BlockArg::Value(status)],
+                            continuation,
+                            &[],
+                        );
+                        builder.switch_to_block(continuation);
+                        builder.seal_block(continuation);
+                        builder.ins().iadd_imm_s(current, 1)
+                    } else {
+                        builder.ins().iconst(types::I64, 0)
+                    };
+                    values.push(next);
+                }
+                let invocation = builder.ins().call(func_ref, &values);
+                let results = builder.inst_results(invocation);
+                if results.len() != 2 {
+                    return Err("E_LINK_CALL_ABI".into());
+                }
+                let result = results[0];
+                let status = results[1];
+                let bad = builder.ins().icmp_imm_s(IntCC::NotEqual, status, 0);
+                let continuation = builder.create_block();
+                builder
+                    .ins()
+                    .brif(bad, failure, &[BlockArg::Value(status)], continuation, &[]);
+                builder.switch_to_block(continuation);
+                builder.seal_block(continuation);
+                Ok(result)
             }
-            let invocation = builder.ins().call(func_ref, &values);
-            let results = builder.inst_results(invocation);
-            if results.len() != 2 {
-                return Err("E_LINK_CALL_ABI".into());
-            }
-            let result = results[0];
-            let status = results[1];
-            let bad = builder.ins().icmp_imm_s(IntCC::NotEqual, status, 0);
-            let continuation = builder.create_block();
-            builder
-                .ins()
-                .brif(bad, failure, &[BlockArg::Value(status)], continuation, &[]);
-            builder.switch_to_block(continuation);
-            builder.seal_block(continuation);
-            Ok(result)
         }
     }
 }

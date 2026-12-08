@@ -132,7 +132,7 @@ fn lex(text: &str) -> Result<Vec<String>, String> {
             || bytes[i..].starts_with(b">=")
         {
             i += 2;
-        } else if b"(){}[]:,;+-*/=!|^&<>?".contains(&bytes[i]) {
+        } else if b"(){}[]:,;.+-*/=!|^&<>?".contains(&bytes[i]) {
             i += 1;
         } else {
             return Err("E_PIPE_LEX_UNSUPPORTED".into());
@@ -585,7 +585,18 @@ impl Parser {
             Raw::Bool(false)
         } else {
             let name = self.name()?;
-            if self.peek() == "(" {
+            if self.eat(".") {
+                let operation = self.name()?;
+                if name != "Integer" || !matches!(operation.as_str(), "rem" | "mod") {
+                    return Err("E_LINK_INTRINSIC_UNSUPPORTED".into());
+                }
+                self.need("(")?;
+                let lhs = self.expr(0, depth + 1, None)?;
+                self.need(",")?;
+                let rhs = self.expr(0, depth + 1, None)?;
+                self.need(")")?;
+                Raw::Call(format!("Integer.{operation}"), vec![lhs, rhs])
+            } else if self.peek() == "(" {
                 Raw::Call(name, self.args(depth)?)
             } else {
                 Raw::Name(name)
