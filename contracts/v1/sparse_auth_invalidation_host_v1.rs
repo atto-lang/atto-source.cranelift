@@ -57,6 +57,28 @@ impl Cache {
 mod tests {
     use super::*;
     fn cert(cursor:u64)->Certificate {Certificate{generation:1,cursor,issued:10,expires:20,authenticated:true}}
+    #[test] fn recovery_all_scopes_unsigned_boundary() {
+        let keys=[Scope::User(7),Scope::Session(7),Scope::Tenant(7),Scope::Policy(7)];
+        for mask in 0u32..16 {
+            let floors:Vec<_>=keys.iter().enumerate().map(|(i,k)|(*k,if mask&(1<<i)!=0 {u64::MAX} else {1u64<<63})).collect();
+            let versions:[u64;4]=std::array::from_fn(|i|floors[i].1);
+            for omitted in 0..4 {
+                let mut c=Cache::from_snapshot(1,0,4,&floors,true);
+                assert!(!c.apply(1,2,keys[omitted],u64::MAX,true));
+                let partial:Vec<_>=floors.iter().enumerate().filter(|(i,_)|*i!=omitted).map(|(_,v)|*v).collect();
+                assert!(!c.recover(2,0,&partial,true,true,10));
+                let mut rollback=floors.clone();
+                rollback[omitted].1-=1;
+                assert!(!c.recover(2,0,&rollback,true,true,10));
+                assert!(c.recover(2,0,&floors,true,true,10));
+                let fresh=Certificate{generation:2,..cert(0)};
+                let mut stale=versions;
+                stale[omitted]-=1;
+                assert_eq!(c.check([7;4],stale,true,false,fresh,10),Decision::CheckAuthority);
+                assert_eq!(c.check([7;4],versions,true,false,fresh,10),Decision::ClaimsEligible);
+            }
+        }
+    }
     #[test] fn recovery_preserves_floors_and_clock() {
         let key=Scope::User(7);
         let mut c=Cache::from_snapshot(1,1,4,&[(key,2)],true);
