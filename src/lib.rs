@@ -24,6 +24,8 @@ pub mod incremental_native;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub mod incremental_object;
 pub mod isolate;
+/// Checked host-side AoS/SoA/AoSoA physical layout arithmetic. No guest heap ABI.
+pub mod layout;
 /// Bounded lifetime host solver; not guest admission.
 pub mod lifetime_regions_v1;
 pub mod sha256;
@@ -79,3 +81,9 @@ mod namespace_provider;
 pub use namespace_provider::{
     compile_arity as compile_namespace_provider, compile_qualified as compile_qualified_provider,
 };
+
+/// Trusted host owner-backed scalar storage, not guest lowering.
+pub mod owner_storage_v1;
+
+/// Fixed trusted-host AOT cell kernels; not arbitrary guest pointer admission.
+pub mod owner_storage_aot_v1;

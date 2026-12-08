@@ -306,7 +306,11 @@ mod tests {
                             one_hop |= bits;
                         }
                     }
-                    assert_eq!(actual[i], mask(expected), "graph={graph} labels={labels} root={i}");
+                    assert_eq!(
+                        actual[i],
+                        mask(expected),
+                        "graph={graph} labels={labels} root={i}"
+                    );
                     assert_eq!(actual[i].requires_resumable_frame(), expected != 0);
                     assert_eq!(actual[i].requires_suspend_annotation(), expected & 1 != 0);
                     assert_eq!(actual[i].safe_with_exclusive_loan(), expected == 0);
@@ -372,14 +376,14 @@ mod tests {
                 })
                 .collect();
 
-            for i in 0..4 {
-                reachable[i][i] = true;
+            for (i, row) in reachable.iter_mut().enumerate() {
+                row[i] = true;
             }
             let mut edge = 0usize;
-            for from in 0..4 {
-                for to in (from + 1)..4 {
+            for (from, row) in reachable.iter_mut().enumerate() {
+                for cell in row.iter_mut().skip(from + 1) {
                     if graph & (1 << edge) != 0 {
-                        reachable[from][to] = true;
+                        *cell = true;
                     }
                     edge += 1;
                 }
@@ -416,7 +420,7 @@ mod tests {
                             expected |= bits;
                         }
                         // A one-hop approximation must fail on nontrivial paths.
-                        if nodes[i].calls.iter().any(|target| *target == Some(j)) {
+                        if nodes[i].calls.contains(&Some(j)) {
                             one_hop |= bits;
                         }
                     }
@@ -426,10 +430,7 @@ mod tests {
                         "four-node DAG graph={graph} labels={labels} root={i}"
                     );
                     assert_eq!(actual[i].requires_resumable_frame(), expected != 0);
-                    assert_eq!(
-                        actual[i].requires_suspend_annotation(),
-                        expected & 1 != 0
-                    );
+                    assert_eq!(actual[i].requires_suspend_annotation(), expected & 1 != 0);
                     assert_eq!(actual[i].safe_with_exclusive_loan(), expected == 0);
                     one_hop_counterexamples += usize::from(one_hop != expected);
                     checked += 1;
@@ -463,5 +464,4 @@ mod tests {
             "four-node oracle must reject one-hop inference"
         );
     }
-
 }

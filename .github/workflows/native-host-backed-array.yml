@@ -23,10 +23,10 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
-          test "$(git hash-object 'src/frontend.rs')" = 15ab204df360e89effd331011d0a895287fa9041
+          test "$(git hash-object 'src/frontend.rs')" = b3e8e802cfc8b40c18c1c6ab45bb676440670eca
           test "$(git hash-object 'src/frontend/sequence_native.rs')" = 4e29087d59b5b6f324f97660be645bd9e86404d4
           test "$(git hash-object 'src/sequence_native.rs')" = 692c1a71cdfb9890334802d589e7c94094e5d060
-          test "$(git hash-object 'src/main.rs')" = 858288466fdf10ab34ddd193c3bbf386fb5f1bea
+          test "$(git hash-object 'src/main.rs')" = 24fa7f6eb19edb16af0e4f75af4172453dc06efc
           test "$(git hash-object 'verification/growing-array-host-backed-driver.cpp')" = ab3715818a396e858c1377764790804453c1e912
           test "$(git hash-object 'verification/growing-array-host-backed-v1.atto')" = 5920a3c1a3822cb42422e77bc42318474df51a91
           git init -q "$RUNNER_TEMP/native"

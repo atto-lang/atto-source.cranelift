@@ -745,8 +745,9 @@ impl<'a> Quantities<'a> {
                 true,
             );
         }
-        // Named signed-integer intrinsics are admitted in the bounded
-        // private-helper grammar using the same typed Expr nodes as main.
+        // Named signed-integer intrinsics are also accepted inside the
+        // bounded private-helper grammar. Keep this on the same typed Expr IR
+        // as the main frontend so helper argument remapping cannot erase it.
         if self.p.current == Token::Word("Integer") && self.p.next_significant_is(b'.') {
             self.p.next()?;
             self.p.expect(Token::Punct(b'.'))?;
@@ -767,7 +768,11 @@ impl<'a> Quantities<'a> {
                 return Err("E_VERIFY_UNPROVEN: named integer divisor may be zero".into());
             }
             let range = if operation == "mod" {
-                Range { lo: 0, hi: i64::MAX, holes: 0 }
+                Range {
+                    lo: 0,
+                    hi: i64::MAX,
+                    holes: 0,
+                }
             } else {
                 Range::FULL
             };

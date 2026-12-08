@@ -1,0 +1,30 @@
+name: Parking worklist invariant proof
+on:
+  pull_request:
+    paths:
+      - 'formal/ParkingWorklistInvariants.smt2'
+      - '.github/workflows/parking-worklist-invariants.yml'
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify source and execute proof
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/ParkingWorklistInvariants.smt2)" = "ed352051434bd64ca137c7cb831726e0ec470d11"
+          sudo apt-get update
+          sudo apt-get install -y z3
+          z3 -version
+          z3 formal/ParkingWorklistInvariants.smt2 > actual.txt
+          cat actual.txt
+          printf '%s\n' unsat unsat unsat unsat unsat unsat sat sat > expected.txt
+          diff -u expected.txt actual.txt
