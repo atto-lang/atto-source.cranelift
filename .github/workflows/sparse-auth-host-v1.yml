@@ -2,6 +2,7 @@ name: Sparse auth invalidation host reference
 on:
   pull_request:
     paths:
+      - 'contracts/v1/auth_u64_storage_v1.rs'
       - 'contracts/v1/*uth*'
       - '.github/workflows/sparse-auth-host-v1.yml'
   push:
@@ -26,3 +27,8 @@ jobs:
           set -euo pipefail
           rustc --edition=2021 --test -D warnings contracts/v1/sparse_auth_invalidation_host_v1.rs -o /tmp/auth-v1
           /tmp/auth-v1
+      - name: Execute canonical unsigned storage codec
+        run: |
+          set -euo pipefail
+          rustc --edition=2021 --test -D warnings contracts/v1/auth_u64_storage_v1.rs -o /tmp/auth-codec
+          /tmp/auth-codec
