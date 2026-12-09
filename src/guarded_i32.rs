@@ -284,10 +284,22 @@ impl<'a> Parser<'a> {
         })
     }
 }
+fn scale_thresholds(factor: i32) -> Option<(i64, i64, i64)> {
+    if factor < 2 || factor & (factor - 1) != 0 {
+        return None;
+    }
+    let f = i64::from(factor);
+    Some((
+        i64::from(i32::MIN) / f,
+        i64::from(i32::MAX) / f,
+        i64::from(factor.trailing_zeros()),
+    ))
+}
 fn expression(
     b: &mut FunctionBuilder<'_>,
     e: &Expr,
     vars: &BTreeMap<String, Value>,
+    optimize_scale: bool,
 ) -> Result<Value> {
     Ok(match e {
         Expr::Const(v) => b.ins().iconst(types::I32, i64::from(*v)),
@@ -295,15 +307,31 @@ fn expression(
             .get(n)
             .ok_or_else(|| error("unresolved lowering name"))?,
         Expr::Neg(a) => {
-            let v = expression(b, a, vars)?;
+            let v = expression(b, a, vars, optimize_scale)?;
             let z = b.ins().iconst(types::I32, 0);
             let (out, ov) = b.ins().ssub_overflow(z, v);
             b.ins().trapnz(ov, TrapCode::INTEGER_OVERFLOW);
             out
         }
         Expr::Binary(op, a, c) => {
-            let lhs = expression(b, a, vars)?;
-            let rhs = expression(b, c, vars)?;
+            let lhs = expression(b, a, vars, optimize_scale)?;
+            let rhs = expression(b, c, vars, optimize_scale)?;
+            if optimize_scale && *op == b'*' {
+                let candidate = match (a.as_ref(), c.as_ref()) {
+                    (Expr::Name(_), Expr::Const(f)) => Some((lhs, *f)),
+                    (Expr::Const(f), Expr::Name(_)) => Some((rhs, *f)),
+                    _ => None,
+                };
+                if let Some((operand, factor)) = candidate {
+                    if let Some((lo, hi, shift)) = scale_thresholds(factor) {
+                        let low = b.ins().icmp_imm(IntCC::SignedLessThan, operand, lo);
+                        b.ins().trapnz(low, TrapCode::INTEGER_OVERFLOW);
+                        let high = b.ins().icmp_imm(IntCC::SignedGreaterThan, operand, hi);
+                        b.ins().trapnz(high, TrapCode::INTEGER_OVERFLOW);
+                        return Ok(b.ins().ishl_imm(operand, shift));
+                    }
+                }
+            }
             let (out, ov) = match op {
                 b'+' => b.ins().sadd_overflow(lhs, rhs),
                 b'-' => b.ins().ssub_overflow(lhs, rhs),
@@ -324,8 +352,8 @@ fn condition(
 ) -> Result<()> {
     match c {
         Cond::Compare(cc, a, d) => {
-            let x = expression(b, a, vars)?;
-            let y = expression(b, d, vars)?;
+            let x = expression(b, a, vars, false)?;
+            let y = expression(b, d, vars, false)?;
             let v = b.ins().icmp(*cc, x, y);
             b.ins().brif(v, yes, &[], no, &[]);
         }
@@ -347,6 +375,22 @@ fn condition(
     Ok(())
 }
 pub fn emit(source: &str, static_admission: bool) -> Result<Vec<u8>> {
+    emit_profile(source, static_admission, false)
+}
+
+/// Separate experimental statically admitted profile. Runtime traps remain.
+pub fn emit_scale(source: &str) -> Result<Vec<u8>> {
+    emit_profile(source, true, true)
+}
+
+fn emit_profile(
+    source: &str,
+    static_admission: bool,
+    optimize_scale: bool,
+) -> Result<Vec<u8>> {
+    if optimize_scale && !static_admission {
+        return Err(error("strength reduction requires static admission"));
+    }
     let p = Parser {
         tokens: tokenize(source)?,
         at: 0,
@@ -383,7 +427,7 @@ pub fn emit(source: &str, static_admission: bool) -> Result<Vec<u8>> {
         let mut vars = BTreeMap::new();
         vars.insert(p.param, b.block_params(entry)[0]);
         for (n, e) in p.locals {
-            let v = expression(&mut b, &e, &vars)?;
+            let v = expression(&mut b, &e, &vars, optimize_scale)?;
             vars.insert(n, v);
         }
         if let Some((c, e)) = p.guard {
@@ -392,12 +436,12 @@ pub fn emit(source: &str, static_admission: bool) -> Result<Vec<u8>> {
             condition(&mut b, &c, &vars, yes, no)?;
             b.switch_to_block(yes);
             b.seal_block(yes);
-            let v = expression(&mut b, &e, &vars)?;
+            let v = expression(&mut b, &e, &vars, optimize_scale)?;
             b.ins().return_(&[v]);
             b.switch_to_block(no);
             b.seal_block(no);
         }
-        let v = expression(&mut b, &p.tail, &vars)?;
+        let v = expression(&mut b, &p.tail, &vars, optimize_scale)?;
         b.ins().return_(&[v]);
         b.finalize(module.target_config());
     }
