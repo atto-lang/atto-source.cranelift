@@ -267,24 +267,37 @@ mod tests {
         impl Drop for Cleanup { fn drop(&mut self) { let _=fs::remove_dir_all(&self.0); } }
         let _cleanup=Cleanup(dir.clone());
         let clang=std::env::var_os("CLANG").unwrap_or_else(||"clang".into());
-        let cases:[(&str,i32,i64);16]=[
-            ("42",0,42),
-            ("4294967298",0,4294967298),
-            ("0-9223372036854775807-1",0,i64::MIN),
-            ("9223372036854775807",0,i64::MAX),
-            ("(0-7)/3",0,-2),
-            ("(0-7)*(0-3)",0,21),
-            ("9223372036854775807+1",1,0),
-            ("(0-9223372036854775807-1)-1",1,0),
-            ("9223372036854775807*2",1,0),
-            ("(0-9223372036854775807-1)/(0-1)",1,0),
-            ("0-(0-9223372036854775807-1)",1,0),
-            ("1/0",2,0),
-            ("0/0",2,0),
-            ("(9223372036854775807+1)/0",1,0),
-            ("(1/0)+(9223372036854775807+1)",2,0),
-            ("(9223372036854775807+1)+(1/0)",1,0),
-        ];
+        // Vendored, byte-identical projection of conformance PR #1739.
+        // No network dependency or new parser crate in the compiler tests.
+        let fixture = include_str!("../verification/foreign-source/portable-checked-scalar-v1.tsv");
+        let mut rows = fixture.lines();
+        assert_eq!(rows.next(), Some("# atto.portable-checked-scalar.v1"));
+        assert_eq!(rows.next(), Some("# source JSON git blob: 2cf341a159d9873ab48d032b6954038256b5ed90"));
+        assert_eq!(rows.next(), Some("id\texpression\tstatus\tvalue"));
+        let mut cases = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let mut counts = [0usize; 3];
+        for (index, row) in rows.enumerate() {
+            let fields: Vec<_> = row.split('\t').collect();
+            assert_eq!(fields.len(), 4, "malformed fixture row {index}");
+            assert_eq!(fields[0], format!("scalar-{:02}", index + 1));
+            let expr = fields[1];
+            assert!(!expr.is_empty() && expr.len() <= 1024 &&
+                expr.bytes().all(|b| b.is_ascii_digit() || b" +-*/()".contains(&b)));
+            assert!(seen.insert(expr), "duplicate expression");
+            let status: i32 = fields[2].parse().expect("canonical status");
+            assert!((0..=2).contains(&status));
+            let value: i64 = if status == 0 {
+                fields[3].parse().expect("canonical signed value")
+            } else {
+                assert_eq!(fields[3], "-");
+                0
+            };
+            counts[status as usize] += 1;
+            cases.push((expr, status, value));
+        }
+        assert_eq!(counts, [6, 7, 3]);
+        assert_eq!(cases.len(), 16);
         let name=qualified_symbol("pkg","1.0.0","billing","value",0).unwrap()
             .strip_suffix("_i64a0").unwrap().to_owned()+"_portable_i64a0";
         let mut checks=0;
