@@ -14,7 +14,7 @@ pub struct LocalityStats {
     pub forced_fifo: u64,
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub struct LocalityBudget {
     bypasses: u8,
     stats: LocalityStats,
