@@ -1,6 +1,6 @@
 // Candidate composition of two actual library imports, not an allocator or writer.
-import module growth from "atto.alloc/budget_growth_v2";
-import module html_width from "atto.std/html_text_width_v1";
+import module budget_growth_v2 from "atto.alloc/budget_growth_v2";
+import module html_text_width_v1 from "atto.std/html_text_width_v1";
 
 fnc reserve_pair(int len, int cap, int lim, int total, int other, int x, int y): int {
   if len < 0 then return -1; fi
@@ -10,11 +10,11 @@ fnc reserve_pair(int len, int cap, int lim, int total, int other, int x, int y):
   if total < other then return -1; fi
   let budget: int = total - other;
   if budget < cap then return -1; fi
-  let first: int = html_width.checked_step(len, lim, x);
+  let first: int = html_text_width_v1.checked_step(len, lim, x);
   if first < 0 then return -1; fi
-  let second: int = html_width.checked_step(first, lim, y);
+  let second: int = html_text_width_v1.checked_step(first, lim, y);
   if second < 0 then return -1; fi
-  return growth.plan(len, cap, second - len, lim, budget);
+  return budget_growth_v2.plan(len, cap, second - len, lim, budget);
 }
 
 pub fnc main(): int {

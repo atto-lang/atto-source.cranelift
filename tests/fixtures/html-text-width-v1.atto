@@ -1,38 +1,38 @@
 // Candidate public imports: real guest execution required.
-import module utf8 from "atto.core/utf8_width_v1";
-import module html_width from "atto.std/html_text_width_v1";
+import module utf8_width_v1 from "atto.core/utf8_width_v1";
+import module html_text_width_v1 from "atto.std/html_text_width_v1";
 
 pub fnc main(): int {
-  if utf8.scalar_width(-1) != -1 then return 1; fi
-  if utf8.scalar_width(0) != 1 then return 2; fi
-  if utf8.scalar_width(127) != 1 then return 3; fi
-  if utf8.scalar_width(128) != 2 then return 4; fi
-  if utf8.scalar_width(2047) != 2 then return 5; fi
-  if utf8.scalar_width(2048) != 3 then return 6; fi
-  if utf8.scalar_width(55295) != 3 then return 7; fi
-  if utf8.scalar_width(55296) != -1 then return 8; fi
-  if utf8.scalar_width(57343) != -1 then return 9; fi
-  if utf8.scalar_width(57344) != 3 then return 10; fi
-  if utf8.scalar_width(65536) != 4 then return 11; fi
-  if utf8.scalar_width(1114111) != 4 then return 12; fi
-  if utf8.scalar_width(1114112) != -1 then return 13; fi
-  if html_width.octet_width(0) != 3 then return 14; fi
-  if html_width.octet_width(34) != 6 then return 15; fi
-  if html_width.octet_width(38) != 5 then return 16; fi
-  if html_width.octet_width(39) != 5 then return 17; fi
-  if html_width.octet_width(60) != 4 then return 18; fi
-  if html_width.octet_width(62) != 4 then return 19; fi
-  if html_width.octet_width(255) != 1 then return 20; fi
-  if html_width.octet_width(256) != -1 then return 21; fi
-  if html_width.checked_step(7, 13, 34) != 13 then return 22; fi
-  if html_width.checked_step(7, 12, 34) != -1 then return 23; fi
-  if html_width.checked_step(-1, 4, 65) != -1 then return 24; fi
-  if html_width.checked_step(0, -1, 65) != -1 then return 25; fi
-  if html_width.checked_step(0, 8, -1) != -1 then return 26; fi
-  if html_width.checked_step(9223372036854775806, 9223372036854775807, 65) != 9223372036854775807 then return 27; fi
-  if html_width.checked_step(9223372036854775806, 9223372036854775807, 38) != -1 then return 28; fi
-  if utf8.is_octet(-1) then return 29; fi
-  if !utf8.is_octet(255) then return 30; fi
-  if utf8.is_octet(256) then return 31; fi
+  if utf8_width_v1.scalar_width(-1) != -1 then return 1; fi
+  if utf8_width_v1.scalar_width(0) != 1 then return 2; fi
+  if utf8_width_v1.scalar_width(127) != 1 then return 3; fi
+  if utf8_width_v1.scalar_width(128) != 2 then return 4; fi
+  if utf8_width_v1.scalar_width(2047) != 2 then return 5; fi
+  if utf8_width_v1.scalar_width(2048) != 3 then return 6; fi
+  if utf8_width_v1.scalar_width(55295) != 3 then return 7; fi
+  if utf8_width_v1.scalar_width(55296) != -1 then return 8; fi
+  if utf8_width_v1.scalar_width(57343) != -1 then return 9; fi
+  if utf8_width_v1.scalar_width(57344) != 3 then return 10; fi
+  if utf8_width_v1.scalar_width(65536) != 4 then return 11; fi
+  if utf8_width_v1.scalar_width(1114111) != 4 then return 12; fi
+  if utf8_width_v1.scalar_width(1114112) != -1 then return 13; fi
+  if html_text_width_v1.octet_width(0) != 3 then return 14; fi
+  if html_text_width_v1.octet_width(34) != 6 then return 15; fi
+  if html_text_width_v1.octet_width(38) != 5 then return 16; fi
+  if html_text_width_v1.octet_width(39) != 5 then return 17; fi
+  if html_text_width_v1.octet_width(60) != 4 then return 18; fi
+  if html_text_width_v1.octet_width(62) != 4 then return 19; fi
+  if html_text_width_v1.octet_width(255) != 1 then return 20; fi
+  if html_text_width_v1.octet_width(256) != -1 then return 21; fi
+  if html_text_width_v1.checked_step(7, 13, 34) != 13 then return 22; fi
+  if html_text_width_v1.checked_step(7, 12, 34) != -1 then return 23; fi
+  if html_text_width_v1.checked_step(-1, 4, 65) != -1 then return 24; fi
+  if html_text_width_v1.checked_step(0, -1, 65) != -1 then return 25; fi
+  if html_text_width_v1.checked_step(0, 8, -1) != -1 then return 26; fi
+  if html_text_width_v1.checked_step(9223372036854775806, 9223372036854775807, 65) != 9223372036854775807 then return 27; fi
+  if html_text_width_v1.checked_step(9223372036854775806, 9223372036854775807, 38) != -1 then return 28; fi
+  if utf8_width_v1.is_octet(-1) then return 29; fi
+  if !utf8_width_v1.is_octet(255) then return 30; fi
+  if utf8_width_v1.is_octet(256) then return 31; fi
   return 0;
 }
