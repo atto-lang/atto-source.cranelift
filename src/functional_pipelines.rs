@@ -14,6 +14,28 @@ pub(crate) fn parse_cli_linked_native(source: &str) -> Result<(Vec<Fn>, bool), S
     Parser::new(source, LINKED_MAX_ARITY)?.parse_with_source_route()
 }
 
+pub(crate) fn requires_overflow_recovery(functions: &[Fn]) -> bool {
+    functions.iter().any(|f| matches!(&f.result, Raw::Call(name, _) if name == OVERFLOW_REGION))
+}
+
+// Select the complete, tokenized terminal overflow profile. No fallback after
+// selection; no import graph, generic or tuple/named-AOT expansion is granted.
+pub(crate) fn parse_cli_overflow_linked_native(source: &str) -> Result<Option<Vec<Fn>>, String> {
+    validate_source_envelope(source)?;
+    let tokens = match lex(source) {
+        Ok(tokens) => tokens,
+        Err(_) => return Ok(None),
+    };
+    if !tokens.iter().any(|t| t == "try") {
+        return Ok(None);
+    }
+    let (functions, source_tuple_or_named) = Parser::new(source, LINKED_MAX_ARITY)?.parse_with_source_route()?;
+    if source_tuple_or_named || !requires_overflow_recovery(&functions) {
+        return Err("E_LINK_OVERFLOW_PROFILE".into());
+    }
+    Ok(Some(functions))
+}
+
 // Select only the bounded closed multi-function conditional-return profile.
 // Lexical tokens (not substring counts) distinguish the actual markers from
 // comments. Once selected, parse/validate/emit errors must not fall back.
