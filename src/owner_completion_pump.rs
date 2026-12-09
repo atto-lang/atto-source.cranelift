@@ -132,8 +132,14 @@ impl OwnerCompletionPump {
         if thread::current().id() != self.owner { return Ok(Outcome::Foreign); }
         let s = self.state.lock().map_err(|_| Error::Poisoned)?;
         if s.active { return Ok(Outcome::Busy); }
-        let (mut s, _) = self.changed.wait_timeout_while(s, timeout,
-            |s| s.queued == 0 && !(s.sealed && s.live == 0)).map_err(|_| Error::Poisoned)?;
+        // Retain the monitor throughout predicate inspection and dispatch.
+        // No clock/wait call for already-ready work, a sealed drain, or a zero-timeout poll.
+        let mut s = if s.queued != 0 || (s.sealed && s.live == 0) || timeout.is_zero() {
+            s
+        } else {
+            self.changed.wait_timeout_while(s, timeout,
+                |s| s.queued == 0 && !(s.sealed && s.live == 0)).map_err(|_| Error::Poisoned)?.0
+        };
         if s.queued == 0 {
             return Ok(if s.sealed && s.live == 0 { Outcome::Drained } else { Outcome::Timeout });
         }
@@ -377,6 +383,30 @@ mod tests {
         assert_eq!(digest,0x58e4eb32c7fc0937);
         println!("RUST_OWNER_DIFFERENTIAL_PASS decisions=65536 scenarios=128");
         println!("ATTO_OWNER_TRACE_V1_PASS decisions=65536 digest={digest:016x}");
+    }
+
+    #[test]
+    fn immediate_dispatch_predicate() {
+        let p=OwnerCompletionPump::new(2).unwrap();
+        let no=|_|panic!("unexpected callback");
+        assert_eq!(p.run_one(Duration::ZERO,no).unwrap(),Outcome::Timeout);
+        let a=p.reserve().unwrap().unwrap();
+        assert_eq!(p.run_one(Duration::ZERO,no).unwrap(),Outcome::Timeout);
+        assert!(p.complete(&a,19).unwrap());
+        for timeout in [Duration::ZERO,Duration::MAX] {
+            assert_eq!(p.run_one(timeout,|v|assert_eq!(v,19)).unwrap(),Outcome::Ran);
+            let b=p.reserve().unwrap().unwrap();assert!(p.complete(&b,19).unwrap());
+        }
+        p.seal().unwrap();
+        assert_eq!(p.run_one(Duration::MAX,|v|assert_eq!(v,19)).unwrap(),Outcome::Ran);
+        assert_eq!(p.run_one(Duration::MAX,no).unwrap(),Outcome::Drained);
+        let q=OwnerCompletionPump::new(1).unwrap();
+        let t=q.reserve().unwrap().unwrap();q.seal().unwrap();
+        assert_eq!(q.run_one(Duration::ZERO,no).unwrap(),Outcome::Timeout);
+        thread::scope(|scope|{
+            scope.spawn(||{assert!(q.cancel(&t).unwrap());});
+            assert_eq!(q.run_one(WAIT,no).unwrap(),Outcome::Drained);
+        });
     }
 
 }
