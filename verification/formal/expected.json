@@ -1,4 +1,20 @@
 {
+  "checked-i32-widened-interval-arithmetic.smt2": {
+    "blob": "d1fc755f8d412ce3c78addb463bdfc9361cdf239",
+    "unsat": 6,
+    "sat": 3,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
   "checked-parameter-update-v1.smt2": {
     "blob": "81233b1f2f86546e96ad13b24858faf8253dd721",
     "unsat": 6,
