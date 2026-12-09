@@ -1,0 +1,9 @@
+define class Box as
+  pub let int value = 0;
+end
+fnc bad(): void {
+  val Box box = new Box();
+  val borrow Box loan = borrow! box;
+  val callback = || -> loan.value;
+  return;
+}

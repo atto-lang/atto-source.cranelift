@@ -1,0 +1,3 @@
+# Spin callback capability baseline
+
+Public shared conformance #1637 head 91eb0dcaa993129325b92f0dc119c43924981749; all five source blobs unchanged. Existing tests/borrow_admission.rs establishes a stage-0 class declaration limitation. This independent candidate records that boundary across three actual CLI modes and executes a scalar positive control. No artifact and no source modification required on unsupported cases. Changes in capability fail this baseline and require new explicit semantic tests, not silently accepting them as parity. It is intentionally NOT a semantic borrow check or native shared guest qualification. Existing #819 concerns budget-aware allocation, not callback loans. No production code changed. NOT_EXECUTED at authoring.
