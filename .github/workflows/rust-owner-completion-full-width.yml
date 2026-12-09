@@ -1,0 +1,30 @@
+name: Rust full-width owner completion free index
+on:
+  pull_request:
+    paths:
+      - 'src/owner_completion_pump.rs'
+      - '.github/workflows/rust-owner-completion-full-width.yml'
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Execute exact revision
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          for opt in 0 3; do
+            rustc --edition=2021 --test -D warnings -C opt-level="$opt" src/owner_completion_pump.rs -o "$RUNNER_TEMP/pump"
+            timeout 90 "$RUNNER_TEMP/pump" --nocapture | tee "$RUNNER_TEMP/result"
+            grep -F '4 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/result"
+            grep -Fx 'RUST_OWNER_FREE_INDEX_PASS reservations=65536 boundary_cases=3' "$RUNNER_TEMP/result"
+          done
+          git diff --exit-code HEAD --
