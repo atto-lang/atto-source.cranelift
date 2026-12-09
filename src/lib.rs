@@ -90,3 +90,6 @@ pub mod owner_storage_aot_v1;
 
 /// Bounded host-locality selection and diagnostic counters.
 pub mod locality_budget;
+
+/// Fixed-capacity ready-slot list for serialized owner-lane dispatch.
+pub mod ready_slots;
