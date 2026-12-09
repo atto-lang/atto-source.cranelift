@@ -1,5 +1,5 @@
 // Shared checked per-function Cranelift IR construction.
-use crate::functional_pipelines::{Fn as ScalarFn, NAMED_STAGE, Raw, ScalarType, ShiftOp};
+use crate::functional_pipelines::{Fn as ScalarFn, NAMED_STAGE, Raw, ScalarType, ShiftOp, OVERFLOW_REGION};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::instructions::BlockArg;
 use cranelift_codegen::ir::{AbiParam, Block, FuncRef, InstBuilder, MemFlagsData, Value, types};
@@ -180,6 +180,15 @@ fn inspect_expression(
             Ok(y)
         }
         Raw::Call(target, args) => {
+            if target == OVERFLOW_REGION {
+                if depth != 0 || !matches!(args.as_slice(), [_, Raw::Literal(_)]) {
+                    return Err("E_LINK_OVERFLOW_REGION_SHAPE".into());
+                }
+                if child(&args[0])? != Int {
+                    return Err("E_LINK_OVERFLOW_REGION_TYPE".into());
+                }
+                return Ok(Int);
+            }
             // Non-callable lexical names must not fall through to an ordinary
             // declaration or the intrinsic solely because the spelling matches.
             if matches!(target.as_str(), "And" | "Or" | "Xor") && scope.contains_key(target) {
@@ -309,6 +318,10 @@ fn validate_named_graph(program: &[ScalarFn]) -> Result<bool, String> {
 
 // Keep the typed dependency inventory from the same validation pass.
 pub(crate) fn validate_direct_calls(program: &[ScalarFn]) -> Result<Vec<Vec<String>>, String> {
+    validate_direct_calls_with_entry(program, false)
+}
+
+fn validate_direct_calls_with_entry(program: &[ScalarFn], object_entry: bool) -> Result<Vec<Vec<String>>, String> {
     if program.is_empty() || program.len() > MAX_FUNCTIONS {
         return Err("E_LINK_FUNCTION_BUDGET".into());
     }
@@ -329,7 +342,10 @@ pub(crate) fn validate_direct_calls(program: &[ScalarFn]) -> Result<Vec<Vec<Stri
     if program[*main].return_type != ScalarType::Int {
         return Err("E_LINK_MAIN_TYPE".into());
     }
-    if !program[*main].params.is_empty() {
+    let entry = &program[*main];
+    if !entry.params.is_empty()
+        && (!object_entry || entry.params.len() > 4 || entry.param_types.iter().any(|t| *t != ScalarType::Int))
+    {
         return Err("E_LINK_MAIN_ARITY".into());
     }
     let mut edges = Vec::with_capacity(program.len());
@@ -343,6 +359,9 @@ pub(crate) fn validate_direct_calls(program: &[ScalarFn]) -> Result<Vec<Vec<Stri
         }
         let mut dependencies = Vec::new();
         for (name, init) in &func.locals {
+            if matches!(init, Raw::Call(name, _) if name == OVERFLOW_REGION) {
+                return Err("E_LINK_OVERFLOW_REGION_SCOPE".into());
+            }
             let ty = inspect_expression(
                 init,
                 &scope,
@@ -555,6 +574,31 @@ fn emit_expr(
             Ok(value)
         }
         Raw::Call(name, arguments) => {
+            if name == OVERFLOW_REGION {
+                let [protected, Raw::Literal(fallback)] = arguments.as_slice() else {
+                    return Err("E_LINK_OVERFLOW_REGION_SHAPE".into());
+                };
+                if depth != 0 { return Err("E_LINK_OVERFLOW_REGION_SCOPE".into()); }
+                let local_failure = builder.create_block();
+                builder.append_block_param(local_failure, types::I32);
+                let recovered = builder.create_block();
+                let merge = builder.create_block();
+                builder.append_block_param(merge, types::I64);
+                let result = emit_expr(protected, builder, scope, refs, local_failure, depth + 1)?;
+                builder.ins().jump(merge, &[BlockArg::Value(result)]);
+                builder.switch_to_block(local_failure);
+                builder.seal_block(local_failure);
+                let status = builder.block_params(local_failure)[0];
+                let overflow = builder.ins().icmp_imm_s(IntCC::Equal, status, 1);
+                builder.ins().brif(overflow, recovered, &[], failure, &[BlockArg::Value(status)]);
+                builder.switch_to_block(recovered);
+                builder.seal_block(recovered);
+                let value = builder.ins().iconst(types::I64, *fallback);
+                builder.ins().jump(merge, &[BlockArg::Value(value)]);
+                builder.switch_to_block(merge);
+                builder.seal_block(merge);
+                return Ok(builder.block_params(merge)[0]);
+            }
             if matches!(name.as_str(), "And" | "Or" | "Xor") && scope.contains_key(name) {
                 return Err("E_LINK_BOOLEAN_SHADOW".into());
             }
