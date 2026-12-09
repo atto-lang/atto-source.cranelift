@@ -1,0 +1,49 @@
+name: Composed wake lanes native host qualification
+on:
+  pull_request:
+    paths:
+      - 'src/wake_lanes_host.rs'
+      - 'src/ready_lanes_host.rs'
+      - 'src/pending_index_host.rs'
+      - 'src/lib.rs'
+      - 'verification/wake_lanes_host_tests.rs'
+      - 'formal/verify_wake_adapter_correspondence.mjs'
+      - '.github/workflows/wake-lanes-host.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
+      - name: Execute exact-head model and native adapter tests
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
+          REPO_ID: ${{ github.repository_id }}
+        run: |
+          set -euo pipefail
+          test "$HEAD_REPO_ID" = "$REPO_ID"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object --no-filters src/wake_lanes_host.rs)" = 1f896dac1f640514fdbe6a520ad4d39c104c87c4
+          test "$(git hash-object --no-filters src/ready_lanes_host.rs)" = 44b4681d402afe00c098400c5d799f558809fb3a
+          test "$(git hash-object --no-filters src/pending_index_host.rs)" = 1fb053219cb5c0df90e092379694533640291d64
+          test "$(git hash-object --no-filters verification/wake_lanes_host_tests.rs)" = 76486162a9479017179b0191adc6e5a1d4af1991
+          test "$(git hash-object --no-filters formal/verify_wake_adapter_correspondence.mjs)" = 31c4b1d96291b9bc036b72c8c9b0fe8681c4b9f2
+          timeout 180 node formal/verify_wake_adapter_correspondence.mjs | tee "$RUNNER_TEMP/wake-model.json"
+          grep -Fx '{"scope":"SERIALIZED_ADAPTER_QUEUE_CORRESPONDENCE","states":9709,"transitions":1048572,"checks":7340004,"mutants":{"dropPending":810,"premature":2400,"skipService":3660,"stale":43196}}' "$RUNNER_TEMP/wake-model.json"
+          for opt in 0 3; do
+            rustc --edition=2021 -D warnings -C opt-level="$opt" --test verification/wake_lanes_host_tests.rs -o "$RUNNER_TEMP/wake"
+            timeout 120 "$RUNNER_TEMP/wake" --test-threads=1
+          done
+          cargo check --locked --lib
+          cargo test --locked --lib wake_lanes_host::tests -- --test-threads=1
+          test -z "$(git status --porcelain --untracked-files=all)"
