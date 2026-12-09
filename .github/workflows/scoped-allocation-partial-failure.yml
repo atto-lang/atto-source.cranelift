@@ -59,5 +59,39 @@ jobs:
           clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -pthread -I"$h" verification/scoped-allocation-partial-failure.cpp -o "$RUNNER_TEMP/partial-san"
           "$RUNNER_TEMP/partial-san" | tee "$RUNNER_TEMP/partial-san.log"
           grep -Fx 'PARTIAL_ALLOCATION_ACTUAL_PASS cases=192 attempts=320 releases=192 denied=128' "$RUNNER_TEMP/partial-san.log"
+          python3 - "$h" <<'PY'
+          from pathlib import Path
+          import resource, shutil, signal, subprocess, sys, tempfile
+          resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+          headers = Path(sys.argv[1])
+          scope = (headers / "MultiPoolScopedAllocationV1.hpp").read_text()
+          ledger = (headers / "MultiPoolReservationLedgerV1.hpp").read_text()
+          mutations = [
+              ("early_refund", "scope",
+               "        for (auto& p : ptrs_) if (p) backing_.release(std::exchange(p, nullptr));\n        // The ledger is debited until every allocation has been relinquished.\n        if (!ledger_.acknowledge_reclaim(*receipt_)) std::terminate();",
+               "        if (!ledger_.acknowledge_reclaim(*receipt_)) std::terminate();\n        for (auto& p : ptrs_) if (p) backing_.release(std::exchange(p, nullptr));"),
+              ("skip_first_release", "scope",
+               "for (auto& p : ptrs_) if (p) backing_.release(std::exchange(p, nullptr));",
+               "for (std::size_t i = 1; i < Pools; ++i) if (ptrs_[i]) backing_.release(std::exchange(ptrs_[i], nullptr));"),
+              ("omit_second_capacity", "ledger",
+               "if (*request[i] > cap_[i] - used_[i]) return std::nullopt;",
+               "if (i == 0 && *request[i] > cap_[i] - used_[i]) return std::nullopt;"),
+          ]
+          for name, target, old, new in mutations:
+              with tempfile.TemporaryDirectory() as d:
+                  work = Path(d)
+                  source = scope if target == "scope" else ledger
+                  if source.count(old) != 1:
+                      raise SystemExit(f"{name}: missing or ambiguous mutation anchor")
+                  (work / "MultiPoolScopedAllocationV1.hpp").write_text(source.replace(old, new) if target == "scope" else scope)
+                  (work / "MultiPoolReservationLedgerV1.hpp").write_text(source.replace(old, new) if target == "ledger" else ledger)
+                  shutil.copy("verification/scoped-allocation-partial-failure.cpp", work)
+                  subprocess.run(["g++", "-std=c++20", "-O2", "-Wall", "-Wextra", "-Werror", "-pthread", "-I.", "scoped-allocation-partial-failure.cpp", "-o", "test"], cwd=work, check=True, timeout=30)
+                  result = subprocess.run([str(work / "test")], cwd=work, timeout=10, capture_output=True, text=True)
+                  if result.returncode != -signal.SIGABRT:
+                      raise SystemExit(f"{name}: expected assertion abort, got {result.returncode}: {result.stdout!r} {result.stderr!r}")
+                  print("NATIVE_MUTANT_DETECTED", name, result.returncode)
+          print("PARTIAL_ALLOCATION_NATIVE_MUTANTS_PASS mutants=3")
+          PY
           git diff --exit-code HEAD --
           git -C "$RUNNER_TEMP/provider" diff --exit-code HEAD --
