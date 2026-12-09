@@ -41,7 +41,7 @@ fn named_reduction(name: &str, args: &[Raw]) -> Result<Option<Raw>, String> {
 
 // Shared checker/emitter slot plan. Keep operands in lexical order.
 fn bind_actuals<'a>(args: &'a [Raw], formals: &[String]) -> Result<Vec<(&'a Raw, usize)>, String> {
-    if args.len() != formals.len() || args.len() > 8 {
+    if args.len() != formals.len() || args.len() > crate::functional_pipelines::LINKED_MAX_ARITY {
         return Err("E_LINK_CALL_ARITY_OR_ENTRY".into());
     }
     let mut occupied = vec![false; formals.len()];
