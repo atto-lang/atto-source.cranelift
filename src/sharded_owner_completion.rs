@@ -5,7 +5,7 @@
 #[path="owner_completion_pump.rs"]
 pub mod pump;
 pub use pump::{Error,Outcome};
-use std::sync::{Mutex,Condvar,RwLock,atomic::{AtomicBool,AtomicU64,AtomicUsize,Ordering}};
+use std::sync::{Mutex,Condvar,atomic::{AtomicBool,AtomicU64,AtomicUsize,Ordering}};
 use std::thread::{self,ThreadId};
 use std::time::{Duration,Instant};
 
@@ -14,8 +14,10 @@ pub struct ShardedTicket { shard:usize, inner:pump::Ticket }
 pub struct ShardedOwnerCompletion {
     owner:ThreadId,
     shards:Vec<pump::OwnerCompletionPump>,
-    // Read admission covers reserve; write admission seals all shards.
-    admission:RwLock<bool>,
+    // High bit closes admission; lower bits count in-flight reserve calls.
+    // Seal waits for admitted calls before sealing local ledgers.
+    admission:AtomicU64,
+    seal_gate:Mutex<()>,
     // Ready hints are conservative: clear before inspection, re-mark on dispatch.
     ready:AtomicU64,
     all_sealed:AtomicBool,
@@ -26,6 +28,9 @@ pub struct ShardedOwnerCompletion {
     active:AtomicBool,
     cursor:AtomicUsize,
 }
+const CLOSED:u64=1<<63;
+struct Admission<'a>(&'a AtomicU64);
+impl Drop for Admission<'_>{fn drop(&mut self){self.0.fetch_sub(1,Ordering::AcqRel);}}
 struct Active<'a>(&'a AtomicBool);
 impl Drop for Active<'_>{fn drop(&mut self){self.0.store(false,Ordering::Release);}}
 impl ShardedOwnerCompletion {
@@ -34,7 +39,7 @@ impl ShardedOwnerCompletion {
             ||capacities.iter().any(|&n|n==0||n>65536)
             ||capacities.iter().sum::<usize>()>65536{return Err(Error::InvalidCapacity);}
         let shards=capacities.iter().map(|&n|pump::OwnerCompletionPump::new(n)).collect::<Result<Vec<_>,_>>()?;
-        Ok(Self{owner:thread::current().id(),shards,admission:RwLock::new(false),ready:AtomicU64::new(0),all_sealed:AtomicBool::new(false),dirty:AtomicBool::new(false),waiting:AtomicBool::new(false),wait_gate:Mutex::new(()),changed:Condvar::new(),active:AtomicBool::new(false),cursor:AtomicUsize::new(0)})
+        Ok(Self{owner:thread::current().id(),shards,admission:AtomicU64::new(0),seal_gate:Mutex::new(()),ready:AtomicU64::new(0),all_sealed:AtomicBool::new(false),dirty:AtomicBool::new(false),waiting:AtomicBool::new(false),wait_gate:Mutex::new(()),changed:Condvar::new(),active:AtomicBool::new(false),cursor:AtomicUsize::new(0)})
     }
     fn notify(&self)->Result<(),Error>{
         // SeqCst dirty/waiting handshake: either the owner observes dirty after
@@ -46,11 +51,20 @@ impl ShardedOwnerCompletion {
         }
         Ok(())
     }
-    // An invalid route or a full local shard returns None; no cross-shard spill.
+    fn enter_admission(&self)->Option<Admission<'_>>{
+        let mut old=self.admission.load(Ordering::Acquire);
+        loop{
+            if old>=CLOSED-1{return None;} // closed or saturated; never wrap
+            match self.admission.compare_exchange_weak(old,old+1,Ordering::AcqRel,Ordering::Acquire){
+                Ok(_)=>return Some(Admission(&self.admission)),
+                Err(now)=>old=now,
+            }
+        }
+    }
+    // An invalid route, closed admission, saturation or full local shard returns None; no spill.
     pub fn reserve(&self,shard:usize)->Result<Option<ShardedTicket>,Error>{
         let Some(p)=self.shards.get(shard)else{return Ok(None)};
-        let sealed=self.admission.read().map_err(|_|Error::Poisoned)?;
-        if *sealed{return Ok(None)}
+        let Some(_admission)=self.enter_admission()else{return Ok(None)};
         Ok(p.reserve()?.map(|inner|ShardedTicket{shard,inner}))
     }
     pub fn complete(&self,t:&ShardedTicket,value:u64)->Result<bool,Error>{
@@ -64,11 +78,15 @@ impl ShardedOwnerCompletion {
         if accepted{self.notify()?;}Ok(accepted)
     }
     pub fn seal(&self)->Result<(),Error>{
-        let mut sealed=self.admission.write().map_err(|_|Error::Poisoned)?;
-        *sealed=true;
+        let _seal=self.seal_gate.lock().map_err(|_|Error::Poisoned)?;
+        if self.all_sealed.load(Ordering::Acquire){return Ok(());}
+        self.admission.fetch_or(CLOSED,Ordering::AcqRel);
+        // Cold-path drain: a stalled admitted producer can delay seal.
+        // No fairness or bounded wall-clock seal claim.
+        while self.admission.load(Ordering::Acquire)!=CLOSED{thread::yield_now();}
         for p in &self.shards{p.seal()?;}
         self.all_sealed.store(true,Ordering::Release);
-        drop(sealed);self.notify()
+        self.notify()
     }
     pub fn run_one(&self,timeout:Duration,consume:impl FnOnce(u64))->Result<Outcome,Error>{
         if thread::current().id()!=self.owner{return Ok(Outcome::Foreign);}
@@ -198,6 +216,38 @@ mod tests{
         assert_eq!(p.run_one(Duration::from_secs(2),|x|assert_eq!(x,42)).unwrap(),Outcome::Ran);
     });
     p.seal().unwrap();
+    assert_eq!(p.run_one(Duration::ZERO,|_|panic!("extra")).unwrap(),Outcome::Drained);
+ }
+
+ #[test] fn admission_close_waits_for_inflight_and_is_idempotent(){
+    let p=ShardedOwnerCompletion::new(&[1,1]).unwrap();
+    p.admission.store(CLOSED-1,Ordering::Relaxed);
+    assert!(p.enter_admission().is_none());
+    assert_eq!(p.admission.load(Ordering::Relaxed),CLOSED-1);
+    p.admission.store(0,Ordering::Relaxed);
+    // Hold an admitted call across close. Both sealers must wait for it.
+    let guard=p.enter_admission().unwrap();
+    let mut pending=None;
+    thread::scope(|s|{
+        s.spawn(||p.seal().unwrap());
+        s.spawn(||p.seal().unwrap());
+        let start=Instant::now();
+        while p.admission.load(Ordering::Acquire)&CLOSED==0{
+            assert!(start.elapsed()<Duration::from_secs(2));thread::yield_now();
+        }
+        assert!(!p.all_sealed.load(Ordering::Acquire));
+        assert!(p.reserve(0).unwrap().is_none()&&p.reserve(1).unwrap().is_none());
+        // Only an already admitted reservation may reach its shard.
+        pending=p.shards[1].reserve().unwrap().map(|inner|ShardedTicket{shard:1,inner});
+        drop(guard);
+    });
+    assert!(p.all_sealed.load(Ordering::Acquire));
+    assert_eq!(p.admission.load(Ordering::Acquire),CLOSED);
+    p.seal().unwrap();
+    let t=pending.unwrap();
+    assert_eq!(p.run_one(Duration::ZERO,|_|panic!("premature drain")).unwrap(),Outcome::Timeout);
+    assert!(p.complete(&t,77).unwrap());
+    assert_eq!(p.run_one(Duration::ZERO,|v|assert_eq!(v,77)).unwrap(),Outcome::Ran);
     assert_eq!(p.run_one(Duration::ZERO,|_|panic!("extra")).unwrap(),Outcome::Drained);
  }
 
