@@ -1225,7 +1225,7 @@ pub(crate) fn parse_registered_spin(
         let (functions, source_tuple_or_named) =
             Parser { tokens: normalized, at: 0, max_arity: LINKED_MAX_ARITY,
                 source_tuple_or_named: false }.parse_with_source_route()?;
-        if aot && source_tuple_or_named && requires_tuple_lowering(&functions) {
+        if aot && source_tuple_or_named {
             return Err("E_LINK_MODE_UNSUPPORTED: tuple/named actual AOT is not qualified".into());
         }
         Ok(functions)
