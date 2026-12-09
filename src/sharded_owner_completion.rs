@@ -107,6 +107,19 @@ impl ShardedOwnerCompletion {
         let Some(_admission)=self.enter_admission(shard)else{return Ok(None)};
         Ok(p.reserve()?.map(|inner|ShardedTicket{shard,inner}))
     }
+    /// Set a logical per-shard admission cap without moving any storage or ticket.
+    /// Existing reservations, queued items and active callbacks retain their credit.
+    pub fn set_admission_limit(&self,shard:usize,limit:usize)->Result<bool,Error>{
+        if thread::current().id()!=self.owner||self.closing.load(Ordering::SeqCst){return Ok(false);}
+        let p=self.shards.get(shard).ok_or(Error::InvalidCapacity)?;
+        // Local mutex serializes update against reserve and local seal.
+        // A racing update may linearize before its local seal; no admission reopens.
+        p.set_admission_limit(limit)
+    }
+    /// Physical capacity, logical limit, live debt, ready queue depth.
+    pub fn admission_snapshot(&self,shard:usize)->Result<(usize,usize,usize,usize),Error>{
+        self.shards.get(shard).ok_or(Error::InvalidCapacity)?.admission_snapshot()
+    }
     pub fn complete(&self,t:&ShardedTicket,value:u64)->Result<bool,Error>{
         let Some(p)=self.shards.get(t.shard)else{return Ok(false)};
         let (accepted,became_ready)=p.complete_with_hint(&t.inner,value,Some((&self.ready,1u64<<t.shard)))?;
@@ -377,6 +390,37 @@ mod tests{
     p.seal().unwrap();for t in tickets{assert!(p.cancel(&t).unwrap());}
     assert_eq!(p.run_one(Duration::ZERO,|_|panic!("extra")).unwrap(),Outcome::Drained);
     println!("WEIGHTED_CAPACITY_PASS cases={cases} digest={digest:08x}");
+ }
+
+ #[test] fn logical_admission_shrink_debt_and_callback(){
+    let p=ShardedOwnerCompletion::new(&[4,2]).unwrap();
+    let a=p.reserve(0).unwrap().unwrap();let b=p.reserve(0).unwrap().unwrap();
+    let c=p.reserve(0).unwrap().unwrap();let d=p.reserve(0).unwrap().unwrap();
+    assert_eq!(p.admission_snapshot(0).unwrap(),(4,4,4,0));
+    assert!(p.set_admission_limit(0,2).unwrap());
+    assert_eq!(p.admission_snapshot(0).unwrap(),(4,2,4,0));
+    assert_eq!(p.set_admission_limit(0,0),Err(Error::InvalidCapacity));
+    assert_eq!(p.set_admission_limit(0,5),Err(Error::InvalidCapacity));
+    thread::scope(|s|{s.spawn(||assert!(!p.set_admission_limit(0,4).unwrap()));});
+    assert!(p.reserve(0).unwrap().is_none());
+    assert!(p.cancel(&a).unwrap());assert!(p.cancel(&b).unwrap());
+    assert!(p.reserve(0).unwrap().is_none());
+    assert!(p.complete(&c,33).unwrap());
+    assert_eq!(p.run_one(Duration::ZERO,|v|{
+        assert_eq!(v,33);assert_eq!(p.admission_snapshot(0).unwrap(),(4,2,2,0));
+        assert!(p.reserve(0).unwrap().is_none());
+    }).unwrap(),Outcome::Ran);
+    let fresh=p.reserve(0).unwrap().unwrap();assert!(!p.cancel(&c).unwrap());
+    assert!(p.reserve(0).unwrap().is_none());
+    assert!(p.set_admission_limit(0,4).unwrap());
+    let e=p.reserve(0).unwrap().unwrap();
+    assert!(p.complete(&d,44).unwrap());assert!(p.complete(&fresh,55).unwrap());assert!(p.complete(&e,66).unwrap());
+    assert!(p.set_admission_limit(0,1).unwrap());
+    p.seal().unwrap();assert!(!p.set_admission_limit(0,4).unwrap());
+    for value in [44,55,66]{assert_eq!(p.run_one(Duration::ZERO,|v|assert_eq!(v,value)).unwrap(),Outcome::Ran);}
+    assert_eq!(p.admission_snapshot(0).unwrap(),(4,1,0,0));
+    assert_eq!(p.run_one(Duration::ZERO,|_|panic!("extra")).unwrap(),Outcome::Drained);
+    println!("LOGICAL_ADMISSION_PASS");
  }
 
 }
