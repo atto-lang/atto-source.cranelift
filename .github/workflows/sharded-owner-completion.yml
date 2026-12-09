@@ -28,7 +28,7 @@ jobs:
           for opt in 0 3; do
             rustc --edition=2021 --test -D warnings -C opt-level="$opt" src/sharded_owner_completion.rs -o "$RUNNER_TEMP/tests-$opt"
             timeout 90 "$RUNNER_TEMP/tests-$opt" --nocapture | tee "$RUNNER_TEMP/result"
-            grep -F '9 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/result"
+            grep -F '10 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/result"
             grep -Fx 'SHARDED_OWNER_PASS completions=8000 producers=8 shards=4' "$RUNNER_TEMP/result"
             grep -Fx 'ATTO_OWNER_TRACE_V1_PASS decisions=65536 digest=58e4eb32c7fc0937' "$RUNNER_TEMP/result"
           done
