@@ -71,8 +71,8 @@ jobs:
           printf 'pub fnc main(a:int,b:int,d:int):int{try{return (a*b)/d;%s\n' "$handler" > direct.atto
           printf '%s\n' 'fnc mul(int a,int b):int{return a*b;}' 'fnc div(int a,int b):int{return a/b;}' > named.atto
           printf 'pub fnc main(a:int,b:int,d:int):int{try{return div(mul(a,b),d);%s\n' "$handler" >> named.atto
-          printf 'fnc recover(int a,int b,int d):int{try{return (a*b)/d;%s\n' "$handler" > helper.atto
-          printf '%s\n' 'pub fnc main(a:int,b:int,d:int):int{return recover(a,b,d);}' >> helper.atto
+          printf 'fnc handle_overflow(int a,int b,int d):int{try{return (a*b)/d;%s\n' "$handler" > helper.atto
+          printf '%s\n' 'pub fnc main(a:int,b:int,d:int):int{return handle_overflow(a,b,d);}' >> helper.atto
           for variant in direct named helper; do
             timeout 30 "$compiler" emit-object "$variant.atto" > "$variant.o" 2> compiler.stderr
             test ! -s compiler.stderr
@@ -102,16 +102,17 @@ jobs:
           printf 'pub fnc main(a:bool):int{try{return 1+2;%s\n' "$handler" > bad-abi-type.atto
           printf 'pub fnc main(err:int):int{try{return err+2;%s\n' "$handler" > bad-shadow.atto
           for file in bad-*.atto; do
-            if timeout 30 "$compiler" emit-object "$file" > invalid.o 2> invalid.stderr; then
-              echo "unexpected acceptance: $file"; exit 1
-            fi
+            status=0
+            timeout 30 "$compiler" emit-object "$file" > invalid.o 2> invalid.stderr || status=$?
+            test "$status" -eq 1
             test ! -s invalid.o
-            test -s invalid.stderr
+            grep -E '^orescranelift: E_(LINK|PIPE)_' invalid.stderr
           done
-          if timeout 30 "$compiler" run direct.atto 1 2 3 > invalid.stdout 2> invalid.stderr; then
-            echo 'parameterized JIT entry unexpectedly admitted'; exit 1
-          fi
+          status=0
+          timeout 30 "$compiler" run direct.atto 1 2 3 > invalid.stdout 2> invalid.stderr || status=$?
+          test "$status" -eq 1
           test ! -s invalid.stdout
+          grep -Fx 'orescranelift: E_LINK_MAIN_ARITY' invalid.stderr
           cd "$GITHUB_WORKSPACE"
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           test -z "$(git status --porcelain --untracked-files=all)"
