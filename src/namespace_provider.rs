@@ -254,6 +254,80 @@ mod tests {
         );
         println!("CLIF_PORTABLE_PROVIDER_OBJECT_PASS");
     }
+    // Opt-in: cargo test portable_provider_native_status -- --ignored --nocapture
+    // This links the production compiler's emitted object; no replacement code.
+    #[test]
+    #[ignore = "requires native Linux clang and executable host"]
+    fn portable_provider_native_status(){
+        use std::{fs, process::Command, time::{SystemTime, UNIX_EPOCH}};
+        let dir=std::env::temp_dir().join(format!("atto-provider-{}-{}",
+            std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        fs::create_dir(&dir).unwrap();
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup { fn drop(&mut self) { let _=fs::remove_dir_all(&self.0); } }
+        let _cleanup=Cleanup(dir.clone());
+        let clang=std::env::var_os("CLANG").unwrap_or_else(||"clang".into());
+        let cases:[(&str,i32,i64);16]=[
+            ("42",0,42),
+            ("4294967298",0,4294967298),
+            ("0-9223372036854775807-1",0,i64::MIN),
+            ("9223372036854775807",0,i64::MAX),
+            ("(0-7)/3",0,-2),
+            ("(0-7)*(0-3)",0,21),
+            ("9223372036854775807+1",1,0),
+            ("(0-9223372036854775807-1)-1",1,0),
+            ("9223372036854775807*2",1,0),
+            ("(0-9223372036854775807-1)/(0-1)",1,0),
+            ("0-(0-9223372036854775807-1)",1,0),
+            ("1/0",2,0),
+            ("0/0",2,0),
+            ("(9223372036854775807+1)/0",1,0),
+            ("(1/0)+(9223372036854775807+1)",2,0),
+            ("(9223372036854775807+1)+(1/0)",1,0),
+        ];
+        let name=qualified_symbol("pkg","1.0.0","billing","value",0).unwrap()
+            .strip_suffix("_i64a0").unwrap().to_owned()+"_portable_i64a0";
+        let mut checks=0;
+        for (index,(expr,status,value)) in cases.iter().enumerate(){
+            let src=format!("namespace billing;\npub fnc value(): int {{ return {expr}; }}\n");
+            let object=compile_portable(&src,"pkg","1.0.0","billing","value").unwrap();
+            let obj=dir.join("guest.o");
+            let c=dir.join("observer.c");
+            let exe=dir.join("observer");
+            assert!(object.starts_with(b"\x7fELF"));
+            fs::write(&obj,object).unwrap();
+            // Vary every reserved ABI argument and the output pre-state.
+            // A failed invocation must preserve output AND neighboring canaries.
+            let observer=format!(r#"
+#include <stdint.h>
+#include <inttypes.h>
+extern int32_t {name}(int64_t,int64_t,int64_t,int64_t,int64_t*);
+int main(void) {{
+    const int64_t initial[] = {{0, INT64_MIN, INT64_MAX}};
+    for (int i=0;i<3;i++) {{
+        int64_t slots[3] = {{INT64_C(123456789), initial[i], INT64_C(987654321)}};
+        int32_t actual = {name}(i,-i,INT64_MIN,INT64_MAX,&slots[1]);
+        if (actual != {status}) return 1;
+        if (slots[0] != INT64_C(123456789) || slots[2] != INT64_C(987654321)) return 2;
+        if (slots[1] != ({status} == 0 ? (int64_t)UINT64_C({bits}) : initial[i])) return 3;
+    }}
+    return 0;
+}}
+"#,bits=*value as u64);
+            fs::write(&c,observer).unwrap();
+            for opt in ["-O0","-O2"]{
+                let build=Command::new(&clang).arg(opt).arg(&obj).arg(&c).arg("-o").arg(&exe)
+                    .output().expect("native clang invocation");
+                assert!(build.status.success(),"case {index} {expr} {opt}: {}",
+                    String::from_utf8_lossy(&build.stderr));
+                let run=Command::new(&exe).output().expect("native provider invocation");
+                assert!(run.status.success(),"case {index} {expr} {opt}: {:?}",run.status);
+                checks+=3;
+            }
+        }
+        assert_eq!(checks,96);
+        println!("CLIF_PORTABLE_PROVIDER_NATIVE_STATUS_PASS cases=16 observer_configurations=2 checks={checks}");
+    }
     #[test]
     fn checked_division_provider_admission() {
         let source = "namespace billing;\npub fnc value(int x, int y): int { return x/y; }\n";
