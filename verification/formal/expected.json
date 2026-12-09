@@ -14,6 +14,17 @@
       "sat"
     ]
   },
+  "checked-i32-division-monotonicity.smt2": {
+    "blob": "8d7e5969dd9db3acd180f95a9ea33c70ab6e8079",
+    "unsat": 2,
+    "sat": 2,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "sat",
+      "sat"
+    ]
+  },
   "checked-i32-multiply-endpoints.smt2": {
     "blob": "7e2b972577a9b7078693ae6854c1a9f9e900ccf5",
     "unsat": 2,
@@ -33,6 +44,17 @@
       "unsat",
       "unsat",
       "unsat",
+      "sat"
+    ]
+  },
+  "checked-i32-reassociation-validation.smt2": {
+    "blob": "c345cf4f939ea0291393682094c748ffbb59765a",
+    "unsat": 2,
+    "sat": 2,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "sat",
       "sat"
     ]
   },
