@@ -278,6 +278,51 @@ fn resolve_import(entry: &Path, root: &Path, spec: &str) -> Result<PathBuf, Stri
     Ok(candidate)
 }
 
+
+fn parse_spin_registry(source: &str) -> Result<Option<Vec<ScalarFn>>, String> {
+    let first = source.lines().map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with("//"));
+    let Some(first) = first else { return Ok(None); };
+    if !first.starts_with("import module ") || ![
+        "\"atto.core/utf8_width_v1\";",
+        "\"atto.alloc/budget_growth_v2\";",
+        "\"atto.std/html_text_width_v1\";",
+    ].iter().any(|suffix| first.ends_with(suffix)) {
+        return Ok(None);
+    }
+    if source.contains("/*") || source.contains("*/") {
+        return Err("E_LINK_BLOCK_COMMENT_UNSUPPORTED".into());
+    }
+    let mut units = Vec::new();
+    let mut body = String::new();
+    let mut started = false;
+    let mut names = HashSet::new();
+    for line in source.split_inclusive('\n') {
+        let trimmed = line.trim();
+        if trimmed.starts_with("import ") {
+            if started || units.len() >= 3 {
+                return Err("E_SPIN_LIBRARY_ORDER_OR_LIMIT".into());
+            }
+            let (name, text, exports): (&str, &'static str, &'static [&'static str]) = match trimmed {
+                "import module utf8_width_v1 from \"atto.core/utf8_width_v1\";" =>
+                    ("utf8_width_v1", include_str!("../stdlib/core/utf8_width_v1.atto"), &["scalar_width", "is_octet"]),
+                "import module budget_growth_v2 from \"atto.alloc/budget_growth_v2\";" =>
+                    ("budget_growth_v2", include_str!("../stdlib/alloc/budget_growth_v2.atto"), &["plan"]),
+                "import module html_text_width_v1 from \"atto.std/html_text_width_v1\";" =>
+                    ("html_text_width_v1", include_str!("../stdlib/std/html_text_width_v1.atto"), &["octet_width", "checked_step"]),
+                _ => return Err("E_SPIN_LIBRARY_IDENTITY".into()),
+            };
+            if !names.insert(name) { return Err("E_SPIN_LIBRARY_DUPLICATE".into()); }
+            units.push((name.to_string(), text, exports));
+            body.push('\n');
+        } else {
+            if !trimmed.is_empty() && !trimmed.starts_with("//") { started = true; }
+            body.push_str(line);
+        }
+    }
+    functional_pipelines::parse_registered_spin(&body, &units).map(Some)
+}
+
 /// Link only explicitly named, public scalar helpers in a manifest-backed
 /// single-package source graph. The resulting validated graph is lowered
 /// to separate native Cranelift helper functions by the linked ABI builder.
@@ -292,6 +337,9 @@ pub fn parse(entry_path: &Path, source: &str) -> Result<Vec<ScalarFn>, String> {
     // Do not accidentally advertise a secure linker on that platform.
     if !cfg!(unix) {
         return Err("E_LINK_PLATFORM_UNSUPPORTED".into());
+    }
+    if let Some(functions) = parse_spin_registry(source)? {
+        return Ok(functions);
     }
     let (body, imports) = split_entry(source)?;
     let entry = absolute_entry(entry_path)?;
