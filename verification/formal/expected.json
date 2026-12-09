@@ -70,6 +70,19 @@
       "sat"
     ]
   },
+  "checked-i32-rewrite-context-ledger.smt2": {
+    "blob": "269c7a32c994fb839a9b54f7a5fa8572ce1bca04",
+    "unsat": 4,
+    "sat": 2,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat"
+    ]
+  },
   "checked-i32-rewrite-interval-validator.smt2": {
     "blob": "29f977f7384ec66ea0742ba3084852f436ef644d",
     "unsat": 3,
