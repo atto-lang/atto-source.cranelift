@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'src/locality_budget.rs'
+      - 'src/ready_slots.rs'
       - 'src/lib.rs'
       - '.github/workflows/shared-locality-budget.yml'
 permissions:
@@ -30,6 +31,11 @@ jobs:
           for opt in 0 3; do
             rustc --edition=2021 -D warnings --test -C opt-level="$opt" src/locality_budget.rs -o "$RUNNER_TEMP/locality-$opt"
             "$RUNNER_TEMP/locality-$opt"
+          done
+          test "$(git hash-object --no-filters src/ready_slots.rs)" = a43569dfd8628d3b04798645e13fb0b7f8f7f9e6
+          for opt in 0 3; do
+            rustc --edition=2021 -D warnings --test -C opt-level="$opt" src/ready_slots.rs -o "$RUNNER_TEMP/ready-slots-$opt"
+            "$RUNNER_TEMP/ready-slots-$opt"
           done
           cargo check --locked --lib
           test -z "$(git status --porcelain --untracked-files=all)"
