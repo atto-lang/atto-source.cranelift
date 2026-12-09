@@ -576,6 +576,15 @@ fn run() -> Result<(), String> {
             .write_all(&object)
             .map_err(|e| e.to_string());
     }
+    if path.extension().and_then(|ext| ext.to_str()) == Some("atto")
+        && let Some(functions) = functional_pipelines::parse_cli_overflow_linked_native(source)?
+    {
+        if mode == "emit-object" {
+            let object = linked_native::emit_closed_object(&functions)?;
+            return std::io::stdout().lock().write_all(&object).map_err(|e| e.to_string());
+        }
+        return run_linked_native(&mode, &values, &functions);
+    }
     let generic_program = functional_pipelines::parse_generic_identity(source)?;
     if generic_program.is_some() && !matches!(mode.as_str(), "check" | "ir" | "run" | "emit-object")
     {
