@@ -91,3 +91,7 @@ pub mod owner_storage_aot_v1;
 /// Fixed-capacity trusted native host ready queues; not guest lowering.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod ready_lanes_host;
+
+/// Trusted host pending index; caller owns synchronization and admission.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod pending_index_host;
