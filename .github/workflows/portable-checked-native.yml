@@ -30,4 +30,5 @@ jobs:
           rustc --version --verbose
           clang --version
           cargo test --locked --lib portable_provider_native_status -- --ignored --nocapture | tee "$RUNNER_TEMP/portable-status.log"
-          grep -Fx 'CLIF_PORTABLE_PROVIDER_NATIVE_STATUS_PASS cases=16 observer_configurations=2 checks=96' "$RUNNER_TEMP/portable-status.log"
+          grep -F 'CLIF_PORTABLE_PROVIDER_NATIVE_STATUS_PASS cases=16 observer_configurations=2 checks=96' "$RUNNER_TEMP/portable-status.log"
+          grep -E '^test result: ok\. 1 passed;' "$RUNNER_TEMP/portable-status.log"
