@@ -1,0 +1,41 @@
+name: Queue lease portable Cranelift boundary guests (COMPILED_GUEST)
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'contracts/queue-delivery-v1/**'
+      - 'tests/queue-lease-portable-boundaries.mjs'
+      - '.github/workflows/queue-lease-portable-boundaries.yml'
+permissions:
+  contents: read
+jobs:
+  guest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Require source-local head
+        env:
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: test "$HEAD_REPO" = "$GITHUB_REPOSITORY"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact source and portable corpus
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object --no-filters contracts/queue-delivery-v1/lease-guards.atto)" = 3618b3090f30a25c727d47538b811ed82bd87175
+          test "$(git hash-object --no-filters contracts/queue-delivery-v1/boundary-guests.mjs)" = 5d77157e763d7bf6d90f0fcfb0247d176b1b4cfb
+          test "$(git hash-object --no-filters tests/queue-lease-portable-boundaries.mjs)" = 5df93619a396235a45890fce8b13ac4ed3a9ca20
+      - run: cargo build --locked --bin orescranelift
+      - name: Execute baseline and wrong-oracle controls
+        run: |
+          set -euo pipefail
+          sha256sum target/debug/orescranelift
+          node tests/queue-lease-portable-boundaries.mjs "$PWD/target/debug/orescranelift" | tee "$RUNNER_TEMP/results"
+          grep -Fx 'QUEUE_LEASE_CRANELIFT_BOUNDARY_PASS cases=140 admitted=51 guests=20 wrong_oracle_controls=4 digest=1f8cea124e320fac' "$RUNNER_TEMP/results"
+          git diff --exit-code HEAD --
