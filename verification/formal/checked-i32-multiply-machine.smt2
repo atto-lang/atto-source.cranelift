@@ -1,0 +1,18 @@
+; Exact signed i32 products fit signed i64 and narrow only when representable.
+(set-logic QF_NIA)
+(set-option :timeout 5000)
+(declare-const a Int)
+(declare-const b Int)
+(assert (and (<= (- 2147483648) a) (<= a 2147483647) (<= (- 2147483648) b) (<= b 2147483647)))
+(push)(assert (or (< (* a b) (- 9223372036854775808)) (> (* a b) 9223372036854775807)))(check-sat)(pop)
+(reset)
+(set-logic QF_BV)
+(set-option :timeout 5000)
+(declare-const a (_ BitVec 32))
+(declare-const b (_ BitVec 32))
+(define-fun wide () (_ BitVec 64) (bvmul ((_ sign_extend 32) a) ((_ sign_extend 32) b)))
+(define-fun narrow () (_ BitVec 32) (bvmul a b))
+(push)(assert (distinct ((_ extract 31 0) wide) narrow))(check-sat)(pop)
+(push)(assert (bvsle #xffffffff80000000 wide))(assert (bvsle wide #x000000007fffffff))(assert (distinct wide ((_ sign_extend 32) narrow)))(check-sat)(pop)
+; Truncating an overflowing square silently changes its signed value.
+(push)(assert (= a #x0000b505))(assert (= b a))(assert (distinct wide ((_ sign_extend 32) narrow)))(check-sat)(pop)
