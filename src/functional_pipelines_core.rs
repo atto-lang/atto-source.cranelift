@@ -1245,6 +1245,11 @@ pub(crate) const NAMED_STAGE: &str = "$closed_named_stage";
 /// Internal terminal overflow region, never a source-callable name.
 pub(crate) const OVERFLOW_REGION: &str = "$closed_overflow_region";
 
+// Shared by both the executable frontend and host library parser.
+pub(crate) fn requires_overflow_recovery(functions: &[Fn]) -> bool {
+    functions.iter().any(|f| matches!(&f.result, Raw::Call(name, _) if name == OVERFLOW_REGION))
+}
+
 /// Preserve the separately parsed function graph and symbolic calls for
 /// real native function lowering. This path never substitutes argument trees.
 pub(crate) fn parse_linked_native(
