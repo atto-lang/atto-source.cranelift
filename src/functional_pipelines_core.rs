@@ -1194,6 +1194,7 @@ const SPIN_PREFIX: &str = "atto_spin_policy_v1_";
 pub(crate) fn parse_registered_spin(
     entry: &str,
     units: &[(String, &'static str, &'static [&'static str])],
+    aot: bool,
 ) -> Result<Vec<Fn>, String> {
     use std::collections::{BTreeMap, BTreeSet};
     if units.is_empty() || units.len() > 3 {
@@ -1202,7 +1203,7 @@ pub(crate) fn parse_registered_spin(
     validate_source_envelope(entry)?;
     let mut registry = BTreeMap::new();
     let mut libraries = Vec::new();
-    fn parse_tokens(tokens: Vec<String>) -> Result<Vec<Fn>, String> {
+    fn parse_tokens(tokens: Vec<String>, aot: bool) -> Result<Vec<Fn>, String> {
         // Normalize explicitly typed name-first let to existing type-first
         // spelling, only in this profile; preserve binding semantics.
         let mut normalized = Vec::with_capacity(tokens.len());
@@ -1221,8 +1222,13 @@ pub(crate) fn parse_registered_spin(
                 i += 1;
             }
         }
-        Parser { tokens: normalized, at: 0, max_arity: LINKED_MAX_ARITY,
-            source_tuple_or_named: false }.parse()
+        let (functions, source_tuple_or_named) =
+            Parser { tokens: normalized, at: 0, max_arity: LINKED_MAX_ARITY,
+                source_tuple_or_named: false }.parse_with_source_route()?;
+        if aot && source_tuple_or_named && requires_tuple_lowering(&functions) {
+            return Err("E_LINK_MODE_UNSUPPORTED: tuple/named actual AOT is not qualified".into());
+        }
+        Ok(functions)
     }
     for (name, source, exports) in units {
         validate_source_envelope(source)?;
@@ -1235,7 +1241,7 @@ pub(crate) fn parse_registered_spin(
         let expected: BTreeSet<String> = exports.iter().map(|s| s.to_string()).collect();
         let mut body = tokens[4..tokens.len()-2].to_vec();
         body.push("<eof>".into());
-        let original = parse_tokens(body.clone())?;
+        let original = parse_tokens(body.clone(), aot)?;
         let actual: BTreeSet<String> = original.iter().map(|f| f.name.clone()).collect();
         if actual != expected || original.len() != expected.len()
             || original.iter().any(|f| !f.public) {
@@ -1249,7 +1255,7 @@ pub(crate) fn parse_registered_spin(
                 body[i] = format!("{SPIN_PREFIX}{name}_{}", body[i]);
             }
         }
-        libraries.extend(parse_tokens(body)?);
+        libraries.extend(parse_tokens(body, aot)?);
         if registry.insert(name.clone(), expected).is_some() {
             return Err("E_SPIN_LIBRARY_DUPLICATE".into());
         }
@@ -1275,7 +1281,7 @@ pub(crate) fn parse_registered_spin(
             i += 1;
         }
     }
-    let mut functions = parse_tokens(out)?;
+    let mut functions = parse_tokens(out, aot)?;
     functions.extend(libraries);
     Ok(functions)
 }

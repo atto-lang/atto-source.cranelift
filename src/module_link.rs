@@ -279,7 +279,7 @@ fn resolve_import(entry: &Path, root: &Path, spec: &str) -> Result<PathBuf, Stri
 }
 
 
-fn parse_spin_registry(source: &str) -> Result<Option<Vec<ScalarFn>>, String> {
+pub(crate) fn parse_spin_registry(source: &str, aot: bool) -> Result<Option<Vec<ScalarFn>>, String> {
     let first = source.lines().map(str::trim)
         .find(|line| !line.is_empty() && !line.starts_with("//"));
     let Some(first) = first else { return Ok(None); };
@@ -320,7 +320,7 @@ fn parse_spin_registry(source: &str) -> Result<Option<Vec<ScalarFn>>, String> {
             body.push_str(line);
         }
     }
-    functional_pipelines::parse_registered_spin(&body, &units).map(Some)
+    functional_pipelines::parse_registered_spin(&body, &units, aot).map(Some)
 }
 
 /// Link only explicitly named, public scalar helpers in a manifest-backed
@@ -338,7 +338,7 @@ pub fn parse(entry_path: &Path, source: &str) -> Result<Vec<ScalarFn>, String> {
     if !cfg!(unix) {
         return Err("E_LINK_PLATFORM_UNSUPPORTED".into());
     }
-    if let Some(functions) = parse_spin_registry(source)? {
+    if let Some(functions) = parse_spin_registry(source, false)? {
         return Ok(functions);
     }
     let (body, imports) = split_entry(source)?;
