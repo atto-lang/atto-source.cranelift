@@ -12,10 +12,19 @@ pub struct Ticket {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Phase {
+pub enum Phase {
     Idle,
     Ready,
     Running,
+}
+
+/// Read-only debug view of underlying queue ownership.
+#[derive(Clone, Copy)]
+#[allow(dead_code)] // Standalone queue test/replay need not consume fields.
+pub struct ActorSnapshot {
+    pub generation: u64,
+    pub phase: Phase,
+    pub lane: usize,
 }
 
 struct Actor {
@@ -183,27 +192,43 @@ impl<const A: usize, const L: usize, const C: usize> ReadyLanes<A, L, C> {
         true
     }
 
-    /// Debug-only whole-table snapshot. Not intended for the dispatch hot path.
-    pub fn invariant(&self) -> bool {
+    /// Debug-only coherent snapshot, including occupancy; no execution authority.
+    pub fn diagnostic_snapshot(&self) -> Option<([ActorSnapshot; A], [usize; L])> {
         let actors: [_; A] = std::array::from_fn(|i| lock(&self.actors[i]));
         let lanes: [_; L] = std::array::from_fn(|i| lock(&self.lanes[i]));
         let mut seen = [false; A];
         for (lane, q) in lanes.iter().enumerate() {
             if q.len > C || q.entries[q.len..].iter().any(Option::is_some) {
-                return false;
+                return None;
             }
             for entry in &q.entries[..q.len] {
-                let Some(t) = entry else { return false };
-                let Some(a) = actors.get(t.actor) else { return false };
+                let Some(t) = entry else { return None };
+                let Some(a) = actors.get(t.actor) else { return None };
                 if seen[t.actor] || !Self::matches(a, *t, Phase::Ready, lane) {
-                    return false;
+                    return None;
                 }
                 seen[t.actor] = true;
             }
         }
-        actors.iter().enumerate().all(|(i, a)| {
-            seen[i] == (a.phase == Phase::Ready) && a.moves <= self.migration_limit
-        })
+        if !actors.iter().enumerate().all(|(i, a)| {
+            seen[i] == (a.phase == Phase::Ready)
+                && a.moves <= self.migration_limit
+                && (a.phase == Phase::Idle || (a.generation != 0 && a.lane < L))
+        }) {
+            return None;
+        }
+        Some((
+            std::array::from_fn(|i| ActorSnapshot {
+                generation: actors[i].generation,
+                phase: actors[i].phase,
+                lane: actors[i].lane,
+            }),
+            std::array::from_fn(|i| lanes[i].len),
+        ))
+    }
+
+    pub fn invariant(&self) -> bool {
+        self.diagnostic_snapshot().is_some()
     }
 }
 

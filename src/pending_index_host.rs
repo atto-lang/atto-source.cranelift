@@ -81,6 +81,11 @@ impl<const W: usize> PendingIndex<W> {
         true
     }
 
+    /// Exact membership comparison, including unused high actor slots.
+    pub fn membership_matches(&self, expected: &[u64; W]) -> bool {
+        self.words == *expected && self.invariant()
+    }
+
     pub fn invariant(&self) -> bool {
         let mut summary = 0u64;
         for (i, &word) in self.words.iter().enumerate() {
@@ -95,6 +100,15 @@ impl<const W: usize> PendingIndex<W> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exact_membership_checks_nonselected_bits() {
+        let mut p = PendingIndex::<2>::default();
+        assert!(p.insert(0) && p.insert(64));
+        assert!(p.membership_matches(&[1, 1]));
+        assert!(!p.membership_matches(&[1, 0]));
+        assert!(!p.membership_matches(&[1, 3]));
+    }
 
     #[test]
     fn word_boundaries_and_wrap() {

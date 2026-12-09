@@ -33,9 +33,9 @@ jobs:
           test "$HEAD_REPO_ID" = "$REPO_ID"
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
-          test "$(git hash-object --no-filters src/wake_lanes_host.rs)" = 1f896dac1f640514fdbe6a520ad4d39c104c87c4
-          test "$(git hash-object --no-filters src/ready_lanes_host.rs)" = 44b4681d402afe00c098400c5d799f558809fb3a
-          test "$(git hash-object --no-filters src/pending_index_host.rs)" = 1fb053219cb5c0df90e092379694533640291d64
+          test "$(git hash-object --no-filters src/wake_lanes_host.rs)" = 73675a860d9eab7e3c5909145237dcc448016d86
+          test "$(git hash-object --no-filters src/ready_lanes_host.rs)" = c2799486cc3974edd86aeb5cd2a6756f08c15d83
+          test "$(git hash-object --no-filters src/pending_index_host.rs)" = 120155dc500f6e832cea96e3753acab8b6b4e2fd
           test "$(git hash-object --no-filters verification/wake_lanes_host_tests.rs)" = 76486162a9479017179b0191adc6e5a1d4af1991
           test "$(git hash-object --no-filters formal/verify_wake_adapter_correspondence.mjs)" = 31c4b1d96291b9bc036b72c8c9b0fe8681c4b9f2
           timeout 180 node formal/verify_wake_adapter_correspondence.mjs | tee "$RUNNER_TEMP/wake-model.json"

@@ -4,7 +4,7 @@
 //! Ticket-only calls snapshot and release the slot before taking a lane gate.
 
 use crate::pending_index_host::PendingIndex;
-use crate::ready_lanes_host::ReadyLanes;
+use crate::ready_lanes_host::{Phase as QueuePhase, ReadyLanes};
 pub use crate::ready_lanes_host::Ticket;
 use std::sync::{Mutex, MutexGuard};
 
@@ -278,35 +278,52 @@ impl<const A: usize, const L: usize, const C: usize, const W: usize> WakeLanes<A
         })
     }
 
-    /// Debug-only partial correspondence: all lane gates, then slot snapshots.
-    /// Checks index summaries and existence of a valid candidate, not every bit.
+    /// Debug-only complete correspondence at a coherent operation boundary.
+    /// All lane gates exclude adapter mutation; queue is private.
     pub fn invariant(&self) -> bool {
         let indexes: [_; L] = std::array::from_fn(|i| lock(&self.pending[i]));
-        let mut any = [false; L];
-        for slot in &self.slots {
+        let Some((owners, occupancy)) = self.queue.diagnostic_snapshot() else {
+            return false;
+        };
+        let mut expected = [[0u64; W]; L];
+        for (id, slot) in self.slots.iter().enumerate() {
             let s = lock(slot);
+            let owner = &owners[id];
+            if s.lane >= L || owner.generation != s.generation || owner.lane != s.lane
+                || (s.phase != Phase::Idle && s.generation == 0)
+            {
+                return false;
+            }
+            let phase = match s.phase {
+                Phase::Idle | Phase::Parked | Phase::Pending => QueuePhase::Idle,
+                Phase::Ready => QueuePhase::Ready,
+                Phase::Running | Phase::Armed => QueuePhase::Running,
+            };
+            if owner.phase != phase {
+                return false;
+            }
+            let flags_ok = match s.phase {
+                Phase::Idle | Phase::Running => !s.notified,
+                Phase::Ready => !s.notified && !s.cancelled,
+                Phase::Armed => s.generation < u64::MAX && (!s.cancelled || !s.notified),
+                Phase::Parked => s.generation < u64::MAX && !s.notified && !s.cancelled,
+                Phase::Pending => s.generation < u64::MAX && s.notified && !s.cancelled,
+            };
+            if !flags_ok {
+                return false;
+            }
             if s.phase == Phase::Pending {
-                if s.cancelled || !s.notified || s.generation == 0 || s.generation == u64::MAX {
-                    return false;
-                }
-                any[s.lane] = true;
+                expected[s.lane][id / 64] |= 1u64 << (id % 64);
             }
         }
         for (lane, index) in indexes.iter().enumerate() {
-            if !index.invariant() || index.candidate().is_some() != any[lane] {
+            if !index.membership_matches(&expected[lane])
+                || (index.candidate().is_some() && occupancy[lane] != C)
+            {
                 return false;
             }
-            if let Some(id) = index.candidate() {
-                let Some(slot) = self.slots.get(id) else {
-                    return false;
-                };
-                let s = lock(slot);
-                if s.phase != Phase::Pending || s.lane != lane {
-                    return false;
-                }
-            }
         }
-        self.queue.invariant()
+        true
     }
 }
 
@@ -314,6 +331,49 @@ impl<const A: usize, const L: usize, const C: usize, const W: usize> WakeLanes<A
 mod tests {
     use super::*;
     use std::sync::Barrier;
+
+    #[test]
+    fn correspondence_rejects_missing_and_extra_membership() {
+        let q = WakeLanes::<65, 1, 1, 2>::new([0], 2);
+        let a = q.enqueue(0, 0).unwrap();
+        assert!(q.claim(a, 0) && q.arm(a) && q.retire_to_wait(a, 0));
+        let b = q.enqueue(64, 0).unwrap();
+        assert!(q.claim(b, 0) && q.arm(b) && q.retire_to_wait(b, 0));
+        let blocker = q.enqueue(1, 0).unwrap();
+        assert!(q.wake(a) && q.wake(b) && q.invariant());
+        assert!(lock(&q.pending[0]).remove(64));
+        assert!(!q.invariant()); // candidate zero still valid
+        assert!(lock(&q.pending[0]).insert(64));
+        assert!(q.invariant());
+        assert!(lock(&q.pending[0]).insert(127));
+        assert!(!q.invariant()); // unused bitmap capacity
+        assert!(lock(&q.pending[0]).remove(127));
+        assert!(q.invariant());
+        assert!(q.cancel(blocker) && q.invariant());
+    }
+
+    #[test]
+    fn correspondence_rejects_owner_and_capacity_drift() {
+        let q = WakeLanes::<3, 2, 1, 1>::new([0, 0], 2);
+        let t = q.enqueue(0, 0).unwrap();
+        assert!(q.invariant());
+        lock(&q.slots[0]).generation += 1;
+        assert!(!q.invariant());
+        lock(&q.slots[0]).generation -= 1;
+        lock(&q.slots[0]).lane = 1;
+        assert!(!q.invariant());
+        lock(&q.slots[0]).lane = 0;
+        assert!(q.queue.claim(t, 0));
+        assert!(!q.invariant()); // inner running, adapter ready
+        lock(&q.slots[0]).phase = Phase::Running;
+        assert!(q.arm(t) && q.retire_to_wait(t, 0));
+        let b = q.enqueue(1, 0).unwrap();
+        assert!(q.wake(t) && q.invariant());
+        assert!(q.queue.cancel(b)); // simulate missed automatic service
+        lock(&q.slots[1]).phase = Phase::Idle;
+        assert!(!q.invariant());
+        assert!(q.service(0) && q.invariant());
+    }
 
     #[test]
     fn capacity_handoff_and_stale_generation() {

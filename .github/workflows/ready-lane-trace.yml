@@ -30,7 +30,7 @@ jobs:
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
           test "$(git hash-object --no-filters formal/generate_ready_lane_trace.mjs)" = 879ffa7a4d98fdecc20d998732c535f0adfe87a1
           test "$(git hash-object --no-filters verification/ready_lane_trace.rs)" = 98ed14937a932465e915d61095c1d81e70f8a4f4
-          test "$(git hash-object --no-filters src/ready_lanes_host.rs)" = 44b4681d402afe00c098400c5d799f558809fb3a
+          test "$(git hash-object --no-filters src/ready_lanes_host.rs)" = c2799486cc3974edd86aeb5cd2a6756f08c15d83
           node formal/generate_ready_lane_trace.mjs > "$RUNNER_TEMP/trace.txt"
           test "$(wc -l < "$RUNNER_TEMP/trace.txt")" -eq 50000
           test "$(git hash-object --no-filters formal/generate_ready_lane_targeted.mjs)" = 28f7f6f3aff3b9a9335b4339f73cf0cf6ed71b9d
