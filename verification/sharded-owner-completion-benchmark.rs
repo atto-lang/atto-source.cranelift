@@ -31,7 +31,7 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator] static ALLOC:Counting=Counting;
 const WARM:usize=1024;
 const COUNT:usize=10000;
-fn bench(producers:usize,shards:usize){
+fn bench(producers:usize,shards:usize,skew:bool){
     let capacity=64;
     let p=if shards==0{Candidate::Single(OwnerCompletionPump::new(capacity).unwrap())}else{Candidate::Sharded(ShardedOwnerCompletion::new(&vec![capacity/shards;shards]).unwrap())};
     let barrier=Barrier::new(producers+1);
@@ -52,7 +52,8 @@ fn bench(producers:usize,shards:usize){
                     let count=if measured{COUNT}else{WARM};
                     for seq in 0..count{
                         let t=loop{
-                            if let Some(t)=p.reserve(id%shards.max(1)).unwrap(){break t}
+                            let route=if skew&&id<producers*3/4{0}else{id%shards.max(1)};
+                            if let Some(t)=p.reserve(route).unwrap(){break t}
                             rejected+=1;thread::yield_now();
                         };
                         if measured{stamps[id*COUNT+seq].store(ticks(),Ordering::Release);}
@@ -96,13 +97,13 @@ fn bench(producers:usize,shards:usize){
     latency.sort_unstable();
     let pctl=|q:usize|latency[(latency.len()*q).div_ceil(100)-1];
     let rejected:u64=retries.iter().map(|r|r.load(Ordering::Relaxed)).sum();
-    println!("SHARDED_BENCH shards={shards} producers={producers} capacity={capacity} completions={} elapsed_ns={elapsed} retry_attempts={rejected} p50_ns={} p95_ns={} p99_ns={} allocator_calls={allocations}",producers*COUNT,pctl(50),pctl(95),pctl(99));
+    println!("SHARDED_BENCH skew={skew} shards={shards} producers={producers} capacity={capacity} completions={} elapsed_ns={elapsed} retry_attempts={rejected} p50_ns={} p95_ns={} p99_ns={} allocator_calls={allocations}",producers*COUNT,pctl(50),pctl(95),pctl(99));
     assert_eq!(allocations,0,"warmed global allocator entry calls");
 }
 fn main(){
     let before=CALLS.load(Ordering::Relaxed);
     let control=black_box(Box::new(black_box(123u64)));
     assert_eq!(*control,123);assert!(CALLS.load(Ordering::Relaxed)>before);drop(control);
-    for n in [4,16]{for shards in [0,1,2,4,8]{bench(n,shards);}}
-    println!("SHARDED_BENCH_PASS cases=10 completions=1000000 allocator_control=1");
+    for skew in [false,true]{for shards in [0,1,2,4,8,16,32,64]{bench(16,shards,skew);}}
+    println!("SHARDED_BENCH_PASS cases=16 completions=2560000 allocator_control=1");
 }

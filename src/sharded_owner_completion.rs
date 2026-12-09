@@ -19,7 +19,7 @@ pub struct ShardedOwnerCompletion {
     admission:Vec<PaddedAdmission>,
     closing:AtomicBool,
     seal_gate:Mutex<()>,
-    // Ready hints are conservative: clear before inspection, re-mark on dispatch.
+    // Ready bit transitions are serialized with each shard ledger's queue edges.
     ready:AtomicU64,
     all_sealed:AtomicBool,
     dirty:AtomicBool,
@@ -81,8 +81,8 @@ impl ShardedOwnerCompletion {
     }
     pub fn complete(&self,t:&ShardedTicket,value:u64)->Result<bool,Error>{
         let Some(p)=self.shards.get(t.shard)else{return Ok(false)};
-        let accepted=p.complete(&t.inner,value)?;
-        if accepted{self.ready.fetch_or(1u64<<t.shard,Ordering::Release);self.notify()?;}Ok(accepted)
+        let (accepted,became_ready)=p.complete_with_hint(&t.inner,value,Some((&self.ready,1u64<<t.shard)))?;
+        if became_ready{self.notify()?;}Ok(accepted)
     }
     pub fn cancel(&self,t:&ShardedTicket)->Result<bool,Error>{
         let Some(p)=self.shards.get(t.shard)else{return Ok(false)};
@@ -115,21 +115,17 @@ impl ShardedOwnerCompletion {
             let sealed=self.all_sealed.load(Ordering::Acquire);
             let mut drained=sealed;
             // After sealing, inspect every ledger for outstanding reservations.
-            // Otherwise visit only the snapshot of conservative ready hints.
+            // Otherwise visit only the snapshot of ready hints.
             let mut mask=if sealed{u64::MAX>>(64-n)}else{self.ready.load(Ordering::Acquire)};
             while mask!=0{
                 let rotated=mask.rotate_right(first as u32);
                 let k=(first+rotated.trailing_zeros() as usize)%64;
                 let bit=1u64<<k;
                 mask&=!bit;
-                // Clearing AFTER polling would erase a concurrent publication.
-                self.ready.fetch_and(!bit,Ordering::AcqRel);
-                let result=self.shards[k].run_one(Duration::ZERO,|v|{
+                // The local ledger serializes last-pop clear versus first-push mark.
+                let result=self.shards[k].run_one_with_hint(Duration::ZERO,Some((&self.ready,bit)),|v|{
                     // Advance before calling user code, including panic.
                     self.cursor.store((k+1)%n,Ordering::Relaxed);
-                    // More ready entries may remain; harmless false positive if empty.
-                    // Re-mark before user code, including panic.
-                    self.ready.fetch_or(bit,Ordering::Release);
                     consume.take().expect("single callback")(v);
                 })?;
                 match result{
@@ -292,6 +288,25 @@ mod tests{
         assert_eq!(p.run_one(Duration::ZERO,|_|panic!("extra")).unwrap(),Outcome::Drained);
     }
     println!("LOCAL_ADMISSION_PASS seal_races=64");
+ }
+
+ #[test] fn ready_edges_and_callback_publication(){
+    let p=ShardedOwnerCompletion::new(&[4,4]).unwrap();
+    let a=p.reserve(0).unwrap().unwrap();let b=p.reserve(0).unwrap().unwrap();
+    assert!(p.complete(&a,1).unwrap()&&p.complete(&b,2).unwrap());
+    assert_eq!(p.ready.load(Ordering::Acquire),1);
+    assert_eq!(p.run_one(Duration::ZERO,|v|assert_eq!(v,1)).unwrap(),Outcome::Ran);
+    assert_eq!(p.ready.load(Ordering::Acquire),1);
+    let c=p.reserve(0).unwrap().unwrap();
+    assert_eq!(p.run_one(Duration::ZERO,|v|{
+        assert_eq!(v,2);assert_eq!(p.ready.load(Ordering::Acquire),0);
+        assert!(p.complete(&c,3).unwrap());
+    }).unwrap(),Outcome::Ran);
+    assert_eq!(p.ready.load(Ordering::Acquire),1);
+    assert!(catch_unwind(AssertUnwindSafe(||p.run_one(Duration::ZERO,|_|panic!("callback")))).is_err());
+    assert_eq!(p.ready.load(Ordering::Acquire),0);
+    p.seal().unwrap();assert_eq!(p.run_one(Duration::ZERO,|_|panic!("extra")).unwrap(),Outcome::Drained);
+    println!("READY_EDGES_PASS");
  }
 
 }
