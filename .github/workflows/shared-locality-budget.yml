@@ -26,7 +26,7 @@ jobs:
           test "$HEAD_REPO_ID" = "$REPO_ID"
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
-          test "$(git hash-object --no-filters src/locality_budget.rs)" = efdcedc42410e73a28523f8287d912bb6e60061e
+          test "$(git hash-object --no-filters src/locality_budget.rs)" = d19c1cb0cbddceb2a46a3f57965040061593bb18
           for opt in 0 3; do
             rustc --edition=2021 -D warnings --test -C opt-level="$opt" src/locality_budget.rs -o "$RUNNER_TEMP/locality-$opt"
             "$RUNNER_TEMP/locality-$opt"
