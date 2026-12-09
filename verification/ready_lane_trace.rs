@@ -6,6 +6,13 @@ use ready_lanes_host::{ReadyLanes, Ticket};
 use std::io::{self, BufRead};
 
 fn main() {
+    let mut args = std::env::args().skip(1);
+    let expected_rows = match args.next().as_deref() {
+        None => 50_000,
+        Some("58000") => 58_000,
+        _ => panic!("unknown trace length"),
+    };
+    assert!(args.next().is_none());
     let q = ReadyLanes::<8, 4, 2>::new([0, 0, 1, 1], 2);
     let mut rows = 0;
     for line in io::stdin().lock().lines() {
@@ -32,6 +39,6 @@ fn main() {
         assert!(q.invariant(), "queue invariant at row {rows}");
         rows += 1;
     }
-    assert_eq!(rows, 50_000);
-    println!("READY_LANE_TRACE_PASS rows=50000");
+    assert_eq!(rows, expected_rows);
+    println!("READY_LANE_TRACE_PASS rows={rows}");
 }
