@@ -1,4 +1,211 @@
 {
+  "checked-i32-div-rem.smt2": {
+    "blob": "4c541a2f648a08ba8f8c2e376f4c5859128bf88e",
+    "unsat": 5,
+    "sat": 3,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
+  "checked-i32-division-monotonicity.smt2": {
+    "blob": "8d7e5969dd9db3acd180f95a9ea33c70ab6e8079",
+    "unsat": 2,
+    "sat": 2,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "sat",
+      "sat"
+    ]
+  },
+  "checked-i32-multiply-endpoints.smt2": {
+    "blob": "7e2b972577a9b7078693ae6854c1a9f9e900ccf5",
+    "unsat": 2,
+    "sat": 2,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "sat",
+      "sat"
+    ]
+  },
+  "checked-i32-multiply-machine.smt2": {
+    "blob": "0156444a55b1d1bd217a3ab495db135126fcad59",
+    "unsat": 3,
+    "sat": 1,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat"
+    ]
+  },
+  "checked-i32-multiply-rewrite-validator.smt2": {
+    "blob": "88e63b915bff63f92c5ac7658011ffb3c6321e7b",
+    "unsat": 2,
+    "sat": 3,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
+  "checked-i32-reassociation-validation.smt2": {
+    "blob": "c345cf4f939ea0291393682094c748ffbb59765a",
+    "unsat": 2,
+    "sat": 2,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "sat",
+      "sat"
+    ]
+  },
+  "checked-i32-rewrite-context-ledger.smt2": {
+    "blob": "269c7a32c994fb839a9b54f7a5fa8572ce1bca04",
+    "unsat": 4,
+    "sat": 2,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat"
+    ]
+  },
+  "checked-i32-rewrite-interval-validator.smt2": {
+    "blob": "29f977f7384ec66ea0742ba3084852f436ef644d",
+    "unsat": 3,
+    "sat": 3,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
+  "checked-i32-scalar-strength-reduction.smt2": {
+    "blob": "545d214bbb1137d03b45792901889ad7e9019d33",
+    "unsat": 31,
+    "sat": 2,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat"
+    ]
+  },
+  "checked-i32-scale-split-trap.smt2": {
+    "blob": "8d3fdc69df978f911aff7419c0620a116aedc9a4",
+    "unsat": 3,
+    "sat": 4,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
+  "checked-i32-strength-reduction-intervals.smt2": {
+    "blob": "dd9f4fd54942437426de3c5de5a5d5edde2e8a01",
+    "unsat": 31,
+    "sat": 2,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat"
+    ]
+  },
+  "checked-i32-widened-interval-arithmetic.smt2": {
+    "blob": "d1fc755f8d412ce3c78addb463bdfc9361cdf239",
+    "unsat": 6,
+    "sat": 3,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
   "checked-parameter-update-v1.smt2": {
     "blob": "81233b1f2f86546e96ad13b24858faf8253dd721",
     "unsat": 6,
@@ -474,6 +681,22 @@
       "unsat",
       "unsat",
       "unsat",
+      "sat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
+  "signed-overflow-classification-v1.smt2": {
+    "blob": "5caf95b29e170956ee65cf00c32951c13ac22303",
+    "unsat": 3,
+    "sat": 6,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
       "sat",
       "sat",
       "sat",
