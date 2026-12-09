@@ -1,0 +1,24 @@
+// Pure HTML text-context sizing, not a sanitizer, codec or writer.
+// Input octets must come from validated, stable UTF-8 before emission.
+define module html_text_width_v1 as
+  pub fnc octet_width(int octet): int {
+    if octet < 0 then return -1; fi
+    if octet > 255 then return -1; fi
+    if octet == 0 then return 3; fi
+    if octet == 38 then return 5; fi
+    if octet == 60 || octet == 62 then return 4; fi
+    if octet == 34 then return 6; fi
+    if octet == 39 then return 5; fi
+    return 1;
+  }
+  // Return -1 on invalid state, invalid octet, or insufficient capacity.
+  // The subtraction is guarded before either it or the addition is evaluated.
+  pub fnc checked_step(int used, int capacity, int octet): int {
+    if used < 0 then return -1; fi
+    if capacity < used then return -1; fi
+    let width: int = octet_width(octet);
+    if width < 0 then return -1; fi
+    if width > capacity - used then return -1; fi
+    return used + width;
+  }
+end

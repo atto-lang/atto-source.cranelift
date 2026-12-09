@@ -1,0 +1,15 @@
+// Pure scalar/octet width policy. No allocation, codec, or host effects.
+define module utf8_width_v1 as
+  pub fnc scalar_width(int scalar): int {
+    if scalar < 0 then return -1; fi
+    if scalar > 1114111 then return -1; fi
+    if scalar >= 55296 && scalar <= 57343 then return -1; fi
+    if scalar < 128 then return 1; fi
+    if scalar < 2048 then return 2; fi
+    if scalar < 65536 then return 3; fi
+    return 4;
+  }
+  pub fnc is_octet(int value): bool {
+    return value >= 0 && value <= 255;
+  }
+end
