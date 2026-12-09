@@ -4,6 +4,7 @@ on:
     paths:
       - 'src/ready_lanes_host.rs'
       - 'src/lib.rs'
+      - 'formal/verify_fixed_ready_lanes.mjs'
       - '.github/workflows/fixed-ready-lanes-host.yml'
 permissions:
   contents: read
@@ -27,6 +28,9 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
           test "$(git hash-object --no-filters src/ready_lanes_host.rs)" = 44b4681d402afe00c098400c5d799f558809fb3a
+          test "$(git hash-object --no-filters formal/verify_fixed_ready_lanes.mjs)" = cf9412cc0ee3d29195c679d880d003be089740cc
+          timeout 60 node formal/verify_fixed_ready_lanes.mjs | tee "$RUNNER_TEMP/lanes-model.json"
+          grep -Fx '{"scope":"SERIALIZED_FIXED_LANES_REFERENCE_ONLY","limits":[0,1,2,4],"states":7164,"transitions":644760,"checks":4513320,"mutants":{"stale":23216,"domain":3216,"spend":6660,"unbounded":928}}' "$RUNNER_TEMP/lanes-model.json"
           for opt in 0 3; do
             rustc --edition=2021 -D warnings -C opt-level="$opt" --test src/ready_lanes_host.rs -o "$RUNNER_TEMP/ready-lanes"
             timeout 60 "$RUNNER_TEMP/ready-lanes" --test-threads=1
