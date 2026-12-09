@@ -6,6 +6,8 @@ on:
       - 'src/guarded_i32/**'
       - 'src/main.rs'
       - 'tests/checked_i32_guarded_native.mjs'
+      - 'tests/checked_i32_scale_native.mjs'
+      - 'formal/checked-i32-scale-add-composition.smt2'
       - 'tests/fixtures/checked-i32-guarded-guest-v1.json'
       - '.github/workflows/guarded-i32-native.yml'
 permissions:
@@ -31,5 +33,17 @@ jobs:
           node tests/checked_i32_guarded_native.mjs target/debug/orescranelift
           cargo test --locked --test checked_i64_shared_corpus --test checked_u64_aot
           cargo test --locked --bin orescranelift guarded_i32::admission::tests::concrete_guard_paths_are_contained
+          test "$(git hash-object src/guarded_i32.rs)" = 652e8fb7e45a3f8b56981be95c5d2cd0f76b2048
+          test "$(git hash-object src/main.rs)" = f368b0c9663b849906cc39609f6d7c11f7a42448
+          test "$(git hash-object tests/checked_i32_scale_native.mjs)" = 7d8389ead1fb540bdfe3300f55b3ae38890d68fb
+          test "$(git hash-object formal/checked-i32-scale-add-composition.smt2)" = ed6d75ec8dca94dd691f7323904c68f466e5c4e8
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 -version
+          timeout 120s z3 formal/checked-i32-scale-add-composition.smt2 > "$RUNNER_TEMP/scale-add.log" 2> "$RUNNER_TEMP/scale-add.err"
+          test ! -s "$RUNNER_TEMP/scale-add.err"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat | diff - "$RUNNER_TEMP/scale-add.log"
+          node tests/checked_i32_scale_native.mjs target/debug/orescranelift | tee "$RUNNER_TEMP/scale-native.log"
+          grep -Fx 'CLIF_SCALE_NATIVE_PASS objects=134 values=779 static_denials=122' "$RUNNER_TEMP/scale-native.log"
           cargo fmt --all -- --check
           git diff --exit-code HEAD --
