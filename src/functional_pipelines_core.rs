@@ -352,6 +352,9 @@ impl Parser {
                     | "suspends"
                     | "async"
                     | "critical"
+                    | "try"
+                    | "catch"
+                    | "finally"
                     | "trap"
                     | "panic"
                     | "raise"
@@ -791,6 +794,48 @@ impl Parser {
             }
             locals.push((n, value));
         }
+        // V1 only: a terminal typed overflow handler with an empty finally.
+        // The private marker is not a user-callable identifier.
+        if self.eat("try") {
+            self.need("{")?;
+            self.need("return")?;
+            let protected = self.expr(0, 0, None)?;
+            self.need(";")?;
+            self.need("}")?;
+            self.need("catch")?;
+            self.need("(")?;
+            let binding = self.name()?;
+            if params.contains(&binding) || locals.iter().any(|(name, _)| name == &binding) {
+                return Err("E_LINK_OVERFLOW_CATCH_SHADOW".into());
+            }
+            self.need(")")?;
+            self.need("{")?;
+            self.need("if")?;
+            self.need(&binding)?;
+            self.need("is")?;
+            self.need("type")?;
+            self.need("ArithmeticOverflowError")?;
+            self.need("{")?;
+            self.need("return")?;
+            let fallback = self.overflow_literal()?;
+            self.need(";")?;
+            self.need("}")?;
+            self.need("else")?;
+            self.need("{")?;
+            self.need("return")?;
+            // Like the bounded CLR profile, only arithmetic overflow reaches
+            // this handler. Other failures propagate, not the mismatch arm.
+            let _mismatch = self.overflow_literal()?;
+            self.need(";")?;
+            self.need("}")?;
+            self.need("fi")?;
+            self.need("}")?;
+            self.need("finally")?;
+            self.need("{")?;
+            self.need("}")?;
+            self.need("}")?;
+            return Ok(Raw::Call(OVERFLOW_REGION.into(), vec![protected, Raw::Literal(fallback)]));
+        }
         let mut guards = (0, 0);
         let visible: Vec<(String, bool)> = params
             .iter()
@@ -830,6 +875,17 @@ impl Parser {
         }
         let mut budget = MAX_EXPANSION;
         lower_return_flow(Some(&flow), Vec::new(), &mut budget, 0)
+    }
+    fn overflow_literal(&mut self) -> Result<i64, String> {
+        let negative = self.eat("-");
+        let digits = self.peek();
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return Err("E_LINK_OVERFLOW_LITERAL".into());
+        }
+        let spelling = if negative { format!("-{digits}") } else { digits.to_owned() };
+        let value = spelling.parse::<i64>().map_err(|_| "E_LINK_OVERFLOW_LITERAL")?;
+        self.at += 1;
+        Ok(value)
     }
     fn return_flow(
         &mut self,
@@ -1186,6 +1242,8 @@ impl Parser {
 
 /// Compiler-only symbol: the source lexer cannot spell '$'.
 pub(crate) const NAMED_STAGE: &str = "$closed_named_stage";
+/// Internal terminal overflow region, never a source-callable name.
+pub(crate) const OVERFLOW_REGION: &str = "$closed_overflow_region";
 
 /// Preserve the separately parsed function graph and symbolic calls for
 /// real native function lowering. This path never substitutes argument trees.
@@ -1198,12 +1256,18 @@ pub(crate) fn parse_linked_native(
     }
     validate_source_envelope(entry)?;
     let mut selected = Parser::new(entry, LINKED_MAX_ARITY)?.parse()?;
+    if requires_overflow_recovery(&selected) {
+        return Err("E_LINK_OVERFLOW_IMPORT_UNSUPPORTED".into());
+    }
     for (requested, local, text) in units {
         if reserved_sum_name(requested) || reserved_sum_name(local) {
             return Err("E_PIPE_TAGGED_SUM_UNSUPPORTED: typed Option/Result/trap is unsupported by the Cranelift scalar backend".into());
         }
         validate_source_envelope(text)?;
         let candidates = Parser::new(text, LINKED_MAX_ARITY)?.parse()?;
+        if requires_overflow_recovery(&candidates) {
+            return Err("E_LINK_OVERFLOW_IMPORT_UNSUPPORTED".into());
+        }
         let mut exported = candidates
             .into_iter()
             .filter(|f| f.name == *requested && f.public);
