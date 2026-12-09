@@ -136,6 +136,20 @@
       "sat"
     ]
   },
+  "checked-i32-scale-split-trap.smt2": {
+    "blob": "8d3fdc69df978f911aff7419c0620a116aedc9a4",
+    "unsat": 3,
+    "sat": 4,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
   "checked-i32-strength-reduction-intervals.smt2": {
     "blob": "dd9f4fd54942437426de3c5de5a5d5edde2e8a01",
     "unsat": 31,
