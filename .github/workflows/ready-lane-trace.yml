@@ -1,0 +1,39 @@
+name: Shared ready lane differential trace
+on:
+  pull_request:
+    paths:
+      - 'formal/generate_ready_lane_trace.mjs'
+      - 'verification/ready_lane_trace.rs'
+      - 'src/ready_lanes_host.rs'
+      - '.github/workflows/ready-lane-trace.yml'
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Execute exact-head shared sequential trace
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
+          REPO_ID: ${{ github.repository_id }}
+        run: |
+          set -euo pipefail
+          test "$HEAD_REPO_ID" = "$REPO_ID"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object --no-filters formal/generate_ready_lane_trace.mjs)" = 879ffa7a4d98fdecc20d998732c535f0adfe87a1
+          test "$(git hash-object --no-filters verification/ready_lane_trace.rs)" = 2629f10908061ffa85d273b4e62159af45e1193e
+          test "$(git hash-object --no-filters src/ready_lanes_host.rs)" = 44b4681d402afe00c098400c5d799f558809fb3a
+          node formal/generate_ready_lane_trace.mjs > "$RUNNER_TEMP/trace.txt"
+          test "$(wc -l < "$RUNNER_TEMP/trace.txt")" -eq 50000
+          for opt in 0 3; do
+            rustc --edition=2021 -D warnings -C opt-level="$opt" verification/ready_lane_trace.rs -o "$RUNNER_TEMP/replay"
+            timeout 30 "$RUNNER_TEMP/replay" < "$RUNNER_TEMP/trace.txt" | grep -Fx 'READY_LANE_TRACE_PASS rows=50000'
+          done
+          test -z "$(git status --porcelain --untracked-files=all)"
