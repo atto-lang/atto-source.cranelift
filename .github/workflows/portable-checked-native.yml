@@ -4,6 +4,7 @@ on:
     paths:
       - 'src/namespace_provider.rs'
       - 'src/**'
+      - 'verification/foreign-source/portable-checked-scalar-v1.tsv'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - '.github/workflows/portable-checked-native.yml'
@@ -27,6 +28,9 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED"
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          fixture=verification/foreign-source/portable-checked-scalar-v1.tsv
+          test "$(git hash-object "$fixture")" = cd60ed4370d096056fc44a1dd85a972782dc9caf
+          printf 'CANONICAL_FIXTURE_BLOB %s\n' "$(git hash-object "$fixture")"
           rustc --version --verbose
           clang --version
           cargo test --locked --lib portable_provider_native_status -- --ignored --nocapture | tee "$RUNNER_TEMP/portable-status.log"
