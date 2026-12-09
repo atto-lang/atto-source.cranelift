@@ -1,4 +1,41 @@
 {
+  "checked-i32-div-rem.smt2": {
+    "blob": "4c541a2f648a08ba8f8c2e376f4c5859128bf88e",
+    "unsat": 5,
+    "sat": 3,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
+  "checked-i32-multiply-endpoints.smt2": {
+    "blob": "7e2b972577a9b7078693ae6854c1a9f9e900ccf5",
+    "unsat": 2,
+    "sat": 2,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "sat",
+      "sat"
+    ]
+  },
+  "checked-i32-multiply-machine.smt2": {
+    "blob": "0156444a55b1d1bd217a3ab495db135126fcad59",
+    "unsat": 3,
+    "sat": 1,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat"
+    ]
+  },
   "checked-i32-widened-interval-arithmetic.smt2": {
     "blob": "d1fc755f8d412ce3c78addb463bdfc9361cdf239",
     "unsat": 6,
