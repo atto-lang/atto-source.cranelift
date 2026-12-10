@@ -1,0 +1,30 @@
+name: Q15 accumulator mathematical and compiled reference qualification
+on:
+  pull_request:
+    paths:
+      - formal/q15-accumulator-refinement.smt2
+      - tests/q15-accumulator-reference.c
+      - tests/run-q15-accumulator.sh
+      - .github/workflows/q15-accumulator-refinement.yml
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Replay exact-head model and compiled reference
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object tests/run-q15-accumulator.sh)" = 623d77c8d6274acf8a163ee12d273f1047a4c2b5
+          sudo apt-get update -qq
+          sudo apt-get install -y z3 gcc clang
+          z3 --version
+          bash tests/run-q15-accumulator.sh
