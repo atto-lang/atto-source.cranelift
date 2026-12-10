@@ -51,8 +51,30 @@ jobs:
           cd "$work"
           printf '%s\n' 'pub fnc main(a:int,b:int):int{return a*b;}' > direct.atto
           printf '%s\n' 'fnc multiply(int a,int b):int{return a*b;}' 'pub fnc main(a:int,b:int):int{return multiply(a,b);}' > named.atto
+          # Preserve the standalone JIT boundary and the fixed four-i64 object ABI.
+          reject() {
+            local mode="$1" file="$2" expected="$3" rc=0
+            timeout 30 "$compiler" "$mode" "$file" > rejected.stdout 2> rejected.stderr || rc=$?
+            test "$rc" = 1
+            test ! -s rejected.stdout
+            grep -F "$expected" rejected.stderr
+          }
+          printf '%s\n' 'fnc id(int a):int{return a;}' 'pub fnc main(a:int,b:int,c:int,d:int,e:int):int{return id(a);}' > too-wide.atto
+          printf '%s\n' 'fnc id(int a):int{return a;}' 'pub fnc main(a:bool):int{return id(1);}' > bool-entry.atto
+          reject emit-object too-wide.atto E_LINK_MAIN_ARITY
+          reject emit-object bool-entry.atto E_LINK_MAIN_ARITY
+          reject run named.atto E_LINK_MAIN_ARITY
+          printf '%s\n' 'fnc id(int a):int{return a;}' 'pub fnc main(a:int,b:int,c:int,d:int):int{return id(d);}' > four.atto
+          timeout 30 "$compiler" emit-object four.atto > four.o 2> compiler.stderr
+          test ! -s compiler.stderr
+          test -s four.o
+          readelf -h four.o | grep -q 'Type:.*REL'
+          echo 'LINKED_OBJECT_ENTRY_BOUNDARY_PASS'
           for variant in direct named; do
-            timeout 30 "$compiler" emit-object "$variant.atto" > "$variant.o" 2> compiler.stderr
+            if ! timeout 30 "$compiler" emit-object "$variant.atto" > "$variant.o" 2> compiler.stderr; then
+              cat compiler.stderr >&2
+              exit 1
+            fi
             test ! -s compiler.stderr
             test -s "$variant.o"
             readelf -h "$variant.o" > elf.txt
