@@ -3,6 +3,8 @@
 mod actor_isolation_access_v1;
 mod backend;
 mod counted_static_ready;
+mod callable_metadata_plan_v1;
+mod closed_metadata_scalar_v1;
 pub mod critical_gate;
 mod frontend;
 mod guarded_i32;
@@ -358,6 +360,19 @@ fn run() -> Result<(), String> {
             .lock()
             .write_all(&object)
             .map_err(|e| e.to_string());
+    }
+    // Explicit closed metadata profile. No general parser or JIT fallback.
+    if mode == "emit-metadata-scalar-object-v1" {
+        let path = std::path::PathBuf::from(argv.next().ok_or("E_METADATA_CLOSED")?);
+        if argv.next().is_some() || path.extension().and_then(|s| s.to_str()) != Some("atto") {
+            return Err("E_METADATA_CLOSED".into());
+        }
+        let mut bytes = Vec::new();
+        open_source_file(&path)?.take(4097).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        let text = std::str::from_utf8(&bytes).map_err(|_| "E_METADATA_CLOSED")?;
+        let functions = closed_metadata_scalar_v1::parse(text)?;
+        let object = linked_native::emit_metadata_closed_object(&functions)?;
+        return std::io::stdout().lock().write_all(&object).map_err(|e| e.to_string());
     }
     // AOT may never silently fall back to the in-process stage-0 JIT.
     if mode == "aot" || mode == "full-aot" {

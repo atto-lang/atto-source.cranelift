@@ -41,7 +41,7 @@ fn named_reduction(name: &str, args: &[Raw]) -> Result<Option<Raw>, String> {
 
 // Shared checker/emitter slot plan. Keep operands in lexical order.
 fn bind_actuals<'a>(args: &'a [Raw], formals: &[String]) -> Result<Vec<(&'a Raw, usize)>, String> {
-    if args.len() != formals.len() || args.len() > 8 {
+    if args.len() != formals.len() || args.len() > 16 {
         return Err("E_LINK_CALL_ARITY_OR_ENTRY".into());
     }
     let mut occupied = vec![false; formals.len()];
@@ -309,6 +309,11 @@ fn validate_named_graph(program: &[ScalarFn]) -> Result<bool, String> {
 
 // Keep the typed dependency inventory from the same validation pass.
 pub(crate) fn validate_direct_calls(program: &[ScalarFn]) -> Result<Vec<Vec<String>>, String> {
+    validate_direct_calls_with_arity(program, crate::functional_pipelines::LINKED_MAX_ARITY)
+}
+
+fn validate_direct_calls_with_arity(program: &[ScalarFn], cap: usize) -> Result<Vec<Vec<String>>, String> {
+    if cap > 16 { return Err("E_LINK_FUNCTION_ARITY_OR_LOCAL_BUDGET".into()); }
     if program.is_empty() || program.len() > MAX_FUNCTIONS {
         return Err("E_LINK_FUNCTION_BUDGET".into());
     }
@@ -319,7 +324,7 @@ pub(crate) fn validate_direct_calls(program: &[ScalarFn]) -> Result<Vec<Vec<Stri
             return Err("E_LINK_DUP_FUNCTION".into());
         }
         if func.params.len() != func.param_types.len()
-            || func.params.len() > crate::functional_pipelines::LINKED_MAX_ARITY
+            || func.params.len() > cap
             || func.locals.len() > MAX_LOCALS
         {
             return Err("E_LINK_FUNCTION_ARITY_OR_LOCAL_BUDGET".into());

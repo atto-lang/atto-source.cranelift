@@ -6,9 +6,22 @@ use cranelift_module::{Linkage, default_libcall_names};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 
 pub(crate) fn emit_closed_object(program: &[ScalarFn]) -> Result<Vec<u8>, String> {
+    emit_closed_object_with_arity(program, crate::functional_pipelines::LINKED_MAX_ARITY)
+}
+
+// Only called with the closed metadata parser's private, generated function graph.
+// The ordinary linked parser and checker keep their original arity limit.
+pub(crate) fn emit_metadata_closed_object(program: &[ScalarFn]) -> Result<Vec<u8>, String> {
+    if program.iter().any(|f| f.name != "main" && !f.name.starts_with("__atto_metadata_wrapper_v1_")) {
+        return Err("E_METADATA_CLOSED".into());
+    }
+    emit_closed_object_with_arity(program, 16)
+}
+
+fn emit_closed_object_with_arity(program: &[ScalarFn], cap: usize) -> Result<Vec<u8>, String> {
     // Complete graph, return type, dependency and expression validation
     // precedes target setup and emission, including unreachable helpers.
-    validate_direct_calls(program)?;
+    validate_direct_calls_with_arity(program, cap)?;
     if program.iter().any(|f| f.name == NAMED_STAGE) {
         return Err("E_LINK_AOT_NAMED_STAGE_UNSUPPORTED".into());
     }
