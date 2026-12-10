@@ -1,0 +1,30 @@
+name: Owner completion immediate dispatch
+on:
+  pull_request:
+    paths:
+      - 'src/owner_completion_pump.rs'
+      - '.github/workflows/owner-completion-immediate-dispatch.yml'
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Execute exact candidate
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          for opt in 0 3; do
+            rustc --edition=2021 --test -D warnings -C opt-level="$opt" src/owner_completion_pump.rs -o "$RUNNER_TEMP/test-$opt"
+            timeout 90 "$RUNNER_TEMP/test-$opt" --nocapture | tee "$RUNNER_TEMP/result"
+            grep -F '6 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/result"
+            grep -Fx 'ATTO_OWNER_TRACE_V1_PASS decisions=65536 digest=58e4eb32c7fc0937' "$RUNNER_TEMP/result"
+          done
+          git diff --exit-code HEAD --
