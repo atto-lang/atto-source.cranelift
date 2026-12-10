@@ -20,4 +20,4 @@ jobs:
       - run: |
           set -euo pipefail
           git rev-parse HEAD HEAD^{tree}
-          cargo test --locked --lib actor_adt_mailbox_v1::tests
+          cargo test --locked --lib actor_adt_mailbox_v1::
