@@ -38,7 +38,7 @@ jobs:
           cargo test --locked --bin orescranelift guarded_i32::admission::tests::concrete_guard_paths_are_contained
           cargo test --locked --bin orescranelift guarded_i32::signed_scale_tests::exact_negative_scale_guard
           test "$(git hash-object src/guarded_i32.rs)" = 158987bf0dac670511aaa967d34dad8bc3dab8dc
-          test "$(git hash-object src/main.rs)" = f368b0c9663b849906cc39609f6d7c11f7a42448
+          test "$(git hash-object src/main.rs)" = d372489539336a4dd989f210f48fa2a24d2589dc
           test "$(git hash-object tests/checked_i32_scale_native.mjs)" = 4e27e554af70558e5892e853c6dc7b73a91e4e75
           test "$(git hash-object formal/checked-i32-scale-add-composition.smt2)" = ed6d75ec8dca94dd691f7323904c68f466e5c4e8
           sudo apt-get update -qq
