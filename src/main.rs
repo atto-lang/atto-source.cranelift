@@ -640,12 +640,15 @@ fn run() -> Result<(), String> {
                 && !source.contains(": int ->")
                 && (functions.len() > 1
                     || functional_pipelines::requires_named_boolean_lowering(&functions)
-                    // Parameterized single-entry scalars retain the ordinary ABI.
-                    // Linked helper JIT entries still require zero arguments.
+                    // Keep the ordinary standalone scalar ABI and depth contract.
+                    // The alternate typed lane is needed only for forms outside
+                    // that grammar, not for a standalone depth-budget denial.
                     || (functions.first().is_some_and(|f| f.params.is_empty())
                         && functional_pipelines::requires_named_integer_intrinsic_lowering(
                             &functions,
-                        ))
+                        )
+                        && frontend::parse(source)
+                            .is_err_and(|error| error != "expression depth budget exceeded"))
                     || functional_pipelines::requires_closed_conditional_lowering(&functions))))
     {
         // Closed standalone graphs may use the same fully validated object

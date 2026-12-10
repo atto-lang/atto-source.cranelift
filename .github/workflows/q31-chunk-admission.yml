@@ -1,7 +1,7 @@
 name: Q31 chunk admission and rejection reference (host only)
 on:
   pull_request:
-    paths: ['formal/q31-chunk-admission.smt2','tests/q31-chunk-merge-invalid.c','tests/q31-chunk-merge-reference.c','.github/workflows/q31-chunk-admission.yml']
+    paths: ['formal/q31-chunk-admission.smt2','formal/q31-finish-order.smt2','tests/q31-chunk-merge-invalid.c','tests/q31-chunk-merge-reference.c','.github/workflows/q31-chunk-admission.yml']
 permissions:
   contents: read
 jobs:
@@ -29,6 +29,11 @@ jobs:
           printf '%s\n' "$observed"
           expected="$(printf '%s\n' unsat unsat unsat unsat unsat unsat unsat sat sat sat sat sat sat sat)"
           test "$observed" = "$expected"
+          test "$(git hash-object formal/q31-finish-order.smt2)" = f9ff4aa6e1d244138da5ba471ea9c22ffe519a9f
+          finish_observed="$(timeout 45s z3 -smt2 formal/q31-finish-order.smt2)"
+          printf '%s\n' "$finish_observed"
+          finish_expected="$(printf '%s\n' unsat unsat unsat unsat unsat unsat sat sat sat sat)"
+          test "$finish_observed" = "$finish_expected"
           for mode in gcc clang san; do
             case "$mode" in
               gcc) cc=gcc; flags=(-O2);;
