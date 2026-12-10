@@ -2,9 +2,9 @@
 #[allow(dead_code)]
 mod actor_isolation_access_v1;
 mod backend;
-mod counted_static_ready;
 mod callable_metadata_plan_v1;
 mod closed_metadata_scalar_v1;
+mod counted_static_ready;
 pub mod critical_gate;
 mod frontend;
 mod guarded_i32;
@@ -379,11 +379,17 @@ fn run() -> Result<(), String> {
             return Err("E_METADATA_CLOSED".into());
         }
         let mut bytes = Vec::new();
-        open_source_file(&path)?.take(4097).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        open_source_file(&path)?
+            .take(4097)
+            .read_to_end(&mut bytes)
+            .map_err(|e| e.to_string())?;
         let text = std::str::from_utf8(&bytes).map_err(|_| "E_METADATA_CLOSED")?;
         let functions = closed_metadata_scalar_v1::parse(text)?;
         let object = linked_native::emit_metadata_closed_object(&functions)?;
-        return std::io::stdout().lock().write_all(&object).map_err(|e| e.to_string());
+        return std::io::stdout()
+            .lock()
+            .write_all(&object)
+            .map_err(|e| e.to_string());
     }
     // AOT may never silently fall back to the in-process stage-0 JIT.
     if mode == "aot" || mode == "full-aot" {
@@ -607,7 +613,10 @@ fn run() -> Result<(), String> {
     {
         if mode == "emit-object" {
             let object = linked_native::emit_closed_object(&functions)?;
-            return std::io::stdout().lock().write_all(&object).map_err(|e| e.to_string());
+            return std::io::stdout()
+                .lock()
+                .write_all(&object)
+                .map_err(|e| e.to_string());
         }
         return run_linked_native(&mode, &values, &functions);
     }
@@ -692,9 +701,7 @@ fn run() -> Result<(), String> {
             // Named scalar calls share the checked binder/emitter with JIT.
             // Retain the existing source tuple/pattern AOT boundary.
             if source_tuple_or_named && functional_pipelines::contains_tuple_for_aot(&functions) {
-                return Err(
-                    "E_LINK_MODE_UNSUPPORTED: tuple AOT is not qualified".into(),
-                );
+                return Err("E_LINK_MODE_UNSUPPORTED: tuple AOT is not qualified".into());
             }
             let object = linked_native::emit_closed_object(&functions)?;
             return std::io::stdout()

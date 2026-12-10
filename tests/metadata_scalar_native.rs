@@ -21,11 +21,17 @@ fn metadata_objects_preserve_order_status_and_profile_caps() {
         fs::write(&src, text).unwrap();
         Command::new(compiler).arg(mode).arg(&src).output().unwrap()
     };
-    let formals = |n: usize| (0..n).map(|i| format!("int p{i}")).collect::<Vec<_>>().join(",");
+    let formals = |n: usize| {
+        (0..n)
+            .map(|i| format!("int p{i}"))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
     let actuals = |n: usize| (1..=n).map(|i| i.to_string()).collect::<Vec<_>>().join(",");
     let wide = format!(
         "@bind(int bias ?= 2) fnc f({}) -> int {{ return p0*100+p15+bias; }} fnc main() -> int {{ return f({}); }}",
-        formals(16), actuals(16)
+        formals(16),
+        actuals(16)
     );
     let source_cases = [
         ("@bind(int scale ?= 2,int bias ?= 1) fnc f(int x) -> int { return scale*x+bias; } fnc main() -> int { const a=f::(bias=2,scale=4); return a(10)+a(20); }".to_owned(), 0, 124),
@@ -35,25 +41,39 @@ fn metadata_objects_preserve_order_status_and_profile_caps() {
     ];
     for (source, status, expected) in source_cases {
         let out = emit("emit-metadata-scalar-object-v1", &source);
-        assert!(out.status.success(), "{source}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(
+            out.status.success(),
+            "{source}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
         assert!(out.stderr.is_empty() && out.stdout.starts_with(b"\x7fELF"));
         fs::write(&obj, out.stdout).unwrap();
         fs::write(&host, format!("#include <stdint.h>\nextern int32_t oreslang_scalar_entry(int64_t,int64_t,int64_t,int64_t,int64_t*);\nint main(void){{int64_t out=-99; int32_t s=oreslang_scalar_entry(0,0,0,0,&out); return s!={status} || out!={expected};}}\n")).unwrap();
         for opt in ["-O0", "-O2"] {
             let link = Command::new("cc")
                 .args(["-std=c11", "-Wall", "-Wextra", "-Werror", opt])
-                .arg(&host).arg(&obj).arg("-o").arg(&exe).output().unwrap();
+                .arg(&host)
+                .arg(&obj)
+                .arg("-o")
+                .arg(&exe)
+                .output()
+                .unwrap();
             assert!(link.status.success(), "{link:?}");
-            assert!(Command::new(&exe).status().unwrap().success(), "{source} {opt}");
+            assert!(
+                Command::new(&exe).status().unwrap().success(),
+                "{source} {opt}"
+            );
         }
     }
     let too_wide = format!(
         "@bind(int bias ?= 2) fnc f({}) -> int {{ return p0+bias; }} fnc main() -> int {{ return f({}); }}",
-        formals(17), actuals(17)
+        formals(17),
+        actuals(17)
     );
     let ordinary_wide = format!(
         "fnc f({}):int{{return p0;}} pub fnc main():int{{return f({});}}",
-        formals(13), actuals(13)
+        formals(13),
+        actuals(13)
     );
     for (mode, source) in [
         ("emit-metadata-scalar-object-v1", too_wide),

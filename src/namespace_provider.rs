@@ -258,21 +258,38 @@ mod tests {
     // This links the production compiler's emitted object; no replacement code.
     #[test]
     #[ignore = "requires native Linux clang and executable host"]
-    fn portable_provider_native_status(){
-        use std::{fs, process::Command, time::{SystemTime, UNIX_EPOCH}};
-        let dir=std::env::temp_dir().join(format!("atto-provider-{}-{}",
-            std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+    fn portable_provider_native_status() {
+        use std::{
+            fs,
+            process::Command,
+            time::{SystemTime, UNIX_EPOCH},
+        };
+        let dir = std::env::temp_dir().join(format!(
+            "atto-provider-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
         fs::create_dir(&dir).unwrap();
         struct Cleanup(std::path::PathBuf);
-        impl Drop for Cleanup { fn drop(&mut self) { let _=fs::remove_dir_all(&self.0); } }
-        let _cleanup=Cleanup(dir.clone());
-        let clang=std::env::var_os("CLANG").unwrap_or_else(||"clang".into());
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(dir.clone());
+        let clang = std::env::var_os("CLANG").unwrap_or_else(|| "clang".into());
         // Vendored, byte-identical projection of conformance PR #1739.
         // No network dependency or new parser crate in the compiler tests.
         let fixture = include_str!("../verification/foreign-source/portable-checked-scalar-v1.tsv");
         let mut rows = fixture.lines();
         assert_eq!(rows.next(), Some("# atto.portable-checked-scalar.v1"));
-        assert_eq!(rows.next(), Some("# source JSON git blob: 2cf341a159d9873ab48d032b6954038256b5ed90"));
+        assert_eq!(
+            rows.next(),
+            Some("# source JSON git blob: 2cf341a159d9873ab48d032b6954038256b5ed90")
+        );
         assert_eq!(rows.next(), Some("id\texpression\tstatus\tvalue"));
         let mut cases = Vec::new();
         let mut seen = std::collections::HashSet::new();
@@ -282,8 +299,13 @@ mod tests {
             assert_eq!(fields.len(), 4, "malformed fixture row {index}");
             assert_eq!(fields[0], format!("scalar-{:02}", index + 1));
             let expr = fields[1];
-            assert!(!expr.is_empty() && expr.len() <= 1024 &&
-                expr.bytes().all(|b| b.is_ascii_digit() || b" +-*/()".contains(&b)));
+            assert!(
+                !expr.is_empty()
+                    && expr.len() <= 1024
+                    && expr
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || b" +-*/()".contains(&b))
+            );
             assert!(seen.insert(expr), "duplicate expression");
             let status: i32 = fields[2].parse().expect("canonical status");
             assert!((0..=2).contains(&status));
@@ -298,20 +320,25 @@ mod tests {
         }
         assert_eq!(counts, [6, 7, 3]);
         assert_eq!(cases.len(), 16);
-        let name=qualified_symbol("pkg","1.0.0","billing","value",0).unwrap()
-            .strip_suffix("_i64a0").unwrap().to_owned()+"_portable_i64a0";
-        let mut checks=0;
-        for (index,(expr,status,value)) in cases.iter().enumerate(){
-            let src=format!("namespace billing;\npub fnc value(): int {{ return {expr}; }}\n");
-            let object=compile_portable(&src,"pkg","1.0.0","billing","value").unwrap();
-            let obj=dir.join("guest.o");
-            let c=dir.join("observer.c");
-            let exe=dir.join("observer");
+        let name = qualified_symbol("pkg", "1.0.0", "billing", "value", 0)
+            .unwrap()
+            .strip_suffix("_i64a0")
+            .unwrap()
+            .to_owned()
+            + "_portable_i64a0";
+        let mut checks = 0;
+        for (index, (expr, status, value)) in cases.iter().enumerate() {
+            let src = format!("namespace billing;\npub fnc value(): int {{ return {expr}; }}\n");
+            let object = compile_portable(&src, "pkg", "1.0.0", "billing", "value").unwrap();
+            let obj = dir.join("guest.o");
+            let c = dir.join("observer.c");
+            let exe = dir.join("observer");
             assert!(object.starts_with(b"\x7fELF"));
-            fs::write(&obj,object).unwrap();
+            fs::write(&obj, object).unwrap();
             // Vary every reserved ABI argument and the output pre-state.
             // A failed invocation must preserve output AND neighboring canaries.
-            let observer=format!(r#"
+            let observer = format!(
+                r#"
 #include <stdint.h>
 #include <inttypes.h>
 extern int32_t {name}(int64_t,int64_t,int64_t,int64_t,int64_t*);
@@ -326,20 +353,39 @@ int main(void) {{
     }}
     return 0;
 }}
-"#,bits=*value as u64);
-            fs::write(&c,observer).unwrap();
-            for opt in ["-O0","-O2"]{
-                let build=Command::new(&clang).arg(opt).arg(&obj).arg(&c).arg("-o").arg(&exe)
-                    .output().expect("native clang invocation");
-                assert!(build.status.success(),"case {index} {expr} {opt}: {}",
-                    String::from_utf8_lossy(&build.stderr));
-                let run=Command::new(&exe).output().expect("native provider invocation");
-                assert!(run.status.success(),"case {index} {expr} {opt}: {:?}",run.status);
-                checks+=3;
+"#,
+                bits = *value as u64
+            );
+            fs::write(&c, observer).unwrap();
+            for opt in ["-O0", "-O2"] {
+                let build = Command::new(&clang)
+                    .arg(opt)
+                    .arg(&obj)
+                    .arg(&c)
+                    .arg("-o")
+                    .arg(&exe)
+                    .output()
+                    .expect("native clang invocation");
+                assert!(
+                    build.status.success(),
+                    "case {index} {expr} {opt}: {}",
+                    String::from_utf8_lossy(&build.stderr)
+                );
+                let run = Command::new(&exe)
+                    .output()
+                    .expect("native provider invocation");
+                assert!(
+                    run.status.success(),
+                    "case {index} {expr} {opt}: {:?}",
+                    run.status
+                );
+                checks += 3;
             }
         }
-        assert_eq!(checks,96);
-        println!("CLIF_PORTABLE_PROVIDER_NATIVE_STATUS_PASS cases=16 observer_configurations=2 checks={checks}");
+        assert_eq!(checks, 96);
+        println!(
+            "CLIF_PORTABLE_PROVIDER_NATIVE_STATUS_PASS cases=16 observer_configurations=2 checks={checks}"
+        );
     }
     #[test]
     fn checked_division_provider_admission() {

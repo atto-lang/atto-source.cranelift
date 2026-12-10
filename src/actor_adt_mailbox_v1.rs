@@ -212,9 +212,7 @@ mod tests {
                     }
                     3 => {
                         assert_eq!(m.receive().is_some(), queued > 0);
-                        if queued > 0 {
-                            queued -= 1;
-                        }
+                        queued = queued.saturating_sub(1);
                     }
                     4 => {
                         m.close();

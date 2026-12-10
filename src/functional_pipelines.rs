@@ -25,7 +25,8 @@ pub(crate) fn parse_cli_overflow_linked_native(source: &str) -> Result<Option<Ve
     if !tokens.iter().any(|t| t == "try") {
         return Ok(None);
     }
-    let (functions, source_tuple_or_named) = Parser::new(source, LINKED_MAX_ARITY)?.parse_with_source_route()?;
+    let (functions, source_tuple_or_named) =
+        Parser::new(source, LINKED_MAX_ARITY)?.parse_with_source_route()?;
     if source_tuple_or_named || !requires_overflow_recovery(&functions) {
         return Err("E_LINK_OVERFLOW_PROFILE".into());
     }
