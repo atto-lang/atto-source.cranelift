@@ -1,0 +1,42 @@
+name: Atomic result coherence reference
+on:
+  pull_request:
+    paths: ['formal/ResultReadCoherence.smt2', 'verification/atomic_cleanup_acqrel.cpp', '.github/workflows/atomic-result-coherence.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute exact model and standalone native reference
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain)"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/ResultReadCoherence.smt2)" = 959608f2a4d246c052d099d8caf5d28db0232dbe
+          test "$(git hash-object verification/atomic_cleanup_acqrel.cpp)" = 40b1d7beeaffccf5acac99101fd50066de7324a2
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          g++ --version
+          timeout 60s z3 -smt2 formal/ResultReadCoherence.smt2 > "$RUNNER_TEMP/result-proof.out" 2> "$RUNNER_TEMP/result-proof.err"
+          test ! -s "$RUNNER_TEMP/result-proof.err"
+          printf '%s\n' unsat unsat unsat sat sat sat | diff - "$RUNNER_TEMP/result-proof.out"
+          for mode in O0 O2 ubsan; do
+            flags=(-"$mode")
+            if [[ "$mode" == ubsan ]]; then flags=(-O1 -g -fsanitize=undefined -fno-sanitize-recover=all); fi
+            g++ -std=c++20 -pthread -Wall -Wextra -Werror "${flags[@]}" verification/atomic_cleanup_acqrel.cpp -o "$RUNNER_TEMP/atomic-$mode"
+            timeout 120s "$RUNNER_TEMP/atomic-$mode" | tee "$RUNNER_TEMP/atomic-$mode.out"
+            grep -Ex 'ATOMIC_CLEANUP_PASS gates=6 races=1024 lock_free=[01] generation_bits=61 reader_gates=4 reader_races=512' "$RUNNER_TEMP/atomic-$mode.out"
+          done
+          test -z "$(git status --porcelain)"
+          echo 'ATOMIC_RESULT_REFERENCE_PASS actual_atto_scheduler=NOT_EXECUTED'
