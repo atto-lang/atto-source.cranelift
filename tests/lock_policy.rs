@@ -610,9 +610,18 @@ fn sqlite_feature_is_exactly_opt_in_and_dependency_free() {
     let canonical = format!("{FIXTURE_MANIFEST}\n[features]\nsqlite-native-host-v1 = []\n");
     assert_eq!(validate(FIXTURE_LOCK, &canonical), Ok(3));
     for bad in [
-        canonical.replace("sqlite-native-host-v1 = []", "default = [\"sqlite-native-host-v1\"]"),
-        canonical.replace("sqlite-native-host-v1 = []", "sqlite-native-host-v1 = [\"dep:libc\"]"),
-        canonical.replace("sqlite-native-host-v1 = []", "sqlite-native-host-v1 = [\"other\"]"),
+        canonical.replace(
+            "sqlite-native-host-v1 = []",
+            "default = [\"sqlite-native-host-v1\"]",
+        ),
+        canonical.replace(
+            "sqlite-native-host-v1 = []",
+            "sqlite-native-host-v1 = [\"dep:libc\"]",
+        ),
+        canonical.replace(
+            "sqlite-native-host-v1 = []",
+            "sqlite-native-host-v1 = [\"other\"]",
+        ),
         canonical.replace("sqlite-native-host-v1 = []", "other = []"),
         canonical.replace("sqlite-native-host-v1 = []", ""),
         format!("{canonical}sqlite-native-host-v1 = []\n"),
