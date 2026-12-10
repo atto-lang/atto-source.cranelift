@@ -1,0 +1,122 @@
+//! Serialized trusted-host DATA mailbox. Copies a validated frame on reserve.
+//! No guest lowering, actor-reference authority, scheduler, or take! semantics.
+use crate::actor_adt_data_wire_v1::{decode, Value, WireError};
+use std::{collections::{BTreeMap, VecDeque}, sync::Arc};
+#[derive(Clone, Debug)]
+pub struct Ticket { owner: Arc<()>, serial: u64 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Error { Bounds, Closed, Full, Invalid(WireError), Ticket, Exhausted }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stats { pub reserved: usize, pub queued: usize, pub bytes: usize, pub closed: bool }
+pub struct Mailbox {
+    owner: Arc<()>, next: u64, slots: usize, capacity: usize,
+    bytes: usize, closed: bool, pending: BTreeMap<u64,(usize,Value)>,
+    queued: VecDeque<(usize,Value)>,
+}
+impl Mailbox {
+    pub fn new(slots: usize, capacity: usize) -> Result<Self,Error> {
+        if !(1..=4096).contains(&slots) || !(7..=4096*265).contains(&capacity) { return Err(Error::Bounds); }
+        Ok(Self { owner: Arc::new(()), next: 0, slots, capacity, bytes: 0, closed:false,
+            pending:BTreeMap::new(), queued:VecDeque::new() })
+    }
+    pub fn stats(&self) -> Stats { Stats { reserved:self.pending.len(), queued:self.queued.len(), bytes:self.bytes, closed:self.closed } }
+    pub fn reserve(&mut self, frame:&[u8]) -> Result<Ticket,Error> {
+        if self.closed { return Err(Error::Closed); }
+        let value=decode(frame).map_err(Error::Invalid)?;
+        if self.pending.len()+self.queued.len()>=self.slots || frame.len()>self.capacity-self.bytes { return Err(Error::Full); }
+        let serial=self.next.checked_add(1).ok_or(Error::Exhausted)?;
+        self.pending.insert(serial,(frame.len(),value));
+        self.bytes+=frame.len(); self.next=serial;
+        Ok(Ticket {owner:self.owner.clone(),serial})
+    }
+    fn verify(&self,t:&Ticket)->Result<(),Error> {
+        if !Arc::ptr_eq(&self.owner,&t.owner)||!self.pending.contains_key(&t.serial) { return Err(Error::Ticket); }
+        Ok(())
+    }
+    pub fn commit(&mut self,t:&Ticket)->Result<(),Error> {
+        if self.closed { return Err(Error::Closed); }
+        self.verify(t)?;
+        self.queued.reserve(1);
+        self.queued.push_back(self.pending.remove(&t.serial).expect("verified ticket"));
+        Ok(())
+    }
+    pub fn rollback(&mut self,t:&Ticket)->Result<(),Error> {
+        self.verify(t)?;
+        self.bytes-=self.pending.remove(&t.serial).expect("verified ticket").0;
+        Ok(())
+    }
+    pub fn receive(&mut self)->Option<Value> {
+        let (n,v)=self.queued.pop_front()?;
+        self.bytes-=n; Some(v)
+    }
+    pub fn close(&mut self) {
+        self.closed=true;
+        self.bytes-=self.pending.values().map(|(n,_)|*n).sum::<usize>();
+        self.pending.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::actor_adt_data_wire_v1::encode;
+    #[test]
+    fn transactional_fifo_snapshot_and_authority() {
+        let mut a=Mailbox::new(2,30).unwrap(); let mut b=Mailbox::new(2,30).unwrap();
+        let mut wire=encode(&Value::SomeOk(42)).unwrap();
+        let t=a.reserve(&wire).unwrap(); wire.fill(0);
+        let u=a.reserve(&encode(&Value::SomeOk(-1)).unwrap()).unwrap();
+        let before=a.stats();
+        assert_eq!(a.reserve(&encode(&Value::None).unwrap()).unwrap_err(),Error::Full);
+        assert_eq!(b.commit(&t),Err(Error::Ticket)); assert_eq!(a.stats(),before);
+        a.commit(&u).unwrap(); assert_eq!(a.commit(&u),Err(Error::Ticket));
+        assert_eq!(a.rollback(&u),Err(Error::Ticket));
+        a.commit(&t).unwrap(); assert_eq!(a.stats().bytes,30);
+        assert_eq!(a.receive(),Some(Value::SomeOk(-1)));
+        assert_eq!(a.receive(),Some(Value::SomeOk(42)));
+        assert_eq!(a.stats().bytes,0);
+    }
+    #[test]
+    fn close_refunds_pending_and_drains_committed() {
+        let mut m=Mailbox::new(3,22).unwrap();
+        let none=encode(&Value::None).unwrap();
+        let a=m.reserve(&none).unwrap(); let b=m.reserve(&none).unwrap();
+        let c=m.reserve(&none).unwrap(); m.commit(&a).unwrap();
+        let before=m.stats();
+        assert!(matches!(m.reserve(b"bad"),Err(Error::Invalid(_)))); assert_eq!(m.stats(),before);
+        m.rollback(&b).unwrap(); assert_eq!(m.rollback(&b),Err(Error::Ticket));
+        m.close(); m.close();
+        assert_eq!(m.stats(),Stats{reserved:0,queued:1,bytes:7,closed:true});
+        assert_eq!(m.commit(&c),Err(Error::Closed)); assert_eq!(m.rollback(&c),Err(Error::Ticket));
+        assert_eq!(m.reserve(&none).unwrap_err(),Error::Closed);
+        assert_eq!(m.receive(),Some(Value::None)); assert_eq!(m.receive(),None);
+        assert_eq!(m.stats().bytes,0);
+    }
+    #[test]
+    fn exhaustive_short_action_traces() {
+        let frame=encode(&Value::None).unwrap();
+        // Six actions over six turns: 46,656 traces with a two-slot/14-byte bound.
+        for mut code in 0..46656 {
+            let mut m=Mailbox::new(2,14).unwrap();
+            let mut tickets=Vec::new(); let mut pending=Vec::new(); let mut queued=0; let mut closed=false;
+            for _ in 0..6 {
+                let op=code%6; code/=6;
+                match op {
+                    0 => { let r=m.reserve(&frame); if !closed && pending.len()+queued<2 {
+                        tickets.push(r.unwrap()); pending.push(tickets.len()-1);
+                    } else { assert!(r.is_err()); } }
+                    1|2 => { if let Some(t)=tickets.last() {
+                        let index=tickets.len()-1; let live=pending.iter().position(|i|*i==index);
+                        let r=if op==1 {m.commit(t)} else {m.rollback(t)};
+                        if let Some(i)=live { assert!(r.is_ok()); pending.remove(i); if op==1{queued+=1;} }
+                        else { assert!(r.is_err()); }
+                    } }
+                    3 => { assert_eq!(m.receive().is_some(),queued>0); if queued>0{queued-=1;} }
+                    4 => { m.close(); closed=true; pending.clear(); }
+                    _ => { assert!(m.reserve(b"invalid").is_err()); }
+                }
+                assert_eq!(m.stats(),Stats{reserved:pending.len(),queued,bytes:(pending.len()+queued)*7,closed});
+            }
+        }
+    }
+}
