@@ -1,0 +1,29 @@
+name: Rust owner completion pump host qualification
+on:
+  pull_request:
+    paths:
+      - 'src/owner_completion_pump.rs'
+      - '.github/workflows/rust-owner-completion-pump.yml'
+permissions:
+  contents: read
+jobs:
+  pump:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Exact-head standalone Rust tests
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object src/owner_completion_pump.rs)" = 4d2f0cd479f4549486f920d239cf48955754f585
+          rustc --version
+          rustc --edition=2021 -D warnings --test src/owner_completion_pump.rs -o /tmp/atto-pump-debug
+          timeout 45 /tmp/atto-pump-debug
+          rustc --edition=2021 -D warnings -O --test src/owner_completion_pump.rs -o /tmp/atto-pump-release
+          timeout 45 /tmp/atto-pump-release
