@@ -9,8 +9,6 @@ pub mod actor_slab_temporal_heap;
 /// Trusted host terminal drain gate; not guest scheduling or release authority.
 pub mod actor_terminal_drain;
 pub mod backend;
-/// Bounded constructor rank planning; no native guest lowering yet.
-pub mod constructor_delegation_rank;
 pub mod compiler_artifact_receipt;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod compiler_artifact_store;
@@ -19,6 +17,8 @@ pub mod compiler_cache_key;
 mod compiler_cache_key_policy;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod compiler_cache_ledger;
+/// Bounded constructor rank planning; no native guest lowering yet.
+pub mod constructor_delegation_rank;
 #[path = "frontend_host.rs"]
 pub mod frontend;
 /// Host-only serialized task polling meter; no guest checkpoint lowering.
@@ -99,3 +99,7 @@ pub mod actor_adt_mailbox_v1;
 
 /// Canonical host metadata codec; not resolver authority or cache admission.
 pub mod incremental_declaration_id;
+
+/// Opt-in closed scalar native object compiler with identity wrapper elision.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub use linked_native::compile_identity_wrappers;
