@@ -89,3 +89,15 @@ pub mod owner_storage_v1;
 
 /// Fixed trusted-host AOT cell kernels; not arbitrary guest pointer admission.
 pub mod owner_storage_aot_v1;
+
+/// Fixed-capacity trusted native host ready queues; not guest lowering.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod ready_lanes_host;
+
+/// Trusted host pending index; caller owns synchronization and admission.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod pending_index_host;
+
+/// Trusted native wake admission; not guest lowering or scheduler integration.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod wake_lanes_host;
