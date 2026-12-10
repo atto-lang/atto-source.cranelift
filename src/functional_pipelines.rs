@@ -113,6 +113,89 @@ pub(crate) fn requires_named_boolean_lowering(functions: &[Fn]) -> bool {
     })
 }
 
+fn has_named_integer_intrinsic(expr: &Raw) -> bool {
+    match expr {
+        Raw::Call(name, args) => {
+            matches!(name.as_str(), "Integer.rem" | "Integer.mod")
+                || args.iter().any(has_named_integer_intrinsic)
+        }
+        Raw::Not(v) | Raw::NamedActual(_, v) => has_named_integer_intrinsic(v),
+        Raw::Add(a, b)
+        | Raw::Sub(a, b)
+        | Raw::Mul(a, b)
+        | Raw::Div(a, b)
+        | Raw::Eq(a, b)
+        | Raw::Ne(a, b)
+        | Raw::BitAnd(a, b)
+        | Raw::Shift(_, a, b)
+        | Raw::Lt(a, b)
+        | Raw::Le(a, b)
+        | Raw::Gt(a, b)
+        | Raw::Ge(a, b)
+        | Raw::And(a, b)
+        | Raw::Or(a, b)
+        | Raw::Xor(a, b) => {
+            has_named_integer_intrinsic(a) || has_named_integer_intrinsic(b)
+        }
+        Raw::If(c, y, n) => {
+            has_named_integer_intrinsic(c)
+                || has_named_integer_intrinsic(y)
+                || has_named_integer_intrinsic(n)
+        }
+        Raw::Tuple(values) => values.iter().any(has_named_integer_intrinsic),
+        Raw::TuplePattern(values, _, body) => {
+            values.iter().any(has_named_integer_intrinsic)
+                || has_named_integer_intrinsic(body)
+        }
+        Raw::Literal(_) | Raw::Bool(_) | Raw::Name(_) => false,
+    }
+}
+
+// Classify fully parsed scalar expressions without trusting textual tokens.
+// Keep the old typed linked lane for mixed boolean/tuple/call shapes, including
+// its established operand-type diagnostics. Plain numeric single-main code
+// already has checked rem/mod lowering in the primary frontend.
+fn scalar_integer_expression(root: &Raw) -> bool {
+    let mut pending = vec![root];
+    while let Some(expr) = pending.pop() {
+        match expr {
+            Raw::Literal(_) | Raw::Name(_) => {}
+            Raw::Add(a, b)
+            | Raw::Sub(a, b)
+            | Raw::Mul(a, b)
+            | Raw::Div(a, b)
+            | Raw::BitAnd(a, b)
+            | Raw::Shift(_, a, b) => {
+                pending.push(a.as_ref());
+                pending.push(b.as_ref());
+            }
+            Raw::Call(name, args)
+                if matches!(name.as_str(), "Integer.rem" | "Integer.mod") && args.len() == 2 =>
+            {
+                pending.extend(args.iter());
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
+pub(crate) fn requires_named_integer_intrinsic_lowering(functions: &[Fn]) -> bool {
+    if let [f] = functions
+        && f.name == "main"
+        && f.return_type == ScalarType::Int
+        && f.param_types.iter().all(|ty| *ty == ScalarType::Int)
+        && scalar_integer_expression(&f.result)
+        && f.locals.iter().all(|(_, v)| scalar_integer_expression(v))
+    {
+        return false;
+    }
+    functions.iter().any(|f| {
+        has_named_integer_intrinsic(&f.result)
+            || f.locals.iter().any(|(_, v)| has_named_integer_intrinsic(v))
+    })
+}
+
 // Route a completely parsed, closed single-main conditional through the
 // same typed native graph validator as private helper conditionals. Do not
 // use textual syntax guesses or expand the parameterized legacy entry ABI.
