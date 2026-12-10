@@ -1,0 +1,28 @@
+name: Queue delivery shared scalar guard
+on:
+  pull_request:
+    paths:
+      - 'contracts/queue-delivery-v1/**'
+      - '.github/workflows/queue-delivery-v1.yml'
+      - 'contracts/queue-delivery-v1/run.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  guest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify source revision
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          sha256sum contracts/queue-delivery-v1/lease-guards.atto
+      - run: cargo build --locked --bin orescranelift
+      - run: python3 contracts/queue-delivery-v1/run.py "$PWD/target/debug/orescranelift"

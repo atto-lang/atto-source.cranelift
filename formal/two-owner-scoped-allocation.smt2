@@ -39,3 +39,18 @@
 (push) (assert (and (= p0 1) (= p1 0) (= q0 1) (= q1 1))) (check-sat) (pop)
 (push) (assert (and (= p0 2) (= q0 4) (= p1 3) (= q1 3))) (check-sat) (pop)
 (push) (assert (and (= p0 5) (= q0 6) (= p1 3) (= q1 3))) (check-sat) (pop)
+; Exact conservation across each atomic step, including all partial failures.
+(define-fun delta ((p Int) (q Int) (n Int)) Int
+  (ite (and (= p 0) (= q 1)) n (ite (and (= p 5) (= q 6)) (- n) 0)))
+; 9: pool A changes only by the admitted reservation or final refund.
+(push)(assert (distinct (- (total q0 q1 a0 a1) (total p0 p1 a0 a1)) (+ (delta p0 q0 a0) (delta p1 q1 a1))))(check-sat)(pop)
+; 10: pool B has the same exact conservation law.
+(push)(assert (distinct (- (total q0 q1 b0 b1) (total p0 p1 b0 b1)) (+ (delta p0 q0 b0) (delta p1 q1 b1))))(check-sat)(pop)
+; 11: refunded owner cannot return to an earlier state in this lifetime.
+(push)(assert (or (and (= p0 6) (distinct q0 6)) (and (= p1 6) (distinct q1 6))))(check-sat)(pop)
+; 12: each admitted step strictly reduces remaining phase potential.
+(push)(assert (>= (- 12 (+ q0 q1)) (- 12 (+ p0 p1))))(check-sat)(pop)
+; 13: exact-capacity admission is reachable.
+(push)(assert (and (= p0 0) (= q0 1) (= p1 3) (= q1 3) (= (total q0 q1 a0 a1) ca) (= (total q0 q1 b0 b1) cb)))(check-sat)(pop)
+; 14: both owners may finish, with no retained charge.
+(push)(assert (and (= p0 5) (= q0 6) (= p1 6) (= q1 6) (= (total q0 q1 a0 a1) 0) (= (total q0 q1 b0 b1) 0)))(check-sat)(pop)
