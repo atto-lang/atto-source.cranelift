@@ -322,14 +322,18 @@ fn expression(
                     (Expr::Const(f), Expr::Name(_)) => Some((rhs, *f)),
                     _ => None,
                 };
-                if let Some((operand, factor)) = candidate {
-                    if let Some((lo, hi, shift)) = scale_thresholds(factor) {
-                        let low = b.ins().icmp_imm(IntCC::SignedLessThan, operand, lo);
-                        b.ins().trapnz(low, TrapCode::INTEGER_OVERFLOW);
-                        let high = b.ins().icmp_imm(IntCC::SignedGreaterThan, operand, hi);
-                        b.ins().trapnz(high, TrapCode::INTEGER_OVERFLOW);
-                        return Ok(b.ins().ishl_imm(operand, shift));
-                    }
+                if let Some((operand, factor)) = candidate
+                    && let Some((lo, hi, shift)) = scale_thresholds(factor)
+                {
+                    // Use explicit i32 constants and non-deprecated builders.
+                    let lo = b.ins().iconst(types::I32, lo);
+                    let low = b.ins().icmp(IntCC::SignedLessThan, operand, lo);
+                    b.ins().trapnz(low, TrapCode::INTEGER_OVERFLOW);
+                    let hi = b.ins().iconst(types::I32, hi);
+                    let high = b.ins().icmp(IntCC::SignedGreaterThan, operand, hi);
+                    b.ins().trapnz(high, TrapCode::INTEGER_OVERFLOW);
+                    let shift = b.ins().iconst(types::I32, shift);
+                    return Ok(b.ins().ishl(operand, shift));
                 }
             }
             let (out, ov) = match op {

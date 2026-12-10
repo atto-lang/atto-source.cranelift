@@ -36,7 +36,7 @@ jobs:
           node tests/checked_i32_guarded_native.mjs target/debug/orescranelift
           cargo test --locked --test checked_i64_shared_corpus --test checked_u64_aot
           cargo test --locked --bin orescranelift guarded_i32::admission::tests::concrete_guard_paths_are_contained
-          test "$(git hash-object src/guarded_i32.rs)" = 652e8fb7e45a3f8b56981be95c5d2cd0f76b2048
+          test "$(git hash-object src/guarded_i32.rs)" = 54fa0a1d686cd9dacd55659918c7d82c27dd8708
           test "$(git hash-object src/main.rs)" = f368b0c9663b849906cc39609f6d7c11f7a42448
           test "$(git hash-object tests/checked_i32_scale_native.mjs)" = 7d8389ead1fb540bdfe3300f55b3ae38890d68fb
           test "$(git hash-object formal/checked-i32-scale-add-composition.smt2)" = ed6d75ec8dca94dd691f7323904c68f466e5c4e8
