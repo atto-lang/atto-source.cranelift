@@ -137,5 +137,7 @@ fn closed_public_helpers_native_objects() {
         assert!(!String::from_utf8_lossy(&out.stderr).contains("panicked at"));
         println!("PUBLIC_HELPER_NATIVE_REJECT {source}");
     }
-    println!("PUBLIC_HELPER_AOT_COMPLETE native=16 rejected=7 parameterized_abi_calls=6 jit_parameterized_rejected=1");
+    println!(
+        "PUBLIC_HELPER_AOT_COMPLETE native=16 rejected=7 parameterized_abi_calls=6 jit_parameterized_rejected=1"
+    );
 }
