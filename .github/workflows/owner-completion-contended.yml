@@ -1,0 +1,30 @@
+name: Contended owner completion benchmark
+on:
+  pull_request:
+    paths:
+      - 'verification/owner-completion-contended.rs'
+      - 'src/owner_completion_pump.rs'
+      - '.github/workflows/owner-completion-contended.yml'
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Execute exact contended probe
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          set -euo pipefail
+          rustc --version
+          lscpu
+          rustc --edition=2021 -D warnings -C opt-level=3 verification/owner-completion-contended.rs -o "$RUNNER_TEMP/contended"
+          timeout 180 "$RUNNER_TEMP/contended" | tee "$RUNNER_TEMP/result"
+          grep -Fx 'OWNER_CONTENDED_PASS cases=10 completions=620000 allocator_control=1' "$RUNNER_TEMP/result"
+          git diff --exit-code HEAD --
