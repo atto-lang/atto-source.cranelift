@@ -628,9 +628,12 @@ fn run() -> Result<(), String> {
                 && !source.contains(": int ->")
                 && (functions.len() > 1
                     || functional_pipelines::requires_named_boolean_lowering(&functions)
-                    || functional_pipelines::requires_named_integer_intrinsic_lowering(
-                        &functions,
-                    )
+                    // Parameterized single-entry scalars retain the ordinary ABI.
+                    // Linked helper JIT entries still require zero arguments.
+                    || (functions.first().is_some_and(|f| f.params.is_empty())
+                        && functional_pipelines::requires_named_integer_intrinsic_lowering(
+                            &functions,
+                        ))
                     || functional_pipelines::requires_closed_conditional_lowering(&functions))))
     {
         // Closed standalone graphs may use the same fully validated object
