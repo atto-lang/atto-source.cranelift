@@ -1,9 +1,11 @@
 //! Bounded, explicitly-authorized source graph for the trusted scalar JIT.
 //! This is NOT a general Atto package resolver or a native tenant sandbox.
 //! No fallback to ambient ORES_PATHS, user directories, or arbitrary imports.
+use crate::frontend::{line_break_width, quoted_source::scan_quoted, skip_block_comment};
 use crate::functional_pipelines;
 use crate::functional_pipelines::Fn as ScalarFn;
 use crate::open_source_file;
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -60,12 +62,65 @@ fn parse_import_line(line: &str) -> Result<NamedImport, String> {
     })
 }
 
-fn split_entry(source: &str) -> Result<(String, Vec<NamedImport>), String> {
-    // This narrow header scanner is line-based, not a general lexer. Do not
-    // let import-looking text in multiline comments become an actual import.
-    if source.contains("/*") || source.contains("*/") {
-        return Err("E_LINK_BLOCK_COMMENT_UNSUPPORTED".into());
+// Use the same bounded comment and quoted-literal cursors as the frontend.
+// Mask block comments before splitting directive lines, preserving offsets
+// and preventing import-looking text inside comments from reaching the linker.
+pub(crate) fn source_with_import_header(source: &str) -> Result<Option<Cow<'_, str>>, String> {
+    if !source.contains("import ") {
+        return Ok(None);
     }
+    let bytes = source.as_bytes();
+    let mut masked = None;
+    let mut found_import = false;
+    let mut at_line_start = true;
+    let mut at = 0;
+    while at < bytes.len() {
+        let newline = line_break_width(bytes, at);
+        if newline != 0 {
+            at_line_start = true;
+            at += newline;
+        } else if bytes[at..].starts_with(b"//") {
+            at += 2;
+            while at < bytes.len() && line_break_width(bytes, at) == 0 {
+                at += 1;
+            }
+        } else if bytes[at..].starts_with(b"/*") {
+            let end = skip_block_comment(bytes, at)?;
+            let output = masked.get_or_insert_with(|| bytes.to_vec());
+            while at < end {
+                let newline = line_break_width(bytes, at);
+                if newline == 0 {
+                    output[at] = b' ';
+                    at += 1;
+                } else {
+                    at_line_start = true;
+                    at += newline;
+                }
+            }
+        } else if matches!(bytes[at], b' ' | b'\t') {
+            at += 1;
+        } else {
+            found_import |= at_line_start && bytes[at..].starts_with(b"import ");
+            at_line_start = false;
+            at = if matches!(bytes[at], b'\'' | b'"' | b'`') {
+                scan_quoted(source, at)?
+            } else {
+                at + 1
+            };
+        }
+    }
+    if !found_import {
+        return Ok(None);
+    }
+    match masked {
+        Some(output) => String::from_utf8(output)
+            .map(|text| Some(Cow::Owned(text)))
+            .map_err(|_| "E_LINK_INVALID_UTF8".into()),
+        None => Ok(Some(Cow::Borrowed(source))),
+    }
+}
+
+fn split_entry(source: &str) -> Result<(String, Vec<NamedImport>), String> {
     let mut stripped = String::with_capacity(source.len());
     let mut imports = Vec::new();
     let mut declarations_started = false;

@@ -743,26 +743,37 @@ fn multiline_block_comment_with_import_looking_text_is_not_a_module_import() {
 }
 
 #[test]
-fn genuine_import_after_unsupported_block_comment_still_fails_closed() {
+fn genuine_import_with_block_comment_trivia_compiles_and_runs() {
     let project = Project::new();
     let entry = project.write(
         "src/block-comment-plus-import.atto",
-        "/* deliberately unsupported module-header comment */\n\
-         import twice from \"+src/lib/helpers.atto\";\n\
-         pub fnc main(): int { return twice(21); }\n",
+        "/* nested /* documentation */\n\
+         import missing from \"+src/absent.atto\";\n\
+         */ import twice from \"+src/lib/helpers.atto\"; /* header note */\n\
+         pub fnc main(): int { return twice(/* input */ 21); }\n",
     );
     for mode in ["check", "ir", "run"] {
         let outcome = invoke(mode, &entry);
         assert_eq!(
             outcome.status.code(),
-            Some(1),
-            "{mode} admitted import with block comment"
+            Some(0),
+            "{mode}: {}",
+            String::from_utf8_lossy(&outcome.stderr)
         );
-        assert!(
-            outcome.stdout.is_empty(),
-            "{mode} emitted output from rejected source"
-        );
+        if mode == "run" {
+            assert_eq!(outcome.stdout, b"42\n");
+        }
     }
+}
+
+#[test]
+fn unterminated_comment_after_import_is_rejected_before_native_ir() {
+    let project = Project::new();
+    let entry = project.write(
+        "src/unterminated-comment.atto",
+        &format!("{ROOT_MAIN}/* unclosed\n"),
+    );
+    reject_all(&entry, "unterminated block comment");
 }
 
 #[test]
