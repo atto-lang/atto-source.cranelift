@@ -44,7 +44,9 @@ fn elide(program: &mut [ScalarFn]) -> Result<usize,String> {
         if f.public || f.name=="main" || !f.locals.is_empty() || f.return_type!=ScalarType::Int
             || f.param_types.iter().any(|ty| *ty!=ScalarType::Int) { continue; }
         let Raw::Call(name,args)=&f.result else { continue; };
-        if !leaves.contains(name.as_str()) || name=="main" { continue; }
+        // Do not retarget to contextual Boolean intrinsic spellings: their
+        // lexical shadow admission differs from an ordinary function name.
+        if !leaves.contains(name.as_str()) || matches!(name.as_str(),"main"|"And"|"Or"|"Xor") { continue; }
         let Some(target)=program.iter().find(|t| t.name==*name) else { continue; };
         if target.param_types!=f.param_types || target.return_type!=f.return_type
             || args.len()!=f.params.len() { continue; }
@@ -133,7 +135,7 @@ mod tests {
                 assert!(object.starts_with(b"\x7fELF"));
                 assert_eq!(n,if enabled {count}else{0});
                 // Independently link and run the actual AOT status/output ABI.
-                let work=std::env::temp_dir().join(format!("atto-wrapper-aot-{}-{}-{}",std::process::id(),body.len(),enabled));
+                let work=std::env::temp_dir().join(format!("atto-wrapper-aot-{}-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),enabled));
                 std::fs::create_dir(&work).unwrap();
                 struct Cleanup(std::path::PathBuf);
                 impl Drop for Cleanup { fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);} }
