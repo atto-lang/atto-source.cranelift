@@ -16,7 +16,8 @@ pub struct ShardedOwnerCompletion {
     shards:Vec<pump::OwnerCompletionPump>,
     // High bit closes admission; lower bits count in-flight reserve calls.
     // Seal waits for admitted calls before sealing local ledgers.
-    admission:AtomicU64,
+    admission:Vec<PaddedAdmission>,
+    closing:AtomicBool,
     seal_gate:Mutex<()>,
     // Ready hints are conservative: clear before inspection, re-mark on dispatch.
     ready:AtomicU64,
@@ -29,6 +30,9 @@ pub struct ShardedOwnerCompletion {
     cursor:AtomicUsize,
 }
 const CLOSED:u64=1<<63;
+// Conservative separation of independently written admission counters.
+#[repr(align(128))]
+struct PaddedAdmission(AtomicU64);
 struct Admission<'a>(&'a AtomicU64);
 impl Drop for Admission<'_>{fn drop(&mut self){self.0.fetch_sub(1,Ordering::AcqRel);}}
 struct Active<'a>(&'a AtomicBool);
@@ -39,7 +43,7 @@ impl ShardedOwnerCompletion {
             ||capacities.iter().any(|&n|n==0||n>65536)
             ||capacities.iter().sum::<usize>()>65536{return Err(Error::InvalidCapacity);}
         let shards=capacities.iter().map(|&n|pump::OwnerCompletionPump::new(n)).collect::<Result<Vec<_>,_>>()?;
-        Ok(Self{owner:thread::current().id(),shards,admission:AtomicU64::new(0),seal_gate:Mutex::new(()),ready:AtomicU64::new(0),all_sealed:AtomicBool::new(false),dirty:AtomicBool::new(false),waiting:AtomicBool::new(false),wait_gate:Mutex::new(()),changed:Condvar::new(),active:AtomicBool::new(false),cursor:AtomicUsize::new(0)})
+        Ok(Self{owner:thread::current().id(),shards,admission:capacities.iter().map(|_|PaddedAdmission(AtomicU64::new(0))).collect(),closing:AtomicBool::new(false),seal_gate:Mutex::new(()),ready:AtomicU64::new(0),all_sealed:AtomicBool::new(false),dirty:AtomicBool::new(false),waiting:AtomicBool::new(false),wait_gate:Mutex::new(()),changed:Condvar::new(),active:AtomicBool::new(false),cursor:AtomicUsize::new(0)})
     }
     fn notify(&self)->Result<(),Error>{
         // SeqCst dirty/waiting handshake: either the owner observes dirty after
@@ -51,12 +55,20 @@ impl ShardedOwnerCompletion {
         }
         Ok(())
     }
-    fn enter_admission(&self)->Option<Admission<'_>>{
-        let mut old=self.admission.load(Ordering::Acquire);
+    fn enter_admission(&self,shard:usize)->Option<Admission<'_>>{
+        if self.closing.load(Ordering::SeqCst){return None;}
+        let word=&self.admission.get(shard)?.0;
+        let mut old=word.load(Ordering::Acquire);
         loop{
             if old>=CLOSED-1{return None;} // closed or saturated; never wrap
-            match self.admission.compare_exchange_weak(old,old+1,Ordering::AcqRel,Ordering::Acquire){
-                Ok(_)=>return Some(Admission(&self.admission)),
+            match word.compare_exchange_weak(old,old+1,Ordering::AcqRel,Ordering::Acquire){
+                Ok(_)=>{
+                    let guard=Admission(word);
+                    // A racing global close rejects admission even before this
+                    // shard's closed bit is installed. RAII refunds the count.
+                    if self.closing.load(Ordering::SeqCst){return None;}
+                    return Some(guard);
+                },
                 Err(now)=>old=now,
             }
         }
@@ -64,7 +76,7 @@ impl ShardedOwnerCompletion {
     // An invalid route, closed admission, saturation or full local shard returns None; no spill.
     pub fn reserve(&self,shard:usize)->Result<Option<ShardedTicket>,Error>{
         let Some(p)=self.shards.get(shard)else{return Ok(None)};
-        let Some(_admission)=self.enter_admission()else{return Ok(None)};
+        let Some(_admission)=self.enter_admission(shard)else{return Ok(None)};
         Ok(p.reserve()?.map(|inner|ShardedTicket{shard,inner}))
     }
     pub fn complete(&self,t:&ShardedTicket,value:u64)->Result<bool,Error>{
@@ -80,10 +92,13 @@ impl ShardedOwnerCompletion {
     pub fn seal(&self)->Result<(),Error>{
         let _seal=self.seal_gate.lock().map_err(|_|Error::Poisoned)?;
         if self.all_sealed.load(Ordering::Acquire){return Ok(());}
-        self.admission.fetch_or(CLOSED,Ordering::AcqRel);
+        self.closing.store(true,Ordering::SeqCst);
+        for a in &self.admission{a.0.fetch_or(CLOSED,Ordering::AcqRel);}
         // Cold-path drain: a stalled admitted producer can delay seal.
         // No fairness or bounded wall-clock seal claim.
-        while self.admission.load(Ordering::Acquire)!=CLOSED{thread::yield_now();}
+        for a in &self.admission{
+            while a.0.load(Ordering::Acquire)!=CLOSED{thread::yield_now();}
+        }
         for p in &self.shards{p.seal()?;}
         self.all_sealed.store(true,Ordering::Release);
         self.notify()
@@ -221,18 +236,18 @@ mod tests{
 
  #[test] fn admission_close_waits_for_inflight_and_is_idempotent(){
     let p=ShardedOwnerCompletion::new(&[1,1]).unwrap();
-    p.admission.store(CLOSED-1,Ordering::Relaxed);
-    assert!(p.enter_admission().is_none());
-    assert_eq!(p.admission.load(Ordering::Relaxed),CLOSED-1);
-    p.admission.store(0,Ordering::Relaxed);
+    p.admission[0].0.store(CLOSED-1,Ordering::Relaxed);
+    assert!(p.enter_admission(0).is_none());
+    assert_eq!(p.admission[0].0.load(Ordering::Relaxed),CLOSED-1);
+    p.admission[0].0.store(0,Ordering::Relaxed);
     // Hold an admitted call across close. Both sealers must wait for it.
-    let guard=p.enter_admission().unwrap();
+    let guard=p.enter_admission(1).unwrap();
     let mut pending=None;
     thread::scope(|s|{
         s.spawn(||p.seal().unwrap());
         s.spawn(||p.seal().unwrap());
         let start=Instant::now();
-        while p.admission.load(Ordering::Acquire)&CLOSED==0{
+        while !p.closing.load(Ordering::SeqCst){
             assert!(start.elapsed()<Duration::from_secs(2));thread::yield_now();
         }
         assert!(!p.all_sealed.load(Ordering::Acquire));
@@ -242,13 +257,41 @@ mod tests{
         drop(guard);
     });
     assert!(p.all_sealed.load(Ordering::Acquire));
-    assert_eq!(p.admission.load(Ordering::Acquire),CLOSED);
+    assert!(p.admission.iter().all(|a|a.0.load(Ordering::Acquire)==CLOSED));
     p.seal().unwrap();
     let t=pending.unwrap();
     assert_eq!(p.run_one(Duration::ZERO,|_|panic!("premature drain")).unwrap(),Outcome::Timeout);
     assert!(p.complete(&t,77).unwrap());
     assert_eq!(p.run_one(Duration::ZERO,|v|assert_eq!(v,77)).unwrap(),Outcome::Ran);
     assert_eq!(p.run_one(Duration::ZERO,|_|panic!("extra")).unwrap(),Outcome::Drained);
+ }
+
+ #[test] fn local_admission_independence_and_seal_race(){
+    for _ in 0..64{
+        let p=ShardedOwnerCompletion::new(&[8;4]).unwrap();
+        assert_eq!(std::mem::align_of::<PaddedAdmission>(),128);
+        let first=p.enter_admission(0).unwrap();
+        assert_eq!(p.admission[0].0.load(Ordering::Acquire),1);
+        assert_eq!(p.admission[1].0.load(Ordering::Acquire),0);
+        drop(first);
+        let start=std::sync::Barrier::new(5);
+        thread::scope(|s|{
+            for route in 0..4{
+                let p=&p;let start=&start;
+                s.spawn(move||{
+                    start.wait();
+                    for _ in 0..64{
+                        if let Some(t)=p.reserve(route).unwrap(){assert!(p.cancel(&t).unwrap());}
+                    }
+                });
+            }
+            start.wait();p.seal().unwrap();
+            for route in 0..4{assert!(p.reserve(route).unwrap().is_none());}
+        });
+        assert!(p.admission.iter().all(|a|a.0.load(Ordering::Acquire)==CLOSED));
+        assert_eq!(p.run_one(Duration::ZERO,|_|panic!("extra")).unwrap(),Outcome::Drained);
+    }
+    println!("LOCAL_ADMISSION_PASS seal_races=64");
  }
 
 }
