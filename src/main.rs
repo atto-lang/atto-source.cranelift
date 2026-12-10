@@ -628,6 +628,7 @@ fn run() -> Result<(), String> {
                 && !source.contains(": int ->")
                 && (functions.len() > 1
                     || functional_pipelines::requires_named_boolean_lowering(&functions)
+                    || functional_pipelines::requires_named_integer_intrinsic_lowering(&functions)
                     || functional_pipelines::requires_closed_conditional_lowering(&functions))))
     {
         // Closed standalone graphs may use the same fully validated object
@@ -840,6 +841,8 @@ fn portable_jsonl(args: &[std::ffi::OsString]) -> i32 {
         .read_to_string(&mut source)
         .is_err()
         || source.len() > 1024 * 1024
+        || source.starts_with('\u{feff}')
+        || source.contains('\0')
     {
         return io();
     }
