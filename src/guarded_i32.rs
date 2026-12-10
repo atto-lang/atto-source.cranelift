@@ -398,11 +398,7 @@ pub fn emit_scale(source: &str) -> Result<Vec<u8>> {
     emit_profile(source, true, true)
 }
 
-fn emit_profile(
-    source: &str,
-    static_admission: bool,
-    optimize_scale: bool,
-) -> Result<Vec<u8>> {
+fn emit_profile(source: &str, static_admission: bool, optimize_scale: bool) -> Result<Vec<u8>> {
     if optimize_scale && !static_admission {
         return Err(error("strength reduction requires static admission"));
     }
@@ -496,6 +492,9 @@ mod signed_scale_tests {
         for factor in [0, 1, -3, i32::MAX, i32::MIN + 1] {
             assert!(scale_thresholds(factor).is_none());
         }
-        assert_eq!(scale_thresholds(-2), Some((-1073741823, 1073741824, 1, true)));
+        assert_eq!(
+            scale_thresholds(-2),
+            Some((-1073741823, 1073741824, 1, true))
+        );
     }
 }
