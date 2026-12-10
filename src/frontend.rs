@@ -2828,6 +2828,15 @@ impl<'a> Parser<'a> {
         // Stage-0 has no nominal type descriptors, sealed-state loans,
         // actor identity or supervisor CONTROL lane. A declaration must never
         // be reinterpreted as a scalar main() function.
+        // Complete aliases require a real type graph and checked binding
+        // resolution. Never present an unsupported alias as scalar lowering.
+        // Bare quantity type syntax has its own earlier authenticated path.
+        if (seen_define && self.current == Token::Word("type"))
+            || (matches!(self.current, Token::Word("declare" | "denote"))
+                && self.next_significant_word_is("type"))
+        {
+            return Err("E_SCALAR_ALIAS_UNSUPPORTED: complete scalar aliases require checked type graph resolution".into());
+        }
         let unsupported_kind = match self.current {
             Token::Word("state") => Some("state container"),
             Token::Word(
@@ -5445,9 +5454,18 @@ fn preflight_execution_domains(text: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[path = "frontend/scalar_denotation.rs"]
+mod scalar_denotation;
+
 pub fn parse(text: &str) -> Result<Program, String> {
     validate_source_envelope(text)?;
     preflight_execution_domains(text)?;
+    if let Ok(parser) = Parser::new(text)
+        && parser.current == Token::Word("denote")
+        && parser.next_significant_word_is("type")
+    {
+        return scalar_denotation::parse(parser);
+    }
     if let Some(result) = value_recur::admit(text) {
         return result;
     }
@@ -6813,10 +6831,16 @@ end"#;
 
     #[test]
     fn unicode_line_boundaries_align_scalar_lexer_and_actor_preflight() {
-        for separator in ["\r", "\n"] {
+        for separator in ["\r", "\n", "\r\n"] {
             let scalar = format!("// inert{separator}fnc main():int{{return 42;}}");
             let p = parse(&scalar).expect("line comment must end at separator");
             assert_eq!(eval(&p.result, &[]), Ok(42), "{separator:?}");
+            let shielded = format!("// fake /*{separator}fnc main():int{{return 42;}}");
+            let shielded_program = parse(&shielded).expect("inert block opener in line comment");
+            assert_eq!(eval(&shielded_program.result, &[]), Ok(42), "{separator:?}");
+            let nested = format!("/* outer{separator}/* inner */ */ fnc main():int{{return 42;}}");
+            let nested_program = parse(&nested).expect("nested block comment remains inert");
+            assert_eq!(eval(&nested_program.result, &[]), Ok(42), "{separator:?}");
             let inline = format!("fnc{separator}main():int{{return 42;}}");
             assert!(parse(&inline).is_ok(), "whitespace {separator:?}");
 
