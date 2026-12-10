@@ -7493,41 +7493,117 @@ pub(crate) fn hosted_stdio_plan(source: &str) -> Result<(Vec<Vec<u8>>, i64), Str
     Ok((records, result))
 }
 
-
 // Closed scalar diagnostic pilot: authenticate the entire original token
 // sequence, then invoke the same expression lookup and full scalar parser.
 // Unsupported reserved/contextual tokens never qualify as unresolved names.
-pub(crate) enum PortableCheck<'a>{Accepted(Program),Unresolved{subject:&'a str,start:usize},Unsupported}
-pub(crate) fn portable_check(text:&str)->PortableCheck<'_>{
+pub(crate) enum PortableCheck<'a> {
+    Accepted(Program),
+    Unresolved { subject: &'a str, start: usize },
+    Unsupported,
+}
+pub(crate) fn portable_check(text: &str) -> PortableCheck<'_> {
     use PortableCheck::*;
-    if validate_source_envelope(text).is_err()||preflight_execution_domains(text).is_err(){return Unsupported;}
-    let Ok(mut p)=Parser::new(text) else{return Unsupported;};
-    for token in [Token::Word("pub"),Token::Word("fnc"),Token::Word("main"),Token::Punct(b'('),Token::Punct(b')'),Token::Punct(b':'),Token::Word("int"),Token::Punct(b'{'),Token::Word("return")]{
-        if p.expect(token).is_err(){return Unsupported;}
+    if validate_source_envelope(text).is_err() || preflight_execution_domains(text).is_err() {
+        return Unsupported;
     }
-    let candidate=p.current;
-    let end=p.pos;
-    if !matches!(candidate,Token::Word(_)|Token::Number(_)){return Unsupported;}
+    let Ok(mut p) = Parser::new(text) else {
+        return Unsupported;
+    };
+    for token in [
+        Token::Word("pub"),
+        Token::Word("fnc"),
+        Token::Word("main"),
+        Token::Punct(b'('),
+        Token::Punct(b')'),
+        Token::Punct(b':'),
+        Token::Word("int"),
+        Token::Punct(b'{'),
+        Token::Word("return"),
+    ] {
+        if p.expect(token).is_err() {
+            return Unsupported;
+        }
+    }
+    let candidate = p.current;
+    let end = p.pos;
+    if !matches!(candidate, Token::Word(_) | Token::Number(_)) {
+        return Unsupported;
+    }
     // Verify the remaining source with an independent lexer cursor, not substring matching.
-    let Ok(mut scan)=Parser::new(text) else{return Unsupported;};
-    for _ in 0..9 {if scan.next().is_err(){return Unsupported;}}
-    if scan.next().is_err()||scan.expect(Token::Punct(b';')).is_err()||scan.expect(Token::Punct(b'}')).is_err()||scan.current!=Token::End{return Unsupported;}
+    let Ok(mut scan) = Parser::new(text) else {
+        return Unsupported;
+    };
+    for _ in 0..9 {
+        if scan.next().is_err() {
+            return Unsupported;
+        }
+    }
+    if scan.next().is_err()
+        || scan.expect(Token::Punct(b';')).is_err()
+        || scan.expect(Token::Punct(b'}')).is_err()
+        || scan.current != Token::End
+    {
+        return Unsupported;
+    }
     match parse(text) {
-        Ok(program)=>Accepted(program),
-        Err(_)=>{
-            let Token::Word(name)=candidate else{return Unsupported;};
-            let mut bytes=name.bytes();
-            if name.len()>128||!bytes.next().is_some_and(|b|b.is_ascii_alphabetic()||b==b'_')||
-                !bytes.all(|b|b.is_ascii_alphanumeric()||b==b'_')||is_java_v1_reserved_parameter_name(name)||
-                matches!(name,"sync"|"task"|"critical"|"suspends"|"Integer"|"Pair"|"Entry"|"io"|"stdio"|"print"|"rt"|"int"|"bool"|"i32"|"i64"|"u64"|"uint"|"pipe"|"rpipe"|"Option"|"Result"|"None"|"Some"|"Ok"|"Err"){
+        Ok(program) => Accepted(program),
+        Err(_) => {
+            let Token::Word(name) = candidate else {
+                return Unsupported;
+            };
+            let mut bytes = name.bytes();
+            if name.len() > 128
+                || !bytes
+                    .next()
+                    .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+                || !bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                || is_java_v1_reserved_parameter_name(name)
+                || matches!(
+                    name,
+                    "sync"
+                        | "task"
+                        | "critical"
+                        | "suspends"
+                        | "Integer"
+                        | "Pair"
+                        | "Entry"
+                        | "io"
+                        | "stdio"
+                        | "print"
+                        | "rt"
+                        | "int"
+                        | "bool"
+                        | "i32"
+                        | "i64"
+                        | "u64"
+                        | "uint"
+                        | "pipe"
+                        | "rpipe"
+                        | "Option"
+                        | "Result"
+                        | "None"
+                        | "Some"
+                        | "Ok"
+                        | "Err"
+                )
+            {
                 return Unsupported;
             }
             // Stage-0's legacy fallback conflates unknown/unsupported names.
             // Only this bounded grammar and typed lookup witness may map it.
-            if p.atom(0).is_ok(){return Unsupported;}
-            let Some((subject,start))=p.portable_unresolved else{return Unsupported;};
-            if subject!=name||start.checked_add(name.len())!=Some(end)||text.get(start..end)!=Some(name){return Unsupported;}
-            Unresolved{subject,start}
+            if p.atom(0).is_ok() {
+                return Unsupported;
+            }
+            let Some((subject, start)) = p.portable_unresolved else {
+                return Unsupported;
+            };
+            if subject != name
+                || start.checked_add(name.len()) != Some(end)
+                || text.get(start..end) != Some(name)
+            {
+                return Unsupported;
+            }
+            Unresolved { subject, start }
         }
     }
 }
