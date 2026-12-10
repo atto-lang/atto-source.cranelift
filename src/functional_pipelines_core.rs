@@ -833,13 +833,12 @@ impl Parser {
             self.need("}")?;
             self.need("else")?;
             self.need("{")?;
-            self.need("return")?;
-            // Like the bounded CLR profile, only arithmetic overflow reaches
-            // this handler. Other failures propagate, not the mismatch arm.
-            let _mismatch = self.overflow_literal()?;
+            // Nonmatching failures propagate only on an explicit rethrow.
+            self.need("throw")?;
+            self.need(&binding)?;
             self.need(";")?;
             self.need("}")?;
-            self.need("fi")?;
+            self.eat("fi");
             self.need("}")?;
             self.need("finally")?;
             self.need("{")?;
