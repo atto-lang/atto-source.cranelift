@@ -628,7 +628,9 @@ fn run() -> Result<(), String> {
                 && !source.contains(": int ->")
                 && (functions.len() > 1
                     || functional_pipelines::requires_named_boolean_lowering(&functions)
-                    || functional_pipelines::requires_named_integer_intrinsic_lowering(&functions)
+                    || functional_pipelines::requires_named_integer_intrinsic_lowering(
+                        &functions,
+                    )
                     || functional_pipelines::requires_closed_conditional_lowering(&functions))))
     {
         // Closed standalone graphs may use the same fully validated object

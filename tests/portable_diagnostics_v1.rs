@@ -71,6 +71,9 @@ fn portable_jsonl_cli() {
         let stderr = String::from_utf8(out.stderr).unwrap();
         assert_eq!(stderr.lines().count(), 1);
         assert!(stderr.contains("\"code\":\"ATTO-E-IO\""));
-        assert_eq!(fs::read_to_string(root.join("invalid_transport.atto")).unwrap(), source);
+        assert_eq!(
+            fs::read_to_string(root.join("invalid_transport.atto")).unwrap(),
+            source
+        );
     }
 }
