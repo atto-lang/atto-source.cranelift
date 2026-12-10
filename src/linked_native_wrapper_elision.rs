@@ -11,11 +11,11 @@ fn rewrite(expr: &mut Raw, targets: &HashMap<String, String>, count: &mut usize)
             for arg in args.iter_mut() {
                 rewrite(arg, targets, count);
             }
-            if !args.iter().any(|a| matches!(a, Raw::NamedActual(..))) {
-                if let Some(target) = targets.get(name) {
-                    *name = target.clone();
-                    *count += 1;
-                }
+            if !args.iter().any(|a| matches!(a, Raw::NamedActual(..)))
+                && let Some(target) = targets.get(name)
+            {
+                *name = target.clone();
+                *count += 1;
             }
         }
         Raw::Not(a) | Raw::NamedActual(_, a) => rewrite(a, targets, count),
