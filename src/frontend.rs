@@ -2207,10 +2207,10 @@ impl<'a> Parser<'a> {
                     Expr::Param(index)
                 } else {
                     // Capture only the original token of the unresolved lookup.
-                    if let Some(start)=token_end.checked_sub(s.len()) {
-                        if self.input.get(start..token_end)==Some(s) {
-                            self.portable_unresolved=Some((s,start));
-                        }
+                    if let Some(start) = token_end.checked_sub(s.len())
+                        && self.input.get(start..token_end) == Some(s)
+                    {
+                        self.portable_unresolved = Some((s, start));
                     }
                     // Lexically valid non-ASCII names are not unsupported ASCII keywords.
                     if !s.is_ascii() {
@@ -7525,11 +7525,14 @@ pub(crate) fn hosted_stdio_plan(source: &str) -> Result<(Vec<Vec<u8>>, i64), Str
 // Closed scalar diagnostic pilot: authenticate the entire original token
 // sequence, then invoke the same expression lookup and full scalar parser.
 // Unsupported reserved/contextual tokens never qualify as unresolved names.
+// Shared with the binary's diagnostic command; the host library does not publish it.
+#[allow(dead_code)]
 pub(crate) enum PortableCheck<'a> {
     Accepted(Program),
     Unresolved { subject: &'a str, start: usize },
     Unsupported,
 }
+#[allow(dead_code)] // Used by the binary frontend, not the host library.
 pub(crate) fn portable_check(text: &str) -> PortableCheck<'_> {
     use PortableCheck::*;
     if validate_source_envelope(text).is_err() || preflight_execution_domains(text).is_err() {
