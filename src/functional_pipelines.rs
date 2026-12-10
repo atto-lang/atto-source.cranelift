@@ -134,9 +134,7 @@ fn has_named_integer_intrinsic(expr: &Raw) -> bool {
         | Raw::Ge(a, b)
         | Raw::And(a, b)
         | Raw::Or(a, b)
-        | Raw::Xor(a, b) => {
-            has_named_integer_intrinsic(a) || has_named_integer_intrinsic(b)
-        }
+        | Raw::Xor(a, b) => has_named_integer_intrinsic(a) || has_named_integer_intrinsic(b),
         Raw::If(c, y, n) => {
             has_named_integer_intrinsic(c)
                 || has_named_integer_intrinsic(y)
@@ -144,8 +142,7 @@ fn has_named_integer_intrinsic(expr: &Raw) -> bool {
         }
         Raw::Tuple(values) => values.iter().any(has_named_integer_intrinsic),
         Raw::TuplePattern(values, _, body) => {
-            values.iter().any(has_named_integer_intrinsic)
-                || has_named_integer_intrinsic(body)
+            values.iter().any(has_named_integer_intrinsic) || has_named_integer_intrinsic(body)
         }
         Raw::Literal(_) | Raw::Bool(_) | Raw::Name(_) => false,
     }

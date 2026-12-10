@@ -220,7 +220,7 @@ fn run() -> Result<(), String> {
     let mut argv = std::env::args_os();
     let _ = argv.next();
     let mode = argv.next().ok_or(
-        "usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-object-i32|emit-object-static-i32|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-contextual-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object|emit-sequence-object|emit-sequence-heap32-object-v1 <file.atto|file.ores> [i64 args...] or hotload-capabilities",
+        "usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-object-i32|emit-object-static-i32|emit-object-static-i32-scale|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-contextual-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object|emit-sequence-object|emit-sequence-heap32-object-v1 <file.atto|file.ores> [i64 args...] or hotload-capabilities",
     )?.into_string().map_err(|_| "invalid command mode encoding")?;
     if mode == "--venv-compiler-facts-v1" {
         if argv.next().is_some() {
@@ -374,6 +374,7 @@ fn run() -> Result<(), String> {
             | "emit-object-u64"
             | "emit-object-i32"
             | "emit-object-static-i32"
+            | "emit-object-static-i32-scale"
             | "emit-object-strict"
             | "emit-attached-struct-object"
             | "emit-contextual-object"
@@ -384,7 +385,7 @@ fn run() -> Result<(), String> {
             | "emit-sequence-heap32-object-v1"
             | "emit-growing-array-host-backed-v1"
     ) {
-        return Err("usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-object-i32|emit-object-static-i32|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-contextual-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object|emit-sequence-object|emit-sequence-heap32-object-v1 <file.atto|file.ores> [i64 args...] or hotload-capabilities".into());
+        return Err("usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-object-i32|emit-object-static-i32|emit-object-static-i32-scale|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-contextual-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object|emit-sequence-object|emit-sequence-heap32-object-v1 <file.atto|file.ores> [i64 args...] or hotload-capabilities".into());
     }
     let path = std::path::PathBuf::from(argv.next().ok_or("missing source file")?);
     // The stage-0 JIT ABI takes at most four i64 arguments. Reject surplus
@@ -399,6 +400,7 @@ fn run() -> Result<(), String> {
             | "emit-object-u64"
             | "emit-object-i32"
             | "emit-object-static-i32"
+            | "emit-object-static-i32-scale"
             | "emit-object-strict"
             | "emit-attached-struct-object"
             | "emit-contextual-object"
@@ -513,11 +515,21 @@ fn run() -> Result<(), String> {
             .write_all(&object)
             .map_err(|e| e.to_string());
     }
-    if matches!(mode.as_str(), "emit-object-i32" | "emit-object-static-i32") {
+    if matches!(
+        mode.as_str(),
+        "emit-object-i32" | "emit-object-static-i32" | "emit-object-static-i32-scale"
+    ) {
         if path.extension().and_then(|ext| ext.to_str()) != Some("atto") {
             return Err("E_CHECKED_I32_SOURCE: expected .atto".into());
         }
-        let object = guarded_i32::emit(source, mode == "emit-object-static-i32")?;
+        if mode == "emit-object-static-i32-scale" && !values.is_empty() {
+            return Err("E_CHECKED_I32_SOURCE: expected no runtime arguments".into());
+        }
+        let object = if mode == "emit-object-static-i32-scale" {
+            guarded_i32::emit_scale(source)?
+        } else {
+            guarded_i32::emit(source, mode == "emit-object-static-i32")?
+        };
         return std::io::stdout()
             .lock()
             .write_all(&object)
@@ -628,7 +640,15 @@ fn run() -> Result<(), String> {
                 && !source.contains(": int ->")
                 && (functions.len() > 1
                     || functional_pipelines::requires_named_boolean_lowering(&functions)
-                    || functional_pipelines::requires_named_integer_intrinsic_lowering(&functions)
+                    // Keep the ordinary standalone scalar ABI and depth contract.
+                    // The alternate typed lane is needed only for forms outside
+                    // that grammar, not for a standalone depth-budget denial.
+                    || (functions.first().is_some_and(|f| f.params.is_empty())
+                        && functional_pipelines::requires_named_integer_intrinsic_lowering(
+                            &functions,
+                        )
+                        && frontend::parse(source)
+                            .is_err_and(|error| error != "expression depth budget exceeded"))
                     || functional_pipelines::requires_closed_conditional_lowering(&functions))))
     {
         // Closed standalone graphs may use the same fully validated object

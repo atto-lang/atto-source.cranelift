@@ -325,6 +325,10 @@ fn validate_named_graph(program: &[ScalarFn]) -> Result<bool, String> {
 
 // Keep the typed dependency inventory from the same validation pass.
 pub(crate) fn validate_direct_calls(program: &[ScalarFn]) -> Result<Vec<Vec<String>>, String> {
+    validate_direct_calls_with_entry(program, false)
+}
+
+fn validate_direct_calls_with_entry(program: &[ScalarFn], object_entry: bool) -> Result<Vec<Vec<String>>, String> {
     if program.is_empty() || program.len() > MAX_FUNCTIONS {
         return Err("E_LINK_FUNCTION_BUDGET".into());
     }
@@ -345,7 +349,10 @@ pub(crate) fn validate_direct_calls(program: &[ScalarFn]) -> Result<Vec<Vec<Stri
     if program[*main].return_type != ScalarType::Int {
         return Err("E_LINK_MAIN_TYPE".into());
     }
-    if !program[*main].params.is_empty() {
+    let entry = &program[*main];
+    if !entry.params.is_empty()
+        && (!object_entry || entry.params.len() > 4 || entry.param_types.iter().any(|t| *t != ScalarType::Int))
+    {
         return Err("E_LINK_MAIN_ARITY".into());
     }
     let mut edges = Vec::with_capacity(program.len());
