@@ -1,7 +1,7 @@
 name: Shared declaration identity census
 on:
   push:
-    branches: ['test/cranelift-decl-id-census-20261207']
+    branches: ['integration/declaration-census-current-20261210']
   pull_request:
     paths: ['src/incremental_declaration_id.rs','tests/identity_census.rs','tests/identity_census.sh','tests/identity_negative_census.rs','tests/run_identity_negative_census.sh','.github/workflows/identity-census.yml']
 permissions:
@@ -11,5 +11,21 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - run: rustc --version && bash tests/identity_census.sh && bash tests/run_identity_negative_census.sh
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute exact-head production metadata census
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          rustc --version
+          bash tests/identity_census.sh
+          bash tests/run_identity_negative_census.sh
+          cargo check --locked --lib
+          sudo apt-get update -qq
+          sudo apt-get install -y z3
+          z3 verification/formal/identity-sequence-framing.smt2
+
