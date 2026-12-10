@@ -5,7 +5,6 @@
 //! and exact-once semantics for the admitted subset.
 
 use crate::frontend::{Expr, Program, validate_ast_depth};
-use std::collections::HashMap;
 
 /// Distinguish real tuple/named source syntax from synthetic binding IR.
 /// This wrapper belongs to the executable frontend, not the AOT library.
@@ -277,12 +276,7 @@ pub(crate) fn parse_generic_identity(source: &str) -> Result<Option<Program>, St
     {
         return Ok(None);
     }
-    let mut p = Parser {
-        tokens,
-        at: 0,
-        max_arity: 1,
-        source_tuple_or_named: false,
-    };
+    let mut p = Parser::from_tokens(tokens, 1);
     let mut functions = Vec::new();
     let mut formals = HashMap::<String, (String, String)>::new();
     loop {
@@ -338,12 +332,7 @@ pub(crate) fn parse_generic_identity(source: &str) -> Result<Option<Program>, St
             p.need("}")?;
             p.need("<eof>")?;
             normalized.push("<eof>".into());
-            let mut expression = Parser {
-                tokens: normalized,
-                at: 0,
-                max_arity: 1,
-                source_tuple_or_named: false,
-            };
+            let mut expression = Parser::from_tokens(normalized, 1);
             let result = expression.expr(0, 0, None)?;
             if expression.peek() != "<eof>" {
                 return Err("E_GENERIC_UNSUPPORTED: trailing expression tokens".into());
@@ -451,12 +440,7 @@ pub(crate) fn parse_named_recursive(source: &str) -> Result<Option<Vec<Fn>>, Str
     if !tokens.windows(2).any(|w| w[0] == "|>" && w[1] == "fnc") {
         return Ok(None);
     }
-    let mut p = Parser {
-        tokens,
-        at: 0,
-        max_arity: 1,
-        source_tuple_or_named: false,
-    };
+    let mut p = Parser::from_tokens(tokens, 1);
     p.need("pub")?;
     p.need("fnc")?;
     p.need("main")?;

@@ -96,10 +96,15 @@ pub fn compile(program: &[ScalarFn]) -> Result<Compiled, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::functional_pipelines::parse_linked_native;
+    use crate::functional_pipelines::{LinkedImportKind, LinkedUnit, parse_linked_native};
 
     fn two_unit(source: &str, helper: &str) -> Vec<ScalarFn> {
-        parse_linked_native(source, &[("twice".into(), "twice".into(), helper.into())])
+        parse_linked_native(source, &[LinkedUnit {
+            kind: LinkedImportKind::Function,
+            exported_name: "twice".into(),
+            local_name: "twice".into(),
+            source: helper.into(),
+        }])
             .expect("parse declared helper graph")
     }
 

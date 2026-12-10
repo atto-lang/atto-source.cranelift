@@ -140,6 +140,93 @@ fn two_modern_import_spelling_guests_compile_to_real_native_clif_and_run() {
 }
 
 #[test]
+fn qualified_module_calls_use_the_selected_modules_own_native_helpers() {
+    let project = Project::new();
+    project.write(
+        "src/lib/math.atto",
+        "define pub module math as\n\
+           pub fnc step(int n): int { return increment(n); }\n\
+           fnc increment(int n): int { return n + 1; }\n\
+         end\n",
+    );
+    project.write(
+        "src/lib/other.atto",
+        "define pub module math as\n\
+           pub fnc step(int n): int { return increment(n); }\n\
+           fnc increment(int n): int { return n + 2; }\n\
+         end\n",
+    );
+    let entry = project.write(
+        "src/qualified.atto",
+        "import module math as one from \"./lib/math.atto\";\n\
+         import module math as two from \"+src/lib/other.atto\";\n\
+         fnc increment(int n): int { return n + 100; }\n\
+         pub fnc main(): int { return two.step(one.step(n: 39)); }\n",
+    );
+    for mode in ["check", "ir", "run"] {
+        let output = invoke(mode, &entry);
+        assert!(
+            output.status.success(),
+            "{mode}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.stderr.is_empty());
+        match mode {
+            "check" => assert!(output.stdout.is_empty()),
+            "ir" => assert_eq!(
+                String::from_utf8_lossy(&output.stdout).matches("call ").count(),
+                4
+            ),
+            "run" => assert_eq!(output.stdout, b"42\n"),
+            _ => unreachable!(),
+        }
+    }
+}
+
+#[test]
+fn module_imports_preserve_visibility_and_lexical_authority() {
+    let project = Project::new();
+    project.write(
+        "src/lib/math.atto",
+        "define pub module math as\n\
+           pub fnc run(int n): int { return private_step(n); }\n\
+           fnc private_step(int n): int { return n + 1; }\n\
+         end\n",
+    );
+    project.write(
+        "src/lib/private.atto",
+        "define module math as pub fnc run(int n): int { return n; } end\n",
+    );
+    project.write(
+        "src/lib/open.atto",
+        "define pub module math as pub fnc run(int n): int { return caller(n); } end\n",
+    );
+    for (name, body, diagnostic) in [
+        ("private-member", "return selected.private_step(41);", "E_LINK_MODULE_MEMBER_NOT_PUBLIC_OR_MISSING"),
+        ("missing-member", "return selected.missing(41);", "E_LINK_MODULE_MEMBER_NOT_PUBLIC_OR_MISSING"),
+        ("local-shadow", "val selected = 0; return selected.run(41);", "E_LINK_MODULE_ALIAS_SHADOW"),
+        ("bare-member", "return run(41);", "E_LINK_UNBOUND_CALLEE"),
+    ] {
+        let entry = project.write(
+            &format!("src/{name}.atto"),
+            &format!("import module math as selected from \"./lib/math.atto\";\npub fnc main(): int {{ {body} }}\n"),
+        );
+        reject_all(&entry, diagnostic);
+    }
+    for (name, selector, file, diagnostic) in [
+        ("private-module", "math", "private", "E_LINK_EXPORT_NOT_PUBLIC_OR_MISSING"),
+        ("wrong-name", "other", "math", "E_LINK_EXPORT_NOT_PUBLIC_OR_MISSING"),
+        ("ambient-capture", "math", "open", "E_LINK_UNBOUND_CALLEE"),
+    ] {
+        let entry = project.write(
+            &format!("src/{name}.atto"),
+            &format!("import module {selector} as selected from \"./lib/{file}.atto\";\nfnc caller(int n): int {{ return n; }}\npub fnc main(): int {{ return selected.run(42); }}\n"),
+        );
+        reject_all(&entry, diagnostic);
+    }
+}
+
+#[test]
 fn import_visibility_and_package_authority_fail_before_native_ir() {
     let project = Project::new();
     let cases = [

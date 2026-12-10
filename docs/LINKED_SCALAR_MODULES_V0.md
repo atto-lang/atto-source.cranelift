@@ -17,6 +17,15 @@ the package authority and may not traverse nested package markers.
 Imported helpers must be declared `pub fnc`. Private/unimported
 definitions do not gain ambient link visibility.
 
+`import module math as arithmetic from "./math.atto";` selects a unit
+containing `define pub module math as ... end`. An entry can call the
+module's public scalar functions as `arithmetic.add(20, 22)`. Module
+functions may call private helpers in the same module. Those calls
+resolve within the selected module even when the entry or another module
+defines a helper with the same name. The imported binding has no runtime
+value. This profile rejects an entry declaration that shadows the alias
+and a module body that requires imports of its own.
+
 The entry parser rejects retired `+/`, `..`, absolute/bare/ambient
 imports, illegal suffixes, symlink sources, invalid/missing exports, late
 imports, duplicate local aliases, malformed markers and unsupported
@@ -87,7 +96,7 @@ certify this branch.
 
 This PR is **stacked on Cranelift #58** and must be integrated only after
 its overlap and independent-review gates, with full exact-head retests.
-General imports, namespace/module libraries, arbitrary types, actors,
+General imports, compiler-owned namespace/module libraries, arbitrary types, actors,
 untrusted tenant isolation, recursive native calls, task effects,
 channel I/O, and full AOT remain separate work.
 

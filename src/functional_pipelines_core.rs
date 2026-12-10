@@ -1,5 +1,6 @@
 // Shared bounded scalar syntax and direct-function graph parser.
 use crate::frontend::{skip_block_comment, validate_source_envelope};
+use std::collections::{HashMap, HashSet};
 
 const MAX_SOURCE: usize = 16 * 1024;
 const MAX_FUNCTION_TOKENS: usize = 512;
@@ -65,6 +66,10 @@ pub(crate) fn reserved_sum_name(word: &str) -> bool {
     matches!(word, "Option" | "Result" | "Some" | "None" | "Ok" | "Err")
 }
 fn lex(text: &str) -> Result<Vec<String>, String> {
+    lex_scalar(text, false)
+}
+
+fn lex_scalar(text: &str, qualified_calls: bool) -> Result<Vec<String>, String> {
     if text.len() > MAX_SOURCE {
         return Err("E_PIPE_SOURCE_LIMIT".into());
     }
@@ -132,7 +137,9 @@ fn lex(text: &str) -> Result<Vec<String>, String> {
             || bytes[i..].starts_with(b">=")
         {
             i += 2;
-        } else if b"(){}[]:,;+-*/=!|^&<>?".contains(&bytes[i]) {
+        } else if b"(){}[]:,;+-*/=!|^&<>?".contains(&bytes[i])
+            || (qualified_calls && bytes[i] == b'.')
+        {
             i += 1;
         } else {
             return Err("E_PIPE_LEX_UNSUPPORTED".into());
@@ -284,20 +291,41 @@ fn lower_return_flow<'a>(
         }
     }
 }
-struct Parser {
+enum LinkScope<'a> {
+    Standalone,
+    Entry {
+        aliases: &'a HashSet<String>,
+        exports: &'a HashMap<String, String>,
+    },
+    Module(&'a str),
+}
+
+struct Parser<'a> {
     tokens: Vec<String>,
     at: usize,
     max_arity: usize,
     source_tuple_or_named: bool,
+    link_scope: LinkScope<'a>,
 }
-impl Parser {
+impl<'a> Parser<'a> {
     fn new(src: &str, max_arity: usize) -> Result<Self, String> {
+        Self::with_scope(src, max_arity, LinkScope::Standalone)
+    }
+    fn with_scope(src: &str, max_arity: usize, link_scope: LinkScope<'a>) -> Result<Self, String> {
+        let tokens = lex_scalar(src, matches!(link_scope, LinkScope::Entry { .. }))?;
         Ok(Self {
-            tokens: lex(src)?,
+            link_scope,
+            ..Self::from_tokens(tokens, max_arity)
+        })
+    }
+    fn from_tokens(tokens: Vec<String>, max_arity: usize) -> Self {
+        Self {
+            tokens,
             at: 0,
             max_arity,
             source_tuple_or_named: false,
-        })
+            link_scope: LinkScope::Standalone,
+        }
     }
     fn peek(&self) -> &str {
         &self.tokens[self.at]
@@ -400,6 +428,34 @@ impl Parser {
         self.at += 1;
         Ok(name)
     }
+    fn binding_name(&mut self) -> Result<String, String> {
+        let name = self.name()?;
+        if let LinkScope::Entry { aliases, .. } = &self.link_scope
+            && aliases.contains(&name)
+        {
+            return Err("E_LINK_MODULE_ALIAS_SHADOW".into());
+        }
+        Ok(name)
+    }
+    fn unqualified_call(&self, name: String) -> String {
+        match self.link_scope {
+            LinkScope::Module(prefix) => format!("{prefix}.{name}"),
+            _ => name,
+        }
+    }
+    fn call_target(&mut self, name: String) -> Result<String, String> {
+        if !self.eat(".") {
+            return Ok(self.unqualified_call(name));
+        }
+        let member = self.name()?;
+        let LinkScope::Entry { exports, .. } = &self.link_scope else {
+            return Err("E_LINK_MODULE_QUALIFICATION".into());
+        };
+        exports
+            .get(&format!("{name}.{member}"))
+            .cloned()
+            .ok_or_else(|| "E_LINK_MODULE_MEMBER_NOT_PUBLIC_OR_MISSING".into())
+    }
     fn args(&mut self, depth: usize) -> Result<Vec<Raw>, String> {
         self.need("(")?;
         let mut args = Vec::new();
@@ -473,7 +529,7 @@ impl Parser {
                     }
                     let _ = self.eat("val") || self.eat("const");
                     self.need("int")?;
-                    let name = self.name()?;
+                    let name = self.binding_name()?;
                     if matches!(name.as_str(), "_" | "self" | "arguments")
                         || locals.iter().any(|(n, _)| n == &name)
                     {
@@ -585,8 +641,8 @@ impl Parser {
             Raw::Bool(false)
         } else {
             let name = self.name()?;
-            if self.peek() == "(" {
-                Raw::Call(name, self.args(depth)?)
+            if matches!(self.peek(), "(" | ".") {
+                Raw::Call(self.call_target(name)?, self.args(depth)?)
             } else {
                 Raw::Name(name)
             }
@@ -704,7 +760,7 @@ impl Parser {
                             let mut names = std::collections::HashSet::new();
                             if !self.eat(")") {
                                 loop {
-                                    let n = self.name()?;
+                                    let n = self.binding_name()?;
                                     if bindings.len() >= 8 {
                                         return Err("E_PIPE_TUPLE_LIMIT".into());
                                     }
@@ -743,6 +799,7 @@ impl Parser {
                             continue;
                         }
                         let target = self.name()?;
+                        let target = self.call_target(target)?;
                         let mut args = if self.peek() == "(" {
                             self.args(depth + 1)?
                         } else {
@@ -755,7 +812,7 @@ impl Parser {
                         Raw::Call(target, args)
                     } else {
                         let (target, mut args) = match lhs {
-                            Raw::Name(name) => (name, Vec::new()),
+                            Raw::Name(name) => (self.unqualified_call(name), Vec::new()),
                             Raw::Call(name, args) => (name, args),
                             _ => return Err("E_PIPE_CALLEE".into()),
                         };
@@ -782,7 +839,7 @@ impl Parser {
         // legacy val retains its existing local representation.
         while self.peek() == "val" && self.tokens.get(self.at + 1).is_some_and(|t| t != "int") {
             self.need("val")?;
-            let n = self.name()?;
+            let n = self.binding_name()?;
             self.need("=")?;
             let value = self.expr(0, 0, None)?;
             self.need(";")?;
@@ -859,7 +916,7 @@ impl Parser {
                 } else {
                     self.need("int")?;
                 }
-                let name = self.name()?;
+                let name = self.binding_name()?;
                 // A let introduces a new lexical binding, while an immutable
                 // declaration cannot duplicate an existing binding in this scope.
                 if !mutable && visible.iter().any(|(n, _)| n == &name) {
@@ -1109,13 +1166,16 @@ impl Parser {
         self.parse_with_index_metadata()
             .map(|(functions, route, _)| (functions, route))
     }
-    fn parse_with_index_metadata(mut self) -> Result<(Vec<Fn>, bool, IndexMetadata), String> {
+    fn parse_with_index_metadata(self) -> Result<(Vec<Fn>, bool, IndexMetadata), String> {
+        self.parse_functions("<eof>")
+    }
+    fn parse_functions(mut self, terminator: &str) -> Result<(Vec<Fn>, bool, IndexMetadata), String> {
         let mut fns = Vec::new();
         let mut index_metadata = Vec::new();
-        while self.peek() != "<eof>" {
+        while self.peek() != terminator {
             let public = self.eat("pub");
             self.need("fnc")?;
-            let name = self.name()?;
+            let name = self.binding_name()?;
             self.need("(")?;
             let mut params = Vec::new();
             let mut param_types = Vec::new();
@@ -1126,9 +1186,9 @@ impl Parser {
                     // Never infer an omitted type in this native i64 ABI.
                     let (n, ty) = if matches!(self.peek(), "int" | "bool") {
                         let ty = self.scalar_type()?;
-                        (self.name()?, ty)
+                        (self.binding_name()?, ty)
                     } else {
-                        let n = self.name()?;
+                        let n = self.binding_name()?;
                         self.need(":")?;
                         (n, self.scalar_type()?)
                     };
@@ -1180,6 +1240,12 @@ impl Parser {
                 return Err("E_PIPE_FUNCTION_LIMIT".into());
             }
         }
+        if terminator != "<eof>" {
+            self.need(terminator)?;
+            if self.peek() != "<eof>" {
+                return Err("E_LINK_MODULE_TRAILING_SOURCE".into());
+            }
+        }
         Ok((fns, self.source_tuple_or_named, index_metadata))
     }
 }
@@ -1187,22 +1253,72 @@ impl Parser {
 /// Compiler-only symbol: the source lexer cannot spell '$'.
 pub(crate) const NAMED_STAGE: &str = "$closed_named_stage";
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LinkedImportKind {
+    Function,
+    Module,
+}
+
+pub(crate) struct LinkedUnit {
+    pub(crate) kind: LinkedImportKind,
+    pub(crate) exported_name: String,
+    pub(crate) local_name: String,
+    pub(crate) source: String,
+}
+
 /// Preserve the separately parsed function graph and symbolic calls for
 /// real native function lowering. This path never substitutes argument trees.
-pub(crate) fn parse_linked_native(
-    entry: &str,
-    units: &[(String, String, String)],
-) -> Result<Vec<Fn>, String> {
+pub(crate) fn parse_linked_native(entry: &str, units: &[LinkedUnit]) -> Result<Vec<Fn>, String> {
     if units.len() > 8 {
         return Err("E_LINK_IMPORT_LIMIT".into());
     }
     validate_source_envelope(entry)?;
-    let mut selected = Parser::new(entry, LINKED_MAX_ARITY)?.parse()?;
-    for (requested, local, text) in units {
+    let mut imported = Vec::new();
+    let mut module_aliases = HashSet::new();
+    let mut module_exports = HashMap::new();
+    for (index, unit) in units.iter().enumerate() {
+        let LinkedUnit {
+            kind,
+            exported_name: requested,
+            local_name: local,
+            source: text,
+        } = unit;
         if reserved_sum_name(requested) || reserved_sum_name(local) {
             return Err("E_PIPE_TAGGED_SUM_UNSUPPORTED: typed Option/Result/trap is unsupported by the Cranelift scalar backend".into());
         }
+        if local == "main" {
+            return Err("E_LINK_IMPORTED_ENTRY".into());
+        }
         validate_source_envelope(text)?;
+        if *kind == LinkedImportKind::Module {
+            module_aliases.insert(local.clone());
+            let prefix = format!("$module_{index}");
+            let mut parser = Parser::with_scope(text, LINKED_MAX_ARITY, LinkScope::Module(&prefix))?;
+            parser.need("define")?;
+            if !parser.eat("pub") {
+                return Err("E_LINK_EXPORT_NOT_PUBLIC_OR_MISSING".into());
+            }
+            parser.need("module")?;
+            if parser.name()? != *requested {
+                return Err("E_LINK_EXPORT_NOT_PUBLIC_OR_MISSING".into());
+            }
+            parser.need("as")?;
+            let (functions, _, _) = parser.parse_functions("end")?;
+            for mut function in functions {
+                let symbol = format!("{prefix}.{}", function.name);
+                if function.public
+                    && module_exports
+                        .insert(format!("{local}.{}", function.name), symbol.clone())
+                        .is_some()
+                {
+                    return Err("E_LINK_AMBIGUOUS_EXPORT".into());
+                }
+                function.name = symbol;
+                function.public = false;
+                imported.push(function);
+            }
+            continue;
+        }
         let candidates = Parser::new(text, LINKED_MAX_ARITY)?.parse()?;
         let mut exported = candidates
             .into_iter()
@@ -1213,14 +1329,24 @@ pub(crate) fn parse_linked_native(
         if exported.next().is_some() {
             return Err("E_LINK_AMBIGUOUS_EXPORT".into());
         }
-        if func.name == "main" || local == "main" {
+        if func.name == "main" {
             return Err("E_LINK_IMPORTED_ENTRY".into());
         }
         // Rename the selected symbol in this closed-world linked scope only.
         // Private and unimported declarations stay unreachable.
         func.name = local.clone();
-        selected.push(func);
+        imported.push(func);
     }
+    let mut selected = Parser::with_scope(
+        entry,
+        LINKED_MAX_ARITY,
+        LinkScope::Entry {
+            aliases: &module_aliases,
+            exports: &module_exports,
+        },
+    )?
+    .parse()?;
+    selected.extend(imported);
     Ok(selected)
 }
 

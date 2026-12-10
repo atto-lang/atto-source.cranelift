@@ -3,7 +3,7 @@
 //! No fallback to ambient ORES_PATHS, user directories, or arbitrary imports.
 use crate::frontend::{line_break_width, quoted_source::scan_quoted, skip_block_comment};
 use crate::functional_pipelines;
-use crate::functional_pipelines::Fn as ScalarFn;
+use crate::functional_pipelines::{Fn as ScalarFn, LinkedImportKind, LinkedUnit};
 use crate::open_source_file;
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -16,6 +16,7 @@ const MAX_MANIFEST_BYTES: u64 = 4096;
 const MAX_SPECIFIER_BYTES: usize = 256;
 
 struct NamedImport {
+    kind: LinkedImportKind,
     exported_name: String,
     local_name: String,
     specifier: String,
@@ -33,9 +34,10 @@ fn valid_identifier(text: &str) -> bool {
 fn parse_import_line(line: &str) -> Result<NamedImport, String> {
     let line = line.trim();
     let remainder = line.strip_prefix("import ").ok_or("E_LINK_IMPORT_SYNTAX")?;
-    if remainder.starts_with("module ") {
-        return Err("E_LIBRARY_PROFILE_UNSUPPORTED: compiler-owned modules require verified profile lowering".into());
-    }
+    let (kind, remainder) = match remainder.strip_prefix("module ") {
+        Some(selector) => (LinkedImportKind::Module, selector),
+        None => (LinkedImportKind::Function, remainder),
+    };
     let (name, path) = remainder
         .split_once(" from ")
         .ok_or("E_LINK_IMPORT_SYNTAX")?;
@@ -55,7 +57,22 @@ fn parse_import_line(line: &str) -> Result<NamedImport, String> {
     if raw.contains('"') || raw.len() > MAX_SPECIFIER_BYTES {
         return Err("E_LINK_PATH_SYNTAX".into());
     }
+    if kind == LinkedImportKind::Module {
+        let local = raw
+            .trim_start_matches("./")
+            .trim_start_matches("../")
+            .trim_start_matches('+');
+        if ["core", "alloc", "std", "atto", "ores"].iter().any(|root| {
+            local == *root
+                || local.strip_prefix(root).is_some_and(|suffix| {
+                    suffix.starts_with('.') || suffix.starts_with('/')
+                })
+        }) {
+            return Err("E_LIBRARY_PROFILE_UNSUPPORTED: compiler-owned modules require verified profile lowering".into());
+        }
+    }
     Ok(NamedImport {
+        kind,
         exported_name: exported_name.to_owned(),
         local_name: local_name.to_owned(),
         specifier: raw.to_owned(),
@@ -333,7 +350,7 @@ fn resolve_import(entry: &Path, root: &Path, spec: &str) -> Result<PathBuf, Stri
     Ok(candidate)
 }
 
-/// Link only explicitly named, public scalar helpers in a manifest-backed
+/// Link explicitly named public scalar helpers and modules in a manifest-backed
 /// single-package source graph. The resulting validated graph is lowered
 /// to separate native Cranelift helper functions by the linked ABI builder.
 /// This is a trusted, restricted scalar subset, not a general module loader.
@@ -358,7 +375,12 @@ pub fn parse(entry_path: &Path, source: &str) -> Result<Vec<ScalarFn>, String> {
     for import in imports {
         let path = resolve_import(&entry, &root, &import.specifier)?;
         let text = load_bounded(&path, MAX_MODULE_BYTES)?;
-        units.push((import.exported_name, import.local_name, text));
+        units.push(LinkedUnit {
+            kind: import.kind,
+            exported_name: import.exported_name,
+            local_name: import.local_name,
+            source: text,
+        });
     }
     functional_pipelines::parse_linked_native(&body, &units)
 }
