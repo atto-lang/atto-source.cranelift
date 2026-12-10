@@ -40,8 +40,8 @@ impl Raw {
     fn requires_tuple_lowering(&self) -> bool {
         match self {
             Self::Tuple(_) | Self::TuplePattern(_, _, _) | Self::NamedActual(_, _) => true,
-            Self::Literal(_) | Self::Bool(_) | Self::Name(_) => false,
-            Self::Not(v) => v.requires_tuple_lowering(),
+            Self::Literal(_) | Self::Bool(_) | Self::Name(_) | Self::Text(_) => false,
+            Self::Not(v) | Self::Typed(_, v) => v.requires_tuple_lowering(),
             Self::Add(a, b)
             | Self::Sub(a, b)
             | Self::Mul(a, b)
@@ -57,7 +57,7 @@ impl Raw {
             | Self::And(a, b)
             | Self::Or(a, b)
             | Self::Xor(a, b) => a.requires_tuple_lowering() || b.requires_tuple_lowering(),
-            Self::If(c, y, n) => {
+            Self::If(c, y, n) | Self::ReplaceLiteral(c, y, n) => {
                 c.requires_tuple_lowering()
                     || y.requires_tuple_lowering()
                     || n.requires_tuple_lowering()
@@ -79,7 +79,7 @@ fn has_named_boolean_call(expr: &Raw) -> bool {
         Raw::Call(name, args) => {
             matches!(name.as_str(), "And" | "Or" | "Xor") || args.iter().any(has_named_boolean_call)
         }
-        Raw::Not(v) | Raw::NamedActual(_, v) => has_named_boolean_call(v),
+        Raw::Not(v) | Raw::NamedActual(_, v) | Raw::Typed(_, v) => has_named_boolean_call(v),
         Raw::Add(a, b)
         | Raw::Sub(a, b)
         | Raw::Mul(a, b)
@@ -95,14 +95,14 @@ fn has_named_boolean_call(expr: &Raw) -> bool {
         | Raw::And(a, b)
         | Raw::Or(a, b)
         | Raw::Xor(a, b) => has_named_boolean_call(a) || has_named_boolean_call(b),
-        Raw::If(c, y, n) => {
+        Raw::If(c, y, n) | Raw::ReplaceLiteral(c, y, n) => {
             has_named_boolean_call(c) || has_named_boolean_call(y) || has_named_boolean_call(n)
         }
         Raw::Tuple(values) => values.iter().any(has_named_boolean_call),
         Raw::TuplePattern(values, _, body) => {
             values.iter().any(has_named_boolean_call) || has_named_boolean_call(body)
         }
-        Raw::Literal(_) | Raw::Bool(_) | Raw::Name(_) => false,
+        Raw::Literal(_) | Raw::Bool(_) | Raw::Name(_) | Raw::Text(_) => false,
     }
 }
 
@@ -145,6 +145,9 @@ impl Lower<'_> {
                 return Err("E_PIPE_TUPLE_REQUIRES_LINKED_NATIVE".into());
             }
             Raw::Literal(v) => Expr::Literal(*v),
+            Raw::Text(_) | Raw::Typed(_, _) | Raw::ReplaceLiteral(..) => {
+                return Err("E_LINK_TEXT_HOST_REQUIRED".into());
+            }
             Raw::Bool(_)
             | Raw::Not(_)
             | Raw::Eq(_, _)

@@ -80,7 +80,7 @@ pub(crate) fn emit(
         ids.insert(target.name.clone(), id);
         signatures.insert(target.name.clone(), sig);
     }
-    let mut ctx = prepare_function(&mut module, program, function, &ids, &signatures)?;
+    let mut ctx = prepare_function(&mut module, program, function, &ids, &signatures, None)?;
     module
         .define_function(ids[&function.name], &mut ctx)
         .map_err(|e| format!("E_LINK_AOT_DEFINE {e}"))?;

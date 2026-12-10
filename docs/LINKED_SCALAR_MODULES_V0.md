@@ -1,6 +1,6 @@
 # Bounded, trusted native module calls — Cranelift v0 draft
 
-**Status: implementation candidate, NOT EXECUTED on this PR head.**
+**Status: local native execution verified. Hosted qualification is pending.**
 This is independently compiled native scalar function code inside a trusted
 single-OS-process Cranelift JIT, **not** an untrusted TenantVM sandbox, an
 AOT object compiler, or complete AttoLang module/import support.
@@ -10,10 +10,12 @@ AOT object compiler, or complete AttoLang module/import support.
 An entry `.atto` source may use up to eight leading statically named
 `import helper from "+path/to/unit.atto";` or importer-relative
 `"./path/to/unit.atto"` forms, optionally `as local_name`, followed
-by a bounded set of scalar functions. Import resolution requires the
-nearest modern `.ores.pkg.toml` marker with the supported schema and
-one package name. The entry and every selected helper must remain within
-the package authority and may not traverse nested package markers.
+by a bounded set of typed functions. The nearest `.atto.pkg.toml`
+governs canonical imports. It can declare local source roots and supports
+`+/path` and leading `../` within the package. An extensionless path resolves
+to its `.atto` file. Explicit paths and all selected sources must stay within
+the declared source roots and outside nested package boundaries.
+The old minimal `.ores.pkg.toml` marker retains its existing import rules.
 Imported helpers must be declared `pub fnc`. Private/unimported
 definitions do not gain ambient link visibility.
 
@@ -26,12 +28,12 @@ defines a helper with the same name. The imported binding has no runtime
 value. This profile rejects an entry declaration that shadows the alias
 and a module body that requires imports of its own.
 
-The entry parser rejects retired `+/`, `..`, absolute/bare/ambient
-imports, illegal suffixes, symlink sources, invalid/missing exports, late
-imports, duplicate local aliases, malformed markers and unsupported
-block-comment header ambiguity before CLIF or JIT code allocation.
+The entry parser rejects embedded path traversal, absolute or ambient
+imports, illegal suffixes, symlink sources, missing or private exports, late
+imports, duplicate local aliases and malformed manifests before code
+allocation. An invalid canonical manifest also prevents legacy fallback.
 There are eight import edges, 16 KiB per imported unit, 4 KiB marker,
-16 total functions, 4 parameters and 4 locals per function, 32 lexical
+16 total functions, 8 parameters and 4 locals per function, 32 lexical
 expression levels, 4096 total AST expression nodes, and 16 call-graph
 levels. All source graph processing is Unix-only until equivalent
 ancestor no-follow file-read proofs are implemented on other targets.
@@ -56,6 +58,14 @@ status from any call propagates unchanged through its callers; entry
 unchecked wrapping arithmetic, or fallback from `ir` into JIT allocation
 is allowed. Recursive call graphs and unsupported general types fail
 closed before code generation.
+
+Linked hosted functions can accept and return immutable `String` values.
+Ordinary literals preserve Unicode and embedded NUL. Concatenation and
+`replace_literal` call bounded text operations from native guest code.
+Exact content equality follows from canonical handles inside each invocation.
+The region is released when the guest returns or fails. An empty replacement
+needle returns a failure status and publishes no entry result. The current
+text ABI supports the linked host JIT profile.
 
 ## Executable acceptance targets — unverified
 

@@ -281,6 +281,55 @@ fn module_imports_preserve_visibility_and_lexical_authority() {
 }
 
 #[test]
+fn native_text_checks_nominal_types_and_stops_on_empty_needle() {
+    let project = Project::new();
+    project.write(
+        "src/text.atto",
+        "define pub module text as pub fnc echo(String value): String { return value; } end",
+    );
+    for (file, expression, diagnostic) in [
+        (
+            "not-a-handle",
+            "return text.echo(1) == \"x\" ? 42 : 0;",
+            "E_LINK_ARGUMENT_TYPE",
+        ),
+        (
+            "not-an-int",
+            "return text.echo(\"42\");",
+            "E_LINK_RETURN_TYPE",
+        ),
+        (
+            "typed-binding",
+            "val String value = 1; return 42;",
+            "E_LINK_BINDING_TYPE",
+        ),
+        (
+            "wrong-needle",
+            "return text.echo(\"x\").replace_literal(false, \"y\") == \"y\" ? 42 : 0;",
+            "E_LINK_TEXT_OPERANDS",
+        ),
+    ] {
+        let entry = project.write(
+            &format!("src/{file}.atto"),
+            &format!(
+                "import module text from \"./text.atto\";\npub fnc main(): int {{ {expression} }}\n"
+            ),
+        );
+        reject_all(&entry, diagnostic);
+    }
+    let failing = project.write(
+        "src/empty-needle.atto",
+        "import module text from \"./text.atto\";\n\
+         pub fnc main(): int { return text.echo(\"x\").replace_literal(\"\", \"y\") == \"x\" ? 42 : 0; }\n",
+    );
+    assert!(invoke("check", &failing).status.success());
+    let output = invoke("run", &failing);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("E_LINK_TEXT_OPERATION"));
+}
+
+#[test]
 fn import_visibility_and_package_authority_fail_before_native_ir() {
     let project = Project::new();
     let cases = [

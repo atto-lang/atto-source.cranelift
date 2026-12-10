@@ -15,6 +15,7 @@ fn ty(t: ScalarType) -> &'static str {
     match t {
         ScalarType::Int => "int",
         ScalarType::Bool => "bool",
+        ScalarType::Text => "String",
     }
 }
 fn q(s: &str) -> String {

@@ -16,6 +16,7 @@ type IndexMetadata = Vec<Option<Vec<(String, IndexBindingKind)>>>;
 pub(crate) enum ScalarType {
     Int,
     Bool,
+    Text,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +26,9 @@ pub(crate) enum ShiftOp { Left, LogicalRight, ArithmeticRight }
 pub(crate) enum Raw {
     Literal(i64),
     Bool(bool),
+    Text(String),
+    Typed(ScalarType, Box<Raw>),
+    ReplaceLiteral(Box<Raw>, Box<Raw>, Box<Raw>),
     Not(Box<Raw>),
     Eq(Box<Raw>, Box<Raw>),
     Ne(Box<Raw>, Box<Raw>),
@@ -69,11 +73,11 @@ fn lex(text: &str) -> Result<Vec<String>, String> {
     lex_scalar(text, false)
 }
 
-fn lex_scalar(text: &str, qualified_calls: bool) -> Result<Vec<String>, String> {
+fn lex_scalar(text: &str, linked_text: bool) -> Result<Vec<String>, String> {
     if text.len() > MAX_SOURCE {
         return Err("E_PIPE_SOURCE_LIMIT".into());
     }
-    if !text.is_ascii() {
+    if !linked_text && !text.is_ascii() {
         return Err("E_PIPE_ASCII_SUBSET".into());
     }
     let bytes = text.as_bytes();
@@ -102,7 +106,9 @@ fn lex_scalar(text: &str, qualified_calls: bool) -> Result<Vec<String>, String> 
             return Err("E_PIPE_TOKEN_LIMIT".into());
         }
         let start = i;
-        if bytes[i].is_ascii_alphabetic() || bytes[i] == b'_' {
+        if linked_text && matches!(bytes[i], b'"' | b'\'') {
+            i = crate::frontend::quoted_source::scan_quoted(text, i)?;
+        } else if bytes[i].is_ascii_alphabetic() || bytes[i] == b'_' {
             i += 1;
             while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
                 i += 1;
@@ -137,8 +143,7 @@ fn lex_scalar(text: &str, qualified_calls: bool) -> Result<Vec<String>, String> 
             || bytes[i..].starts_with(b">=")
         {
             i += 2;
-        } else if b"(){}[]:,;+-*/=!|^&<>?".contains(&bytes[i])
-            || (qualified_calls && bytes[i] == b'.')
+        } else if b"(){}[]:,;+-*/=!|^&<>?".contains(&bytes[i]) || (linked_text && bytes[i] == b'.')
         {
             i += 1;
         } else {
@@ -212,8 +217,8 @@ impl ReturnFlow {
 // bounded expansion envelope even when nested paths duplicate a suffix.
 fn raw_nodes(value: &Raw) -> usize {
     match value {
-        Raw::Literal(_) | Raw::Bool(_) | Raw::Name(_) => 1,
-        Raw::Not(v) | Raw::NamedActual(_, v) => 1 + raw_nodes(v),
+        Raw::Literal(_) | Raw::Bool(_) | Raw::Name(_) | Raw::Text(_) => 1,
+        Raw::Not(v) | Raw::NamedActual(_, v) | Raw::Typed(_, v) => 1 + raw_nodes(v),
         Raw::Add(a, b)
         | Raw::Sub(a, b)
         | Raw::Mul(a, b)
@@ -229,7 +234,9 @@ fn raw_nodes(value: &Raw) -> usize {
         | Raw::And(a, b)
         | Raw::Or(a, b)
         | Raw::Xor(a, b) => 1 + raw_nodes(a) + raw_nodes(b),
-        Raw::If(c, y, n) => 1 + raw_nodes(c) + raw_nodes(y) + raw_nodes(n),
+        Raw::If(c, y, n) | Raw::ReplaceLiteral(c, y, n) => {
+            1 + raw_nodes(c) + raw_nodes(y) + raw_nodes(n)
+        }
         Raw::Call(_, args) | Raw::Tuple(args) => 1 + args.iter().map(raw_nodes).sum::<usize>(),
         Raw::TuplePattern(args, _, body) => {
             1 + raw_nodes(body) + args.iter().map(raw_nodes).sum::<usize>()
@@ -293,6 +300,7 @@ fn lower_return_flow<'a>(
 }
 enum LinkScope<'a> {
     Standalone,
+    File,
     Entry {
         aliases: &'a HashSet<String>,
         exports: &'a HashMap<String, String>,
@@ -312,7 +320,7 @@ impl<'a> Parser<'a> {
         Self::with_scope(src, max_arity, LinkScope::Standalone)
     }
     fn with_scope(src: &str, max_arity: usize, link_scope: LinkScope<'a>) -> Result<Self, String> {
-        let tokens = lex_scalar(src, matches!(link_scope, LinkScope::Entry { .. }))?;
+        let tokens = lex_scalar(src, !matches!(link_scope, LinkScope::Standalone))?;
         Ok(Self {
             link_scope,
             ..Self::from_tokens(tokens, max_arity)
@@ -436,6 +444,9 @@ impl<'a> Parser<'a> {
             return Err("E_LINK_MODULE_ALIAS_SHADOW".into());
         }
         Ok(name)
+    }
+    fn linked_text(&self) -> bool {
+        !matches!(self.link_scope, LinkScope::Standalone)
     }
     fn unqualified_call(&self, name: String) -> String {
         match self.link_scope {
@@ -639,14 +650,34 @@ impl<'a> Parser<'a> {
             Raw::Bool(true)
         } else if self.eat("false") {
             Raw::Bool(false)
+        } else if self.linked_text() && self.peek().starts_with(['"', '\'']) {
+            let value = crate::frontend::quoted_source::decode_ordinary(self.peek())?;
+            self.at += 1;
+            Raw::Text(value)
         } else {
             let name = self.name()?;
-            if matches!(self.peek(), "(" | ".") {
+            let qualified = matches!(&self.link_scope,
+                LinkScope::Entry { aliases, .. } if aliases.contains(&name));
+            if self.peek() == "(" || (self.peek() == "." && qualified) {
                 Raw::Call(self.call_target(name)?, self.args(depth)?)
             } else {
                 Raw::Name(name)
             }
         };
+        let mut postfix_depth = depth;
+        while self.linked_text() && self.eat(".") {
+            postfix_depth += 1;
+            if postfix_depth > MAX_DEPTH {
+                return Err("E_PIPE_DEPTH".into());
+            }
+            self.need("replace_literal")?;
+            self.need("(")?;
+            let needle = self.expr(0, depth + 1, None)?;
+            self.need(",")?;
+            let replacement = self.expr(0, depth + 1, None)?;
+            self.need(")")?;
+            lhs = Raw::ReplaceLiteral(Box::new(lhs), Box::new(needle), Box::new(replacement));
+        }
         let mut pipe = direction.map(str::to_owned);
         loop {
             let op = self.peek().to_owned();
@@ -839,9 +870,13 @@ impl<'a> Parser<'a> {
         // legacy val retains its existing local representation.
         while self.peek() == "val" && self.tokens.get(self.at + 1).is_some_and(|t| t != "int") {
             self.need("val")?;
+            let typed_text = self.linked_text() && self.eat("String");
             let n = self.binding_name()?;
             self.need("=")?;
-            let value = self.expr(0, 0, None)?;
+            let mut value = self.expr(0, 0, None)?;
+            if typed_text {
+                value = Raw::Typed(ScalarType::Text, Box::new(value));
+            }
             self.need(";")?;
             if locals.len() >= 4 {
                 return Err("E_PIPE_LOCAL_LIMIT".into());
@@ -1059,10 +1094,9 @@ impl<'a> Parser<'a> {
         let condition = self.expr(0, 0, None)?;
         let braced = self.eat("{");
         if !braced {
-            if self.eat(";") {
-                self.need("do")?;
-            } else {
-                self.need("then")?;
+            let semicolon = self.eat(";");
+            if !self.eat("do") {
+                self.need(if semicolon { "do" } else { "then" })?;
             }
         }
         // One assignment to a pre-existing mutable integer per arm.
@@ -1154,6 +1188,8 @@ impl<'a> Parser<'a> {
             Ok(ScalarType::Int)
         } else if self.eat("bool") {
             Ok(ScalarType::Bool)
+        } else if self.linked_text() && self.eat("String") {
+            Ok(ScalarType::Text)
         } else {
             Err("E_LINK_SCALAR_TYPE".into())
         }
@@ -1184,7 +1220,9 @@ impl<'a> Parser<'a> {
                     // The normative scalar declaration allows both
                     // type-first `int x` and name-first `x: int` formals.
                     // Never infer an omitted type in this native i64 ABI.
-                    let (n, ty) = if matches!(self.peek(), "int" | "bool") {
+                    let (n, ty) = if matches!(self.peek(), "int" | "bool")
+                        || (self.linked_text() && self.peek() == "String")
+                    {
                         let ty = self.scalar_type()?;
                         (self.binding_name()?, ty)
                     } else {
@@ -1273,6 +1311,9 @@ pub(crate) fn parse_linked_native(entry: &str, units: &[LinkedUnit]) -> Result<V
         return Err("E_LINK_IMPORT_LIMIT".into());
     }
     validate_source_envelope(entry)?;
+    if units.is_empty() {
+        return Parser::new(entry, LINKED_MAX_ARITY)?.parse();
+    }
     let mut imported = Vec::new();
     let mut module_aliases = HashSet::new();
     let mut module_exports = HashMap::new();
@@ -1319,7 +1360,7 @@ pub(crate) fn parse_linked_native(entry: &str, units: &[LinkedUnit]) -> Result<V
             }
             continue;
         }
-        let candidates = Parser::new(text, LINKED_MAX_ARITY)?.parse()?;
+        let candidates = Parser::with_scope(text, LINKED_MAX_ARITY, LinkScope::File)?.parse()?;
         let mut exported = candidates
             .into_iter()
             .filter(|f| f.name == *requested && f.public);

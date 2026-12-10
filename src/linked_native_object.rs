@@ -8,7 +8,9 @@ use cranelift_object::{ObjectBuilder, ObjectModule};
 pub(crate) fn emit_closed_object(program: &[ScalarFn]) -> Result<Vec<u8>, String> {
     // Complete graph, return type, dependency and expression validation
     // precedes target setup and emission, including unreachable helpers.
-    validate_direct_calls(program)?;
+    if validate_linked_graph(program)?.1 {
+        return Err("E_LINK_TEXT_HOST_REQUIRED".into());
+    }
     if program.iter().any(|f| f.name == NAMED_STAGE) {
         return Err("E_LINK_AOT_NAMED_STAGE_UNSUPPORTED".into());
     }
@@ -50,7 +52,7 @@ pub(crate) fn emit_closed_object(program: &[ScalarFn]) -> Result<Vec<u8>, String
         signatures.insert(function.name.clone(), sig);
     }
     for function in program {
-        let mut ctx = prepare_function(&mut module, program, function, &ids, &signatures)?;
+        let mut ctx = prepare_function(&mut module, program, function, &ids, &signatures, None)?;
         module
             .define_function(ids[&function.name], &mut ctx)
             .map_err(|e| format!("E_LINK_AOT_DEFINE {e}"))?;

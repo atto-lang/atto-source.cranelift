@@ -28,6 +28,7 @@ fn scalar(ty: ScalarType) -> &'static str {
     match ty {
         ScalarType::Int => "int",
         ScalarType::Bool => "bool",
+        ScalarType::Text => "String",
     }
 }
 
