@@ -628,11 +628,6 @@ fn run() -> Result<(), String> {
                 && !source.contains(": int ->")
                 && (functions.len() > 1
                     || functional_pipelines::requires_named_boolean_lowering(&functions)
-                    // The linked entry ABI accepts no runtime arguments. A single
-                    // parameterized main with Integer.rem/mod belongs to the
-                    // existing checked scalar parser, not the closed graph lane.
-                    || (functions.first().is_some_and(|f| f.params.is_empty())
-                        && functional_pipelines::requires_named_integer_intrinsic_lowering(&functions))
                     || functional_pipelines::requires_closed_conditional_lowering(&functions))))
     {
         // Closed standalone graphs may use the same fully validated object
