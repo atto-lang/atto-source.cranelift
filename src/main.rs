@@ -601,6 +601,8 @@ fn run() -> Result<(), String> {
     // same real native call ABI used by imported public helpers, even when its
     // expressions happen to be safe to inline. The legacy pure-pipeline
     // expander is retained for single-function compatibility only.
+    // Integer.rem/mod alone do not require a linked graph: retain the scalar
+    // ABI and structural expression-depth limit for ordinary single-main code.
     //
     // Parse the *entire* restricted source before choosing this path: lexical
     // counts of "fnc" (including strings/comments) cannot grant JIT admission.
