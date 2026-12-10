@@ -1,0 +1,37 @@
+name: Native reusable borrow reference
+on:
+  pull_request:
+    paths: ['verification/borrow_ticket_reference.cpp', '.github/workflows/native-borrow-ticket.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Replay exact standalone native reference
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain)"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object verification/borrow_ticket_reference.cpp)" = b136f44710c96e4e9f756a9cd6292fd140cd5759
+          g++ --version
+          clang++ --version
+          for opt in 0 2; do
+            g++ -std=c++20 -pthread -Wall -Wextra -Werror -O"$opt" verification/borrow_ticket_reference.cpp -o "$RUNNER_TEMP/borrow-$opt"
+            timeout 120s "$RUNNER_TEMP/borrow-$opt" | tee "$RUNNER_TEMP/borrow-$opt.out"
+            grep -Fx 'BORROW_NATIVE_PASS races=768 controlled=3 mutex_serialized=1' "$RUNNER_TEMP/borrow-$opt.out"
+          done
+          clang++ -std=c++20 -pthread -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all verification/borrow_ticket_reference.cpp -o "$RUNNER_TEMP/borrow-san"
+          ASAN_OPTIONS=detect_leaks=1 timeout 120s "$RUNNER_TEMP/borrow-san" | tee "$RUNNER_TEMP/borrow-san.out"
+          grep -Fx 'BORROW_NATIVE_PASS races=768 controlled=3 mutex_serialized=1' "$RUNNER_TEMP/borrow-san.out"
+          test -z "$(git status --porcelain)"
+          echo 'BORROW_NATIVE_REFERENCE_PASS actual_atto_scheduler=NOT_EXECUTED'
