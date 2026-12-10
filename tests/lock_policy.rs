@@ -109,6 +109,8 @@ fn parse_manifest(text: &str) -> Result<(String, String, BTreeMap<String, String
     let mut dev_fast = BTreeMap::new();
     let mut saw_dev_fast = false;
     let mut saw_rust_lints = false;
+    let mut saw_features = false;
+    let mut features = BTreeMap::new();
     let mut rust_lints = BTreeMap::new();
     let mut bins: Vec<BTreeMap<String, String>> = Vec::new();
     for raw in text.lines() {
@@ -128,6 +130,10 @@ fn parse_manifest(text: &str) -> Result<(String, String, BTreeMap<String, String
                 "[profile.dev-fast]" if !saw_dev_fast => {
                     saw_dev_fast = true;
                     "dev-fast"
+                }
+                "[features]" if !saw_features => {
+                    saw_features = true;
+                    "features"
                 }
                 "[lints.rust]" if !saw_rust_lints => {
                     saw_rust_lints = true;
@@ -160,6 +166,11 @@ fn parse_manifest(text: &str) -> Result<(String, String, BTreeMap<String, String
             "dev-fast" => {
                 if dev_fast.insert(key.to_owned(), value.to_owned()).is_some() {
                     return Err("duplicate dev-fast profile field".into());
+                }
+            }
+            "features" => {
+                if features.insert(key.to_owned(), value.to_owned()).is_some() {
+                    return Err("duplicate feature declaration".into());
                 }
             }
             "rust-lints" => {
@@ -209,6 +220,11 @@ fn parse_manifest(text: &str) -> Result<(String, String, BTreeMap<String, String
         if dev_fast != expected {
             return Err("unapproved dev-fast profile".into());
         }
+    }
+    if saw_features
+        && features != BTreeMap::from([("sqlite-native-host-v1".to_owned(), "[]".to_owned())])
+    {
+        return Err("unapproved feature declaration".into());
     }
     if saw_rust_lints {
         let expected = BTreeMap::from([(
@@ -586,5 +602,75 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(feature, valu
         "\n[lints.clippy]\nall = \"allow\"\n".to_owned(),
     ] {
         assert!(validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{changed}")).is_err());
+    }
+}
+
+#[test]
+fn sqlite_feature_is_exactly_opt_in_and_dependency_free() {
+    let canonical = format!("{FIXTURE_MANIFEST}\n[features]\nsqlite-native-host-v1 = []\n");
+    assert_eq!(validate(FIXTURE_LOCK, &canonical), Ok(3));
+    for bad in [
+        canonical.replace(
+            "sqlite-native-host-v1 = []",
+            "default = [\"sqlite-native-host-v1\"]",
+        ),
+        canonical.replace(
+            "sqlite-native-host-v1 = []",
+            "sqlite-native-host-v1 = [\"dep:libc\"]",
+        ),
+        canonical.replace(
+            "sqlite-native-host-v1 = []",
+            "sqlite-native-host-v1 = [\"other\"]",
+        ),
+        canonical.replace("sqlite-native-host-v1 = []", "other = []"),
+        canonical.replace("sqlite-native-host-v1 = []", ""),
+        format!("{canonical}sqlite-native-host-v1 = []\n"),
+        format!("{canonical}default = []\n"),
+        format!("{canonical}[features]\nsqlite-native-host-v1 = []\n"),
+    ] {
+        assert!(validate(FIXTURE_LOCK, &bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn exact_binary_aliases_preserve_lock_policy() {
+    let old = r#"
+[[bin]]
+name = "orescranelift"
+path = "src/main.rs"
+"#;
+    let canonical = r#"
+[[bin]]
+name = "attoc-cranelift"
+path = "src/attoc_cranelift.rs"
+test = false
+bench = false
+"#;
+    let both = format!("{old}{canonical}");
+    assert_eq!(
+        validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{both}")),
+        Ok(3)
+    );
+    assert_eq!(
+        validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{canonical}{old}")),
+        Ok(3)
+    );
+    for bad in [
+        old.to_owned(),
+        canonical.to_owned(),
+        format!("{old}{old}"),
+        format!("{both}{old}"),
+        both.replace("src/attoc_cranelift.rs", "build.rs"),
+        both.replace("attoc-cranelift", "other"),
+        both.replace("test = false", "test = true"),
+        both.replace("bench = false", "bench = true"),
+        both.replace("bench = false", "bench = false\nrequired-features = []"),
+        both.replace("bench = false", "bench = false\nbench = false"),
+        both.replace("[[bin]]", "[bin]"),
+    ] {
+        assert!(
+            validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{bad}")).is_err(),
+            "{bad}"
+        );
     }
 }

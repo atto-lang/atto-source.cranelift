@@ -1,0 +1,33 @@
+name: SQLite bounded restore host witness
+on:
+  pull_request:
+    paths:
+      - 'verification/sqlite_bounded_restore_v1.rs'
+      - '.github/workflows/sqlite-bounded-restore.yml'
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: atto-lang/atto-db
+          ref: 26254a4a75ea3f082391ad575b9308cc73413050
+          path: .sqlite-provider
+          persist-credentials: false
+      - name: Execute exact pinned host ABI
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          test "$(git -C .sqlite-provider rev-parse HEAD)" = "26254a4a75ea3f082391ad575b9308cc73413050"
+          cc -std=c11 -Wall -Wextra -Werror -O2 -I.sqlite-provider/native -c .sqlite-provider/native/sqlite_local_store.c -o /tmp/restore.o
+          rustc --edition=2024 -D warnings --test verification/sqlite_bounded_restore_v1.rs -C link-arg=/tmp/restore.o -l sqlite3 -o /tmp/witness
+          /tmp/witness
