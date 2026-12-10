@@ -59,4 +59,18 @@ fn portable_jsonl_cli() {
     assert!(missing.stdout.is_empty());
     let err = String::from_utf8(missing.stderr).unwrap();
     assert!(err.contains("ATTO-E-IO") && !err.contains("missing_file"));
+
+    for source in [
+        "\u{feff}pub fnc main(): int { return 42; }",
+        "// \0 comment\npub fnc main(): int { return 42; }",
+        "// \0 comment\npub fnc main(): int { return nonexistent_symbol; }",
+    ] {
+        let out = run("invalid_transport.atto", Some(source));
+        assert_eq!(out.status.code(), Some(2));
+        assert!(out.stdout.is_empty());
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(stderr.lines().count(), 1);
+        assert!(stderr.contains("\"code\":\"ATTO-E-IO\""));
+        assert_eq!(fs::read_to_string(root.join("invalid_transport.atto")).unwrap(), source);
+    }
 }
