@@ -44,5 +44,8 @@ overflow-checks = true
 
 # Kani and the isolated Loom crate compile shared proof sources. The root
 # does not enable Loom or add a dependency; register only its expected cfg value.
+[features]
+sqlite-native-host-v1 = []
+
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(feature, values("loom"))'] }
