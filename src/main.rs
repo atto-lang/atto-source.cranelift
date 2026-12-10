@@ -796,7 +796,79 @@ impl IncrementalObjectSession {
         Ok((bytes, false))
     }
 }
+// Portable check-only profile; no generated artifacts or legacy error-text parsing.
+fn portable_jsonl(args: &[std::ffi::OsString]) -> i32 {
+    fn failure(code: &str, phase: &str, message: &str) -> i32 {
+        eprintln!(
+            "{{\"schemaVersion\":1,\"code\":\"{code}\",\"severity\":\"error\",\"phase\":\"{phase}\",\"message\":\"{message}\",\"subject\":null,\"primary\":null,\"related\":[],\"fixes\":[]}}"
+        );
+        2
+    }
+    let unsupported = || {
+        failure(
+            "ATTO-E-CAPABILITY-UNSUPPORTED",
+            "capability",
+            "Portable diagnostic mapping unavailable in this closed scalar profile.",
+        )
+    };
+    let io = || failure("ATTO-E-IO", "io", "Source input unavailable.");
+    if args.len() != 3 || args[1] != "--check" {
+        return unsupported();
+    }
+    let path = std::path::Path::new(&args[2]);
+    let Some(file) = path.file_name().and_then(|s| s.to_str()) else {
+        return io();
+    };
+    let Some(stem) = file.strip_suffix(".atto") else {
+        return io();
+    };
+    let mut b = stem.bytes();
+    if stem.len() > 128
+        || !b
+            .next()
+            .is_some_and(|x| x.is_ascii_alphabetic() || x == b'_')
+        || !b.all(|x| x.is_ascii_alphanumeric() || x == b'_')
+    {
+        return io();
+    }
+    let Ok(input) = open_source_file(path) else {
+        return io();
+    };
+    let mut source = String::new();
+    if input
+        .take(1024 * 1024 + 1)
+        .read_to_string(&mut source)
+        .is_err()
+        || source.len() > 1024 * 1024
+        || source.starts_with('\u{feff}')
+        || source.contains('\0')
+    {
+        return io();
+    }
+    match frontend::portable_check(&source) {
+        frontend::PortableCheck::Accepted(program) => match backend::emit_object(&program) {
+            Ok(_) => 0,
+            Err(_) => unsupported(),
+        },
+        frontend::PortableCheck::Unsupported => unsupported(),
+        frontend::PortableCheck::Unresolved { subject, start } => {
+            let end = start + subject.len();
+            eprintln!(
+                "{{\"schemaVersion\":1,\"code\":\"ATTO-E-NAME-UNRESOLVED\",\"severity\":\"error\",\"phase\":\"resolve\",\"message\":\"Cannot resolve name '{subject}'.\",\"subject\":\"{subject}\",\"primary\":{{\"file\":\"{file}\",\"startByte\":{start},\"endByte\":{end}}},\"related\":[],\"fixes\":[]}}"
+            );
+            1
+        }
+    }
+}
+
 fn main() {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args
+        .first()
+        .is_some_and(|a| a == "--diagnostic-format=jsonl")
+    {
+        std::process::exit(portable_jsonl(&args));
+    }
     if let Err(e) = run() {
         eprintln!("orescranelift: {e}");
         std::process::exit(1);
