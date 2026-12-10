@@ -2207,10 +2207,10 @@ impl<'a> Parser<'a> {
                     Expr::Param(index)
                 } else {
                     // Capture only the original token of the unresolved lookup.
-                    if let Some(start)=token_end.checked_sub(s.len()) {
-                        if self.input.get(start..token_end)==Some(s) {
-                            self.portable_unresolved=Some((s,start));
-                        }
+                    if let Some(start) = token_end.checked_sub(s.len())
+                        && self.input.get(start..token_end) == Some(s)
+                    {
+                        self.portable_unresolved = Some((s, start));
                     }
                     // Lexically valid non-ASCII names are not unsupported ASCII keywords.
                     if !s.is_ascii() {
@@ -7498,15 +7498,22 @@ pub(crate) fn hosted_stdio_plan(source: &str) -> Result<(Vec<Vec<u8>>, i64), Str
     Ok((records, result))
 }
 
-// Closed scalar diagnostic pilot: authenticate the entire original token
-// sequence, then invoke the same expression lookup and full scalar parser.
-// Unsupported reserved/contextual tokens never qualify as unresolved names.
-pub(crate) enum PortableCheck<'a> {
+/// Result of the bounded, trusted-host portable diagnostic parser.
+#[derive(Debug)]
+pub enum PortableCheck<'a> {
+    /// The complete input was accepted by the normal scalar parser.
     Accepted(Program),
+    /// The closed pilot identified exactly one unresolved identifier.
     Unresolved { subject: &'a str, start: usize },
+    /// The source is outside this intentionally narrow diagnostic profile.
     Unsupported,
 }
-pub(crate) fn portable_check(text: &str) -> PortableCheck<'_> {
+
+/// Run the closed scalar diagnostic pilot without weakening normal parsing.
+///
+/// This helper authenticates the complete token sequence and then invokes the
+/// ordinary parser. It is a host diagnostic API, not guest execution authority.
+pub fn portable_check(text: &str) -> PortableCheck<'_> {
     use PortableCheck::*;
     if validate_source_envelope(text).is_err() || preflight_execution_domains(text).is_err() {
         return Unsupported;

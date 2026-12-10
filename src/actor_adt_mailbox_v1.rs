@@ -111,7 +111,10 @@ mod tests {
                         if let Some(i)=live { assert!(r.is_ok()); pending.remove(i); if op==1{queued+=1;} }
                         else { assert!(r.is_err()); }
                     } }
-                    3 => { assert_eq!(m.receive().is_some(),queued>0); if queued>0{queued-=1;} }
+                    3 => {
+                        assert_eq!(m.receive().is_some(), queued > 0);
+                        queued = queued.saturating_sub(1);
+                    }
                     4 => { m.close(); closed=true; pending.clear(); }
                     _ => { assert!(m.reserve(b"invalid").is_err()); }
                 }
