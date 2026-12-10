@@ -1,0 +1,13 @@
+import module ranges from "stdlib/core/query_range.atto";
+
+pub fnc main() -> int {
+  if !ranges.query_range_contains(-2, 2, -2) then return 1; fi
+  if !ranges.query_range_contains(-2, 2, 2) then return 2; fi
+  if ranges.query_range_contains(1, 0, 0) then return 3; fi
+  if !ranges.query_range_intersects(-2, 0, 0, 2) then return 4; fi
+  if ranges.query_range_intersects(-2, -1, 0, 2) then return 5; fi
+  if !ranges.query_range_matches_both(-2, 2, 0, 3, 1) then return 6; fi
+  if ranges.query_range_matches_both(-2, 2, 0, 3, -1) then return 7; fi
+  if ranges.query_range_intersects(2, 0, -3, 3) then return 8; fi
+  return 0;
+}
