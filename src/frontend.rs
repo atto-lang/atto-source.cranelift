@@ -6799,10 +6799,16 @@ end"#;
 
     #[test]
     fn unicode_line_boundaries_align_scalar_lexer_and_actor_preflight() {
-        for separator in ["\r", "\n"] {
+        for separator in ["\r", "\n", "\r\n"] {
             let scalar = format!("// inert{separator}fnc main():int{{return 42;}}");
             let p = parse(&scalar).expect("line comment must end at separator");
             assert_eq!(eval(&p.result, &[]), Ok(42), "{separator:?}");
+            let shielded = format!("// fake /*{separator}fnc main():int{{return 42;}}");
+            let shielded_program = parse(&shielded).expect("inert block opener in line comment");
+            assert_eq!(eval(&shielded_program.result, &[]), Ok(42), "{separator:?}");
+            let nested = format!("/* outer{separator}/* inner */ */ fnc main():int{{return 42;}}");
+            let nested_program = parse(&nested).expect("nested block comment remains inert");
+            assert_eq!(eval(&nested_program.result, &[]), Ok(42), "{separator:?}");
             let inline = format!("fnc{separator}main():int{{return 42;}}");
             assert!(parse(&inline).is_ok(), "whitespace {separator:?}");
 
