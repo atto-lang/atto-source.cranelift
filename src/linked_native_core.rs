@@ -676,7 +676,6 @@ fn emit_expr(
         }
     }
 }
-}
 
 fn signature(module: &impl Module, helper_params: Option<usize>) -> cranelift_codegen::ir::Signature {
     let mut signature = module.make_signature();
