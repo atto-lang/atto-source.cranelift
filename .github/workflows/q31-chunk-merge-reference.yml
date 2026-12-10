@@ -21,7 +21,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
           test "$(git hash-object formal/q31-chunk-merge.smt2)" = dc0abf52ab3266145a48395c82a4082473a4a919
-          test "$(git hash-object tests/q31-chunk-merge-reference.c)" = b7e4795a1be7728fb400b1e8ed0e0f94227911e6
+          test "$(git hash-object tests/q31-chunk-merge-reference.c)" = 5b2707979d6d5259075ccbdfc605ad1bf27ba4cd
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends z3
           expected="$(printf '%s\n' sat unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat)"
@@ -37,7 +37,7 @@ jobs:
             "$cc" -std=c11 -Wall -Wextra -Werror "${flags[@]}" tests/q31-chunk-merge-reference.c -o "$RUNNER_TEMP/q31-$mode"
             out="$("$RUNNER_TEMP/q31-$mode")"
             printf '%s\n' "$out"
-            test "$out" = 'PASS boundary_pairs=24964 count_denials=13454 random_triples=250000'
+            test "$out" = "$(printf '%s\n' 'PASS inputs=880 merge_checks=11440 denials=10276' 'PASS boundary_pairs=24964 count_denials=13454 random_triples=250000')"
           done
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           test -z "$(git status --porcelain --untracked-files=all)"
