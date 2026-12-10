@@ -58,15 +58,15 @@ fn parse_import_line(line: &str) -> Result<NamedImport, String> {
         return Err("E_LINK_PATH_SYNTAX".into());
     }
     if kind == LinkedImportKind::Module {
-        let local = raw
-            .trim_start_matches("./")
-            .trim_start_matches("../")
-            .trim_start_matches('+');
+        let local = raw.trim_start_matches("./").trim_start_matches("../");
+        let local = local
+            .strip_prefix("+/")
+            .unwrap_or_else(|| local.trim_start_matches('+'));
         if ["core", "alloc", "std", "atto", "ores"].iter().any(|root| {
             local == *root
-                || local.strip_prefix(root).is_some_and(|suffix| {
-                    suffix.starts_with('.') || suffix.starts_with('/')
-                })
+                || local
+                    .strip_prefix(root)
+                    .is_some_and(|suffix| suffix.starts_with('.') || suffix.starts_with('/'))
         }) {
             return Err("E_LIBRARY_PROFILE_UNSUPPORTED: compiler-owned modules require verified profile lowering".into());
         }
@@ -171,10 +171,9 @@ fn split_entry(source: &str) -> Result<(String, Vec<NamedImport>), String> {
     Ok((stripped, imports))
 }
 
-fn checked_path_suffix(text: &str) -> Result<&str, String> {
+fn checked_relative_path(text: &str) -> Result<&str, String> {
     if text.len() > MAX_SPECIFIER_BYTES
         || text.is_empty()
-        || !text.ends_with(".atto")
         || text.contains('\\')
         || text.contains(':')
         || text.chars().any(char::is_control)
@@ -193,6 +192,13 @@ fn checked_path_suffix(text: &str) -> Result<&str, String> {
         }
     }
     Ok(text)
+}
+
+fn checked_path_suffix(text: &str) -> Result<&str, String> {
+    if !text.ends_with(".atto") {
+        return Err("E_LINK_PATH_SYNTAX".into());
+    }
+    checked_relative_path(text)
 }
 
 fn load_bounded(path: &Path, max: u64) -> Result<String, String> {
@@ -274,12 +280,137 @@ fn absolute_entry(path: &Path) -> Result<PathBuf, String> {
     }
 }
 
-fn package_root(entry: &Path) -> Result<PathBuf, String> {
+struct PackageRoot {
+    directory: PathBuf,
+    source_roots: Vec<PathBuf>,
+    canonical: bool,
+}
+
+impl PackageRoot {
+    fn admit_source(&self, path: &Path) -> Result<(), String> {
+        if !path.starts_with(&self.directory) {
+            return Err("E_LINK_OUTSIDE_PACKAGE".into());
+        }
+        if !self.source_roots.iter().any(|root| path.starts_with(root)) {
+            return Err("E_LINK_OUTSIDE_SOURCE_ROOTS".into());
+        }
+        Ok(())
+    }
+}
+
+fn parse_canonical_manifest(source: &str, directory: &Path) -> Result<PackageRoot, String> {
+    const INVALID: &str = "E_LINK_INVALID_MANIFEST";
+    let document = source.parse::<toml::Table>().map_err(|_| INVALID)?;
+    if document.keys().any(|key| {
+        !matches!(
+            key.as_str(),
+            "schema_version" | "package" | "project" | "source" | "entrypoints"
+        )
+    }) {
+        return Err("E_LINK_MANIFEST_PROFILE_UNSUPPORTED".into());
+    }
+    let read_table = |name| {
+        document
+            .get(name)
+            .map(|value| value.as_table().ok_or(INVALID))
+            .transpose()
+    };
+    let package = read_table("package")?;
+    let project = read_table("project")?;
+    match document.get("schema_version") {
+        Some(version) if version.as_str() == Some("1") => {}
+        None if package.is_some() => {}
+        _ => return Err(INVALID.into()),
+    }
+    let identity = package.or(project).ok_or(INVALID)?;
+    let name = identity
+        .get("name")
+        .and_then(toml::Value::as_str)
+        .ok_or(INVALID)?;
+    let valid_name_part = |text: &str| {
+        !text.is_empty()
+            && text
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    };
+    let valid_name = if let Some(scoped) = name.strip_prefix('@') {
+        let parts: Vec<_> = scoped.split('/').collect();
+        package.is_some() && parts.len() == 3 && parts.into_iter().all(valid_name_part)
+    } else {
+        valid_name_part(name)
+    };
+    if !valid_name {
+        return Err(INVALID.into());
+    }
+    if let Some(package) = package {
+        require_manifest_identity(package, false)?;
+    }
+    if let Some(project) = project {
+        require_manifest_identity(project, true)?;
+    }
+    if let Some(entrypoints) = read_table("entrypoints")? {
+        for value in entrypoints.values() {
+            checked_path_suffix(value.as_str().ok_or(INVALID)?)?;
+        }
+    }
+    let mut source_roots = Vec::new();
+    if let Some(source) = read_table("source")? {
+        if source
+            .keys()
+            .any(|key| !matches!(key.as_str(), "roots" | "import_paths"))
+            || source
+                .get("import_paths")
+                .is_some_and(|paths| !matches!(paths.as_array(), Some(paths) if paths.is_empty()))
+        {
+            return Err("E_LINK_MANIFEST_PROFILE_UNSUPPORTED".into());
+        }
+        if let Some(roots) = source.get("roots") {
+            for root in roots.as_array().ok_or(INVALID)? {
+                let root = root.as_str().ok_or(INVALID)?;
+                source_roots.push(if root == "." {
+                    directory.to_path_buf()
+                } else {
+                    directory.join(checked_relative_path(root)?)
+                });
+            }
+        }
+    }
+    if source_roots.is_empty() {
+        source_roots.push(directory.to_path_buf());
+    }
+    Ok(PackageRoot {
+        directory: directory.to_path_buf(),
+        source_roots,
+        canonical: true,
+    })
+}
+
+fn require_manifest_identity(table: &toml::Table, project: bool) -> Result<(), String> {
+    for (key, value) in table {
+        match key.as_str() {
+            "name" | "version" if value.as_str().is_some_and(|text| !text.is_empty()) => {}
+            "root" if project && value.as_str() == Some(".") => {}
+            _ => return Err("E_LINK_MANIFEST_PROFILE_UNSUPPORTED".into()),
+        }
+    }
+    Ok(())
+}
+
+fn package_root(entry: &Path) -> Result<PackageRoot, String> {
     let mut directory = entry
         .parent()
         .ok_or("E_LINK_ENTRY_DIRECTORY")?
         .to_path_buf();
     loop {
+        let canonical = directory.join(".atto.pkg.toml");
+        match std::fs::symlink_metadata(&canonical) {
+            Ok(_) => {
+                let contents = load_bounded(&canonical, MAX_MANIFEST_BYTES)?;
+                return parse_canonical_manifest(&contents, &directory);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("E_LINK_MANIFEST_LOOKUP {e}")),
+        }
         let marker = directory.join(".ores.pkg.toml");
         match std::fs::symlink_metadata(&marker) {
             Ok(_) => {
@@ -287,7 +418,11 @@ fn package_root(entry: &Path) -> Result<PathBuf, String> {
                 if !manifest_has_package_name(&contents) {
                     return Err("E_LINK_INVALID_MANIFEST".into());
                 }
-                return Ok(directory);
+                return Ok(PackageRoot {
+                    source_roots: vec![directory.clone()],
+                    directory,
+                    canonical: false,
+                });
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(format!("E_LINK_MANIFEST_LOOKUP {e}")),
@@ -318,7 +453,7 @@ fn require_no_nested_manifest(root: &Path, target: &Path) -> Result<(), String> 
             break; // Last component is the imported source file itself.
         }
         cursor.push(segment);
-        for marker in [".ores.pkg.toml", ".oreslangc.cfg.toml"] {
+        for marker in [".atto.pkg.toml", ".ores.pkg.toml", ".oreslangc.cfg.toml"] {
             match std::fs::symlink_metadata(cursor.join(marker)) {
                 Ok(_) => return Err("E_LINK_NESTED_PACKAGE".into()),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -329,24 +464,42 @@ fn require_no_nested_manifest(root: &Path, target: &Path) -> Result<(), String> 
     Ok(())
 }
 
-fn resolve_import(entry: &Path, root: &Path, spec: &str) -> Result<PathBuf, String> {
+fn resolve_import(entry: &Path, root: &PackageRoot, spec: &str) -> Result<PathBuf, String> {
     let (base, remainder) = if let Some(path) = spec.strip_prefix('+') {
-        // The modern spelling is +path. +/path belongs only to historical corpora.
-        if path.starts_with('/') {
+        if path.starts_with('/') && !root.canonical {
             return Err("E_LINK_RETIRED_ROOT_PREFIX".into());
         }
-        (root, path)
+        (
+            root.directory.as_path(),
+            path.strip_prefix('/').unwrap_or(path),
+        )
     } else if let Some(path) = spec.strip_prefix("./") {
         (entry.parent().ok_or("E_LINK_ENTRY_DIRECTORY")?, path)
+    } else if root.canonical && spec.starts_with("../") {
+        let mut base = entry.parent().ok_or("E_LINK_ENTRY_DIRECTORY")?;
+        let mut remainder = spec;
+        while let Some(path) = remainder.strip_prefix("../") {
+            if base == root.directory {
+                return Err("E_LINK_OUTSIDE_PACKAGE".into());
+            }
+            base = base.parent().ok_or("E_LINK_OUTSIDE_PACKAGE")?;
+            remainder = path;
+        }
+        (base, remainder)
     } else {
         return Err("E_LINK_UNSUPPORTED_IMPORT_KIND".into());
     };
-    let suffix = checked_path_suffix(remainder)?;
+    let unqualified = checked_relative_path(remainder)?;
+    let with_ext;
+    let suffix = if root.canonical && Path::new(unqualified).extension().is_none() {
+        with_ext = format!("{unqualified}.atto");
+        with_ext.as_str()
+    } else {
+        checked_path_suffix(unqualified)?
+    };
     let candidate = base.join(suffix);
-    if !candidate.starts_with(root) {
-        return Err("E_LINK_OUTSIDE_PACKAGE".into());
-    }
-    require_no_nested_manifest(root, &candidate)?;
+    root.admit_source(&candidate)?;
+    require_no_nested_manifest(&root.directory, &candidate)?;
     Ok(candidate)
 }
 
@@ -368,9 +521,7 @@ pub fn parse(entry_path: &Path, source: &str) -> Result<Vec<ScalarFn>, String> {
     let (body, imports) = split_entry(source)?;
     let entry = absolute_entry(entry_path)?;
     let root = package_root(&entry)?;
-    if !entry.starts_with(&root) {
-        return Err("E_LINK_ENTRY_OUTSIDE_PACKAGE".into());
-    }
+    root.admit_source(&entry)?;
     let mut units = Vec::with_capacity(imports.len());
     for import in imports {
         let path = resolve_import(&entry, &root, &import.specifier)?;

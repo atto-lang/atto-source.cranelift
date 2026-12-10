@@ -184,6 +184,60 @@ fn qualified_module_calls_use_the_selected_modules_own_native_helpers() {
 }
 
 #[test]
+fn canonical_package_resolves_local_modules_within_declared_source_roots() {
+    let project = Project::new();
+    project.write(
+        ".atto.pkg.toml",
+        r#"
+            schema_version = "1"
+            [project]
+            name = "package-test"
+            root = "."
+            [source]
+            roots = ["src", "verification"]
+            import_paths = []
+        "#,
+    );
+    project.write(
+        "src/value.atto",
+        "define pub module value as pub fnc answer(): int { return 42; } end",
+    );
+    project.write(
+        "src/value.ores",
+        "define pub module value as pub fnc answer(): int { return 0; } end",
+    );
+    project.write(
+        "elsewhere/value.atto",
+        "define pub module value as pub fnc answer(): int { return 0; } end",
+    );
+    for spec in ["../src/value", "+/src/value.atto"] {
+        let file = if spec.starts_with("..") { "relative" } else { "root" };
+        let entry = project.write(
+            &format!("verification/{file}.atto"),
+            &format!("import module value from \"{spec}\";\npub fnc main(): int {{ return value.answer(); }}\n"),
+        );
+        let result = invoke("run", &entry);
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        assert_eq!(result.stdout, b"42\n");
+    }
+    for (file, spec, diagnostic) in [
+        ("escape", "../../src/value", "E_LINK_OUTSIDE_PACKAGE"),
+        ("outside", "../elsewhere/value", "E_LINK_OUTSIDE_SOURCE_ROOTS"),
+        ("legacy", "../src/value.ores", "E_LINK_PATH_SYNTAX"),
+    ] {
+        let entry = project.write(
+            &format!("verification/{file}.atto"),
+            &format!("import module value from \"{spec}\";\npub fnc main(): int {{ return value.answer(); }}\n"),
+        );
+        reject_all(&entry, diagnostic);
+    }
+    let fallback = Project::new();
+    fallback.write(".atto.pkg.toml", "schema_version = \"unexpected\"\n");
+    let entry = fallback.write("src/main.atto", ROOT_MAIN);
+    reject_all(&entry, "E_LINK_INVALID_MANIFEST");
+}
+
+#[test]
 fn module_imports_preserve_visibility_and_lexical_authority() {
     let project = Project::new();
     project.write(

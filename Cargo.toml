@@ -27,6 +27,7 @@ cranelift-module = "=0.137.0"
 cranelift-native = "=0.137.0"
 cranelift-object = "=0.137.0"
 libc = "=0.2.191"
+toml = { version = "=0.8.23", default-features = false, features = ["parse"] }
 
 [profile.release]
 overflow-checks = true
