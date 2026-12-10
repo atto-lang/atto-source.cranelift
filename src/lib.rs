@@ -9,6 +9,8 @@ pub mod actor_slab_temporal_heap;
 /// Trusted host terminal drain gate; not guest scheduling or release authority.
 pub mod actor_terminal_drain;
 pub mod backend;
+/// Bounded constructor rank planning; no native guest lowering yet.
+pub mod constructor_delegation_rank;
 pub mod compiler_artifact_receipt;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod compiler_artifact_store;

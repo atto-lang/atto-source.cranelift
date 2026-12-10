@@ -1,0 +1,29 @@
+name: Q15 ARM NEON reference
+on:
+  pull_request:
+    paths: ['formal/q15-neon/**','.github/workflows/q15-neon-reference.yml']
+  push:
+    branches: [main]
+    paths: ['formal/q15-neon/**','.github/workflows/q15-neon-reference.yml']
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute exact reference under AArch64 emulation
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          sudo apt-get update -qq
+          sudo apt-get install -y z3 gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user
+          z3 --version
+          qemu-aarch64 --version
+          bash formal/q15-neon/run.sh
