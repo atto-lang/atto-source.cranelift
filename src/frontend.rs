@@ -3,6 +3,8 @@
 pub(crate) mod attached_scalar_values;
 #[path = "closed_option.rs"]
 mod closed_option;
+#[path = "ordered_scalar_helpers.rs"]
+mod ordered_scalar_helpers;
 #[path = "quantity_scalar.rs"]
 mod quantity_scalar;
 #[path = "quoted_source.rs"]
@@ -5482,6 +5484,9 @@ pub fn parse(text: &str) -> Result<Program, String> {
             }
             Err(_) => {}
         }
+    }
+    if let Some(result) = ordered_scalar_helpers::admit(text) {
+        return result;
     }
     let parser = Parser::new(text)?;
     // A private function before main selects the existing bounded typed

@@ -89,3 +89,6 @@ pub mod owner_storage_v1;
 
 /// Fixed trusted-host AOT cell kernels; not arbitrary guest pointer admission.
 pub mod owner_storage_aot_v1;
+
+/// Canonical host metadata codec; not resolver authority or cache admission.
+pub mod incremental_declaration_id;
