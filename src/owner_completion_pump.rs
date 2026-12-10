@@ -294,6 +294,8 @@ mod tests {
         #[derive(Clone)]
         struct Cell { phase: u8, generation: u64, stamp: usize, ticket: usize, value: u64 }
         let mut decisions = 0usize;
+        let mut digest=14695981039346656037u64;
+        fn mix(d:&mut u64,v:u64){for b in v.to_le_bytes(){*d=(*d^u64::from(b)).wrapping_mul(1099511628211);}}
         for capacity in [1usize, 2, 4, 8] {
             for seed in [0u64, (1u64<<63)-2, u64::MAX-3, u64::MAX] {
                 for trial in 0..8u32 {
@@ -314,10 +316,11 @@ mod tests {
                         let op=random()%7;
                         let id=if tickets.is_empty(){0}else{random() as usize%tickets.len()};
                         let value=(u64::from(random())<<32)|u64::from(random());
+                        mix(&mut digest,u64::from(op));mix(&mut digest,id as u64);mix(&mut digest,value);
                         if op<2 {
                             let chosen=if sealed{None}else{slots.iter().enumerate().filter(|(_,s)|s.phase==0&&s.generation!=u64::MAX).max_by_key(|(_,s)|s.stamp).map(|(i,_)|i)};
                             let actual=pump.reserve().unwrap();
-                            assert_eq!(actual.is_some(),chosen.is_some());
+                            assert_eq!(actual.is_some(),chosen.is_some());mix(&mut digest,u64::from(actual.is_some()));
                             if let Some(i)=chosen{
                                 let s=&mut slots[i];s.phase=1;s.generation+=1;s.ticket=tickets.len();
                                 let t=actual.as_ref().unwrap();assert_eq!((t.slot,t.generation),(i,s.generation));
@@ -326,7 +329,7 @@ mod tests {
                         }else if op==2||op==3 {
                             let chosen=slots.iter().position(|s|s.phase==1&&s.ticket==id);
                             let actual=tickets.get(id).and_then(Option::as_ref).is_some_and(|t|if op==2{pump.complete(t,value).unwrap()}else{pump.cancel(t).unwrap()});
-                            assert_eq!(actual,chosen.is_some());
+                            assert_eq!(actual,chosen.is_some());mix(&mut digest,u64::from(actual));
                             if let Some(i)=chosen{
                                 if op==2{slots[i].phase=2;slots[i].value=value;ready.push_back(i);}
                                 else{stamp+=1;slots[i].phase=0;slots[i].stamp=stamp;}
@@ -334,12 +337,15 @@ mod tests {
                         }else{
                             let chosen=ready.pop_front();
                             let expected=if chosen.is_some(){Outcome::Ran}else if sealed&&slots.iter().all(|s|s.phase==0){Outcome::Drained}else{Outcome::Timeout};
+                            let mut delivered=0u64;let mut callbacks=0usize;
                             let actual=pump.run_one(Duration::ZERO,|v|{
+                                delivered=v;callbacks+=1;
                                 assert_eq!(v,slots[chosen.unwrap()].value);
                                 assert!(!pump.can_dispatch_here().unwrap());
                                 assert_eq!(pump.run_one(Duration::ZERO, |_|panic!("nested")).unwrap(),Outcome::Busy);
                             }).unwrap();
-                            assert_eq!(actual,expected);
+                            assert_eq!(actual,expected);assert_eq!(callbacks,usize::from(chosen.is_some()));
+                            mix(&mut digest,if actual==Outcome::Ran{1}else if actual==Outcome::Drained{2}else{0});mix(&mut digest,delivered);
                             if let Some(i)=chosen{stamp+=1;slots[i].phase=0;slots[i].stamp=stamp;}
                             assert!(pump.can_dispatch_here().unwrap());
                         }
@@ -368,7 +374,9 @@ mod tests {
         }))).is_err());
         assert!(pump.can_dispatch_here().unwrap());
         assert_eq!(decisions,65536);
+        assert_eq!(digest,0x58e4eb32c7fc0937);
         println!("RUST_OWNER_DIFFERENTIAL_PASS decisions=65536 scenarios=128");
+        println!("ATTO_OWNER_TRACE_V1_PASS decisions=65536 digest={digest:016x}");
     }
 
 }
