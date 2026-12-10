@@ -89,3 +89,7 @@ pub mod owner_storage_v1;
 
 /// Fixed trusted-host AOT cell kernels; not arbitrary guest pointer admission.
 pub mod owner_storage_aot_v1;
+
+/// Opt-in closed scalar native object compiler with identity wrapper elision.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub use linked_native::compile_identity_wrappers;

@@ -1,0 +1,27 @@
+name: Standalone Cranelift scalar wrapper elision
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - '.github/workflows/scalar-wrapper-elision.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify candidate and execute linked IR, JIT and AOT differential
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          rustc --version --verbose
+          cargo test --locked --lib linked_native::wrapper_elision::tests -- --nocapture | tee "$RUNNER_TEMP/wrappers.log"
+          grep -E '^test result: ok\. 3 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/wrappers.log"
