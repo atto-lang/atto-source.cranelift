@@ -154,8 +154,15 @@ mod tests {
         let other = OwnerCompletionPump::new(1).unwrap();
         let a = p.reserve().unwrap().unwrap();
         assert!(p.reserve().unwrap().is_none());
+        // Both pumps have matching live slot/generation; only identity
+        // distinguishes their tickets. Rejection must preserve both.
+        let foreign_ticket = other.reserve().unwrap().unwrap();
         assert!(!other.complete(&a, 1).unwrap());
         assert!(!other.cancel(&a).unwrap());
+        assert!(!p.complete(&foreign_ticket, 1).unwrap());
+        assert!(!p.cancel(&foreign_ticket).unwrap());
+        assert!(other.complete(&foreign_ticket, 19).unwrap());
+        assert_eq!(other.run_one(Duration::ZERO, |v| assert_eq!(v, 19)).unwrap(), Outcome::Ran);
         assert!(p.cancel(&a).unwrap());
         let b = p.reserve().unwrap().unwrap();
         assert!(!p.complete(&a, 2).unwrap());
