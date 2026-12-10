@@ -5443,9 +5443,16 @@ fn preflight_execution_domains(text: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[path = "frontend/scalar_denotation.rs"]
+mod scalar_denotation;
+
 pub fn parse(text: &str) -> Result<Program, String> {
     validate_source_envelope(text)?;
     preflight_execution_domains(text)?;
+    let parser = Parser::new(text)?;
+    if parser.current == Token::Word("denote") && parser.next_significant_word_is("type") {
+        return scalar_denotation::parse(parser);
+    }
     if let Some(result) = value_recur::admit(text) {
         return result;
     }
