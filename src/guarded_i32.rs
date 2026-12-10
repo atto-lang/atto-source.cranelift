@@ -284,16 +284,20 @@ impl<'a> Parser<'a> {
         })
     }
 }
-fn scale_thresholds(factor: i32) -> Option<(i64, i64, i64)> {
-    if factor < 2 || factor & (factor - 1) != 0 {
+fn scale_thresholds(factor: i32) -> Option<(i64, i64, i64, bool)> {
+    let f = i64::from(factor);
+    let magnitude = f.abs();
+    if f == 0 || f == 1 || magnitude & (magnitude - 1) != 0 {
         return None;
     }
-    let f = i64::from(factor);
-    Some((
-        i64::from(i32::MIN) / f,
-        i64::from(i32::MAX) / f,
-        i64::from(factor.trailing_zeros()),
-    ))
+    let shift = i64::from(magnitude.trailing_zeros());
+    let min = i64::from(i32::MIN);
+    let max = i64::from(i32::MAX);
+    if f < 0 {
+        Some((-max / magnitude, (-min / magnitude).min(max), shift, true))
+    } else {
+        Some((min / magnitude, max / magnitude, shift, false))
+    }
 }
 fn expression(
     b: &mut FunctionBuilder<'_>,
@@ -323,7 +327,7 @@ fn expression(
                     _ => None,
                 };
                 if let Some((operand, factor)) = candidate
-                    && let Some((lo, hi, shift)) = scale_thresholds(factor)
+                    && let Some((lo, hi, shift, negative)) = scale_thresholds(factor)
                 {
                     // Use explicit i32 constants and non-deprecated builders.
                     let lo = b.ins().iconst(types::I32, lo);
@@ -333,7 +337,14 @@ fn expression(
                     let high = b.ins().icmp(IntCC::SignedGreaterThan, operand, hi);
                     b.ins().trapnz(high, TrapCode::INTEGER_OVERFLOW);
                     let shift = b.ins().iconst(types::I32, shift);
-                    return Ok(b.ins().ishl(operand, shift));
+                    let shifted = b.ins().ishl(operand, shift);
+                    // Admission checks the final signed product. An intermediate
+                    // checked negation or shift would reject valid MIN results.
+                    return Ok(if negative {
+                        b.ins().ineg(shifted)
+                    } else {
+                        shifted
+                    });
                 }
             }
             let (out, ov) = match op {
@@ -453,4 +464,38 @@ fn emit_profile(
         .define_function(id, &mut ctx)
         .map_err(|e| e.to_string())?;
     module.finish().emit().map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod signed_scale_tests {
+    use super::scale_thresholds;
+
+    #[test]
+    fn exact_negative_scale_guard() {
+        let min = i64::from(i32::MIN);
+        let max = i64::from(i32::MAX);
+        for k in 0..=31 {
+            let factor = -(1_i64 << k);
+            let (lo, hi, shift, negative) = scale_thresholds(factor as i32).unwrap();
+            assert!(negative);
+            assert_eq!(shift, k);
+            for x in (i64::from(i16::MIN)..=i64::from(i16::MAX)).chain(
+                [min, max, lo - 1, lo, lo + 1, hi - 1, hi, hi + 1]
+                    .into_iter()
+                    .filter(|x| (min..=max).contains(x)),
+            ) {
+                let product = x * factor;
+                let admitted = (lo..=hi).contains(&x);
+                assert_eq!(admitted, (min..=max).contains(&product));
+                if admitted {
+                    let lowered = (x as i32).wrapping_shl(k as u32).wrapping_neg();
+                    assert_eq!(i64::from(lowered), product);
+                }
+            }
+        }
+        for factor in [0, 1, -3, i32::MAX, i32::MIN + 1] {
+            assert!(scale_thresholds(factor).is_none());
+        }
+        assert_eq!(scale_thresholds(-2), Some((-1073741823, 1073741824, 1, true)));
+    }
 }
