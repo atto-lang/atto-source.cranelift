@@ -140,6 +140,7 @@ impl ObjectSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+    include!("shared_scalar_call_order_cases.rs");
     use crate::incremental_native::SemanticObjectSession;
     use std::{
         fs,
