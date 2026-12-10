@@ -279,11 +279,6 @@ mod resolver_census {
         );
         let rejected =
             super::super::parse(&format!("{declarations}denote type Extra = int; {body}"));
-        assert!(
-            rejected
-                .err()
-                .expect("65 aliases must reject")
-                .starts_with("E_DENOTE_LIMIT:")
-        );
+        assert!(matches!(rejected, Err(ref reason) if reason.starts_with("E_DENOTE_LIMIT:")));
     }
 }
