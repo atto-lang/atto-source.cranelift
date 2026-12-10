@@ -33,4 +33,23 @@ jobs:
           test "$(git hash-object --no-filters verification/run_repeated_native.py)" = 7d4c5b923eb5bfd7872ebca1d892a218a00461de
           python3 verification/run_repeated_native.py "$h" verification/repeated_native.cpp | tee "$RUNNER_TEMP/repeat.log"
           grep -Fx 'REPEATED_NATIVE_MATRIX_PASS modes=3 limits=4 rounds=702 mutants=5' "$RUNNER_TEMP/repeat.log"
+          d=$(mktemp -d "$RUNNER_TEMP/repeated-tsan.XXXXXX")
+          cp "$h/MultiPoolScopedAllocationV1.hpp" verification/repeated_native.cpp "$d/"
+          python3 - "$h/MultiPoolReservationLedgerV1.hpp" "$d/MultiPoolReservationLedgerV1.hpp" <<'PY'
+          from pathlib import Path
+          import sys
+          s=Path(sys.argv[1]).read_text()
+          old='e.generation == std::numeric_limits<std::uint64_t>::max()'
+          assert s.count(old)==1
+          Path(sys.argv[2]).write_text(s.replace(old,'e.generation == RETIREMENT_LIMIT'))
+          PY
+          for limit in 2 3 4 8; do
+            g++ -std=c++20 -Wall -Wextra -Werror -O1 -g -fsanitize=thread -fno-pie -no-pie -pthread -DRETIREMENT_LIMIT="$limit" "$d/repeated_native.cpp" -o "$d/tsan"
+            "$d/tsan" > "$d/tsan.out" 2> "$d/tsan.err"
+            cat "$d/tsan.out"
+            test ! -s "$d/tsan.err"
+            n=$((limit-1))
+            grep -Fx "REPEATED_NATIVE_PASS limit=$limit rounds=$((18*n)) release_callbacks=$((36*n)) denial_probes=$((192*n)) success=$((12*n)) first_fail=$((12*n)) second_fail=$((12*n))" "$d/tsan.out"
+          done
+          echo 'REPEATED_NATIVE_TSAN_PASS limits=4 rounds=234'
           git diff --exit-code HEAD --
