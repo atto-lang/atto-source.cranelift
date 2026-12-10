@@ -39,4 +39,13 @@ jobs:
             grep -Ex 'ATOMIC_CLEANUP_PASS gates=6 races=1024 lock_free=[01] generation_bits=61 reader_gates=4 reader_races=512' "$RUNNER_TEMP/atomic-$mode.out"
           done
           test -z "$(git status --porcelain)"
+          clang++ --version
+          for mode in O2 asan-ubsan; do
+            flags=(-O2)
+            if [[ "$mode" == asan-ubsan ]]; then flags=(-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all); fi
+            clang++ -std=c++20 -pthread -Wall -Wextra -Werror "${flags[@]}" verification/atomic_cleanup_acqrel.cpp -latomic -o "$RUNNER_TEMP/clang-atomic-$mode"
+            ASAN_OPTIONS=detect_leaks=1 timeout 120s "$RUNNER_TEMP/clang-atomic-$mode" | tee "$RUNNER_TEMP/clang-atomic-$mode.out"
+            grep -Ex 'ATOMIC_CLEANUP_PASS gates=6 races=1024 lock_free=[01] generation_bits=61 reader_gates=4 reader_races=512' "$RUNNER_TEMP/clang-atomic-$mode.out"
+          done
+          test -z "$(git status --porcelain)"
           echo 'ATOMIC_RESULT_REFERENCE_PASS actual_atto_scheduler=NOT_EXECUTED'
