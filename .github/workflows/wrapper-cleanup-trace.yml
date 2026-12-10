@@ -1,0 +1,34 @@
+name: Wrapper cleanup trace formal proof
+on:
+  pull_request:
+    paths: ['formal/WrapperCleanupTrace.smt2', '.github/workflows/wrapper-cleanup-trace.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Verify exact-head model and replay ordered solver results
+        env:
+          SOURCE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_HEAD"
+          test -z "$(git status --porcelain)"
+          echo "SOURCE_HEAD_TREE $(git rev-parse HEAD) $(git rev-parse 'HEAD^{tree}')"
+          test "$(git hash-object formal/WrapperCleanupTrace.smt2)" = 88aac8839ffbac959f369e58cbe9969f8d84583e
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          timeout 60s z3 -smt2 formal/WrapperCleanupTrace.smt2 > "$RUNNER_TEMP/cleanup-proof.out" 2> "$RUNNER_TEMP/cleanup-proof.err"
+          test ! -s "$RUNNER_TEMP/cleanup-proof.err"
+          cat "$RUNNER_TEMP/cleanup-proof.out"
+          printf '%s\n' unsat unsat unsat unsat unsat sat sat sat sat sat | diff - "$RUNNER_TEMP/cleanup-proof.out"
+          test -z "$(git status --porcelain)"
+          echo 'WRAPPER_CLEANUP_TRACE_PASS abstract_unsat=5 witness_sat=5 actual_compiler=NOT_EXECUTED'
