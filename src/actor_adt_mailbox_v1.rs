@@ -120,3 +120,51 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod mixed_trace_tests {
+    use super::*;
+    use crate::actor_adt_data_wire_v1::encode;
+    #[test]
+    fn mixed_size_fifo_and_old_ticket_traces() {
+        let vals=[Value::None,Value::SomeOk(-42),Value::SomeErr("é".into())];
+        let sizes=[7usize,15,11];
+        let frames:Vec<_>=vals.iter().map(|v|encode(v).unwrap()).collect();
+        for (slots,cap) in [(2,22),(3,21)] {
+            for start in 0..59049 {
+                let mut code=start; let mut m=Mailbox::new(slots,cap).unwrap();
+                let mut tickets=Vec::new();let mut pending:Vec<(usize,usize)>=Vec::new();
+                let mut queue:VecDeque<usize>=VecDeque::new();let mut closed=false;
+                for _ in 0..5 {
+                    let op=code%9;code/=9;
+                    let bytes=pending.iter().map(|(_,k)|sizes[*k]).sum::<usize>()+queue.iter().map(|k|sizes[*k]).sum::<usize>();
+                    match op {
+                        0..=2=>{
+                            let r=m.reserve(&frames[op]);
+                            if !closed&&pending.len()+queue.len()<slots&&bytes+sizes[op]<=cap {
+                                tickets.push(r.unwrap());pending.push((tickets.len()-1,op));
+                            }else{assert!(r.is_err());}
+                        }
+                        3..=5=>{
+                            if !tickets.is_empty(){
+                                let i=if op==4{tickets.len()-1}else{0};
+                                let pos=pending.iter().position(|(j,_)|*j==i);
+                                let r=if op==5{m.rollback(&tickets[i])}else{m.commit(&tickets[i])};
+                                if let Some(p)=pos {
+                                    assert!(r.is_ok());let (_,k)=pending.remove(p);
+                                    if op!=5{queue.push_back(k);}
+                                }else{assert!(r.is_err());}
+                            }
+                        }
+                        6=>assert_eq!(m.receive(),queue.pop_front().map(|k|vals[k].clone())),
+                        7=>{m.close();closed=true;pending.clear();}
+                        _=>assert!(m.reserve(b"bad").is_err()),
+                    }
+                    let used=pending.iter().map(|(_,k)|sizes[*k]).sum::<usize>()+queue.iter().map(|k|sizes[*k]).sum::<usize>();
+                    assert_eq!(m.stats(),Stats{reserved:pending.len(),queued:queue.len(),bytes:used,closed});
+                }
+            }
+        }
+        println!("MIXED_ADT_TRACE_PASS|traces=118098|transitions=590490");
+    }
+}
