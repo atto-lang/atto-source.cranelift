@@ -1,0 +1,45 @@
+name: Q31 exact chunk merge reference (host only)
+on:
+  pull_request:
+    paths: ['formal/q31-chunk-merge.smt2','tests/q31-chunk-merge-reference.c','.github/workflows/q31-chunk-merge-reference.yml']
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Exact proof and host reference execution
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/q31-chunk-merge.smt2)" = dc0abf52ab3266145a48395c82a4082473a4a919
+          test "$(git hash-object tests/q31-chunk-merge-reference.c)" = b7e4795a1be7728fb400b1e8ed0e0f94227911e6
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          expected="$(printf '%s\n' sat unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat)"
+          observed="$(timeout 45s z3 -smt2 formal/q31-chunk-merge.smt2)"
+          printf '%s\n' "$observed"
+          test "$observed" = "$expected"
+          for mode in gcc clang san; do
+            case "$mode" in
+              gcc) cc=gcc; flags=(-O2);;
+              clang) cc=clang; flags=(-O2);;
+              san) cc=clang; flags=(-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all);;
+            esac
+            "$cc" -std=c11 -Wall -Wextra -Werror "${flags[@]}" tests/q31-chunk-merge-reference.c -o "$RUNNER_TEMP/q31-$mode"
+            out="$("$RUNNER_TEMP/q31-$mode")"
+            printf '%s\n' "$out"
+            test "$out" = 'PASS boundary_pairs=24964 count_denials=13454 random_triples=250000'
+          done
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
+          echo 'Q31_CHUNK_MERGE_REFERENCE_ONLY_PASS'
