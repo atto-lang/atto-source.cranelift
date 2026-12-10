@@ -4,6 +4,7 @@ on:
     paths:
       - 'src/owner_storage_v1.rs'
       - 'formal/OwnerScopeMonotoneScan.smt2'
+      - 'formal/owner_scope_monotone_scan.py'
       - '.github/workflows/owner-scope-monotone-scan.yml'
 permissions:
   contents: read
@@ -31,4 +32,8 @@ jobs:
           test ! -s "$RUNNER_TEMP/scope-scan.err"
           cat "$RUNNER_TEMP/scope-scan.out"
           printf '%s\n' unsat unsat unsat sat sat sat | diff -u - "$RUNNER_TEMP/scope-scan.out"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git hash-object formal/owner_scope_monotone_scan.py)" = 10dfb487d9a05c6bdf7faa667aa542efdd5d6448
+          timeout 30s python3 -I formal/owner_scope_monotone_scan.py | tee "$RUNNER_TEMP/scope-scan-reference.out"
+          grep -Fx 'OWNER_SCOPE_SCAN_REFERENCE_PASS states=280391 checks=1121564 skip_witnesses=2956 success_then_cancel=5906 reactivation_witnesses=1' "$RUNNER_TEMP/scope-scan-reference.out"
           test -z "$(git status --porcelain --untracked-files=all)"
