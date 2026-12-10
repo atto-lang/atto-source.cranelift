@@ -1,0 +1,45 @@
+name: Q31 chunk admission and rejection reference (host only)
+on:
+  pull_request:
+    paths: ['formal/q31-chunk-admission.smt2','tests/q31-chunk-merge-invalid.c','tests/q31-chunk-merge-reference.c','.github/workflows/q31-chunk-admission.yml']
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Execute full-width admission proof and invalid-state regression
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/q31-chunk-admission.smt2)" = d73f550b62d78dc236f77ce2b51c811357e60f19
+          test "$(git hash-object tests/q31-chunk-merge-invalid.c)" = 354f661def6c5e3f35bf0c28c7ee5bf5e16238c6
+          test "$(git hash-object tests/q31-chunk-merge-reference.c)" = 5b2707979d6d5259075ccbdfc605ad1bf27ba4cd
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          observed="$(timeout 45s z3 -smt2 formal/q31-chunk-admission.smt2)"
+          printf '%s\n' "$observed"
+          expected="$(printf '%s\n' unsat unsat unsat unsat unsat unsat unsat sat sat sat sat sat sat sat)"
+          test "$observed" = "$expected"
+          for mode in gcc clang san; do
+            case "$mode" in
+              gcc) cc=gcc; flags=(-O2);;
+              clang) cc=clang; flags=(-O2);;
+              san) cc=clang; flags=(-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all);;
+            esac
+            "$cc" -std=c11 -Wall -Wextra -Werror "${flags[@]}" tests/q31-chunk-merge-invalid.c -o "$RUNNER_TEMP/q31-$mode"
+            out="$("$RUNNER_TEMP/q31-$mode")"
+            printf '%s\n' "$out"
+            test "$out" = 'Q31_INVALID_STATE_PASS states=1573 valid=199 pairs=2474329 admitted=16805 denied=2457524 alias_checks=4948658'
+          done
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
