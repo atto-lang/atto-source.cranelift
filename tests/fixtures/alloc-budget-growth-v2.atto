@@ -1,0 +1,22 @@
+// Candidate: exercise actual library import, not a copied function.
+import module budget_growth_v2 from "atto.alloc/budget_growth_v2";
+
+pub fnc main(): int {
+  if budget_growth_v2.plan(0, 0, 0, 0, 0) != 0 then return 1; fi
+  if budget_growth_v2.plan(0, 0, 1, 8, 8) != 1 then return 2; fi
+  if budget_growth_v2.plan(3, 8, 5, 16, 8) != 8 then return 3; fi
+  if budget_growth_v2.plan(8, 8, 1, 32, 24) != 16 then return 4; fi
+  if budget_growth_v2.plan(8, 8, 1, 32, 17) != 9 then return 5; fi
+  if budget_growth_v2.plan(8, 8, 1, 32, 20) != 12 then return 6; fi
+  if budget_growth_v2.plan(8, 8, 1, 32, 16) != -1 then return 7; fi
+  if budget_growth_v2.plan(8, 8, 1, 8, 32) != -1 then return 8; fi
+  if budget_growth_v2.plan(8, 8, 1, 10, 30) != 10 then return 9; fi
+  if budget_growth_v2.plan(-1, 8, 1, 32, 32) != -1 then return 10; fi
+  if budget_growth_v2.plan(9, 8, 1, 32, 32) != -1 then return 11; fi
+  if budget_growth_v2.plan(8, 8, -1, 32, 32) != -1 then return 12; fi
+  if budget_growth_v2.plan(8, 8, 0, 7, 32) != -1 then return 13; fi
+  if budget_growth_v2.plan(8, 8, 0, 32, 7) != -1 then return 14; fi
+  if budget_growth_v2.plan(9223372036854775807, 9223372036854775807, 1, 9223372036854775807, 9223372036854775807) != -1 then return 15; fi
+  if budget_growth_v2.plan(9223372036854775806, 9223372036854775806, 1, 9223372036854775807, 9223372036854775807) != -1 then return 16; fi
+  return 0;
+}

@@ -1,0 +1,26 @@
+// Pure capacity policy, not physical allocation or authority.
+// -1 means invalid state or insufficient transient byte budget.
+// Existing capacity is included in budget; caller charges metadata/other live
+// allocations separately. No in-place realloc assumption.
+define module budget_growth_v2 as
+  pub fnc plan(int len, int cap, int extra, int lim, int budget): int {
+    if len < 0 then return -1; fi
+    if cap < len then return -1; fi
+    if extra < 0 then return -1; fi
+    if lim < cap then return -1; fi
+    if budget < cap then return -1; fi
+    if extra > lim - len then return -1; fi
+    let need: int = len + extra;
+    if need <= cap then return cap; fi
+    let available: int = budget - cap;
+    if need > available then return -1; fi
+    if cap > lim - cap then
+      if lim > available then return available; fi
+      return lim;
+    fi
+    let doubled: int = cap + cap;
+    if doubled < need then return need; fi
+    if doubled > available then return available; fi
+    return doubled;
+  }
+end

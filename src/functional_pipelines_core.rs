@@ -65,6 +65,9 @@ pub(crate) fn reserved_sum_name(word: &str) -> bool {
     matches!(word, "Option" | "Result" | "Some" | "None" | "Ok" | "Err")
 }
 fn lex(text: &str) -> Result<Vec<String>, String> {
+    lex_profile(text, false)
+}
+fn lex_profile(text: &str, qualified: bool) -> Result<Vec<String>, String> {
     if text.len() > MAX_SOURCE {
         return Err("E_PIPE_SOURCE_LIMIT".into());
     }
@@ -132,7 +135,7 @@ fn lex(text: &str) -> Result<Vec<String>, String> {
             || bytes[i..].starts_with(b">=")
         {
             i += 2;
-        } else if b"(){}[]:,;+-*/=!|^&<>?".contains(&bytes[i]) {
+        } else if b"(){}[]:,;+-*/=!|^&<>?".contains(&bytes[i]) || (qualified && bytes[i] == b'.') {
             i += 1;
         } else {
             return Err("E_PIPE_LEX_UNSUPPORTED".into());
@@ -1182,6 +1185,105 @@ impl Parser {
         }
         Ok((fns, self.source_tuple_or_named, index_metadata))
     }
+}
+
+
+const SPIN_PREFIX: &str = "atto_spin_policy_v1_";
+
+/// Closed candidate library path. All calls use the existing typed native graph.
+pub(crate) fn parse_registered_spin(
+    entry: &str,
+    units: &[(String, &'static str, &'static [&'static str])],
+    aot: bool,
+) -> Result<Vec<Fn>, String> {
+    use std::collections::{BTreeMap, BTreeSet};
+    if units.is_empty() || units.len() > 3 {
+        return Err("E_SPIN_LIBRARY_COUNT".into());
+    }
+    validate_source_envelope(entry)?;
+    let mut registry = BTreeMap::new();
+    let mut libraries = Vec::new();
+    fn parse_tokens(tokens: Vec<String>, aot: bool) -> Result<Vec<Fn>, String> {
+        // Normalize explicitly typed name-first let to existing type-first
+        // spelling, only in this profile; preserve binding semantics.
+        let mut normalized = Vec::with_capacity(tokens.len());
+        let mut i = 0;
+        while i < tokens.len() {
+            if tokens[i] == "let"
+                && tokens.get(i+2).is_some_and(|s| s == ":")
+                && tokens.get(i+3).is_some_and(|s| s == "int")
+                && tokens.get(i+4).is_some_and(|s| s == "=") {
+                normalized.push("let".into());
+                normalized.push("int".into());
+                normalized.push(tokens[i+1].clone());
+                i += 4;
+            } else {
+                normalized.push(tokens[i].clone());
+                i += 1;
+            }
+        }
+        let (functions, source_tuple_or_named) =
+            Parser { tokens: normalized, at: 0, max_arity: LINKED_MAX_ARITY,
+                source_tuple_or_named: false }.parse_with_source_route()?;
+        if aot && source_tuple_or_named {
+            return Err("E_LINK_MODE_UNSUPPORTED: tuple/named actual AOT is not qualified".into());
+        }
+        Ok(functions)
+    }
+    for (name, source, exports) in units {
+        validate_source_envelope(source)?;
+        let tokens = lex(source)?;
+        if tokens.len() < 7 || tokens[0] != "define" || tokens[1] != "module"
+            || tokens[2] != *name || tokens[3] != "as"
+            || tokens[tokens.len()-2] != "end" {
+            return Err("E_SPIN_LIBRARY_SHAPE".into());
+        }
+        let expected: BTreeSet<String> = exports.iter().map(|s| s.to_string()).collect();
+        let mut body = tokens[4..tokens.len()-2].to_vec();
+        body.push("<eof>".into());
+        let original = parse_tokens(body.clone(), aot)?;
+        let actual: BTreeSet<String> = original.iter().map(|f| f.name.clone()).collect();
+        if actual != expected || original.len() != expected.len()
+            || original.iter().any(|f| !f.public) {
+            return Err("E_SPIN_LIBRARY_EXPORT".into());
+        }
+        for i in 0..body.len() {
+            if expected.contains(&body[i]) {
+                if !body.get(i+1).is_some_and(|s| s == "(") {
+                    return Err("E_SPIN_LIBRARY_NONCALL".into());
+                }
+                body[i] = format!("{SPIN_PREFIX}{name}_{}", body[i]);
+            }
+        }
+        libraries.extend(parse_tokens(body, aot)?);
+        if registry.insert(name.clone(), expected).is_some() {
+            return Err("E_SPIN_LIBRARY_DUPLICATE".into());
+        }
+    }
+    let tokens = lex_profile(entry, true)?;
+    let mut out = Vec::with_capacity(tokens.len());
+    let mut i = 0;
+    while i < tokens.len() {
+        let name = &tokens[i];
+        if name.starts_with(SPIN_PREFIX) || name == "import" {
+            return Err("E_SPIN_LIBRARY_RESERVED".into());
+        }
+        if let Some(exports) = registry.get(name) {
+            if !tokens.get(i+1).is_some_and(|s| s == ".")
+                || !tokens.get(i+2).is_some_and(|s| exports.contains(s))
+                || !tokens.get(i+3).is_some_and(|s| s == "(") {
+                return Err("E_SPIN_LIBRARY_MEMBER".into());
+            }
+            out.push(format!("{SPIN_PREFIX}{name}_{}", tokens[i+2]));
+            i += 3;
+        } else {
+            out.push(name.clone());
+            i += 1;
+        }
+    }
+    let mut functions = parse_tokens(out, aot)?;
+    functions.extend(libraries);
+    Ok(functions)
 }
 
 /// Compiler-only symbol: the source lexer cannot spell '$'.

@@ -594,6 +594,20 @@ fn run() -> Result<(), String> {
         if mode == "isolate" {
             return Err("E_LINK_ISOLATE_UNSUPPORTED".into());
         }
+        if mode == "emit-object" {
+            // Only the closed embedded registry is admitted here. Do not
+            // extend the local package loader's JIT-only object contract.
+            if path.extension().and_then(|ext| ext.to_str()) != Some("atto") || !cfg!(unix) {
+                return Err("E_LINK_MODE_UNSUPPORTED: registered object requires Unix .atto input".into());
+            }
+            if !values.is_empty() {
+                return Err("E_LINK_MODE_UNSUPPORTED: object emission takes no runtime arguments".into());
+            }
+            let functions = module_link::parse_spin_registry(source, true)?
+                .ok_or("E_LINK_MODE_UNSUPPORTED: local package imports remain JIT-only")?;
+            let object = linked_native::emit_closed_object(&functions)?;
+            return std::io::stdout().lock().write_all(&object).map_err(|e| e.to_string());
+        }
         let functions = module_link::parse(&path, source)?;
         return run_linked_native(&mode, &values, &functions);
     }
