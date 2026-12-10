@@ -99,3 +99,10 @@ pub mod actor_adt_mailbox_v1;
 
 /// Canonical host metadata codec; not resolver authority or cache admission.
 pub mod incremental_declaration_id;
+
+#[cfg(all(
+    feature = "sqlite-native-host-v1",
+    target_os = "linux",
+    target_pointer_width = "64"
+))]
+pub mod sqlite_fenced_host_v1;
