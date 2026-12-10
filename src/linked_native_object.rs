@@ -8,7 +8,9 @@ use cranelift_object::{ObjectBuilder, ObjectModule};
 pub(crate) fn emit_closed_object(program: &[ScalarFn]) -> Result<Vec<u8>, String> {
     // Complete graph, return type, dependency and expression validation
     // precedes target setup and emission, including unreachable helpers.
-    validate_direct_calls(program)?;
+    // The fixed native object ABI has four i64 argument slots. The JIT
+    // and imported-module validator still requires a zero-argument main.
+    validate_direct_calls_with_entry(program, true)?;
     if program.iter().any(|f| f.name == NAMED_STAGE) {
         return Err("E_LINK_AOT_NAMED_STAGE_UNSUPPORTED".into());
     }
