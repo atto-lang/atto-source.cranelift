@@ -180,6 +180,22 @@ fn inspect_expression(
             Ok(y)
         }
         Raw::Call(target, args) => {
+            // Match the reserved integer intrinsic lowering exactly. Check
+            // operands in source order and keep ordinary expression budgets.
+            if matches!(target.as_str(), "Integer.rem" | "Integer.mod") {
+                if scope.contains_key(target) || functions.contains_key(target) {
+                    return Err("E_INTEGER_INTRINSIC_SHADOW".into());
+                }
+                if args.len() != 2 {
+                    return Err("E_INTEGER_INTRINSIC_ARITY".into());
+                }
+                for arg in args {
+                    if child(arg)? != Int {
+                        return Err("E_LINK_INTEGER_OPERANDS".into());
+                    }
+                }
+                return Ok(Int);
+            }
             // Non-callable lexical names must not fall through to an ordinary
             // declaration or the intrinsic solely because the spelling matches.
             if matches!(target.as_str(), "And" | "Or" | "Xor") && scope.contains_key(target) {
