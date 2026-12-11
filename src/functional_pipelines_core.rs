@@ -5,6 +5,12 @@ const MAX_SOURCE: usize = 16 * 1024;
 const MAX_FUNCTION_TOKENS: usize = 512;
 const MAX_UNIT_TOKENS: usize = 4096;
 const MAX_RETURN_GUARDS: usize = 16;
+// Function-level `val` locals. Linked-native lowering gives each one SSA value
+// evaluated exactly once in lexical order, so this is a parse budget only.
+pub(crate) const FUNCTION_LOCAL_LIMIT: usize = 16;
+// Functions per standalone linked translation unit (call depth is bounded
+// separately by the linked core).
+pub(crate) const LINKED_MAX_FUNCTIONS: usize = 32;
 const MAX_SET_JOINS: usize = 16;
 const MAX_DEPTH: usize = 32;
 const MAX_EXPANSION: usize = 2048;
@@ -109,6 +115,9 @@ fn lex(text: &str) -> Result<Vec<String>, String> {
                     i += 1;
                 }
             }
+        } else if bytes[i..].starts_with(b"^^") {
+            // Integer bitwise XOR (atto-spec ch. 22). Never the boolean xor.
+            i += 2;
         } else if bytes[i..].starts_with(b"^?") {
             i += 2;
             if bytes.get(i) == Some(&b'=') {
@@ -615,6 +624,7 @@ impl Parser {
                 "<" | "<=" | ">" | ">=" => 13,
                 "eq" | "neq" | "==" | "!=" => 12,
                 "&" => 11,
+                "^^" => 10,
                 "and" | "&&" => 8,
                 "xor" => 7,
                 "or" | "||" => 6,
@@ -665,6 +675,12 @@ impl Parser {
                 "&" => Raw::BitAnd(
                     Box::new(lhs),
                     Box::new(self.expr(bp + 1, depth + 1, pipe.as_deref())?),
+                ),
+                // Integer XOR is the reserved Integer.bitXor intrinsic; the
+                // linked checker rejects non-int operands (no boolean ^^).
+                "^^" => Raw::Call(
+                    "Integer.bitXor".into(),
+                    vec![lhs, self.expr(bp + 1, depth + 1, pipe.as_deref())?],
                 ),
                 "<" => Raw::Lt(
                     Box::new(lhs),
@@ -800,7 +816,7 @@ impl Parser {
             self.need("=")?;
             let value = self.expr(0, 0, None)?;
             self.need(";")?;
-            if locals.len() >= 4 {
+            if locals.len() >= FUNCTION_LOCAL_LIMIT {
                 return Err("E_PIPE_LOCAL_LIMIT".into());
             }
             locals.push((n, value));
@@ -853,7 +869,7 @@ impl Parser {
             .chain(locals.iter().map(|(name, _)| name.clone()))
             .map(|name| (name, false))
             .collect();
-        let flow = self.return_flow(&mut guards, 0, Some((&visible, 4 - locals.len())))?;
+        let flow = self.return_flow(&mut guards, 0, Some((&visible, FUNCTION_LOCAL_LIMIT - locals.len())))?;
         if flow.falls() {
             return Err("E_PIPE_PARSE expected return".into());
         }
@@ -1242,7 +1258,7 @@ impl Parser {
                 locals,
                 result,
             });
-            if fns.len() > 16 {
+            if fns.len() > LINKED_MAX_FUNCTIONS {
                 return Err("E_PIPE_FUNCTION_LIMIT".into());
             }
         }
