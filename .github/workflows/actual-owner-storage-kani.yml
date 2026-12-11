@@ -34,7 +34,7 @@ jobs:
       - name: Bounded model check actual owner storage
         run: |
           set -euo pipefail
-          kani formal/owner_storage_kani.rs --edition 2024 --harness owner_append_atomicity --output-format regular | tee "$RUNNER_TEMP/kani.log"
+          kani formal/owner_storage_kani.rs --harness owner_append_atomicity | tee "$RUNNER_TEMP/kani.log"
           grep -F 'VERIFICATION:- SUCCESSFUL' "$RUNNER_TEMP/kani.log"
           git diff --exit-code HEAD --
           git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'
