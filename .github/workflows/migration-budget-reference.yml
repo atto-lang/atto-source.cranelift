@@ -1,0 +1,33 @@
+name: Generation fenced migration budget reference
+on:
+  pull_request:
+    paths:
+      - 'formal/verify_migration_budget.mjs'
+      - '.github/workflows/migration-budget-reference.yml'
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
+      - name: Execute exact-head bounded migration oracle
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
+          REPO_ID: ${{ github.repository_id }}
+        run: |
+          set -euo pipefail
+          test "$HEAD_REPO_ID" = "$REPO_ID"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          timeout 30s node formal/verify_migration_budget.mjs | tee "$RUNNER_TEMP/migration.json"
+          grep -Fx '{"scope":"SERIALIZED_MIGRATION_BUDGET_REFERENCE_ONLY","states":946,"transitions":60544,"checks":423808,"mutants":{"unbounded":336,"resetOnTransfer":672,"spendOnReject":1104}}' "$RUNNER_TEMP/migration.json"
+          test -z "$(git status --porcelain --untracked-files=all)"
