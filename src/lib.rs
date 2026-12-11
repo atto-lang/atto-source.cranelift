@@ -17,6 +17,8 @@ pub mod compiler_cache_key;
 mod compiler_cache_key_policy;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod compiler_cache_ledger;
+/// Bounded constructor rank planning; no native guest lowering yet.
+pub mod constructor_delegation_rank;
 #[path = "frontend_host.rs"]
 pub mod frontend;
 /// Host-only serialized task polling meter; no guest checkpoint lowering.
@@ -81,7 +83,8 @@ pub mod carrier_topology;
 // Validated trusted-host provider API; raw export names remain internal.
 mod namespace_provider;
 pub use namespace_provider::{
-    compile_arity as compile_namespace_provider, compile_qualified as compile_qualified_provider,
+    compile_arity as compile_namespace_provider, compile_portable as compile_portable_provider,
+    compile_qualified as compile_qualified_provider,
 };
 
 /// Trusted host owner-backed scalar storage, not guest lowering.
@@ -97,3 +100,7 @@ pub mod actor_adt_mailbox_v1;
 
 /// Canonical host metadata codec; not resolver authority or cache admission.
 pub mod incremental_declaration_id;
+
+/// Opt-in closed scalar native object compiler with identity wrapper elision.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub use linked_native::compile_identity_wrappers;
