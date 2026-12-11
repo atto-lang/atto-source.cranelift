@@ -29,7 +29,7 @@ jobs:
           test "$(git hash-object 'src/multi_pool_reservation_ledger_v1.rs')" = "$(git rev-parse 'HEAD:src/multi_pool_reservation_ledger_v1.rs')"
           test "$(git hash-object 'src/multi_pool_scoped_allocation_v1.rs')" = "$(git rev-parse 'HEAD:src/multi_pool_scoped_allocation_v1.rs')"
           test "$(git hash-object 'src/select_continuation_fence.rs')" = "$(git rev-parse 'HEAD:src/select_continuation_fence.rs')"
-          test "$(git hash-object 'formal/actor-physical-lifecycle-trace-v1.mjs')" = '2a1dc85c90ecf9fae7fba42dcdab6c0c40848764'
+          test "$(git hash-object 'formal/actor-physical-lifecycle-trace-v1.mjs')" = 'a4d2d665ec7349259f996c500fb5acb29062f7ba'
           for opt in 0 3; do
             rustc --edition=2021 --cfg backend_cranelift -D warnings -C opt-level="$opt" -C overflow-checks=yes 'verification/physical_lifecycle_trace.rs' -o "$RUNNER_TEMP/trace"
             for mode in running unstarted handoff fail1 fail2; do
