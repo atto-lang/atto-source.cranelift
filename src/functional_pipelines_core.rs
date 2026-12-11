@@ -163,7 +163,7 @@ fn lex(text: &str) -> Result<Vec<String>, String> {
     tokens.push("<eof>".into());
     Ok(tokens)
 }
-pub(crate) const LINKED_MAX_ARITY: usize = 8;
+pub(crate) const LINKED_MAX_ARITY: usize = 12;
 // Temporary control-flow tree. The source parser admits only returns and
 // restricted scalar conditional statements and function-level integer rebindings.
 // No branch-local assignments, addressable storage or effects.
@@ -352,6 +352,9 @@ impl Parser {
                     | "suspends"
                     | "async"
                     | "critical"
+                    | "try"
+                    | "catch"
+                    | "finally"
                     | "trap"
                     | "panic"
                     | "raise"
@@ -802,6 +805,47 @@ impl Parser {
             }
             locals.push((n, value));
         }
+        // V1 only: a terminal typed overflow handler with an empty finally.
+        // The private marker is not a user-callable identifier.
+        if self.eat("try") {
+            self.need("{")?;
+            self.need("return")?;
+            let protected = self.expr(0, 0, None)?;
+            self.need(";")?;
+            self.need("}")?;
+            self.need("catch")?;
+            self.need("(")?;
+            let binding = self.name()?;
+            if params.contains(&binding) || locals.iter().any(|(name, _)| name == &binding) {
+                return Err("E_LINK_OVERFLOW_CATCH_SHADOW".into());
+            }
+            self.need(")")?;
+            self.need("{")?;
+            self.need("if")?;
+            self.need(&binding)?;
+            self.need("is")?;
+            self.need("type")?;
+            self.need("ArithmeticOverflowError")?;
+            self.need("{")?;
+            self.need("return")?;
+            let fallback = self.overflow_literal()?;
+            self.need(";")?;
+            self.need("}")?;
+            self.need("else")?;
+            self.need("{")?;
+            // Nonmatching failures propagate only on an explicit rethrow.
+            self.need("throw")?;
+            self.need(&binding)?;
+            self.need(";")?;
+            self.need("}")?;
+            self.eat("fi");
+            self.need("}")?;
+            self.need("finally")?;
+            self.need("{")?;
+            self.need("}")?;
+            self.need("}")?;
+            return Ok(Raw::Call(OVERFLOW_REGION.into(), vec![protected, Raw::Literal(fallback)]));
+        }
         let mut guards = (0, 0);
         let visible: Vec<(String, bool)> = params
             .iter()
@@ -841,6 +885,17 @@ impl Parser {
         }
         let mut budget = MAX_EXPANSION;
         lower_return_flow(Some(&flow), Vec::new(), &mut budget, 0)
+    }
+    fn overflow_literal(&mut self) -> Result<i64, String> {
+        let negative = self.eat("-");
+        let digits = self.peek();
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return Err("E_LINK_OVERFLOW_LITERAL".into());
+        }
+        let spelling = if negative { format!("-{digits}") } else { digits.to_owned() };
+        let value = spelling.parse::<i64>().map_err(|_| "E_LINK_OVERFLOW_LITERAL")?;
+        self.at += 1;
+        Ok(value)
     }
     fn return_flow(
         &mut self,
@@ -1197,6 +1252,13 @@ impl Parser {
 
 /// Compiler-only symbol: the source lexer cannot spell '$'.
 pub(crate) const NAMED_STAGE: &str = "$closed_named_stage";
+/// Internal terminal overflow region, never a source-callable name.
+pub(crate) const OVERFLOW_REGION: &str = "$closed_overflow_region";
+
+// Shared by both the executable frontend and host library parser.
+pub(crate) fn requires_overflow_recovery(functions: &[Fn]) -> bool {
+    functions.iter().any(|f| matches!(&f.result, Raw::Call(name, _) if name == OVERFLOW_REGION))
+}
 
 /// Preserve the separately parsed function graph and symbolic calls for
 /// real native function lowering. This path never substitutes argument trees.
@@ -1209,12 +1271,18 @@ pub(crate) fn parse_linked_native(
     }
     validate_source_envelope(entry)?;
     let mut selected = Parser::new(entry, LINKED_MAX_ARITY)?.parse()?;
+    if requires_overflow_recovery(&selected) {
+        return Err("E_LINK_OVERFLOW_IMPORT_UNSUPPORTED".into());
+    }
     for (requested, local, text) in units {
         if reserved_sum_name(requested) || reserved_sum_name(local) {
             return Err("E_PIPE_TAGGED_SUM_UNSUPPORTED: typed Option/Result/trap is unsupported by the Cranelift scalar backend".into());
         }
         validate_source_envelope(text)?;
         let candidates = Parser::new(text, LINKED_MAX_ARITY)?.parse()?;
+        if requires_overflow_recovery(&candidates) {
+            return Err("E_LINK_OVERFLOW_IMPORT_UNSUPPORTED".into());
+        }
         let mut exported = candidates
             .into_iter()
             .filter(|f| f.name == *requested && f.public);
