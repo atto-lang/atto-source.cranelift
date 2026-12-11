@@ -21,7 +21,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED"
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
-          test "$(git hash-object formal/owner_storage_kani.rs)" = 6db7ed7daef216c5f1dd53827c27abf91f7b3625
+          test "$(git hash-object formal/owner_storage_kani.rs)" = 920ad04d415b64fa815b633e97559dfc682b5876
           rustc --edition=2024 --test -D warnings tests/owner_storage_v1_standalone.rs -o "$RUNNER_TEMP/owner"
           "$RUNNER_TEMP/owner"
           bash tests/owner_storage_v1_compile_fail.sh
