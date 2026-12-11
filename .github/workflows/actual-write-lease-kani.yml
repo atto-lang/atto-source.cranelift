@@ -24,7 +24,7 @@ jobs:
           test "$(git hash-object src/owner_storage_v1.rs)" = 4cd9082e64c898b5d837410648cca5cb28de3263
           test "$(git hash-object formal/write-lease-kani/lib.rs)" = 0b6e7994e9a033e7e847e7045cc7a561f8fa808b
           test "$(git hash-object formal/write-lease-kani/Cargo.toml)" = 6ef01ab85d51d39f76757db5ab953ccccbbc7f45
-          test "$(git hash-object src/layout.rs)" = 3c9e3de7c3d79fe7e6b8c04ebf430e39f3ac7c79
+          test "$(git hash-object src/layout.rs)" = 115afe60240d1019bfc382cb3bd656e72f5f4d91
           rustc --edition=2024 --test -D warnings tests/owner_storage_v1_standalone.rs -o "$RUNNER_TEMP/owner"
           "$RUNNER_TEMP/owner"
           bash tests/owner_storage_v1_compile_fail.sh
