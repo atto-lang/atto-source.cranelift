@@ -67,7 +67,7 @@ jobs:
           work=$(mktemp -d)
           trap 'rm -rf -- "$work"' EXIT
           cd "$work"
-          handler='}catch(err){if err is type ArithmeticOverflowError{return 73;}else{return 99;}fi}finally{} }'
+          handler='}catch(err){if err is type ArithmeticOverflowError{return 73;}else{throw err;}}finally{} }'
           printf 'pub fnc main(a:int,b:int,d:int):int{try{return (a*b)/d;%s\n' "$handler" > direct.atto
           printf '%s\n' 'fnc mul(int a,int b):int{return a*b;}' 'fnc div(int a,int b):int{return a/b;}' > named.atto
           printf 'pub fnc main(a:int,b:int,d:int):int{try{return div(mul(a,b),d);%s\n' "$handler" >> named.atto
@@ -93,14 +93,16 @@ jobs:
           test "$(timeout 30 "$compiler" run jit.atto)" = 73
           echo 'LINKED_OVERFLOW_JIT_PASS'
           # Invalid profiles must emit no object bytes. The mode must not fall back.
-          printf '%s\n' 'pub fnc main():int{try{return true;}catch(e){if e is type ArithmeticOverflowError{return 73;}else{return 99;}fi}finally{}}' > bad-type.atto
-          printf '%s\n' 'pub fnc main():int{try{return 1+2;}catch(e){if x is type ArithmeticOverflowError{return 73;}else{return 99;}fi}finally{}}' > bad-binding.atto
-          printf '%s\n' 'pub fnc main():int{try{return 1+2;}catch(e){if e is type Error{return 73;}else{return 99;}fi}finally{}}' > bad-catch.atto
-          printf '%s\n' 'pub fnc main():int{try{return 1+2;}catch(e){if e is type ArithmeticOverflowError{return 73;}else{return 99;}fi}finally{return 0;}}' > bad-finally.atto
-          printf '%s\n' 'pub fnc main():int{try{return 1+2;}catch(e){if e is type ArithmeticOverflowError{return 9223372036854775808;}else{return 99;}fi}finally{}}' > bad-literal.atto
+          printf '%s\n' 'pub fnc main():int{try{return true;}catch(e){if e is type ArithmeticOverflowError{return 73;}else{throw err;}}finally{}}' > bad-type.atto
+          printf '%s\n' 'pub fnc main():int{try{return 1+2;}catch(e){if x is type ArithmeticOverflowError{return 73;}else{throw err;}}finally{}}' > bad-binding.atto
+          printf '%s\n' 'pub fnc main():int{try{return 1+2;}catch(e){if e is type Error{return 73;}else{throw err;}}finally{}}' > bad-catch.atto
+          printf '%s\n' 'pub fnc main():int{try{return 1+2;}catch(e){if e is type ArithmeticOverflowError{return 73;}else{throw err;}}finally{return 0;}}' > bad-finally.atto
+          printf '%s\n' 'pub fnc main():int{try{return 1+2;}catch(e){if e is type ArithmeticOverflowError{return 9223372036854775808;}else{throw err;}}finally{}}' > bad-literal.atto
           printf 'pub fnc main(a:int,b:int,c:int,d:int,e:int):int{try{return a+b;%s\n' "$handler" > bad-arity.atto
           printf 'pub fnc main(a:bool):int{try{return 1+2;%s\n' "$handler" > bad-abi-type.atto
           printf 'pub fnc main(err:int):int{try{return err+2;%s\n' "$handler" > bad-shadow.atto
+          printf '%s\n' 'pub fnc main():int{try{return 1/0;}catch(e){if e is type ArithmeticOverflowError{return 73;}else{return 99;}fi}finally{}}' > bad-unmatched-return.atto
+          printf '%s\n' 'pub fnc main():int{try{return 1/0;}catch(e){if e is type ArithmeticOverflowError{return 73;}else{throw other;}}finally{}}' > bad-rethrow-binding.atto
           for file in bad-*.atto; do
             status=0
             timeout 30 "$compiler" emit-object "$file" > invalid.o 2> invalid.stderr || status=$?
@@ -113,8 +115,26 @@ jobs:
           test "$status" -eq 1
           test ! -s invalid.stdout
           grep -Fx 'orescranelift: E_LINK_MAIN_ARITY' invalid.stderr
+          export GIT_TERMINAL_PROMPT=0
+          git init -q "$work/corpus"
+          git -C "$work/corpus" -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-platform-conformance.git 9b092f4281961405e9e1a872f73b35101ca471c8
+          git -C "$work/corpus" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$work/corpus" rev-parse HEAD)" = 9b092f4281961405e9e1a872f73b35101ca471c8
+          test "$(git -C "$work/corpus" rev-parse HEAD^{tree})" = 8aa11452d3605f98fa9153cb20237f71034b8357
+          git -C "$work/corpus" fsck --full
+          fixture="$work/corpus/fixtures/nested-typed-recovery"
+          test "$(git hash-object "$fixture/v3/nested.atto")" = b92d2d68301b6a492fbde9bcd9d902f2b43dc493
+          test "$(git hash-object "$fixture/v1/host.c")" = 5feac8982e1450f61594803081649d0b270c6fc6
+          timeout 30 "$compiler" emit-object "$fixture/v3/nested.atto" > nested.o
+          test -s nested.o
+          test -z "$(nm -u nested.o)"
+          for opt in 0 2; do
+            clang -std=c11 -Wall -Wextra -Werror -O"$opt" -fsanitize=undefined -fno-sanitize-recover=all "$fixture/v1/host.c" nested.o -o nested
+            timeout 30 ./nested | tee nested.log
+            grep -Fx 'NESTED_RECOVERY_PASS calls=85683 inner_ok=38811,8034,3243,105 inner_caught=27720,5460,2310,0' nested.log
+          done
           cd "$GITHUB_WORKSPACE"
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           test -z "$(git status --porcelain --untracked-files=all)"
           git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'
-          echo 'LINKED_OVERFLOW_NATIVE_PASS calls=39546 invalid_profiles=8'
+          echo 'LINKED_OVERFLOW_NATIVE_PASS calls=39546 invalid_profiles=10'
