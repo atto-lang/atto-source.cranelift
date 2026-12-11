@@ -22,10 +22,11 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Shared stdlib (atto-common-source main)
+      - name: Shared stdlib (immutable public common-source revision)
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: atto-lang/atto-common-source
+          ref: f3d8fae75f0ff53ebeda66883e673684a378c4cf
           path: _common
           persist-credentials: false
       - name: Integer ^^ and linked budgets, then the shared module as a guest
@@ -34,6 +35,10 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git -C _common rev-parse HEAD)" = f3d8fae75f0ff53ebeda66883e673684a378c4cf
+          test "$(git -C _common hash-object --no-filters stdlib/core/deploy_route.atto)" = 4c9d662fa27630b4d45a18a32ab0bc2f96e3f6c3
+          test "$(git -C _common hash-object --no-filters contracts/v1/hot-deploy/bucket-vectors-v1.txt)" = a68933d2472f744b0ad668fe51460052844803d9
+          test "$(git hash-object --no-filters tests/fixtures/atto-hot-deploy/bucket-vectors-v1.txt)" = a68933d2472f744b0ad668fe51460052844803d9
           sudo apt-get update -qq
           sudo apt-get install -y clang llvm
           cargo test --locked --release --test integer_xor_linked_native
