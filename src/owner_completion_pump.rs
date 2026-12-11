@@ -1,6 +1,7 @@
 //! Standalone host reference: fixed owner, bounded reservations, FIFO completion.
 //! Allocates tables only at construction; blocking mutex/condition variable.
 //! No guest entry authority, external I/O cancellation or physical retirement.
+use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, ThreadId};
 use std::time::Duration;
@@ -20,7 +21,7 @@ enum Phase { Free, Reserved, Ready, Running }
 struct Slot { generation: u64, value: u64, phase: Phase }
 struct State {
     slots: Vec<Slot>,
-    free: Vec<usize>,
+    free: VecDeque<usize>,
     ready: Vec<usize>,
     head: usize,
     tail: usize,
@@ -38,7 +39,7 @@ impl State {
         let s = &mut self.slots[i];
         s.phase = Phase::Free;
         s.value = 0;
-        if s.generation < self.generation_limit { self.free.push(i); }
+        if s.generation < self.generation_limit { self.free.push_back(i); }
         self.live -= 1;
     }
 }
@@ -69,8 +70,9 @@ impl OwnerCompletionPump {
         if !(1..=65536).contains(&capacity) || generation_limit == 0 {
             return Err(Error::InvalidCapacity);
         }
-        let mut free = Vec::with_capacity(capacity);
-        free.extend((0..capacity).rev());
+        // Capacity is preallocated; the number of reusable slots never exceeds it.
+        let mut free = VecDeque::with_capacity(capacity);
+        free.extend(0..capacity);
         let slots = (0..capacity).map(|_| Slot { generation: 0, value: 0, phase: Phase::Free }).collect();
         Ok(Self { owner: thread::current().id(), identity: Arc::new(()),
             state: Mutex::new(State { slots, free, ready: vec![0; capacity],
@@ -80,7 +82,7 @@ impl OwnerCompletionPump {
     pub fn reserve(&self) -> Result<Option<Ticket>, Error> {
         let mut s = self.state.lock().map_err(|_| Error::Poisoned)?;
         if s.sealed { return Ok(None); }
-        let Some(i) = s.free.pop() else { return Ok(None); };
+        let Some(i) = s.free.pop_front() else { return Ok(None); };
         let slot = &mut s.slots[i];
         slot.generation += 1;
         slot.phase = Phase::Reserved;
@@ -205,6 +207,22 @@ mod tests {
             assert_eq!(wins.load(Ordering::Relaxed), 1);
             p.seal().unwrap();
             assert!(matches!(p.run_one(Duration::ZERO, |v| assert_eq!(v, 7)).unwrap(), Outcome::Ran | Outcome::Drained));
+            assert_eq!(p.run_one(Duration::ZERO, |_| panic!("extra")).unwrap(), Outcome::Drained);
+        }
+    }
+    #[test]
+    fn balanced_generation_reuse() {
+        for capacity in [1usize, 2, 3, 8, 17, 64, 65536] {
+            let p = OwnerCompletionPump::with_limit(capacity, 3).unwrap();
+            for generation in 1..=3 {
+                for slot in 0..capacity {
+                    let t = p.reserve().unwrap().unwrap();
+                    assert_eq!((t.slot,t.generation),(slot,generation));
+                    assert!(p.cancel(&t).unwrap());
+                }
+            }
+            assert!(p.reserve().unwrap().is_none());
+            p.seal().unwrap();
             assert_eq!(p.run_one(Duration::ZERO, |_| panic!("extra")).unwrap(), Outcome::Drained);
         }
     }
