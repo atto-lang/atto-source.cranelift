@@ -649,7 +649,7 @@ mod kani_layout_cells {
     fn check(mode: LayoutMode) {
         let shape = [ScalarField::I64, ScalarField::Bool, ScalarField::F64];
         let width = if kani::any() { AddressWidth::Bits32 } else { AddressWidth::Bits64 };
-        let plan = plan_layout(&shape, 5, mode, width, 128).unwrap();
+        let plan = plan_layout(&shape, 5, mode, width, 160).unwrap();
         let f: usize = kani::any();
         let r: u64 = kani::any();
         let g: usize = kani::any();
