@@ -537,3 +537,57 @@ mod kani_owner_admission {
         kani::cover!(result.is_ok());
     }
 }
+
+#[cfg(kani)]
+mod kani_append_bytes {
+    use super::*;
+
+    // A concrete valid allocation bypasses allocator and identity issuance,
+    // but append itself is the production method, not a reimplementation.
+    fn fixture() -> OwnerStorage {
+        let schema = Schema { nominal: "Pair".into(), exported: false, fields: vec![
+            Field { name: "a".into(), kind: ScalarField::I64, mutable: true },
+            Field { name: "b".into(), kind: ScalarField::Bool, mutable: false },
+        ] };
+        let layout = plan_layout(&[ScalarField::I64, ScalarField::Bool], 2,
+            LayoutMode::Aos, AddressWidth::Bits64, 32).unwrap();
+        let mut bytes = Box::new([0xa5; 32]);
+        bytes[0..8].copy_from_slice(&17i64.to_le_bytes());
+        bytes[8] = 1;
+        OwnerStorage { schema, layout, bytes, identity: 41, generation: 2, length: 1 }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(16)]
+    fn actual_append_bytes_commit() {
+        let mut owner = fixture();
+        let a: i64 = kani::any();
+        let b: bool = kani::any();
+        let before: [u8; 32] = owner.bytes.as_ref().try_into().unwrap();
+        let row = owner.append(2, 1, &[Value::I64(a), Value::Bool(b)]).unwrap();
+        let mut expected = before;
+        expected[16..24].copy_from_slice(&a.to_le_bytes());
+        expected[24] = u8::from(b);
+        assert_eq!(owner.bytes.as_ref(), &expected);
+        assert_eq!((owner.len(), owner.generation()), (2,3));
+        assert_eq!(row, Row { owner: 41, generation: 3, index: 1 });
+        assert_eq!(owner.read_lease(row, 0).unwrap().read(), Value::I64(a));
+        assert_eq!(owner.read_lease(row, 1).unwrap().read(), Value::Bool(b));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(16)]
+    fn actual_append_bytes_reject() {
+        let mut owner = fixture();
+        let a: i64 = kani::any();
+        let before: [u8; 32] = owner.bytes.as_ref().try_into().unwrap();
+        // The first cell is valid. The second is invalid. No prefix write.
+        assert_eq!(owner.append(2,1,&[Value::I64(a),Value::I64(a)]),Err(Error::Kind));
+        assert_eq!(owner.bytes.as_ref(), &before);
+        assert_eq!((owner.len(), owner.generation()), (1,2));
+        owner.generation = u64::MAX;
+        assert_eq!(owner.append(u64::MAX,1,&[Value::I64(a),Value::Bool(true)]),Err(Error::Exhausted));
+        assert_eq!(owner.bytes.as_ref(), &before);
+        assert_eq!((owner.len(), owner.generation()), (1,u64::MAX));
+    }
+}
