@@ -1,0 +1,10 @@
+define class Box as
+  pub let int value = 0;
+end
+suspends fnc slow(): void { return; }
+suspends fnc outer(): void {
+  val Fnc<borrow mut Box, void> callback =
+    |borrow mut s| -> void { s.value = 42; return; };
+  slow();
+  return;
+}

@@ -1,0 +1,76 @@
+{
+  "schema": "atto.spin-callback-loan.v1",
+  "status": "NOT_EXECUTED",
+  "origin": "atto-lang/atto-source.java#3411",
+  "backends": [
+    {
+      "id": "java",
+      "status": "NOT_EXECUTED"
+    },
+    {
+      "id": "rs",
+      "status": "NOT_EXECUTED"
+    },
+    {
+      "id": "llvm",
+      "status": "NOT_EXECUTED"
+    },
+    {
+      "id": "cranelift",
+      "status": "NOT_EXECUTED"
+    },
+    {
+      "id": "net",
+      "status": "NOT_EXECUTED"
+    },
+    {
+      "id": "wasm",
+      "status": "NOT_EXECUTED"
+    },
+    {
+      "id": "js",
+      "status": "NOT_EXECUTED"
+    },
+    {
+      "id": "forge",
+      "status": "NOT_EXECUTED"
+    },
+    {
+      "id": "wasmtime",
+      "status": "NOT_EXECUTED"
+    }
+  ],
+  "cases": [
+    {
+      "id": "local-callback-suspension",
+      "expected": "CHECK_ACCEPT",
+      "path": "fixtures/local-callback-suspension.atto",
+      "blob": "644e32a3703767b70f7a6bf631336da4925ac42c"
+    },
+    {
+      "id": "direct-callback-execution",
+      "expected": "GUEST_RESULT_42",
+      "path": "fixtures/direct-callback-execution.atto",
+      "blob": "9e02442be38263591079e25caefde6c38dba0374"
+    },
+    {
+      "id": "stored-signature-characterization",
+      "expected": "CURRENT_JAVA_REJECT_TARGET_UNRESOLVED",
+      "path": "fixtures/stored-signature-characterization.atto",
+      "blob": "c00d34ea91adb4fa5dc9d2f6b2d65c77fcb16873"
+    },
+    {
+      "id": "nested-loan-storage",
+      "expected": "SEMANTIC_REJECT",
+      "path": "fixtures/nested-loan-storage.atto",
+      "blob": "f8c3e1ea968c29516b12f123a11ff2a4fdae943c"
+    },
+    {
+      "id": "captured-loan",
+      "expected": "SEMANTIC_REJECT",
+      "path": "fixtures/captured-loan.atto",
+      "blob": "a72972eaa3622a2e91dc199963428d0d995fc88a"
+    }
+  ],
+  "receipts": []
+}
