@@ -30,3 +30,11 @@
 (push)(assert (distinct gen expected-gen))(assert (= expected-row len))(assert (bvult len cap))(assert (distinct gen max))(assert payload-ok)(check-sat)(pop)
 (push)(assert (= len cap))(assert (= gen expected-gen))(assert (= expected-row len))(assert payload-ok)(assert (distinct gen max))(check-sat)(pop)
 (push)(assert (not payload-ok))(assert (bvult len cap))(assert (distinct (select (store data len a) len) (select data len)))(check-sat)(pop)
+
+; Explicit rejection obligations, rather than mere satisfiable boundary states.
+(push)(assert (distinct gen expected-gen))(assert admitted)(check-sat)(pop)
+(push)(assert (distinct len expected-row))(assert admitted)(check-sat)(pop)
+(push)(assert (= gen max))(assert admitted)(check-sat)(pop)
+(push)(assert (not payload-ok))(assert admitted)(check-sat)(pop)
+; Positive control: a fully matching, nonexhausted transaction exists.
+(push)(assert admitted)(check-sat)(pop)

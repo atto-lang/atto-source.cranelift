@@ -33,10 +33,10 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends z3
           z3 -T:30 formal/OwnerPrefixTransactionV1.smt2 > "$RUNNER_TEMP/actual"
-          printf '%s\n' unsat unsat unsat unsat unsat unsat sat sat sat > "$RUNNER_TEMP/expected"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat sat sat sat unsat unsat unsat unsat sat > "$RUNNER_TEMP/expected"
           diff -u "$RUNNER_TEMP/expected" "$RUNNER_TEMP/actual"
           cat "$RUNNER_TEMP/actual"
-          test "$(git hash-object formal/OwnerPrefixTransactionV1.smt2)" = 1312c1df51b47b20d0c13942d3d7021ec15a8b2d
+          test "$(git hash-object formal/OwnerPrefixTransactionV1.smt2)" = 50c3f4516a9ee30990a6772048caf7ada56fe666
           python3 - <<'PY'
           from pathlib import Path
           import subprocess
@@ -54,7 +54,7 @@ jobs:
                   raise SystemExit("nonunique mutation: " + name)
               p = subprocess.run(["z3", "-in", "-smt2"], input=s.replace(old, new, 1), text=True, capture_output=True, timeout=60, check=True)
               out = p.stdout.splitlines()
-              if p.stderr or len(out) != 9 or any(x not in ("sat", "unsat") for x in out) or out[q-1] != "sat":
+              if p.stderr or len(out) != 14 or any(x not in ("sat", "unsat") for x in out) or out[q-1] != "sat":
                   raise SystemExit(f"undetected mutation: {name}: {out} {p.stderr}")
               print("OWNER_PREFIX_MUTANT_DETECTED", name, q)
           PY

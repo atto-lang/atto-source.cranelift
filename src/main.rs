@@ -2,6 +2,8 @@
 #[allow(dead_code)]
 mod actor_isolation_access_v1;
 mod backend;
+mod callable_metadata_plan_v1;
+mod closed_metadata_scalar_v1;
 mod counted_static_ready;
 pub mod critical_gate;
 mod frontend;
@@ -265,8 +267,11 @@ fn run() -> Result<(), String> {
             .map_err(|e| e.to_string());
     }
     // Explicit trusted-host adapter. No file discovery, JIT or implicit imports.
-    if mode == "emit-namespace-provider-object" || mode == "emit-qualified-provider-object-v1" {
-        let identity = if mode == "emit-qualified-provider-object-v1" {
+    if mode == "emit-namespace-provider-object"
+        || mode == "emit-qualified-provider-object-v1"
+        || mode == "emit-portable-provider-object-v1"
+    {
+        let identity = if mode != "emit-namespace-provider-object" {
             let package = argv
                 .next()
                 .ok_or("missing package")?
@@ -319,6 +324,14 @@ fn run() -> Result<(), String> {
         }
         let source = std::str::from_utf8(&bytes).map_err(|_| "invalid UTF-8")?;
         let object = match identity {
+            Some((package, version)) if mode == "emit-portable-provider-object-v1" => {
+                if arity != 0 {
+                    return Err("E_NAMESPACE_ARITY: portable v1 requires zero arguments".into());
+                }
+                namespace_provider::compile_portable(
+                    source, &package, &version, &namespace, &symbol,
+                )?
+            }
             Some((package, version)) => namespace_provider::compile_qualified(
                 source, &package, &version, &namespace, &symbol, arity,
             )?,
@@ -354,6 +367,25 @@ fn run() -> Result<(), String> {
         }
         let source = std::str::from_utf8(&bytes).map_err(|_| "invalid UTF-8")?;
         let object = backend::emit_hosted_stdio_object(source)?;
+        return std::io::stdout()
+            .lock()
+            .write_all(&object)
+            .map_err(|e| e.to_string());
+    }
+    // Explicit closed metadata profile. No general parser or JIT fallback.
+    if mode == "emit-metadata-scalar-object-v1" {
+        let path = std::path::PathBuf::from(argv.next().ok_or("E_METADATA_CLOSED")?);
+        if argv.next().is_some() || path.extension().and_then(|s| s.to_str()) != Some("atto") {
+            return Err("E_METADATA_CLOSED".into());
+        }
+        let mut bytes = Vec::new();
+        open_source_file(&path)?
+            .take(4097)
+            .read_to_end(&mut bytes)
+            .map_err(|e| e.to_string())?;
+        let text = std::str::from_utf8(&bytes).map_err(|_| "E_METADATA_CLOSED")?;
+        let functions = closed_metadata_scalar_v1::parse(text)?;
+        let object = linked_native::emit_metadata_closed_object(&functions)?;
         return std::io::stdout()
             .lock()
             .write_all(&object)
@@ -576,6 +608,18 @@ fn run() -> Result<(), String> {
             .write_all(&object)
             .map_err(|e| e.to_string());
     }
+    if path.extension().and_then(|ext| ext.to_str()) == Some("atto")
+        && let Some(functions) = functional_pipelines::parse_cli_overflow_linked_native(source)?
+    {
+        if mode == "emit-object" {
+            let object = linked_native::emit_closed_object(&functions)?;
+            return std::io::stdout()
+                .lock()
+                .write_all(&object)
+                .map_err(|e| e.to_string());
+        }
+        return run_linked_native(&mode, &values, &functions);
+    }
     // This is a closed, validated scalar graph, not the imported-module
     // cache/JIT lane. The entire object is built before any bytes are written.
     if mode == "emit-object"
@@ -654,11 +698,10 @@ fn run() -> Result<(), String> {
         // Closed standalone graphs may use the same fully validated object
         // emitter as conditional-return graphs. Imported graphs remain separate.
         if mode == "emit-object" {
-            // Preserve the source-level tuple/named actual admission boundary.
-            if source_tuple_or_named && functional_pipelines::requires_tuple_lowering(&functions) {
-                return Err(
-                    "E_LINK_MODE_UNSUPPORTED: tuple/named actual AOT is not qualified".into(),
-                );
+            // Named scalar calls share the checked binder/emitter with JIT.
+            // Retain the existing source tuple/pattern AOT boundary.
+            if source_tuple_or_named && functional_pipelines::contains_tuple_for_aot(&functions) {
+                return Err("E_LINK_MODE_UNSUPPORTED: tuple AOT is not qualified".into());
             }
             let object = linked_native::emit_closed_object(&functions)?;
             return std::io::stdout()
