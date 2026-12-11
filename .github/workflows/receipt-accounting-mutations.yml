@@ -1,0 +1,26 @@
+name: Receipt accounting implementation mutation gate
+on:
+  pull_request:
+    paths: ['verification/receipt-host-mutations/**', 'verification/receipt-host-product/**', 'src/multi_pool_reservation_ledger_v1.rs', '.github/workflows/receipt-accounting-mutations.yml']
+  push:
+    branches: [main]
+    paths: ['verification/receipt-host-mutations/**', 'verification/receipt-host-product/**', 'src/multi_pool_reservation_ledger_v1.rs', '.github/workflows/receipt-accounting-mutations.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute baseline and disposable actual accounting mutations
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
+          python3 verification/receipt-host-mutations/check.py cranelift
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'

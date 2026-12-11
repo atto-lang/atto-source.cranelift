@@ -1,0 +1,29 @@
+name: Native Rust periodic cursor (HOST_ONLY)
+on:
+  pull_request:
+    paths: ['src/phase_locked_interval.rs', 'tests/phase_locked_interval_host.rs', 'src/phase_locked_release.rs', '.github/workflows/phase-locked-interval-host.yml']
+  push:
+    branches: [main]
+    paths: ['src/phase_locked_interval.rs', 'tests/phase_locked_interval_host.rs', 'src/phase_locked_release.rs', '.github/workflows/phase-locked-interval-host.yml']
+permissions:
+  contents: read
+jobs:
+  cursor:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Checked debug and optimized exact host cursor
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          test -z "$(git status --porcelain)"
+          for opt in 0 2; do
+            rustc --edition=2021 --test -D warnings -C opt-level=$opt -C overflow-checks=yes tests/phase_locked_interval_host.rs -o "$RUNNER_TEMP/periodic-$opt"
+            "$RUNNER_TEMP/periodic-$opt" --nocapture
+          done

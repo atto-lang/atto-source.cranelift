@@ -40,11 +40,14 @@ run repeat 42 "$factory pub fnc main():int{val a=make_adder(1);return a(20)+a(20
 run two-capture 42 'fnc make_linear(int slope,int bias):fnc(int)->int{return |n|:int -> n*slope+bias;} pub fnc main():int{val f=make_linear(2,2);return f(20);}'
 run unused-trap trap 'fnc make_adder(int offset,int unused):fnc(int)->int{return |n|:int -> n+offset;} pub fnc main():int{val f=make_adder(1,9223372036854775807+1);return f(41);}'
 run capture-trap trap "$factory pub fnc main():int{val a=make_adder(9223372036854775807);return a(1);}"
-for tail in 'val a=make_adder(1);return a;' 'val a=make_adder(true);return a(41);' 'val a=make_adder(1);return a(41,1);' 'val a=make_adder(1);val b=a;return a(41);' 'val a=make_adder(1);return a(a(41));' 'val a=make_adder(1);return other(41);';do
+run nested 42 "$factory pub fnc main():int{val a=make_adder(1);val b=make_adder(2);return a(b(39));}"
+run nested-repeat 42 "$factory pub fnc main():int{val a=make_adder(1);return a(a(40));}"
+run nested-trap trap "$factory pub fnc main():int{val a=make_adder(1);val b=make_adder(9223372036854775807);return a(b(1));}"
+for tail in 'val a=make_adder(1);return a;' 'val a=make_adder(true);return a(41);' 'val a=make_adder(1);return a(41,1);' 'val a=make_adder(1);val b=a;return a(41);' 'val a=make_adder(1);return a(other(41));' 'val a=make_adder(1);return a(a());' 'val a=make_adder(1);return other(41);';do
  printf '%s pub fnc main():int{%s}\n' "$factory" "$tail" > "$work/bad.atto"
  status=0;"$compiler" emit-object "$work/bad.atto" > "$work/bad.o" 2> "$work/err" || status=$?
  test "$status" = 1;test ! -s "$work/bad.o";test -s "$work/err"
  denied=$((denied+1))
 done
-test "$positive" = 3;test "$traps" = 2;test "$denied" = 6;test "$linked" = 10
+test "$positive" = 5;test "$traps" = 3;test "$denied" = 7;test "$linked" = 16
 echo "CRANELIFT_INLINE_FACTORY_PASS positives=$positive traps=$traps denials=$denied linked=$linked controls=2"

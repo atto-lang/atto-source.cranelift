@@ -1,0 +1,37 @@
+name: Scalar block staged transfer induction
+on:
+  pull_request:
+    paths: ['formal/ScalarBlockStagedTransfer.smt2', '.github/workflows/scalar-block-staged-transfer.yml']
+  push:
+    branches: [main]
+    paths: ['formal/ScalarBlockStagedTransfer.smt2', '.github/workflows/scalar-block-staged-transfer.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact staged-transfer induction
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/ScalarBlockStagedTransfer.smt2)" = 48db209df498774883fb401b56fcebbefce4c997
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          timeout 60s z3 formal/ScalarBlockStagedTransfer.smt2 > "$RUNNER_TEMP/staged.out" 2> "$RUNNER_TEMP/staged.err"
+          test ! -s "$RUNNER_TEMP/staged.err"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat sat | diff - "$RUNNER_TEMP/staged.out"
+          cat "$RUNNER_TEMP/staged.out"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          echo STAGED_TRANSFER_INDUCTION_PASS

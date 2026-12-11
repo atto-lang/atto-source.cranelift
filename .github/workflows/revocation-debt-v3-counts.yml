@@ -1,0 +1,65 @@
+name: Parametric revocation debt cardinality induction
+on:
+  pull_request:
+    paths: ['verification/formal/revocation-debt-v3-counts.smt2', '.github/workflows/revocation-debt-v3-counts.yml']
+  push:
+    branches: [main]
+    paths: ['verification/formal/revocation-debt-v3-counts.smt2', '.github/workflows/revocation-debt-v3-counts.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Parametric induction and mutation tests
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          model=verification/formal/revocation-debt-v3-counts.smt2
+          test "$(git hash-object "$model")" = "$(git rev-parse "HEAD:$model")"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          scratch=$(mktemp -d "$RUNNER_TEMP/count-proof.XXXXXX")
+          trap 'rm -rf -- "$scratch"' EXIT
+          solve() {
+            timeout 60s z3 -smt2 "$1" > "$2" 2> "$2.stderr"
+            test ! -s "$2.stderr"
+            awk '$0 !~ /^(sat|unsat)$/ {bad=1} END {exit (bad || NR != 17)}' "$2"
+          }
+          solve "$model" "$scratch/base"
+          { for i in $(seq 1 12); do echo unsat; done; for i in $(seq 1 5); do echo sat; done; } > "$scratch/expected"
+          diff -u "$scratch/expected" "$scratch/base"
+          mutation() {
+            local name="$1" old="$2" new="$3" query="$4"
+            node --input-type=commonjs - "$model" "$scratch/$name.smt2" "$old" "$new" <<'JS'
+          const fs=require('node:fs');
+          const [src,dst,old,replacement]=process.argv.slice(2);
+          const text=fs.readFileSync(src,'utf8');
+          if(old===replacement||text.split(old).length!==2)throw Error('nonunique mutation');
+          fs.writeFileSync(dst,text.replace(old,()=>replacement));
+          JS
+            solve "$scratch/$name.smt2" "$scratch/$name.out"
+            test "$(sed -n "${query}p" "$scratch/$name.out")" = sat
+            echo "COUNT_MUTANT_DETECTED $name"
+          }
+          mutation missing_debt '(ite capture (+ debt 1) (ite release (- debt 1) debt))' '(ite release (- debt 1) debt)' 5
+          mutation stranded_debt '(ite capture (+ debt 1) (ite release (- debt 1) debt))' '(ite capture (+ debt 1) debt)' 6
+          mutation unauthenticated '(and (= op 2) authentic (> captured 0))' '(and (= op 2) (> captured 0))' 7
+          mutation duplicate_return '(and (= op 2) authentic (> captured 0))' '(and (= op 2) authentic (>= captured 0))' 9
+          mutation capacity_bypass '(and (= op 0) (not closing) (not retired) (> idle 0))' '(and (= op 0) (not closing) (not retired) (>= idle 0))' 10
+          mutation early_retire '(and (= op 4) closing (not retired) (= pending 0) (= debt 0) (= leases 0))' '(and (= op 4) closing (not retired) (= leases 0))' 4
+          mutation lose_slot '(ite admit (- idle 1) (ite release (+ idle 1) idle))' '(ite admit (- idle 1) idle)' 12
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
+          echo 'PARAMETRIC_REVOCATION_COUNT_PASS 12 UNSAT 5 SAT 7 MUTANTS ABSTRACT_ONLY'

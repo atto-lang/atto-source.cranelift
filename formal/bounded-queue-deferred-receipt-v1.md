@@ -1,0 +1,5 @@
+# Bounded queue deferred receipt reference (candidate)
+
+The shared reference separates admission, payload delivery and publication of the result. The finite oracle is independent of implementation code. Run `node formal/bounded-queue-deferred-receipt-v1.mjs`. Four bounded configurations and four mutation counterexamples are pinned. The model assumes distinct payloads and pre-issued one-shot tickets, no asynchronous readers or scheduler fairness. It permits read and close before result publication, and cancellation after commit cannot reclaim the payload. It checks no duplicate/early publication, exact rejected payload recovery, FIFO promotion, close drainage and bounds. No backend is certified by this model alone.
+
+Backend integration: Java #3300 / #3302 (host-only port), LLVM, Forge, .NET, Rust, JS, Cranelift and Wasm: each requires actual implementation histories demonstrating equivalent outcomes. A missing or unexecuted fixture is NOT_VERIFIED. Do not infer implementation parity from shared model execution.

@@ -1,0 +1,56 @@
+name: Formal continuation snapshot version exhaustion
+on:
+  pull_request:
+    paths: ['formal/ContinuationSnapshotVersionExhaustion.smt2', '.github/workflows/continuation-snapshot-version-exhaustion.yml']
+  push:
+    paths: ['formal/ContinuationSnapshotVersionExhaustion.smt2', '.github/workflows/continuation-snapshot-version-exhaustion.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install solver
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends z3
+      - name: Prove bounded version exhaustion and cleanup
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          z3 --version
+          model=formal/ContinuationSnapshotVersionExhaustion.smt2
+          test "$(git hash-object "$model")" = 705dd1b1f2d9df083060de2d4d8860b143022972
+          scratch=$(mktemp -d "$RUNNER_TEMP/snapshot-version.XXXXXX")
+          trap 'rm -rf -- "$scratch"' EXIT
+          verify() {
+            local name="$1" source="$2" expected="$3"
+            timeout 60s z3 -smt2 "$source" > "$scratch/$name.out" 2> "$scratch/$name.err"
+            test ! -s "$scratch/$name.err"
+            printf '%s\n' $expected > "$scratch/$name.expected"
+            test "$(wc -l < "$scratch/$name.expected")" -eq 17
+            diff -u "$scratch/$name.expected" "$scratch/$name.out"
+            echo "$name: $(tr '\n' ' ' < "$scratch/$name.out")"
+          }
+          mutate() {
+            local name="$1" before="$2" after="$3" expected="$4"
+            test "$(grep -Fo -- "$before" "$model" | wc -l)" -eq 1
+            sed "s|$before|$after|" "$model" > "$scratch/$name.smt2"
+            ! cmp -s "$model" "$scratch/$name.smt2"
+            verify "$name" "$scratch/$name.smt2" "$expected"
+          }
+          verify baseline "$model" 'unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat sat'
+          mutate no_exhaustion '(not c) (< v limit)' '(not c) true' 'unsat unsat sat sat sat unsat sat sat unsat unsat unsat unsat sat sat sat sat sat'
+          mutate wrap '(ite (< v limit) (+ v 1) v)' '(ite (< v limit) (+ v 1) 0)' 'unsat sat unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat sat sat'
+          mutate no_version '(= v2 ver) (= (ite chooseA a2 b2) 0)' 'true (= (ite chooseA a2 b2) 0)' 'unsat unsat unsat sat sat unsat sat sat unsat unsat unsat unsat sat sat sat sat sat'
+          mutate cleanup_blocked '      (and (= op 2) (= a 1))' '      (and (= op 2) (= a 1) (< ver limit))' 'unsat unsat unsat unsat unsat unsat unsat unsat sat unsat unsat unsat sat unsat sat sat sat'
+          echo 'SNAPSHOT_VERSION_EXHAUSTION_PASS obligations=12 controls=5 mutations=4 transcripts=85'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'

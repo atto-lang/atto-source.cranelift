@@ -1,0 +1,26 @@
+name: Deadline revoker isolation reference
+on:
+  pull_request:
+    paths: ['formal/DeadlineRevokerIsolation.mjs', '.github/workflows/deadline-revoker-isolation.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exact reference and negative controls
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/DeadlineRevokerIsolation.mjs)" = 84f4596601e43b433aaf31da9b5b6307ac573cfe
+          node formal/DeadlineRevokerIsolation.mjs | tee "$RUNNER_TEMP/result"
+          node -e 'const x=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));if(x.states!==343||x.edges!==6174||x.changes!==882||Object.keys(x.witnesses).length!==5||x.blockedTimerWitness!==true)process.exit(1)' "$RUNNER_TEMP/result"
+          git diff --exit-code HEAD

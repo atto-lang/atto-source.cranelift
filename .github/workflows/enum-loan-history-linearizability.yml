@@ -1,0 +1,33 @@
+name: Bounded enum loan history linearizability
+on:
+  pull_request:
+    paths:
+      - 'formal/EnumLoanHistoryLinearizability.mjs'
+      - '.github/workflows/enum-loan-history-linearizability.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'formal/EnumLoanHistoryLinearizability.mjs'
+      - '.github/workflows/enum-loan-history-linearizability.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact history oracle and mutation witnesses
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/EnumLoanHistoryLinearizability.mjs)" = fb0b077dcef2838e7f0336f8afd40f38cea9238f
+          timeout 90s node formal/EnumLoanHistoryLinearizability.mjs
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'

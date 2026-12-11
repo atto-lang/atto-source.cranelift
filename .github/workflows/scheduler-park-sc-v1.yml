@@ -1,0 +1,27 @@
+name: Bounded SC scheduler park and wake model
+on:
+  pull_request:
+    paths: ['formal/scheduler-park-sc-v1/multi-producer.mjs', '.github/workflows/scheduler-park-sc-v1.yml']
+  push:
+    branches: [main]
+    paths: ['formal/scheduler-park-sc-v1/multi-producer.mjs', '.github/workflows/scheduler-park-sc-v1.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  model:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Check exact source and enumerate SC schedules
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/scheduler-park-sc-v1/multi-producer.mjs)" = 8cbf410a971f1f185cea6e253f07a9642a8e1811
+          node formal/scheduler-park-sc-v1/multi-producer.mjs

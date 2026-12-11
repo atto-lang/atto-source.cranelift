@@ -4,6 +4,8 @@ on:
     paths:
       - 'src/**'
       - 'tests/conditional_return_canonical.py'
+      - 'tests/conditional_return_native.rs'
+      - 'tests/fixtures/scoped-settlement-truth-table.atto'
       - 'tests/conditional_selector_native.mjs'
       - 'tests/conditional_linked_object.rs'
       - 'tests/conditional_return_native.rs'

@@ -1,0 +1,28 @@
+name: Bounded overlapping enum case loans
+on:
+  pull_request:
+    paths:
+      - 'formal/enum-case-two-loans-reference.mjs'
+      - '.github/workflows/enum-case-two-loans-reference.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  finite-reference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exhaustive bounded two-loan reference
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/enum-case-two-loans-reference.mjs)" = "5d0eebc2ea4e417d31d921e6524edabfaa87dd95"
+          node formal/enum-case-two-loans-reference.mjs
+          test -z "$(git status --porcelain)"
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'

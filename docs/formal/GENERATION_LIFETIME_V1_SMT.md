@@ -1,0 +1,3 @@
+# Shared full-width generation identity reference
+
+Identical arithmetic and identity model from atto-source.java #2872. Twelve counterexample queries must be UNSAT and six nonvacuity controls SAT. Models bounded positive signed-64-bit generations and exact abstract non-reused ledger identity, denial-state preservation, live matching owner generation for loan access. This is a portable conditional reference, not a statement about cranelift's actual handle width, representation, identity minting, memory ordering, allocation, compiler correspondence or concurrent authority. Implementation-specific refinement and exhaustion tests are required separately.

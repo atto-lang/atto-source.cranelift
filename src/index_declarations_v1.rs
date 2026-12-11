@@ -1,6 +1,8 @@
 //! Host-side facts-v1 projection of the checked closed native scalar graph.
 //! No source scanning for declaration metadata, no guest execution or codegen.
-use crate::functional_pipelines::{Fn as ScalarFn, Raw, ScalarType, parse_linked_native};
+use crate::functional_pipelines::{
+    Fn as ScalarFn, IndexBindingKind, Raw, ScalarType, parse_index_native, parse_linked_native,
+};
 use crate::linked_native;
 use std::collections::BTreeSet;
 use std::fmt::Write;
@@ -14,7 +16,7 @@ fn identifier(s: &str) -> bool {
         && chars.all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-fn logical_unit(s: &str) -> bool {
+pub(crate) fn logical_unit(s: &str) -> bool {
     // Logical identity is not a physical filename; bound the fact stream separately.
     !s.contains(':')
         && !s.contains('\\')
@@ -36,13 +38,14 @@ fn scalar_body(
     functions: &[ScalarFn],
     dependencies: &[String],
     id: &str,
+    index_bindings: Option<&[(String, IndexBindingKind)]>,
 ) -> Option<String> {
     if !f.locals.is_empty() {
         return None;
     }
     fn reads(
         e: &Raw,
-        f: &ScalarFn,
+        scope: &BTreeSet<String>,
         id: &str,
         out: &mut String,
         nodes: &mut usize,
@@ -54,14 +57,14 @@ fn scalar_body(
         }
         match e {
             Raw::Literal(_) | Raw::Bool(_) => Some(Vec::new()),
-            Raw::Name(name) if f.params.contains(name) => {
+            Raw::Name(name) if scope.contains(name) => {
                 let key = format!("{id}#{name}@0");
                 writeln!(out, r#"{{"kind":"ref","fn":"{id}","binding":"{key}","access":"read","line":0,"col":0,"guard":null}}"#).ok()?;
                 Some(vec![key])
             }
             Raw::Add(a, b) | Raw::Sub(a, b) | Raw::Mul(a, b) | Raw::Div(a, b) => {
-                let mut keys = reads(a, f, id, out, nodes, depth + 1)?;
-                for key in reads(b, f, id, out, nodes, depth + 1)? {
+                let mut keys = reads(a, scope, id, out, nodes, depth + 1)?;
+                for key in reads(b, scope, id, out, nodes, depth + 1)? {
                     if !keys.contains(&key) {
                         keys.push(key);
                     }
@@ -76,11 +79,53 @@ fn scalar_body(
     }
     let mut out = String::new();
     let mut nodes = 0;
+    let mut scope: BTreeSet<String> = f.params.iter().cloned().collect();
+    let mut result = &f.result;
+    let mut mutable_names = BTreeSet::new();
+    for (name, kind) in index_bindings.unwrap_or(&[]) {
+        let Raw::TuplePattern(values, bindings, body) = result else {
+            return None;
+        };
+        if !identifier(name) || values.len() != 1 || bindings.as_slice() != [Some(name.clone())] {
+            return None;
+        }
+        let key = format!("{id}#{name}@0");
+        match kind {
+            IndexBindingKind::Set => {
+                if !mutable_names.contains(name) || !scope.contains(name) {
+                    return None;
+                }
+            }
+            IndexBindingKind::Immutable | IndexBindingKind::Mutable => {
+                // Shadowing is outside this source identity profile.
+                if scope.contains(name) {
+                    return None;
+                }
+                let mutable = *kind == IndexBindingKind::Mutable;
+                writeln!(out, r#"{{"kind":"binding","id":"{key}","fn":"{id}","name":"{name}","type":"int","mutable":{mutable},"role":"local","param_index":null,"line":0,"col":0}}"#).ok()?;
+            }
+        }
+        let keys = reads(&values[0], &scope, id, &mut out, &mut nodes, 0)?;
+        let rel = if matches!(&values[0], Raw::Name(_)) {
+            "COPIED_FROM"
+        } else {
+            "DERIVED_FROM"
+        };
+        for src in keys {
+            flow(&mut out, id, &key, &src, rel)?;
+        }
+        writeln!(out, r#"{{"kind":"ref","fn":"{id}","binding":"{key}","access":"write","line":0,"col":0,"guard":null}}"#).ok()?;
+        scope.insert(name.clone());
+        if *kind == IndexBindingKind::Mutable {
+            mutable_names.insert(name.clone());
+        }
+        result = body;
+    }
     let dst = format!("{id}#return");
-    if let Raw::Call(target, args) = &f.result {
+    if let Raw::Call(target, args) = result {
         // Resolve only an edge present in the compiler's validated inventory.
         // Never infer a callee from a matching intrinsic or lexical spelling.
-        if f.params.contains(target) || !dependencies.contains(target) {
+        if scope.contains(target) || !dependencies.contains(target) {
             return None;
         }
         let callee = functions.iter().find(|g| &g.name == target)?;
@@ -90,7 +135,7 @@ fn scalar_body(
         let key = format!("{target}/{}", args.len());
         let mut metadata = Vec::new();
         for (i, arg) in args.iter().enumerate() {
-            let keys = reads(arg, f, id, &mut out, &mut nodes, 0)?;
+            let keys = reads(arg, &scope, id, &mut out, &mut nodes, 0)?;
             let direct = matches!(arg, Raw::Name(_));
             for src in &keys {
                 flow(
@@ -121,8 +166,8 @@ fn scalar_body(
             "RETURNED_FROM",
         )?;
     } else {
-        let keys = reads(&f.result, f, id, &mut out, &mut nodes, 0)?;
-        let rel = if matches!(&f.result, Raw::Name(_)) {
+        let keys = reads(result, &scope, id, &mut out, &mut nodes, 0)?;
+        let rel = if matches!(result, Raw::Name(_)) {
             "COPIED_FROM"
         } else {
             "DERIVED_FROM"
@@ -146,9 +191,9 @@ pub(crate) fn emit(source: &str, unit: &str) -> Result<String, String> {
     if source.starts_with('\u{feff}') || source.contains('\0') {
         return Err("BOM/NUL source not admitted".into());
     }
-    let functions = parse_linked_native(source, &[])?;
+    let (functions, metadata) = parse_index_native(source)?;
     let dependencies = linked_native::validate_direct_calls(&functions)?;
-    if functions.len() != dependencies.len() {
+    if functions.len() != dependencies.len() || functions.len() != metadata.len() {
         return Err("checked call graph inventory mismatch".into());
     }
     let mut out = String::new();
@@ -160,7 +205,7 @@ pub(crate) fn emit(source: &str, unit: &str) -> Result<String, String> {
         r#"{{"kind":"unit","schema":"atto-index-facts-v1","unit":"{unit}","source_sha256":"{digest}","compiler":"atto-source.cranelift","compiler_version":"cranelift-declarations-v1","compiler_git_sha":null,"outcome":"accepted","diagnostic":null,"precision":"none","lines":{}}}"#,
         source.lines().count()).map_err(|e| e.to_string())?;
     let mut identities = BTreeSet::new();
-    for (f, targets) in functions.iter().zip(&dependencies) {
+    for ((f, targets), index_bindings) in functions.iter().zip(&dependencies).zip(&metadata) {
         // The checked graph should already satisfy these invariants.
         // Independently defend the sidecar boundary against zip truncation
         // or duplicate lexical keys if that graph contract ever regresses.
@@ -176,7 +221,7 @@ pub(crate) fn emit(source: &str, unit: &str) -> Result<String, String> {
         if !identities.insert(id.clone()) {
             return Err("duplicate declaration identity".into());
         }
-        let body = scalar_body(f, &functions, targets, &id);
+        let body = scalar_body(f, &functions, targets, &id, index_bindings.as_deref());
         let gap = if body.is_some() {
             "control-and-sites-not-exported"
         } else {
@@ -327,6 +372,70 @@ mod tests {
             out.contains(r#""dst":"identity/1#return","src":"identity/1#x@0","rel":"COPIED_FROM""#)
         );
         assert!(emit("fnc main():int{return missing(1);}", "body.atto").is_err());
+    }
+
+    #[test]
+    fn immutable_local_provenance_and_atomic_denial() {
+        let src = "fnc main(): int { val int x = 10; val int y = x + x; return y; }";
+        let text = emit(src, "logical").unwrap();
+        assert_eq!(text.lines().count(), 11);
+        assert_eq!(
+            text.lines()
+                .filter(|r| r.contains(r#""binding":"main/0#x@0","access":"read""#))
+                .count(),
+            2
+        );
+        assert!(text.contains(r#""dst":"main/0#y@0","src":"main/0#x@0","rel":"DERIVED_FROM""#));
+        assert!(text.contains(r#""dst":"main/0#return","src":"main/0#y@0","rel":"COPIED_FROM""#));
+        // Unsupported source shadowing must not merge separate identities.
+        let shadow = "fnc main(): int { let int x = 10; let int x = x + 1; return x; }";
+        let text = emit(shadow, "logical").unwrap();
+        assert!(text.contains("body-not-exported"), "{shadow}");
+        assert_eq!(text.lines().count(), 2);
+    }
+
+    #[test]
+    fn mutable_local_provenance_and_write_order() {
+        let src = "fnc main(): int { let int x = 10; set x = x + x; return x; }";
+        let text = emit(src, "logical").unwrap();
+        assert_eq!(text.lines().count(), 10);
+        assert_eq!(
+            text.lines()
+                .filter(|r| r.contains(r#""kind":"binding""#))
+                .count(),
+            1
+        );
+        assert!(text.contains(r#""name":"x","type":"int","mutable":true"#));
+        assert_eq!(
+            text.lines()
+                .filter(|r| r.contains(r#""binding":"main/0#x@0","access":"read""#))
+                .count(),
+            3
+        );
+        assert_eq!(
+            text.lines()
+                .filter(|r| r.contains(r#""binding":"main/0#x@0","access":"write""#))
+                .count(),
+            2
+        );
+        assert!(text.contains(r#""dst":"main/0#x@0","src":"main/0#x@0","rel":"DERIVED_FROM""#));
+        assert!(text.contains(r#""dst":"main/0#return","src":"main/0#x@0","rel":"COPIED_FROM""#));
+        assert_eq!(text, emit(src, "logical").unwrap());
+        let copy = emit(
+            "fnc main(): int { let int x = 10; val int y = x; set x = y; return x; }",
+            "logical",
+        )
+        .unwrap();
+        assert_eq!(copy.lines().count(), 13);
+        assert!(copy.contains(r#""name":"y","type":"int","mutable":false"#));
+        assert!(copy.contains(r#""dst":"main/0#x@0","src":"main/0#y@0","rel":"COPIED_FROM""#));
+        for src in [
+            "fnc main(): int { val int x = 10; set x = 1; return x; }",
+            "fnc main(): int { set x = 1; return x; }",
+            "fnc main(): int { let int x = x; return x; }",
+        ] {
+            assert!(emit(src, "logical").is_err(), "{src}");
+        }
     }
 
     const CHAIN: &str = "fnc increment(int input): int { return input + 1; }\nfnc twice(int input): int { return input + input; }\nfnc main(): int { return twice(increment(10)); }\n";

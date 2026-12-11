@@ -1,0 +1,25 @@
+name: Signed i64 quotient and remainder boundary lemma
+on:
+  pull_request:
+    paths: ['formal/ScalarI64QuotientRemainderBoundary.smt2', '.github/workflows/scalar-i64-quotient-remainder-boundary.yml']
+  push:
+    branches: [main]
+    paths: ['formal/ScalarI64QuotientRemainderBoundary.smt2', '.github/workflows/scalar-i64-quotient-remainder-boundary.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends z3
+      - name: Verify exact lemma and complete ordered transcript
+        run: |
+          set -euo pipefail
+          test "$(git hash-object formal/ScalarI64QuotientRemainderBoundary.smt2)" = 29c3dc1540365fdf12ddc02a8ee6c3c6bf38c917
+          timeout 60s z3 formal/ScalarI64QuotientRemainderBoundary.smt2 | tee "$RUNNER_TEMP/proof.log"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat sat sat sat sat sat sat | diff - "$RUNNER_TEMP/proof.log"
+          git diff --exit-code HEAD --

@@ -1,0 +1,38 @@
+name: Ordered conjunction neutral-prefix reference
+on:
+  pull_request:
+    paths:
+      - 'verification/formal/ordered-and-neutral-prefix.smt2'
+      - '.github/workflows/ordered-and-neutral-prefix.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'verification/formal/ordered-and-neutral-prefix.smt2'
+      - '.github/workflows/ordered-and-neutral-prefix.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Replay exact abstract outcome reference and mutation controls
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object verification/formal/ordered-and-neutral-prefix.smt2)" = 55c57fa91b66cf586cd733e618643e87ef92402a
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 -version
+          timeout 60s z3 -smt2 verification/formal/ordered-and-neutral-prefix.smt2 | tee "$RUNNER_TEMP/ordered-and-results"
+          printf '%s\n' unsat unsat unsat unsat unsat sat sat | diff - "$RUNNER_TEMP/ordered-and-results"
+          git diff --exit-code HEAD --
+          echo 'ORDERED_AND_NEUTRAL_PREFIX_REFERENCE_PASS unsat=5 sat=2 scope=ABSTRACT_OUTCOME_ONLY'

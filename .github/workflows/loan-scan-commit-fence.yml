@@ -1,0 +1,37 @@
+name: Atomic loan scan commit fence
+on:
+  pull_request:
+    paths:
+      - 'formal/LoanScanCommitFence.smt2'
+      - '.github/workflows/loan-scan-commit-fence.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'formal/LoanScanCommitFence.smt2'
+      - '.github/workflows/loan-scan-commit-fence.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exact ordered solver results
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/LoanScanCommitFence.smt2)" = "f5e6132b3f0a4759b4ea54d37b61851de1b284b4"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          timeout 60s z3 formal/LoanScanCommitFence.smt2 | tee "$RUNNER_TEMP/loan-scan.log"
+          printf '%s\n' unsat unsat unsat unsat unsat sat sat sat sat sat | diff - "$RUNNER_TEMP/loan-scan.log"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'

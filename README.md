@@ -4,6 +4,24 @@
 
 Cranelift-based code generation and native compilation backend for AttoLang.
 
+## Native backend design role
+
+**Rapid native engine — Cranelift.** Motto: “Write, compile, execute.” Cranelift is the fast-iteration backend: prioritize compilation latency, compiler footprint and rapid dynamic execution over aggressive optimization or extensive adaptive runtime policy.
+
+Prefer compact core/alloc/std-lib implementations with predictable, lightweight defaults and explicit optional tuning. Incremental compilation, interactive tooling, embeddable execution, controlled hot-loading and JIT/AOT code generation are design priorities; sealed AOT must never fall back to runtime compilation.
+
+Forge is the opinionated adaptive production backend; LLVM is the precision and predictable-resource backend. See [Forge](https://github.com/atto-lang/atto-source.forge), [Cranelift](https://github.com/atto-lang/atto-source.cranelift), and [LLVM](https://github.com/atto-lang/atto-source.llvm).
+
+### Shared contracts and profile boundaries
+
+- One language: [atto-spec](https://github.com/atto-lang/atto-spec) defines observable semantics; portable core, alloc and std-lib APIs remain shared through [atto-common-source](https://github.com/atto-lang/atto-common-source). Backend selection must not silently change ownership, actor isolation, message ordering, error behavior or permission enforcement.
+- Runtime policy and backend are separate axes. Defaults may vary, but explicit constraints must be honored or rejected with a diagnostic; unsupported capabilities must be reported, not emulated silently. Profile names and capabilities belong in [atto-target-profiles](https://github.com/atto-lang/atto-target-profiles).
+- Automatic resource decisions must remain within explicit budgets and preserve cancellation, backpressure, lifecycle and exactly-once cleanup. Zero guest tracing-GC and process zero-GC are different claims. Sealed full guest AOT forbids runtime source compilation and silent interpreter/JIT fallback; see the [controlled dynamism policy](https://github.com/atto-lang/.github/blob/main/docs/AOT_ZERO_GC_DYNAMISM_POLICY.md).
+- **Verification priorities:** Prioritize equivalence of JIT and AOT lowering, bounded compilation resources, generation-safe code replacement and differential guest execution. Measure cold/warm compile latency, compiler RSS and artifact size separately from guest throughput.
+- Require exact-head positive and negative guest receipts, named toolchains and targets, nonzero executed steps, and separately identified host/model tests. A bounded model check is not an unbounded implementation proof.
+
+**Roadmap, not current feature support:** these priorities describe the intended architecture, not implemented APIs, measured performance rankings, or certified parity. The existing implementation and evidence sections below remain authoritative about present scope.
+
 ## Naming and specification migration
 
 This is the canonical [AttoLang backend repository](https://github.com/atto-lang/atto-source.cranelift). Use `.atto` for portable AttoLang source and update local remotes to `https://github.com/atto-lang/atto-source.cranelift.git`; do not use historical repository links or naming in new examples.
@@ -54,7 +72,9 @@ AttoLang is the canonical project identity. Use `.atto` source and `atto-*` nami
 
 ## Imported executable stage-0 scalar compiler (not complete AttoLang)
 
-The canonical repository now contains the original **Rust/Cranelift** experimental signed-64-bit scalar JIT copied from [oreslang-source.cranelift](https://github.com/ores-truffle-oreslang/oreslang-source.cranelift) at source commit `d4acaf1dc36117b09d6a765665c17d55bea6c18b`. The copied compiler and Rust tests retain historical `orescranelift` binary identifiers and `.ores` fixture bytes for compatibility; `.atto` scalar compilation is exercised by Rust tests. The portable language contract is [atto-spec](https://github.com/atto-lang/atto-spec).
+The canonical repository now contains the original **Rust/Cranelift** experimental signed-64-bit scalar JIT copied from [oreslang-source.cranelift](https://github.com/ores-truffle-oreslang/oreslang-source.cranelift) (historical Oreslang predecessor; current project: [atto-lang/atto-source.cranelift](https://github.com/atto-lang/atto-source.cranelift)) at source commit `d4acaf1dc36117b09d6a765665c17d55bea6c18b`. The copied compiler and Rust tests retain historical `orescranelift` binary identifiers and `.ores` fixture bytes for compatibility; `.atto` scalar compilation is exercised by Rust tests. The portable language contract is [atto-spec](https://github.com/atto-lang/atto-spec).
+
+AttoLang uses `atto` for the developer CLI and `attoc` for the compiler CLI where implemented; these stage-0 backend commands are compatibility checks, not evidence that either canonical CLI is exposed by this backend. The `.ores` fixture below is intentionally historical; new sources use `.atto`.
 
 To attempt the exact-head native checks on a Rust-enabled host:
 
@@ -71,7 +91,7 @@ This compiler does **not** currently support full AOT, actor-language compilatio
 ### Scalar AOT objects and scoped spans
 
 `emit-object file.atto > guest.o` compiles a verified scalar function to a
-relocatable object for the host target. Link it to a native host that calls
+relocatable object for the host target. The following exported symbol retains its historical Oreslang ABI spelling for compatibility (not the current project name). Link it to a native host that calls
 `int32_t oreslang_scalar_entry(int64_t a, int64_t b, int64_t c, int64_t d,
 int64_t *result)`. Supply the declared source arguments in order and pad
 unused arguments with zero. Status 0 writes a result. Status 1, 2 or 3
@@ -79,7 +99,7 @@ signals checked overflow, division by zero or a negative exponent.
 
 The scalar body admits nested and fallthrough
 `using telemetry.span("checkout") as span { ... }` scopes with literal names.
-The object references `ores_native_telemetry_span_begin` and
+The object references the legacy Oreslang ABI symbols `ores_native_telemetry_span_begin` and
 `ores_native_telemetry_span_end` when the guest uses spans. Link those
 symbols from a compatible hosted runtime. The compiler closes live scopes
 before returning a result or a checked error status.

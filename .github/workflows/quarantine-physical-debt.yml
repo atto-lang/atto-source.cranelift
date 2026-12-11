@@ -1,0 +1,26 @@
+name: Quarantine physical debt reference
+on:
+  pull_request:
+    paths: ['formal/QuarantinePhysicalDebt.mjs', '.github/workflows/quarantine-physical-debt.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Replay exact model
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/QuarantinePhysicalDebt.mjs)" = d0fd9cf13310dcc46adde984de743fd953849933
+          node formal/QuarantinePhysicalDebt.mjs | tee "$RUNNER_TEMP/result"
+          node -e 'const x=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));if(x.states!==272||x.edges!==3808||x.changes!==804||Object.keys(x.witnesses).length!==6)process.exit(1)' "$RUNNER_TEMP/result"
+          git diff --exit-code HEAD

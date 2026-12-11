@@ -1,0 +1,36 @@
+name: STOP caller return and physical retirement spectrum
+on:
+  pull_request:
+    paths: ['formal/CarrierStopReturnSpectrum.smt2', 'verification/carrier-stop-return-spectrum.mjs', '.github/workflows/carrier-stop-return-spectrum.yml']
+  push:
+    branches: [main]
+    paths: ['formal/CarrierStopReturnSpectrum.smt2', 'verification/carrier-stop-return-spectrum.mjs', '.github/workflows/carrier-stop-return-spectrum.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  spectrum:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Run independent bounded oracle and mutation controls
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object verification/carrier-stop-return-spectrum.mjs)" = 258147f587783160773ec248846d81883955054c
+          node verification/carrier-stop-return-spectrum.mjs
+          test "$(git hash-object formal/CarrierStopReturnSpectrum.smt2)" = b58425ceb557b76f66973d25d282742129b10928
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          timeout 60s z3 -smt2 formal/CarrierStopReturnSpectrum.smt2 > "$RUNNER_TEMP/stop-return.log" 2> "$RUNNER_TEMP/stop-return.err"
+          test ! -s "$RUNNER_TEMP/stop-return.err"
+          cat "$RUNNER_TEMP/stop-return.log"
+          { for i in {1..7}; do echo unsat; done; for i in {1..5}; do echo sat; done; } | diff - "$RUNNER_TEMP/stop-return.log"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'

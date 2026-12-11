@@ -1,0 +1,50 @@
+; Abstract cleanup error fold: ordinary < fatal, ties preserve first identity.
+; Every admitted cleanup acknowledgment consumes one obligation, even on failure.
+; This is an assumed policy, not a concrete runtime or concurrency proof.
+(set-logic QF_LIA)
+(define-fun valid ((kind Int) (id Int)) Bool
+  (and (<= 0 kind) (<= kind 2) (ite (= kind 0) (= id 0) (> id 0))))
+(define-fun replace ((old Int) (incoming Int)) Bool (> incoming old))
+(define-fun kind-next ((old Int) (incoming Int)) Int (ite (replace old incoming) incoming old))
+(define-fun id-next ((old Int) (id Int) (incoming Int) (iid Int)) Int (ite (replace old incoming) iid id))
+(declare-const a Int)
+(declare-const ai Int)
+(declare-const b Int)
+(declare-const bi Int)
+(declare-const c Int)
+(declare-const ci Int)
+(assert (valid a ai))
+(assert (valid b bi))
+(assert (valid c ci))
+(define-fun ab () Int (kind-next a b))
+(define-fun abi () Int (id-next a ai b bi))
+(define-fun bc () Int (kind-next b c))
+(define-fun bci () Int (id-next b bi c ci))
+; 1 closure, 2 leftmost tie, 3 higher severity, 4 associativity.
+(push)(assert (not (valid ab abi)))(check-sat)(pop)
+(push)(assert (= a b))(assert (distinct abi ai))(check-sat)(pop)
+(push)(assert (> b a))(assert (or (distinct ab b) (distinct abi bi)))(check-sat)(pop)
+(push)(assert (or (distinct (kind-next ab c) (kind-next a bc)) (distinct (id-next ab abi c ci) (id-next a ai bc bci))))(check-sat)(pop)
+; 5 ordinary error cannot erase an earlier fatal; 6 success does not erase failure.
+(push)(assert (= a 2))(assert (= b 1))(assert (or (distinct ab a) (distinct abi ai)))(check-sat)(pop)
+(push)(assert (= b 0))(assert (or (distinct ab a) (distinct abi ai)))(check-sat)(pop)
+(declare-const remaining Int)
+(declare-const active Bool)
+(declare-const op Int)
+(assert (>= remaining 0))
+(assert (=> active (> remaining 0)))
+(define-fun ack () Bool (and (= op 1) active))
+(define-fun publish () Bool (and (= op 2) (= remaining 0) (not active)))
+(define-fun nr () Int (ite ack (- remaining 1) remaining))
+(define-fun na () Bool (and active (not ack)))
+(define-fun nk () Int (ite ack ab a))
+(define-fun ni () Int (ite ack abi ai))
+; 7 exactly one obligation discharged, regardless of error severity.
+(push)(assert ack)(assert (or (distinct nr (- remaining 1)) na (distinct nk ab) (distinct ni abi)))(check-sat)(pop)
+; 8 no premature publication; 9 invalid receipt cannot alter the failure ledger.
+(push)(assert publish)(assert (or (> remaining 0) active))(check-sat)(pop)
+(push)(assert (= op 1))(assert (not active))(assert (or (distinct nr remaining) (distinct nk a) (distinct ni ai)))(check-sat)(pop)
+; 10-12 witnesses: fatal overrides ordinary, first equal fatal wins, failure drains.
+(push)(assert (= a 1))(assert (= b 2))(assert (= ab 2))(assert (= abi bi))(check-sat)(pop)
+(push)(assert (= a 2))(assert (= b 2))(assert (distinct ai bi))(assert (= abi ai))(check-sat)(pop)
+(push)(assert ack)(assert (= b 2))(assert (> remaining 1))(assert (= nr (- remaining 1)))(assert (not publish))(check-sat)(pop)

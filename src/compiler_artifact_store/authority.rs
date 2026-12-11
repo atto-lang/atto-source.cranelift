@@ -16,7 +16,7 @@ pub struct Authority {
     root: LockedRoot,
 }
 pub(crate) struct Lease {
-    _lock: File,
+    _lock: AdvisoryLock,
     key: ActiveKey,
 }
 impl Lease {
@@ -41,17 +41,8 @@ impl Authority {
         }
         Ok(())
     }
-    fn lock(&self, mode: c_int) -> io::Result<File> {
-        let fd = open_child(
-            self.root.directory(),
-            ".",
-            O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC,
-            0,
-        )?;
-        if unsafe { flock(fd.as_raw_fd(), mode | LOCK_NB) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(fd)
+    fn lock(&self, mode: c_int) -> io::Result<AdvisoryLock> {
+        AdvisoryLock::acquire(self.root.directory(), mode)
     }
     fn read(&self) -> io::Result<Vec<u8>> {
         let fd = open_child(

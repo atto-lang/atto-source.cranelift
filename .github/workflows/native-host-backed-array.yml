@@ -1,0 +1,58 @@
+name: Actual Cranelift host-backed Array guest
+on:
+  pull_request:
+    paths: ['src/frontend.rs','src/ordered_scalar_helpers.rs','src/frontend/sequence_native.rs','src/sequence_native.rs','src/main.rs','verification/growing-array-host-backed*','.github/workflows/native-host-backed-array.yml']
+  push:
+    branches: [main]
+    paths: ['src/frontend.rs','src/ordered_scalar_helpers.rs','src/frontend/sequence_native.rs','src/sequence_native.rs','src/main.rs','verification/growing-array-host-backed*','.github/workflows/native-host-backed-array.yml']
+permissions:
+  contents: read
+jobs:
+  guest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Build native compiler and link emitted guest to exact shared physical scope
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'src/frontend.rs')" = 2462ef4b7d472197724799838492d0eab9b139b3
+          test "$(git hash-object 'src/ordered_scalar_helpers.rs')" = 07b451ffe669befbc3fa7fdf1d0dac0dfaadc500
+          test "$(git hash-object 'src/frontend/sequence_native.rs')" = 4e29087d59b5b6f324f97660be645bd9e86404d4
+          test "$(git hash-object 'src/sequence_native.rs')" = 692c1a71cdfb9890334802d589e7c94094e5d060
+          test "$(git hash-object 'src/main.rs')" = 24fa7f6eb19edb16af0e4f75af4172453dc06efc
+          test "$(git hash-object 'verification/growing-array-host-backed-driver.cpp')" = ab3715818a396e858c1377764790804453c1e912
+          test "$(git hash-object 'verification/growing-array-host-backed-v1.atto')" = 5920a3c1a3822cb42422e77bc42318474df51a91
+          git init -q "$RUNNER_TEMP/native"
+          GIT_TERMINAL_PROMPT=0 git -C "$RUNNER_TEMP/native" -c credential.helper= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.llvm.git 916a95cc731b08bcd7972d5ab59b0d042aa0ecf2
+          test "$(git -C "$RUNNER_TEMP/native" rev-parse FETCH_HEAD)" = 916a95cc731b08bcd7972d5ab59b0d042aa0ecf2
+          mkdir "$RUNNER_TEMP/headers"
+          for spec in MultiPoolReservationLedgerV1.hpp:88677b213ef1f0fde8b7924d93df7208a49593d5 MultiPoolScopedAllocationV1.hpp:ef24c41f1b1bae1f0f8bae1050bd70ff4cd3257e; do
+            name="${spec%:*}"
+            git -C "$RUNNER_TEMP/native" show "FETCH_HEAD:src/main/cpp/oreslang/runtime/$name" > "$RUNNER_TEMP/headers/$name"
+            test "$(git hash-object "$RUNNER_TEMP/headers/$name")" = "${spec#*:}"
+          done
+          cargo build --locked --bin orescranelift
+          compiler=target/debug/orescranelift
+          "$compiler" emit-growing-array-host-backed-v1 verification/growing-array-host-backed-v1.atto > "$RUNNER_TEMP/guest.o"
+          nm -g "$RUNNER_TEMP/guest.o" | grep -E ' T atto_growing_array_host_run$'
+          if nm -g "$RUNNER_TEMP/guest.o" | grep -E ' T main$'; then exit 1; fi
+          for opt in 0 2; do
+            g++ -std=c++20 -O"$opt" -Wall -Wextra -Werror -pthread -I"$RUNNER_TEMP/headers" verification/growing-array-host-backed-driver.cpp "$RUNNER_TEMP/guest.o" -Wl,--wrap=printf -o "$RUNNER_TEMP/driver-$opt"
+            "$RUNNER_TEMP/driver-$opt" | tee "$RUNNER_TEMP/driver-$opt.out"
+            grep -Fx 'NATIVE_HOST_ARRAY_PASS runs=1928 success=772 index_errors=772 budget_errors=384 frees=1928 allocation_failures=64 invalid_backing=10' "$RUNNER_TEMP/driver-$opt.out"
+          done
+          clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -pthread -I"$RUNNER_TEMP/headers" verification/growing-array-host-backed-driver.cpp "$RUNNER_TEMP/guest.o" -Wl,--wrap=printf -o "$RUNNER_TEMP/san"
+          "$RUNNER_TEMP/san" | tee "$RUNNER_TEMP/san.out"
+          grep -Fx 'NATIVE_HOST_ARRAY_PASS runs=1928 success=772 index_errors=772 budget_errors=384 frees=1928 allocation_failures=64 invalid_backing=10' "$RUNNER_TEMP/san.out"
+          # Default entry must still reject this unlowered collection form.
+          if "$compiler" emit-object verification/growing-array-host-backed-v1.atto > "$RUNNER_TEMP/denied.o"; then exit 1; fi
+          test ! -s "$RUNNER_TEMP/denied.o"
+          node tests/bounded-boolean-sort.mjs "$compiler"

@@ -1,0 +1,122 @@
+; Single client session, non-reused bounded attempt identities.
+; Authority commits before reply; trusted response provenance assumed.
+; A ghost current reservation identifies the authentic response for an attempt.
+; No transport authentication, restart-session or production refinement proof.
+(set-logic QF_LIA)
+(set-option :timeout 10000)
+(declare-const cap Int)
+(declare-const qcap Int)
+(declare-const a Int)
+(declare-const q Int)
+(declare-const pending Bool)
+(declare-const r Int)
+(declare-const p Int)
+(declare-const op Int) ; 0 begin, 1 reserve, 2 timeout, 3 receive
+(declare-const mq Int)
+(declare-const mid Int)
+(declare-const authentic Bool)
+(assert (and (> cap 0) (> qcap 0)))
+(define-fun inv ((aa Int) (qq Int) (pp Bool) (rr Int) (last Int)) Bool
+ (and (<= 0 last aa cap) (<= 0 qq qcap)
+      (=> pp (> qq 0))
+      (=> (not pp) (= rr 0))
+      (or (= rr 0) (and pp (<= 1 rr aa) (> rr last)))))
+(define-fun begin () Bool (and (= op 0) (not pending) (< q qcap)))
+(define-fun reserve () Bool (and (= op 1) pending (= r 0) (< a cap)))
+(define-fun cancel () Bool (and (= op 2) pending))
+; Authentic reply for the current attempt must come from its committed
+; reservation; this is a transport/provenance assumption, not a theorem.
+(assert (=> (and authentic pending (= mq q)) (and (> r 0) (= mid r))))
+(define-fun accept () Bool (and (= op 3) pending authentic (= mq q)))
+(define-fun na () Int (ite reserve (+ a 1) a))
+(define-fun nq () Int (ite begin (+ q 1) q))
+(define-fun np () Bool (ite begin true (ite (or cancel accept) false pending)))
+(define-fun nr () Int (ite reserve (+ a 1) (ite (or cancel accept) 0 r)))
+(define-fun nlast () Int (ite accept mid p))
+(push)
+(assert (not (inv 0 0 false 0 0)))
+(check-sat)
+(pop)
+(assert (inv a q pending r p))
+; Inductive preservation.
+(push)
+(assert (not (inv na nq np nr nlast)))
+(check-sat)
+(pop)
+; Authority frontier and attempt counter never rewind.
+(push)
+(assert (or (< na a) (< nq q)))
+(check-sat)
+(pop)
+; Accepted response is strictly newer than previously accepted IDs.
+(push)
+(assert accept) (assert (<= mid p))
+(check-sat)
+(pop)
+; Stale and unauthenticated replies cannot be accepted.
+(push)
+(assert accept) (assert (or (not authentic) (not (= mq q))))
+(check-sat)
+(pop)
+; Timeout burns an already committed reservation; no frontier rollback.
+(push)
+(assert cancel) (assert (not (and (= na a) (= nq q) (not np) (= nr 0) (= nlast p))))
+(check-sat)
+(pop)
+; Duplicate delivery cannot be accepted without starting another attempt.
+(push)
+(assert accept) (assert np)
+(check-sat)
+(pop)
+; Exhaustion of attempt IDs cannot start a new attempt.
+(push)
+(assert (= q qcap)) (assert begin)
+(check-sat)
+(pop)
+; Exhaustion of issuer IDs cannot reserve again.
+(push)
+(assert (= a cap)) (assert reserve)
+(check-sat)
+(pop)
+; A denied operation is failure atomic.
+(push)
+(assert (not begin)) (assert (not reserve)) (assert (not cancel)) (assert (not accept))
+(assert (or (not (= na a)) (not (= nq q)) (not (= np pending)) (not (= nr r)) (not (= nlast p))))
+(check-sat)
+(pop)
+; Cover: a final reserved ID may be accepted at authority exhaustion.
+(push)
+(assert accept) (assert (= a cap)) (assert (= mid cap))
+(check-sat)
+(pop)
+; Cover: lost response with committed reservation.
+(push)
+(assert cancel) (assert (> r 0)) (assert (= nr 0)) (assert (= na a))
+(check-sat)
+(pop)
+; Mutant: ignore attempt fence and accept an old authenticated reply.
+(push)
+(assert (= op 3)) (assert pending) (assert authentic)
+(assert (< mq q)) (assert (<= 1 mid p))
+(assert (not accept))
+(check-sat)
+(pop)
+; Mutant: keep pending after acceptance permits duplicate receive.
+(push)
+(assert accept)
+(assert (not (inv na nq pending r nlast)))
+(check-sat)
+(pop)
+; Mutant: rewind authority on timeout makes next reserve reuse burned ID.
+(push)
+(assert cancel) (assert (= r a)) (assert (> r 0))
+(assert (= (+ (- a 1) 1) r))
+(assert (< (- a 1) a))
+(check-sat)
+(pop)
+; Mutant: recycle attempt ID after exhaustion; old reply matches new attempt.
+(push)
+(assert (= q qcap)) (assert (not pending)) (assert (= mq 1))
+(assert (<= mq q)) (assert (= mq (+ 0 1)))
+(check-sat)
+(pop)
