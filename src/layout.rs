@@ -639,3 +639,51 @@ mod tests {
         );
     }
 }
+
+#[cfg(kani)]
+mod kani_layout_cells {
+    use super::*;
+
+    // Actual planner and offset API. Five rows deliberately exercise a
+    // partial final tile; all field and row selectors are nondeterministic.
+    fn check(mode: LayoutMode) {
+        let shape = [ScalarField::I64, ScalarField::Bool, ScalarField::F64];
+        let width = if kani::any() { AddressWidth::Bits32 } else { AddressWidth::Bits64 };
+        let plan = plan_layout(&shape, 5, mode, width, 160).unwrap();
+        let f: usize = kani::any();
+        let r: u64 = kani::any();
+        let g: usize = kani::any();
+        let s: u64 = kani::any();
+        let first = plan.field_offset(f, r);
+        if f >= shape.len() {
+            assert_eq!(first, Err(LayoutError::UnknownField));
+        } else if r >= 5 {
+            assert_eq!(first, Err(LayoutError::UnknownElement));
+        } else {
+            let a = first.unwrap();
+            let w = shape[f].bytes();
+            assert_eq!(a % shape[f].alignment(), 0);
+            assert!(a.checked_add(w).unwrap() <= plan.allocation_bytes());
+            if g < shape.len() && s < 5 {
+                let b = plan.field_offset(g, s).unwrap();
+                let z = shape[g].bytes();
+                if f == g && r == s {
+                    assert_eq!(a,b);
+                } else {
+                    assert!(a + w <= b || b + z <= a);
+                }
+            }
+        }
+        kani::cover!(f < shape.len() && r < 5 && g < shape.len() && s < 5 && (f != g || r != s));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(12)]
+    fn actual_layout_aos_cells() { check(LayoutMode::Aos); }
+    #[kani::proof]
+    #[kani::unwind(12)]
+    fn actual_layout_soa_cells() { check(LayoutMode::Soa); }
+    #[kani::proof]
+    #[kani::unwind(12)]
+    fn actual_layout_aosoa_cells() { check(LayoutMode::AoSoa { lanes: 4 }); }
+}
