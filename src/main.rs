@@ -564,6 +564,15 @@ fn run() -> Result<(), String> {
             .write_all(&object)
             .map_err(|e| e.to_string());
     }
+    if path.extension().and_then(|ext| ext.to_str()) == Some("atto")
+        && let Some(functions) = functional_pipelines::parse_cli_overflow_linked_native(source)?
+    {
+        if mode == "emit-object" {
+            let object = linked_native::emit_closed_object(&functions)?;
+            return std::io::stdout().lock().write_all(&object).map_err(|e| e.to_string());
+        }
+        return run_linked_native(&mode, &values, &functions);
+    }
     // This is a closed, validated scalar graph, not the imported-module
     // cache/JIT lane. The entire object is built before any bytes are written.
     if mode == "emit-object"
@@ -634,10 +643,11 @@ fn run() -> Result<(), String> {
         // Closed standalone graphs may use the same fully validated object
         // emitter as conditional-return graphs. Imported graphs remain separate.
         if mode == "emit-object" {
-            // Preserve the source-level tuple/named actual admission boundary.
-            if source_tuple_or_named && functional_pipelines::requires_tuple_lowering(&functions) {
+            // Named scalar calls share the checked binder/emitter with JIT.
+            // Retain the existing source tuple/pattern AOT boundary.
+            if source_tuple_or_named && functional_pipelines::contains_tuple_for_aot(&functions) {
                 return Err(
-                    "E_LINK_MODE_UNSUPPORTED: tuple/named actual AOT is not qualified".into(),
+                    "E_LINK_MODE_UNSUPPORTED: tuple AOT is not qualified".into(),
                 );
             }
             let object = linked_native::emit_closed_object(&functions)?;
