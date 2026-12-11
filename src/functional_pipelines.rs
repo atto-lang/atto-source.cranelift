@@ -173,7 +173,7 @@ pub(crate) fn requires_named_boolean_lowering(functions: &[Fn]) -> bool {
 fn has_named_integer_intrinsic(expr: &Raw) -> bool {
     match expr {
         Raw::Call(name, args) => {
-            matches!(name.as_str(), "Integer.rem" | "Integer.mod")
+            matches!(name.as_str(), "Integer.rem" | "Integer.mod" | "Integer.bitXor")
                 || args.iter().any(has_named_integer_intrinsic)
         }
         Raw::Not(v) | Raw::NamedActual(_, v) => has_named_integer_intrinsic(v),
@@ -282,6 +282,15 @@ impl Lower<'_> {
                 Box::new(self.lowered(b, env, used, order, depth + 1)?),
             ),
             Raw::Div(_, _) => return Err("E_PIPE_DIV_REQUIRES_LINKED_NATIVE".into()),
+            Raw::Call(name, args) if name == "Integer.bitXor" => {
+                if args.len() != 2 {
+                    return Err("E_INTEGER_INTRINSIC_ARITY".into());
+                }
+                Expr::BitXor(
+                    Box::new(self.lowered(&args[0], env, used, order, depth + 1)?),
+                    Box::new(self.lowered(&args[1], env, used, order, depth + 1)?),
+                )
+            }
             Raw::Call(name, args) if matches!(name.as_str(), "Integer.rem" | "Integer.mod") => {
                 if args.len() != 2 {
                     return Err("E_INTEGER_INTRINSIC_ARITY".into());
