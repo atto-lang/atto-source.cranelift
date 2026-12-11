@@ -2878,11 +2878,11 @@ impl<'a> Parser<'a> {
             self.next()?;
             return self.node(Expr::Literal(value));
         }
-        if let Token::Word(name) = self.current {
-            if let Some(slot) = locals.get(name).copied() {
-                self.next()?;
-                return self.node(Expr::Local(slot));
-            }
+        if let Token::Word(name) = self.current
+            && let Some(slot) = locals.get(name).copied()
+        {
+            self.next()?;
+            return self.node(Expr::Local(slot));
         }
         Err(format!("expected typed bool expression at byte {}", self.pos))
     }
@@ -3229,144 +3229,146 @@ impl<'a> Parser<'a> {
         // Ordinary fixed scalar locals admit eager runtime initialization.
         // The file/module define-const environment exception is not local.
         let ordinary_bool = self.ordinary_bool_body_ahead();
-        while !ordinary_bool {
-            if self.missing_primitive_initializer() {
-                return Err("E_MISSING_INITIALIZER: explicit initializer required".into());
-            }
-            let mut kind = match self.current {
-                Token::Word("const") => "const",
-                Token::Word("int") => "int",
-                Token::Word("val") => "val",
-                _ => break,
-            };
-            if kind == "const" && self.next_significant_word_is("Pair") {
+        if !ordinary_bool {
+            loop {
+                if self.missing_primitive_initializer() {
+                    return Err("E_MISSING_INITIALIZER: explicit initializer required".into());
+                }
+                let mut kind = match self.current {
+                    Token::Word("const") => "const",
+                    Token::Word("int") => "int",
+                    Token::Word("val") => "val",
+                    _ => break,
+                };
+                if kind == "const" && self.next_significant_word_is("Pair") {
+                    self.next()?;
+                    self.typed_local_pair_alias()?;
+                    continue;
+                }
+                if kind == "const"
+                    && (self.next_significant_word_is("Record")
+                        || self.next_significant_word_is("Tuple")
+                        || self.next_significant_word_is("struct"))
+                {
+                    self.allow_aggregate_wrapper_once = true;
+                    self.next()?;
+                    self.named_aggregate_binding()?;
+                    continue;
+                }
                 self.next()?;
-                self.typed_local_pair_alias()?;
-                continue;
-            }
-            if kind == "const"
-                && (self.next_significant_word_is("Record")
-                    || self.next_significant_word_is("Tuple")
-                    || self.next_significant_word_is("struct"))
-            {
-                self.allow_aggregate_wrapper_once = true;
-                self.next()?;
-                self.named_aggregate_binding()?;
-                continue;
-            }
-            self.next()?;
-            if self.current == Token::Word("mut") {
-                if kind != "const" {
-                    return Err(
-                        "E_MUT_BACKEND_UNSUPPORTED: duplicate or unsupported scalar qualifier"
-                            .into(),
+                if self.current == Token::Word("mut") {
+                    if kind != "const" {
+                        return Err(
+                            "E_MUT_BACKEND_UNSUPPORTED: duplicate or unsupported scalar qualifier"
+                                .into(),
+                        );
+                    }
+                    self.next()?;
+                    // Scalar const mut is the same fixed binding as val.
+                    kind = "val";
+                }
+                let mut typed = kind == "int" || self.take(Token::Word("int"))?;
+                let name = self.name()?;
+                if matches!(name.as_str(), "sync" | "task" | "yield") {
+                    return Err("E_PIPE_NAME: reserved authority/scheduler binding".into());
+                }
+                if is_java_v1_reserved_parameter_name(&name)
+                    || matches!(name.as_str(), "Integer" | "main" | "int" | "seq")
+                    || self.parameters.contains(&name)
+                    || self.bindings.iter().any(|(known, _, _)| known == &name)
+                    || self.named_aggregate_locals.contains_key(&name)
+                    || self.named_aggregate_types.contains_key(&name)
+                {
+                    return Err("invalid, reserved or duplicate local identifier".into());
+                }
+                if kind == "const" && !typed && self.take_pair_separator()? {
+                    // Same lexical spelling supplies the literal key, not a lookup.
+                    self.local_pair_payload(name.clone(), name, false)?;
+                    continue;
+                }
+                if !typed && (self.take(Token::Punct(b':'))? || self.take(Token::Word("as"))?) {
+                    self.expect(Token::Word("int"))?;
+                    typed = true;
+                }
+                if self.bindings.len() + self.named_aggregate_locals.len() >= MAX_LOCALS {
+                    return Err("local binding count exceeds 64".into());
+                }
+                self.expect(Token::Punct(b'='))?;
+                if kind == "const"
+                    && !typed
+                    && matches!(self.current, Token::Word(_) | Token::Quoted(_))
+                    && self.pair_separator_ahead()
+                {
+                    let key = self.local_pair_key()?;
+                    if !self.take_pair_separator()? {
+                        return Err("E_PAIR_SYNTAX: expected contiguous :=".into());
+                    }
+                    self.local_pair_payload(name, key, false)?;
+                    continue;
+                }
+                if kind == "const" && !typed && self.stored_pair_factory_ahead() {
+                    self.expect(Token::Word("Pair"))?;
+                    self.expect(Token::Punct(b'.'))?;
+                    self.expect(Token::Word("of"))?;
+                    self.expect(Token::Punct(b'('))?;
+                    if !matches!(self.current, Token::Quoted(_)) {
+                        return Err("E_PAIR_KEY_TYPE: factory needs literal string".into());
+                    }
+                    let key = self.local_pair_key()?;
+                    self.expect(Token::Punct(b','))?;
+                    self.local_pair_payload(name, key, true)?;
+                    continue;
+                }
+                if name == "Pair" && !self.local_pair_keys.is_empty() {
+                    return Err("E_PAIR_SCOPE_UNSUPPORTED: competing Pair name".into());
+                }
+                // Only a complete empty literal in an untyped const binding
+                // defaults to Tuple. Existing grouped scalar expressions, typed
+                // scalar locals and other aggregate syntax keep their paths.
+                if kind == "const"
+                    && !typed
+                    && self.current == Token::Punct(b'(')
+                    && self.next_significant_word_is(")")
+                {
+                    self.expect(Token::Punct(b'('))?;
+                    self.expect(Token::Punct(b')'))?;
+                    self.expect(Token::Punct(b';'))?;
+                    self.named_aggregate_locals.insert(
+                        name,
+                        NamedAggregate {
+                            kind: "Tuple",
+                            fields: Default::default(),
+                        },
                     );
+                    continue;
                 }
-                self.next()?;
-                // Scalar const mut is the same fixed binding as val.
-                kind = "val";
-            }
-            let mut typed = kind == "int" || self.take(Token::Word("int"))?;
-            let name = self.name()?;
-            if matches!(name.as_str(), "sync" | "task" | "yield") {
-                return Err("E_PIPE_NAME: reserved authority/scheduler binding".into());
-            }
-            if is_java_v1_reserved_parameter_name(&name)
-                || matches!(name.as_str(), "Integer" | "main" | "int" | "seq")
-                || self.parameters.contains(&name)
-                || self.bindings.iter().any(|(known, _, _)| known == &name)
-                || self.named_aggregate_locals.contains_key(&name)
-                || self.named_aggregate_types.contains_key(&name)
-            {
-                return Err("invalid, reserved or duplicate local identifier".into());
-            }
-            if kind == "const" && !typed && self.take_pair_separator()? {
-                // Same lexical spelling supplies the literal key, not a lookup.
-                self.local_pair_payload(name.clone(), name, false)?;
-                continue;
-            }
-            if !typed && (self.take(Token::Punct(b':'))? || self.take(Token::Word("as"))?) {
-                self.expect(Token::Word("int"))?;
-                typed = true;
-            }
-            if self.bindings.len() + self.named_aggregate_locals.len() >= MAX_LOCALS {
-                return Err("local binding count exceeds 64".into());
-            }
-            self.expect(Token::Punct(b'='))?;
-            if kind == "const"
-                && !typed
-                && matches!(self.current, Token::Word(_) | Token::Quoted(_))
-                && self.pair_separator_ahead()
-            {
-                let key = self.local_pair_key()?;
-                if !self.take_pair_separator()? {
-                    return Err("E_PAIR_SYNTAX: expected contiguous :=".into());
+                if kind == "const" && !typed && self.record_literal_ahead()? {
+                    Self::validate_aggregate_name(&name)?;
+                    self.finish_named_aggregate("Record", name, None, false)?;
+                    continue;
                 }
-                self.local_pair_payload(name, key, false)?;
-                continue;
-            }
-            if kind == "const" && !typed && self.stored_pair_factory_ahead() {
-                self.expect(Token::Word("Pair"))?;
-                self.expect(Token::Punct(b'.'))?;
-                self.expect(Token::Word("of"))?;
-                self.expect(Token::Punct(b'('))?;
-                if !matches!(self.current, Token::Quoted(_)) {
-                    return Err("E_PAIR_KEY_TYPE: factory needs literal string".into());
-                }
-                let key = self.local_pair_key()?;
-                self.expect(Token::Punct(b','))?;
-                self.local_pair_payload(name, key, true)?;
-                continue;
-            }
-            if name == "Pair" && !self.local_pair_keys.is_empty() {
-                return Err("E_PAIR_SCOPE_UNSUPPORTED: competing Pair name".into());
-            }
-            // Only a complete empty literal in an untyped const binding
-            // defaults to Tuple. Existing grouped scalar expressions, typed
-            // scalar locals and other aggregate syntax keep their paths.
-            if kind == "const"
-                && !typed
-                && self.current == Token::Punct(b'(')
-                && self.next_significant_word_is(")")
-            {
-                self.expect(Token::Punct(b'('))?;
-                self.expect(Token::Punct(b')'))?;
+                let initializer = self.expr(0, 0)?;
                 self.expect(Token::Punct(b';'))?;
-                self.named_aggregate_locals.insert(
-                    name,
-                    NamedAggregate {
-                        kind: "Tuple",
-                        fields: Default::default(),
-                    },
-                );
-                continue;
-            }
-            if kind == "const" && !typed && self.record_literal_ahead()? {
-                Self::validate_aggregate_name(&name)?;
-                self.finish_named_aggregate("Record", name, None, false)?;
-                continue;
-            }
-            let initializer = self.expr(0, 0)?;
-            self.expect(Token::Punct(b';'))?;
-            validate_ast_depth(&initializer)?;
-            let constant = if kind == "val" {
-                None
-            } else {
-                match eval_const_i64(&initializer) {
-                    Ok(value) => Some(value),
-                    // A nonconstant value uses the same checked runtime
-                    // lowering as val. Never suppress a proven arithmetic error.
-                    Err(message) if message.starts_with("E_NON_CONST_INITIALIZER:") => None,
-                    Err(message) => return Err(message),
+                validate_ast_depth(&initializer)?;
+                let constant = if kind == "val" {
+                    None
+                } else {
+                    match eval_const_i64(&initializer) {
+                        Ok(value) => Some(value),
+                        // A nonconstant value uses the same checked runtime
+                        // lowering as val. Never suppress a proven arithmetic error.
+                        Err(message) if message.starts_with("E_NON_CONST_INITIALIZER:") => None,
+                        Err(message) => return Err(message),
+                    }
+                };
+                let runtime_slot = self.local_initializers.len();
+                if constant.is_none() {
+                    self.local_initializers.push(initializer);
                 }
-            };
-            let runtime_slot = self.local_initializers.len();
-            if constant.is_none() {
-                self.local_initializers.push(initializer);
+                // Bind only after the initializer passes admission, preventing
+                // self and forward references and any hidden shadowing.
+                self.bindings.push((name, constant, runtime_slot));
             }
-            // Bind only after the initializer passes admission, preventing
-            // self and forward references and any hidden shadowing.
-            self.bindings.push((name, constant, runtime_slot));
         }
         // Bounded callee-local scalar rebinding, not a mutable reference cell.
         // Each initializer reads the previous SSA version before publication.
