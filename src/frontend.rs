@@ -2878,11 +2878,13 @@ impl<'a> Parser<'a> {
             self.next()?;
             return self.node(Expr::Literal(value));
         }
-        if let Token::Word(name) = self.current {
-            if let Some(slot) = locals.get(name).copied() {
-                self.next()?;
-                return self.node(Expr::Local(slot));
-            }
+        let slot = match self.current {
+            Token::Word(name) => locals.get(name).copied(),
+            _ => None,
+        };
+        if let Some(slot) = slot {
+            self.next()?;
+            return self.node(Expr::Local(slot));
         }
         Err(format!("expected typed bool expression at byte {}", self.pos))
     }
@@ -3229,7 +3231,10 @@ impl<'a> Parser<'a> {
         // Ordinary fixed scalar locals admit eager runtime initialization.
         // The file/module define-const environment exception is not local.
         let ordinary_bool = self.ordinary_bool_body_ahead();
-        while !ordinary_bool {
+        loop {
+            if ordinary_bool {
+                break;
+            }
             if self.missing_primitive_initializer() {
                 return Err("E_MISSING_INITIALIZER: explicit initializer required".into());
             }
