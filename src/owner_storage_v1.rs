@@ -61,6 +61,25 @@ pub struct Row {
     generation: u64,
     index: u64,
 }
+// Pure production admission shared by the actual append path and bounded proofs.
+fn append_admission(
+    current: u64, length: u64, capacity: u64, fields: usize,
+    generation: u64, row: u64, values: usize,
+) -> Result<u64, Error> {
+    if generation != current { return Err(Error::Stale); }
+    if row != length { return Err(Error::Bounds); }
+    if length >= capacity { return Err(Error::Capacity); }
+    if values != fields { return Err(Error::Schema); }
+    current.checked_add(1).ok_or(Error::Exhausted)
+}
+
+fn row_admission(identity: u64, generation: u64, length: u64, row: Row) -> Result<(), Error> {
+    if row.owner != identity { return Err(Error::Foreign); }
+    if row.generation != generation { return Err(Error::Stale); }
+    if row.index >= length { return Err(Error::Bounds); }
+    Ok(())
+}
+
 pub struct OwnerStorage {
     schema: Schema,
     layout: LayoutPlan,
@@ -169,19 +188,8 @@ impl OwnerStorage {
         expected_row: u64,
         values: &[Value],
     ) -> Result<Row, Error> {
-        if generation != self.generation {
-            return Err(Error::Stale);
-        }
-        if expected_row != self.length {
-            return Err(Error::Bounds);
-        }
-        if self.length >= self.layout.capacity() {
-            return Err(Error::Capacity);
-        }
-        if values.len() != self.schema.fields.len() {
-            return Err(Error::Schema);
-        }
-        let next = self.generation.checked_add(1).ok_or(Error::Exhausted)?;
+        let next = append_admission(self.generation, self.length, self.layout.capacity(),
+            self.schema.fields.len(), generation, expected_row, values.len())?;
         // Preflight every payload and cell before the first byte write. Fixed
         // scratch space; no dynamic allocation or fallible operation after preflight.
         let mut ranges = [(0usize, 0usize); MAX_FIELDS];
@@ -217,15 +225,7 @@ impl OwnerStorage {
         })
     }
     fn validate_row(&self, row: Row, field: usize) -> Result<(usize, usize), Error> {
-        if row.owner != self.identity {
-            return Err(Error::Foreign);
-        }
-        if row.generation != self.generation {
-            return Err(Error::Stale);
-        }
-        if row.index >= self.length {
-            return Err(Error::Bounds);
-        }
+        row_admission(self.identity, self.generation, self.length, row)?;
         self.range(row.index, field)
     }
     /// The shared borrow pins the entire owner. No raw storage escapes.
@@ -476,5 +476,64 @@ mod kani_write_lease {
         assert_eq!(lease.write(Value::F64Bits(next)), Ok(()));
         assert_eq!(lease.read(), Value::F64Bits(next));
         assert_eq!(bytes, next.to_le_bytes());
+    }
+}
+
+#[cfg(kani)]
+mod kani_owner_admission {
+    use super::*;
+
+    #[kani::proof]
+    fn actual_append_admission_full_width() {
+        let current: u64 = kani::any();
+        let length: u64 = kani::any();
+        let capacity: u64 = kani::any();
+        let fields: usize = kani::any();
+        let generation: u64 = kani::any();
+        let row: u64 = kani::any();
+        let values: usize = kani::any();
+        let result = append_admission(current, length, capacity, fields, generation, row, values);
+        match result {
+            Ok(next) => {
+                assert_eq!(generation, current);
+                assert_eq!(row, length);
+                assert!(length < capacity);
+                assert_eq!(values, fields);
+                assert!(next > current);
+                assert_eq!(next - current, 1);
+                assert!(length.checked_add(1).is_some());
+            }
+            Err(Error::Stale) => assert_ne!(generation, current),
+            Err(Error::Bounds) => assert!(generation == current && row != length),
+            Err(Error::Capacity) => assert!(generation == current && row == length && length >= capacity),
+            Err(Error::Schema) => assert!(generation == current && row == length && length < capacity && values != fields),
+            Err(Error::Exhausted) => assert!(generation == current && row == length && length < capacity && values == fields && current == u64::MAX),
+            _ => panic!("unexpected admission result"),
+        }
+        if generation == current && row == length && length < capacity && values == fields && current < u64::MAX {
+            assert_eq!(result, Ok(current + 1));
+        }
+        kani::cover!(result.is_ok());
+        kani::cover!(result == Err(Error::Exhausted));
+    }
+
+    #[kani::proof]
+    fn actual_row_admission_full_width() {
+        let identity: u64 = kani::any();
+        let generation: u64 = kani::any();
+        let length: u64 = kani::any();
+        let row = Row { owner: kani::any(), generation: kani::any(), index: kani::any() };
+        let result = row_admission(identity, generation, length, row);
+        match result {
+            Ok(()) => assert!(row.owner == identity && row.generation == generation && row.index < length),
+            Err(Error::Foreign) => assert_ne!(row.owner, identity),
+            Err(Error::Stale) => assert!(row.owner == identity && row.generation != generation),
+            Err(Error::Bounds) => assert!(row.owner == identity && row.generation == generation && row.index >= length),
+            _ => panic!("unexpected row admission result"),
+        }
+        if row.owner == identity && row.generation == generation && row.index < length {
+            assert_eq!(result, Ok(()));
+        }
+        kani::cover!(result.is_ok());
     }
 }
