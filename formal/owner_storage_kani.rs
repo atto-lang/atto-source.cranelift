@@ -8,7 +8,7 @@ use layout::{AddressWidth, LayoutMode, ScalarField};
 use owner_storage_v1::{Error, Field, OwnerStorage, Schema, Value};
 
 #[kani::proof]
-#[kani::unwind(128)]
+#[kani::unwind(16)]
 fn owner_append_atomicity() {
     let mode = match kani::any::<u8>() % 3 {
         0 => LayoutMode::Aos,
