@@ -558,7 +558,7 @@ mod kani_append_bytes {
     }
 
     #[kani::proof]
-    #[kani::unwind(16)]
+    #[kani::unwind(40)]
     fn actual_append_bytes_commit() {
         let mut owner = fixture();
         let a: i64 = kani::any();
@@ -576,7 +576,7 @@ mod kani_append_bytes {
     }
 
     #[kani::proof]
-    #[kani::unwind(16)]
+    #[kani::unwind(40)]
     fn actual_append_bytes_reject() {
         let mut owner = fixture();
         let a: i64 = kani::any();
