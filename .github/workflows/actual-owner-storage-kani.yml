@@ -1,7 +1,7 @@
 name: Kani actual owner storage bounded proof
 on:
   pull_request:
-    paths: ['src/owner_storage_v1.rs','src/layout.rs','formal/owner_storage_kani.rs','.github/workflows/actual-owner-storage-kani.yml']
+    paths: ['src/owner_storage_v1.rs','src/layout.rs','formal/owner_storage_kani.rs','formal/owner-storage-kani/**','.github/workflows/actual-owner-storage-kani.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -34,7 +34,7 @@ jobs:
       - name: Bounded model check actual owner storage
         run: |
           set -euo pipefail
-          kani formal/owner_storage_kani.rs --harness owner_append_atomicity | tee "$RUNNER_TEMP/kani.log"
+          cargo kani --manifest-path formal/owner-storage-kani/Cargo.toml --harness owner_append_atomicity | tee "$RUNNER_TEMP/kani.log"
           grep -F 'VERIFICATION:- SUCCESSFUL' "$RUNNER_TEMP/kani.log"
           git diff --exit-code HEAD --
           git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'
