@@ -21,7 +21,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
-          test "$(git hash-object src/owner_storage_v1.rs)" = 4cd9082e64c898b5d837410648cca5cb28de3263
+          test "$(git hash-object src/owner_storage_v1.rs)" = 29805995c46b8894818f4ab0e48d86fd5a30ed46
           test "$(git hash-object formal/write-lease-kani/lib.rs)" = 0b6e7994e9a033e7e847e7045cc7a561f8fa808b
           test "$(git hash-object formal/write-lease-kani/Cargo.toml)" = 6ef01ab85d51d39f76757db5ab953ccccbbc7f45
           test "$(git hash-object src/layout.rs)" = 115afe60240d1019bfc382cb3bd656e72f5f4d91
@@ -51,6 +51,11 @@ jobs:
             cargo kani --manifest-path formal/write-lease-kani/Cargo.toml --harness "$name" | tee "$RUNNER_TEMP/$name.log"
             grep -F 'VERIFICATION:- SUCCESSFUL' "$RUNNER_TEMP/$name.log"
             echo "ACTUAL_LAYOUT_CELLS_PASS $name"
+          done
+          for name in actual_append_bytes_commit actual_append_bytes_reject; do
+            cargo kani --manifest-path formal/write-lease-kani/Cargo.toml --harness "$name" | tee "$RUNNER_TEMP/$name.log"
+            grep -F 'VERIFICATION:- SUCCESSFUL' "$RUNNER_TEMP/$name.log"
+            echo "ACTUAL_APPEND_BYTES_PASS $name"
           done
           git diff --exit-code HEAD --
           git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'
