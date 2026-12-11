@@ -14,6 +14,25 @@ pub(crate) fn parse_cli_linked_native(source: &str) -> Result<(Vec<Fn>, bool), S
     Parser::new(source, LINKED_MAX_ARITY)?.parse_with_source_route()
 }
 
+// Select the complete, tokenized terminal overflow profile. No fallback after
+// selection; no import graph, generic or tuple/named-AOT expansion is granted.
+pub(crate) fn parse_cli_overflow_linked_native(source: &str) -> Result<Option<Vec<Fn>>, String> {
+    validate_source_envelope(source)?;
+    let tokens = match lex(source) {
+        Ok(tokens) => tokens,
+        Err(_) => return Ok(None),
+    };
+    if !tokens.iter().any(|t| t == "try") {
+        return Ok(None);
+    }
+    let (functions, source_tuple_or_named) =
+        Parser::new(source, LINKED_MAX_ARITY)?.parse_with_source_route()?;
+    if source_tuple_or_named || !requires_overflow_recovery(&functions) {
+        return Err("E_LINK_OVERFLOW_PROFILE".into());
+    }
+    Ok(Some(functions))
+}
+
 // Select only the bounded closed multi-function conditional-return profile.
 // Lexical tokens (not substring counts) distinguish the actual markers from
 // comments. Once selected, parse/validate/emit errors must not fall back.
@@ -71,6 +90,44 @@ pub(crate) fn requires_tuple_lowering(functions: &[Fn]) -> bool {
     functions.iter().any(|f| {
         f.result.requires_tuple_lowering()
             || f.locals.iter().any(|(_, v)| v.requires_tuple_lowering())
+    })
+}
+// Keep actual tuple values and patterns outside the newly admitted named-call AOT profile.
+impl Raw {
+    fn contains_tuple_for_aot(&self) -> bool {
+        match self {
+            Self::Tuple(_) | Self::TuplePattern(_, _, _) => true,
+            Self::NamedActual(_, v) => v.contains_tuple_for_aot(),
+            Self::Literal(_) | Self::Bool(_) | Self::Name(_) => false,
+            Self::Not(v) => v.contains_tuple_for_aot(),
+            Self::Add(a, b)
+            | Self::Sub(a, b)
+            | Self::Mul(a, b)
+            | Self::Div(a, b)
+            | Self::Eq(a, b)
+            | Self::Ne(a, b)
+            | Self::BitAnd(a, b)
+            | Self::Shift(_, a, b)
+            | Self::Lt(a, b)
+            | Self::Le(a, b)
+            | Self::Gt(a, b)
+            | Self::Ge(a, b)
+            | Self::And(a, b)
+            | Self::Or(a, b)
+            | Self::Xor(a, b) => a.contains_tuple_for_aot() || b.contains_tuple_for_aot(),
+            Self::If(c, y, n) => {
+                c.contains_tuple_for_aot()
+                    || y.contains_tuple_for_aot()
+                    || n.contains_tuple_for_aot()
+            }
+            Self::Call(_, args) => args.iter().any(Self::contains_tuple_for_aot),
+        }
+    }
+}
+pub(crate) fn contains_tuple_for_aot(functions: &[Fn]) -> bool {
+    functions.iter().any(|f| {
+        f.result.contains_tuple_for_aot()
+            || f.locals.iter().any(|(_, v)| v.contains_tuple_for_aot())
     })
 }
 // Dispatch a fully parsed single-main source to the typed linked backend
@@ -134,9 +191,7 @@ fn has_named_integer_intrinsic(expr: &Raw) -> bool {
         | Raw::Ge(a, b)
         | Raw::And(a, b)
         | Raw::Or(a, b)
-        | Raw::Xor(a, b) => {
-            has_named_integer_intrinsic(a) || has_named_integer_intrinsic(b)
-        }
+        | Raw::Xor(a, b) => has_named_integer_intrinsic(a) || has_named_integer_intrinsic(b),
         Raw::If(c, y, n) => {
             has_named_integer_intrinsic(c)
                 || has_named_integer_intrinsic(y)
@@ -144,52 +199,13 @@ fn has_named_integer_intrinsic(expr: &Raw) -> bool {
         }
         Raw::Tuple(values) => values.iter().any(has_named_integer_intrinsic),
         Raw::TuplePattern(values, _, body) => {
-            values.iter().any(has_named_integer_intrinsic)
-                || has_named_integer_intrinsic(body)
+            values.iter().any(has_named_integer_intrinsic) || has_named_integer_intrinsic(body)
         }
         Raw::Literal(_) | Raw::Bool(_) | Raw::Name(_) => false,
     }
 }
 
-// Classify fully parsed scalar expressions without trusting textual tokens.
-// Keep the old typed linked lane for mixed boolean/tuple/call shapes, including
-// its established operand-type diagnostics. Plain numeric single-main code
-// already has checked rem/mod lowering in the primary frontend.
-fn scalar_integer_expression(root: &Raw) -> bool {
-    let mut pending = vec![root];
-    while let Some(expr) = pending.pop() {
-        match expr {
-            Raw::Literal(_) | Raw::Name(_) => {}
-            Raw::Add(a, b)
-            | Raw::Sub(a, b)
-            | Raw::Mul(a, b)
-            | Raw::Div(a, b)
-            | Raw::BitAnd(a, b)
-            | Raw::Shift(_, a, b) => {
-                pending.push(a.as_ref());
-                pending.push(b.as_ref());
-            }
-            Raw::Call(name, args)
-                if matches!(name.as_str(), "Integer.rem" | "Integer.mod") && args.len() == 2 =>
-            {
-                pending.extend(args.iter());
-            }
-            _ => return false,
-        }
-    }
-    true
-}
-
 pub(crate) fn requires_named_integer_intrinsic_lowering(functions: &[Fn]) -> bool {
-    if let [f] = functions
-        && f.name == "main"
-        && f.return_type == ScalarType::Int
-        && f.param_types.iter().all(|ty| *ty == ScalarType::Int)
-        && scalar_integer_expression(&f.result)
-        && f.locals.iter().all(|(_, v)| scalar_integer_expression(v))
-    {
-        return false;
-    }
     functions.iter().any(|f| {
         has_named_integer_intrinsic(&f.result)
             || f.locals.iter().any(|(_, v)| has_named_integer_intrinsic(v))
