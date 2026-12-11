@@ -1,0 +1,33 @@
+name: Ordered lane lock protocol reference
+on:
+  pull_request:
+    paths:
+      - 'formal/verify_lane_lock_order.mjs'
+      - '.github/workflows/lane-lock-order-reference.yml'
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
+      - name: Replay exact-head lock order oracle
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
+          REPO_ID: ${{ github.repository_id }}
+        run: |
+          set -euo pipefail
+          test "$HEAD_REPO_ID" = "$REPO_ID"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          timeout 30s node formal/verify_lane_lock_order.mjs | tee "$RUNNER_TEMP/locks.json"
+          grep -Fx '{"scope":"BOUNDED_LOCK_PROTOCOL_ONLY","configurations":125,"states":6580,"transitions":9240,"deadlocks":0,"invertedOrderDeadlocks":1}' "$RUNNER_TEMP/locks.json"
+          test -z "$(git status --porcelain --untracked-files=all)"
