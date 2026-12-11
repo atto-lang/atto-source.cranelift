@@ -1,0 +1,62 @@
+name: Shared aggregate and checked-loop reference (model only)
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['.github/workflows/shared-aggregate-checked-loop-reference-v1.yml']
+  push:
+    branches: [main]
+    paths: ['.github/workflows/shared-aggregate-checked-loop-reference-v1.yml']
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Fetch pinned public conformance models without credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'QUALIFICATION_SCOPE=REFERENCE_ONLY_NOT_COMPILER_PARITY'
+          curl --fail --silent --show-error https://api.github.com/repos/atto-lang/atto-platform-conformance | jq -e '.id == 1448719136 and .private == false and .full_name == "atto-lang/atto-platform-conformance"'
+          export GIT_TERMINAL_PROMPT=0
+          git init "$RUNNER_TEMP/shared-conformance"
+          git -C "$RUNNER_TEMP/shared-conformance" -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-platform-conformance.git 8b04e69422397b709f7237e96e36c5af1431b680
+          git -C "$RUNNER_TEMP/shared-conformance" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/shared-conformance" rev-parse HEAD)" = 8b04e69422397b709f7237e96e36c5af1431b680
+      - name: Verify exact model identities and execute both finite references
+        shell: bash
+        working-directory: ${{ runner.temp }}/shared-conformance
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 8b04e69422397b709f7237e96e36c5af1431b680
+          git log -1 --format='CONFORMANCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/checked-loop-allocation-v1/CheckedLoopInputPartition.mjs)" = 8d42ab9fa777204ece3552228e1695715bf2993a
+          test "$(git hash-object formal/checked-loop-allocation-v1/CheckedLoopAllocationBounds.smt2)" = 6a432e1f82b7584f05b86e1575b7803d07124942
+          test "$(git hash-object formal/aggregate-lifetime-v1/AggregateCfgLifetimeReference.mjs)" = 953ff0738582e8a83adf4b34efea2cbb40697f13
+          test "$(git hash-object formal/aggregate-lifetime-v1/AggregateEscapeEvidence.smt2)" = 7bf0799d08cfb18308d3b8cfdad04e0afea28879
+          node --version
+          node formal/checked-loop-allocation-v1/CheckedLoopInputPartition.mjs | tee "$RUNNER_TEMP/loop.log"
+          grep -Fx 'checked-loop input partition: 128 classes; 65544 vectors; range=1024..5056; checksum=1073741824..5301600256; mutant mismatches=63,31,32' "$RUNNER_TEMP/loop.log"
+          node formal/aggregate-lifetime-v1/AggregateCfgLifetimeReference.mjs | tee "$RUNNER_TEMP/cfg.log"
+          grep -Fx 'AGGREGATE_CFG_REFERENCE_PASS {"graphs":21,"cases":172032,"admitted":904,"denied":171128,"killed":{"skipExceptional":1208,"skipCleanup":6568,"allowSuspendedLoan":1,"minimumJoin":272},"directed":2}' "$RUNNER_TEMP/cfg.log"
+      - name: Require exact solver transcripts and unchanged models
+        shell: bash
+        working-directory: ${{ runner.temp }}/shared-conformance
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y z3
+          z3 --version
+          z3 formal/checked-loop-allocation-v1/CheckedLoopAllocationBounds.smt2 | tee "$RUNNER_TEMP/loop-smt.log"
+          printf '%s\n' unsat unsat unsat sat sat sat > "$RUNNER_TEMP/loop-expected.log"
+          diff -u "$RUNNER_TEMP/loop-expected.log" "$RUNNER_TEMP/loop-smt.log"
+          z3 formal/aggregate-lifetime-v1/AggregateEscapeEvidence.smt2 | tee "$RUNNER_TEMP/escape-smt.log"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat sat sat sat sat sat > "$RUNNER_TEMP/escape-expected.log"
+          diff -u "$RUNNER_TEMP/escape-expected.log" "$RUNNER_TEMP/escape-smt.log"
+          test "$(git hash-object formal/checked-loop-allocation-v1/CheckedLoopInputPartition.mjs)" = 8d42ab9fa777204ece3552228e1695715bf2993a
+          test "$(git hash-object formal/checked-loop-allocation-v1/CheckedLoopAllocationBounds.smt2)" = 6a432e1f82b7584f05b86e1575b7803d07124942
+          test "$(git hash-object formal/aggregate-lifetime-v1/AggregateCfgLifetimeReference.mjs)" = 953ff0738582e8a83adf4b34efea2cbb40697f13
+          test "$(git hash-object formal/aggregate-lifetime-v1/AggregateEscapeEvidence.smt2)" = 7bf0799d08cfb18308d3b8cfdad04e0afea28879
+          git diff --exit-code HEAD --
+          git log -1 --format='CONFORMANCE_HEAD_TREE_AFTER %H %T'

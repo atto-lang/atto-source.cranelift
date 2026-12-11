@@ -1,0 +1,33 @@
+name: Finite multi-slot enum loan exhaustion
+on:
+  pull_request:
+    paths:
+      - 'formal/EnumFiniteMultiLoanExhaustion.mjs'
+      - '.github/workflows/enum-finite-multi-loan-exhaustion.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'formal/EnumFiniteMultiLoanExhaustion.mjs'
+      - '.github/workflows/enum-finite-multi-loan-exhaustion.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute exact shared three-slot reference
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/EnumFiniteMultiLoanExhaustion.mjs)" = "980c94b7eb6157e17cb237e4fa2f9cbe750b0f18"
+          timeout 60s node formal/EnumFiniteMultiLoanExhaustion.mjs
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'

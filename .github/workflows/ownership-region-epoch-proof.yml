@@ -1,0 +1,43 @@
+name: Shared ownership region and epoch proofs (MODEL ONLY)
+on:
+  pull_request:
+    paths: ['.github/workflows/ownership-region-epoch-proof.yml']
+  push:
+    branches: [main, formal/ownership-region-proof-parity-20261205]
+    paths: ['.github/workflows/ownership-region-epoch-proof.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Fetch and verify pinned public canonical proofs
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/ownership-proof"
+          cd "$RUNNER_TEMP/ownership-proof"
+          git -c credential.helper= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-platform-conformance.git 0fd88494b0dd8f333f7e68b0a5824d345a69313c
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 0fd88494b0dd8f333f7e68b0a5824d345a69313c
+          test "$(git hash-object formal/OwnershipHandoffEpochU64V1.smt2)" = 81391669389a63cf9f802df0b2669c7db774e380
+          test "$(git hash-object formal/check-ownership-handoff-epoch-v1.py)" = 98191cba100daf5c48a091972ea1e3e1df02580a
+          test "$(git hash-object formal/OwnershipRegionIdentityV1.smt2)" = ce016efe1d3588b167590bd9a9b965d4c59a9851
+          test "$(git hash-object formal/check-region-identity-v1.py)" = 17e97f8b3d762d1b93680430c4f2b9664f26d63b
+      - name: Replay proof and mutation gates in both Python modes
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          cd "$RUNNER_TEMP/ownership-proof"
+          for mode in normal optimized; do
+            flags=(-I)
+            if [ "$mode" = optimized ]; then flags+=(-O); fi
+            python3 "${flags[@]}" formal/check-ownership-handoff-epoch-v1.py formal/OwnershipHandoffEpochU64V1.smt2 | tee "$RUNNER_TEMP/epoch-$mode.log"
+            grep -Fx 'HANDOFF_EPOCH_PASS unsat=6 sat=4 mutants=3' "$RUNNER_TEMP/epoch-$mode.log"
+            python3 "${flags[@]}" formal/check-region-identity-v1.py formal/OwnershipRegionIdentityV1.smt2 | tee "$RUNNER_TEMP/region-$mode.log"
+            grep -Fx 'REGION_IDENTITY_PASS unsat=3 sat=5 mutants=3' "$RUNNER_TEMP/region-$mode.log"
+          done
+          git diff --exit-code HEAD --

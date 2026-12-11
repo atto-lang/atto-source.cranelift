@@ -1,0 +1,53 @@
+name: Finite ticket-map reachable-state verification
+on:
+  pull_request:
+    paths:
+      - 'verification/formal/revocation-ticket-reachability-v1.mjs'
+      - '.github/workflows/revocation-ticket-reachability-v1.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'verification/formal/revocation-ticket-reachability-v1.mjs'
+      - '.github/workflows/revocation-ticket-reachability-v1.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  modelcheck:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
+      - name: Verify exact source and exhaustive finite-state transcript
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          model=verification/formal/revocation-ticket-reachability-v1.mjs
+          test "$(git hash-object "$model")" = 4c3c7f64d3b6cfba3b3ece4506b33b6c2a4008a1
+          node --version
+          timeout 60s node "$model" > "$RUNNER_TEMP/ticket-reach.out" 2> "$RUNNER_TEMP/ticket-reach.err"
+          test ! -s "$RUNNER_TEMP/ticket-reach.err"
+          cat "$RUNNER_TEMP/ticket-reach.out"
+          cat > "$RUNNER_TEMP/ticket-reach.expected" <<'TRANSCRIPT'
+          MUTANT_DETECTED admit-closed closed admission
+          MUTANT_DETECTED wrap live ticket bound
+          MUTANT_DETECTED stale-capture authenticated identity
+          MUTANT_DETECTED stale-release authenticated identity
+          MUTANT_DETECTED duplicate-release issued identities partition into distinct live and retired tickets
+          MUTANT_DETECTED reopen irreversible closure
+          MUTANT_DETECTED reuse-ticket issued identities partition into distinct live and retired tickets
+          MUTANT_DETECTED lose-retirement issued identities partition into distinct live and retired tickets
+          TICKET_REACHABILITY_PASS {"states":1892,"transitions":127876,"admitted":4926,"retiredDenials":19520,"reuses":220,"closedDrains":1820,"exhaustions":424,"profiles":16,"mutants":8}
+          TRANSCRIPT
+          diff -u "$RUNNER_TEMP/ticket-reach.expected" "$RUNNER_TEMP/ticket-reach.out"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"

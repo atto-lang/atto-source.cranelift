@@ -1,0 +1,11 @@
+# Ordered shutdown publication reference (proposal)
+
+This is a host-neutral finite reference, motivated by Java #3299, not an adopted language contract or an implementation-refinement claim.
+
+Four logical cleanup slots, each with exactly one terminal publication, have stable ordinals 0–3. Outcome zero is success; identities 1–3 represent distinguishable nonfatal failures with identity equality. The model permits all 24 arrival orders for four independent terminal outcomes. A final diagnostic may be constructed only after all four slots are terminal. Scan in logical ordinal order, select the first failure as primary, retain later failures in logical order except those with the identical primary identity, and quarantine iff any slot failed. Duplicate or invalid publication leaves the ledger unchanged. This abstract policy does not require production cleanup stages to run in parallel.
+
+Proof argument for arbitrary finite slot counts: a valid publication changes exactly one previously empty slot; publications to distinct slots commute by pointwise equality. Duplicate publications are no-ops. After all slots are terminal, the vector equals the unique assignment of outcomes independent of arrival order, and deterministic ordinal traversal yields the same diagnostics. This argument assumes stable ordinals and a linearizable once-only publication operation. The executable bounded model checks only four slots and three failure identities, not linearizability, liveness, thread scheduling, cancellation, fatal exceptions, allocation, Java suppression failures, or native AOT.
+
+Reference receipt: `{"vectors":256,"schedules":6144,"prefixes":24576,"duplicateRejections":98304,"invalidRejections":36864,"mutants":{"arrivalOrder":4671,"early":6048,"selfSuppress":3240}}`.
+
+Backend acceptance requires a production adapter with actual lifecycle outcomes, a barrier before observer publication, deterministic primary/suppressed ordering, duplicate rejection, and compiler/runtime execution receipts at the exact tested head. Java, LLVM, Rust, Forge, .NET, Cranelift, Wasm and JS production qualification is NOT_EXECUTED. Do not infer implementation parity from matching oracle bytes or solver output.

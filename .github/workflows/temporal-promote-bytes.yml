@@ -1,0 +1,27 @@
+name: Actual slab byte promotion
+on:
+  pull_request:
+    paths: ['src/actor_slab_temporal_heap.rs','src/actor_slab_heap.rs','verification/actor-slab-temporal-standalone.rs','.github/workflows/temporal-promote-bytes.yml']
+  push:
+    branches: [main]
+    paths: ['src/actor_slab_temporal_heap.rs','src/actor_slab_heap.rs','verification/actor-slab-temporal-standalone.rs','.github/workflows/temporal-promote-bytes.yml']
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
+          rustc --edition=2021 --test -O -C overflow-checks=yes verification/actor-slab-temporal-standalone.rs -o "$RUNNER_TEMP/temporal"
+          timeout 180 "$RUNNER_TEMP/temporal" --nocapture | tee "$RUNNER_TEMP/log"
+          grep -Fx 'PROMOTE_BYTES_PASS success_retry=64 full_denials=64 closed_denials=64 budget_denials=16 empty_denial=1' "$RUNNER_TEMP/log"
+          grep -Fx 'PROMOTION_RACE_PASS competing=64 stop=64' "$RUNNER_TEMP/log"
+          grep -Fx 'PROMOTION_ROLLBACK_PASS post_copy=64 retry=64' "$RUNNER_TEMP/log"
+          git diff --exit-code HEAD --

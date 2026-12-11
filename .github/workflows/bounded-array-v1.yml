@@ -1,0 +1,25 @@
+name: Bounded Array Cranelift host storage
+on:
+  pull_request:
+    paths: ['verification/bounded-array-v1/**','.github/workflows/bounded-array-v1.yml']
+  push:
+    branches: [main]
+    paths: ['verification/bounded-array-v1/**','.github/workflows/bounded-array-v1.yml']
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          cd verification/bounded-array-v1
+          rustc --edition=2024 -D warnings --test bounded_array.rs -o "$RUNNER_TEMP/debug"
+          "$RUNNER_TEMP/debug" --nocapture
+          rustc --edition=2024 -D warnings -O -C overflow-checks=yes --test bounded_array.rs -o "$RUNNER_TEMP/release"
+          "$RUNNER_TEMP/release" --nocapture

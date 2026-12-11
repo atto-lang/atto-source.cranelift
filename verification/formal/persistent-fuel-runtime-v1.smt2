@@ -1,0 +1,37 @@
+; Serialized trusted CooperationBudget arithmetic, not a concurrency or compiler refinement proof.
+(set-logic QF_LIA)
+(declare-const initial Int)
+(declare-const fuel Int)
+(declare-const consumed Int)
+(declare-const work Int)
+(declare-const phase Int)
+(declare-const weight Int)
+(declare-const admission Bool)
+(assert (and (<= 1 initial) (<= initial 100000000)
+             (<= 0 fuel) (<= 0 consumed) (= (+ fuel consumed) initial)
+             (<= 0 work) (<= work consumed) (= phase (mod consumed 128))))
+(define-fun valid () Bool (and (<= 1 weight) (<= weight 128)))
+(define-fun affordable () Bool (<= weight fuel))
+(define-fun room () Bool (<= (+ work weight) 512))
+(define-fun accepted () Bool (and valid affordable (or (not admission) room)))
+(define-fun nf () Int (ite accepted (- fuel weight) fuel))
+(define-fun nc () Int (ite accepted (+ consumed weight) consumed))
+(define-fun nw () Int (ite accepted (+ work weight) work))
+(define-fun np () Int (ite accepted (mod (+ phase weight) 128) phase))
+(define-fun poll () Bool (and accepted (>= (+ phase weight) 128)))
+; Conservation and monotonicity under arbitrary valid state.
+(push)(assert (or (< nf 0) (> nf fuel) (not (= (+ nf nc) initial))))(check-sat)(pop)
+(push)(assert (not (and (<= 0 nw) (<= nw nc) (= np (mod nc 128)))))(check-sat)(pop)
+; All rejected charges are atomic.
+(push)(assert (not accepted))(assert (or (distinct nf fuel) (distinct nc consumed) (distinct nw work) (distinct np phase) poll))(check-sat)(pop)
+; Hard admission cannot overshoot 512, but soft charge is distinct.
+(push)(assert admission)(assert accepted)(assert (> nw 512))(check-sat)(pop)
+; Poll iff total crosses a boundary; reset preserves fuel and phase.
+(push)(assert (distinct poll (> (div nc 128) (div consumed 128))))(check-sat)(pop)
+(push)(assert (not (and (= (+ fuel consumed) initial) (<= 0 0) (<= 0 consumed) (= phase (mod consumed 128)))))(check-sat)(pop)
+; Non-vacuity and mutation witnesses.
+(push)(assert admission)(assert accepted)(assert poll)(check-sat)(pop)
+(push)(assert admission)(assert valid)(assert affordable)(assert (not room))(assert (> weight 0))(check-sat)(pop)
+(push)(assert valid)(assert (not affordable))(assert (< (- fuel weight) 0))(check-sat)(pop)
+(push)(assert (> consumed 0))(assert (> initial fuel))(check-sat)(pop)
+(push)(assert (distinct phase 0))(check-sat)(pop)

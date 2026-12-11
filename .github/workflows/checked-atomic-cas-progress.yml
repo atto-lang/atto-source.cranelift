@@ -1,0 +1,35 @@
+name: Checked atomic conditional CAS progress (reference only)
+on:
+  pull_request:
+    paths: ['formal/checked_atomic_cas_progress.smt2','formal/replay_checked_atomic_cas_progress.sh','.github/workflows/checked-atomic-cas-progress.yml']
+  push:
+    branches: [main]
+    paths: ['formal/checked_atomic_cas_progress.smt2','formal/replay_checked_atomic_cas_progress.sh','.github/workflows/checked-atomic-cas-progress.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute conditional progress and mutation obligations
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          for src in formal/checked_atomic_cas_progress.smt2 formal/replay_checked_atomic_cas_progress.sh; do
+            test "$(git hash-object "$src")" = "$(git rev-parse "HEAD:$src")"
+          done
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          bash -n formal/replay_checked_atomic_cas_progress.sh
+          bash formal/replay_checked_atomic_cas_progress.sh
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='QUALIFIED_SOURCE_HEAD_TREE %H %T'

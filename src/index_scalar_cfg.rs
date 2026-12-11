@@ -11,14 +11,6 @@ fn name(s: &str) -> bool {
             .is_some_and(|x| x.is_ascii_alphabetic() || x == b'_')
         && b.all(|x| x.is_ascii_alphanumeric() || x == b'_')
 }
-fn unit_path(s: &str) -> bool {
-    s.len() <= 1024
-        && s.ends_with(".atto")
-        && !s.contains(':')
-        && !s.contains('\\')
-        && !s.chars().any(char::is_control)
-        && s.split('/').all(|p| !p.is_empty() && p != "." && p != "..")
-}
 fn ty(t: ScalarType) -> &'static str {
     match t {
         ScalarType::Int => "int",
@@ -251,7 +243,7 @@ impl Builder<'_> {
     }
 }
 pub(crate) fn emit(source: &str, unit: &str) -> Result<String, String> {
-    if !unit_path(unit)
+    if !crate::index_declarations_v1::logical_unit(unit)
         || source.len() > 1024 * 1024
         || source.starts_with('\u{feff}')
         || source.contains('\0')
@@ -376,6 +368,54 @@ mod tests {
         assert!(out.contains(r#""id":"b3","params":[{"id":3,"type":"int"}]"#));
     }
     #[test]
+    fn canonical_prefix_conditional_has_typed_lazy_join() {
+        for flag in ["true", "false"] {
+            let src = format!(
+                "fnc pick(bool enabled,int a,int b): int {{ return if enabled then a else b fi; }} fnc main(): int {{ return pick({flag},42,7); }}"
+            );
+            let out = emit(&src, "src/branch.atto").unwrap();
+            assert_eq!(out, emit(&src, "src/branch.atto").unwrap());
+            assert_eq!(out.matches(r#""op":"branch""#).count(), 1);
+            assert!(out.contains(r#""params":["bool","int","int"]"#));
+            assert!(out.contains(r#""op":"Call","target":"pick""#));
+        }
+        for bad in [
+            "fnc main():int{return if true then 42 else 7;}",
+            "fnc main():int{return if true then 42 fi;}",
+            "fnc main():int{return if 1 then 42 else 7 fi;}",
+            "fnc main():int{return if true then 42 else false fi;}",
+            "fnc main():int{return if true then 42 else missing fi;}",
+        ] {
+            assert!(emit(bad, "src/invalid.atto").is_err(), "{bad}");
+        }
+    }
+    #[test]
+    fn cfg_and_declarations_share_lossless_unit_identity() {
+        for unit in [
+            "logical".to_string(),
+            "main.ores".to_string(),
+            "src/日本😀".to_string(),
+            "src/é".to_string(),
+            "src/e\u{301}".to_string(),
+            "x".repeat(4096),
+            "é".repeat(600),
+        ] {
+            let cfg = emit(CHAIN, &unit).unwrap();
+            let facts = crate::index_declarations_v1::emit(CHAIN, &unit).unwrap();
+            let field = format!(r#""unit":{}"#, q(&unit));
+            assert!(cfg.contains(&field), "{unit}");
+            assert!(facts.contains(&field), "{unit}");
+            assert_eq!(cfg, emit(CHAIN, &unit).unwrap());
+        }
+        for bad in [
+            "", "/a", "a/", "a//b", "a/./b", "a/../b", "a:b", "a\\\\b", "a\u{85}b",
+        ] {
+            assert!(emit(CHAIN, bad).is_err());
+            assert!(crate::index_declarations_v1::emit(CHAIN, bad).is_err());
+        }
+        assert!(emit(CHAIN, &"x".repeat(1048576)).is_err());
+    }
+    #[test]
     fn invalid_and_unsupported_sources_reject() {
         for bad in [
             "fnc main(): int { return missing; }",
@@ -384,12 +424,7 @@ mod tests {
         ] {
             assert!(emit(bad, "main.atto").is_err(), "{bad}");
         }
-        for bad in [
-            "../main.atto",
-            "main.ores",
-            "src//main.atto",
-            "src/a:b.atto",
-        ] {
+        for bad in ["../main.atto", "src//main.atto", "src/a:b.atto"] {
             assert!(emit(CHAIN, bad).is_err(), "{bad}");
         }
     }

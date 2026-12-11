@@ -1,0 +1,53 @@
+; ABSTRACT_DRAIN_RANK_ONLY: nonnegative unbounded integers; sealed inventory.
+; R = frames + queued quantum sum + 2*queued records + active quanta + active flag.
+(set-logic QF_LIA)
+(declare-const f Int)
+(declare-const n Int)
+(declare-const q Int)
+(declare-const k Int)
+(declare-const a Int)
+(declare-const active Int)
+(assert (and (>= f 0) (>= n 0) (>= q 0) (>= k 0) (>= a 0) (<= 0 active 1)))
+(define-fun R () Int (+ f q (* 2 n) a active))
+; Dispatch one queued record with k quanta into an idle active slot.
+(push)
+(assert (and (> n 0) (> f 0) (<= k q) (= a 0) (= active 0)))
+(assert (>= (+ f (- q k) (* 2 (- n 1)) k 1) R))
+(check-sat)
+(pop)
+; A successful or failed returning quantum consumes one credit.
+(push)
+(assert (and (= active 1) (> a 0)))
+(assert (>= (+ f q (* 2 n) (- a 1) active) R))
+(check-sat)
+(pop)
+; Finish active record only after all quanta are exhausted.
+(push)
+(assert (and (= active 1) (= a 0)))
+(assert (>= (+ f q (* 2 n)) R))
+(check-sat)
+(pop)
+; Retire an empty frame in the idle phase.
+(push)
+(assert (and (> f 0) (= a 0) (= active 0)))
+(assert (>= (+ (- f 1) q (* 2 n)) R))
+(check-sat)
+(pop)
+; Nonzero initial rank is necessary for a nonempty inventory.
+(push)
+(assert (= R 0))
+(assert (or (> f 0) (> n 0) (> q 0) (> a 0) (> active 0)))
+(check-sat)
+(pop)
+; Negative control: requeue the same failing quantum indefinitely.
+(push)
+(assert (and (= active 1) (> a 0)))
+(assert (>= (+ f q (* 2 n) a active) R))
+(check-sat)
+(pop)
+; Negative control: undercount dispatch (one rather than two credits).
+(push)
+(assert (and (> n 0) (> f 0) (<= k q) (= a 0) (= active 0)))
+(assert (>= (+ f (- q k) (- n 1) k 1) (+ f q n)))
+(check-sat)
+(pop)

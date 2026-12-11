@@ -1,0 +1,33 @@
+name: Scalar block edge binding reference
+on:
+  pull_request:
+    paths: ['formal/ScalarBlockEdgeBindingReference.mjs', '.github/workflows/scalar-block-edge-binding-reference.yml']
+  push:
+    branches: [main]
+    paths: ['formal/ScalarBlockEdgeBindingReference.mjs', '.github/workflows/scalar-block-edge-binding-reference.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact simultaneous-binding reference
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git hash-object formal/ScalarBlockEdgeBindingReference.mjs)" = 8d79282e7ec47e02c4f99a88db2725627d7e4da2
+          timeout 60s node formal/ScalarBlockEdgeBindingReference.mjs > "$RUNNER_TEMP/edge.out" 2> "$RUNNER_TEMP/edge.err"
+          test ! -s "$RUNNER_TEMP/edge.err"
+          printf '%s\n' '{"cases":1053,"swaps":27,"mutantMismatch":294}' | diff - "$RUNNER_TEMP/edge.out"
+          cat "$RUNNER_TEMP/edge.out"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"

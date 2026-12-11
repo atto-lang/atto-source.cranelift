@@ -1,0 +1,43 @@
+name: Inductive cleanup capture lifecycle
+on:
+  pull_request:
+    paths:
+      - formal/CleanupCaptureLifecycle.smt2
+      - .github/workflows/cleanup-capture-lifecycle.yml
+  push:
+    branches: [main]
+    paths:
+      - formal/CleanupCaptureLifecycle.smt2
+      - .github/workflows/cleanup-capture-lifecycle.yml
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check inductive ledger and unsafe mutation witnesses
+        run: |
+          set -euo pipefail
+          test "$(git hash-object formal/CleanupCaptureLifecycle.smt2)" = ebb888b0540c82833dc9cb501e3c6e54ae885ed6
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          timeout 60s z3 formal/CleanupCaptureLifecycle.smt2 | tee "$RUNNER_TEMP/capture-proof.log"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat unsat unsat unsat unsat unsat unsat sat sat sat sat sat sat sat sat | diff - "$RUNNER_TEMP/capture-proof.log"
+          model=formal/CleanupCaptureLifecycle.smt2
+          check_mutant() {
+            local name="$1" expr="$2" query="$3"
+            sed "$expr" "$model" > "$RUNNER_TEMP/$name.smt2"
+            ! cmp -s "$model" "$RUNNER_TEMP/$name.smt2"
+            timeout 60s z3 "$RUNNER_TEMP/$name.smt2" > "$RUNNER_TEMP/$name.log"
+            test "$(sed -n "${query}p" "$RUNNER_TEMP/$name.log")" = sat
+            echo "CAPTURE_MUTANT_DETECTED $name"
+          }
+          check_mutant denied_move '/^(define-fun nk /s/(and allowed (= op 0))/(= op 0)/' 13
+          check_mutant premature_publish 's/(= op 1) (= p 0) (= k n)/(= op 1) (= p 0)/' 2
+          check_mutant double_drop '/^(define-fun nl /s/(- l 1)/(- l 2)/' 18
+          check_mutant premature_finish 's/(= op 5) (= p 2) (= l 0)/(= op 5) (= p 2)/' 2
+          echo 'CLEANUP_CAPTURE_PASS obligations=14 controls=12 mutations=4'

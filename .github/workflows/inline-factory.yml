@@ -1,0 +1,36 @@
+name: Inline factory scalar returns
+on:
+  pull_request:
+    paths:
+      - 'src/frontend.rs'
+      - 'src/backend.rs'
+      - 'tests/inline-factory/**'
+      - '.github/workflows/inline-factory.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Actual JIT and AOT factory guests
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          git log -1 --format='%H %T'
+          test "$(git hash-object tests/inline-factory/observer.cpp)" = b8dd2cc65786bf84c6a7c226062689a18cb80e28
+          cargo test --locked inline_factory_tests
+          cargo build --locked --bin orescranelift
+          bash tests/inline-factory/qualify.sh target/debug/orescranelift tests/inline-factory
+          curl --fail --silent --show-error --location https://raw.githubusercontent.com/atto-lang/atto-platform-conformance/115a6b2407fea3b7ceadadf811c50766f66d4e70/fixtures/inline-factory-scalar-v1/run-capture-identity.mjs -o "$RUNNER_TEMP/capture-identity.mjs"
+          test "$(git hash-object "$RUNNER_TEMP/capture-identity.mjs")" = bbead9202c9afd48bc9de37dbc3d837133a88790
+          cargo build --locked --bin attoc-cranelift
+          node "$RUNNER_TEMP/capture-identity.mjs" cranelift target/debug/attoc-cranelift
+          git diff --exit-code HEAD --

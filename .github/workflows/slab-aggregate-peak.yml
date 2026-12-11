@@ -1,0 +1,27 @@
+name: Aggregate slab peak budget
+on:
+  pull_request:
+    paths: ['src/actor_slab_heap.rs','verification/actor_slab_allocation_rollback.rs','.github/workflows/slab-aggregate-peak.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  slab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
+          rustc --edition=2021 --test -O -D warnings src/actor_slab_heap.rs -o "$RUNNER_TEMP/slab"
+          "$RUNNER_TEMP/slab"
+          rustc --edition=2021 --test -C overflow-checks=yes -D warnings src/actor_slab_heap.rs -o "$RUNNER_TEMP/checked"
+          "$RUNNER_TEMP/checked"
+          rustc --edition=2021 -O -D warnings verification/actor_slab_allocation_rollback.rs -o "$RUNNER_TEMP/rollback"
+          "$RUNNER_TEMP/rollback"
+          rustc --edition=2021 -C overflow-checks=yes -D warnings verification/actor_slab_allocation_rollback.rs -o "$RUNNER_TEMP/rollback-checked"
+          "$RUNNER_TEMP/rollback-checked"

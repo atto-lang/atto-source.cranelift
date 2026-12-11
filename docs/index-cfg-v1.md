@@ -9,8 +9,7 @@ not/XOR, positional calls and conditional join block arguments are
 supported by the authored adapter. Unsupported short-circuit expressions,
 named reductions, tuples and other forms reject. Explicit exceptional
 edges are not modeled. Source/output <=1 MiB, 65 functions, 16 parameters
-per function, 128 total blocks, 4096 definitions, 16384 uses, 1024 UTF-8
-bytes for the restricted logical .atto unit. No guest dependency added.
+per function, 128 total blocks, 4096 definitions, 16384 uses. Logical units share the lossless UTF-8 declaration identity contract; the overall output budget still applies. No guest dependency added.
 
 Native compiler emission uses signed-overflow instructions for the checked
 arithmetic labels. The adapter and native regression tests are authored

@@ -1,0 +1,36 @@
+name: Formal frame retirement fence
+on:
+  pull_request:
+    paths:
+      - 'formal/FrameRetirementFence.smt2'
+      - '.github/workflows/frame-retirement-fence.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'formal/FrameRetirementFence.smt2'
+      - '.github/workflows/frame-retirement-fence.yml'
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify retirement obligations and negative controls
+        run: |
+          set -euo pipefail
+          test "$(git hash-object formal/FrameRetirementFence.smt2)" = 27fb6a80d867c0ec4e8f1580d7e4fab8e573c75b
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          timeout 60s z3 formal/FrameRetirementFence.smt2 | tee "$RUNNER_TEMP/retirement.log"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat sat sat | diff - "$RUNNER_TEMP/retirement.log"
+          for slot in 'np:0' 'nc:1'; do
+            IFS=: read -r field op <<< "$slot"
+            mutant="$RUNNER_TEMP/reuse-$field.smt2"
+            sed "/^(define-fun $field /s/(= op $op)) next/(= op $op)) (- next 1)/" formal/FrameRetirementFence.smt2 > "$mutant"
+            timeout 60s z3 "$mutant" > "$mutant.log"
+            printf '%s\n' sat sat | diff - <(sed -n '8,9p' "$mutant.log")
+          done

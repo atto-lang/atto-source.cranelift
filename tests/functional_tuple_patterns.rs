@@ -205,8 +205,17 @@ fn shared_tuple_native_and_boundaries() {
     let source = "pub fnc main(): int { return (5,8) |> |(a,b)| -> a+b; }\n";
     for mode in ["emit-object", "isolate"] {
         let out = run_cases(compiler, &dir, mode, "no-fallback", source);
-        assert_eq!(out.status.code(), Some(1));
-        assert!(out.stdout.is_empty());
+        assert_eq!(out.status.code(), Some(1), "{mode}: {out:?}");
+        assert!(out.stdout.is_empty(), "{mode}: {out:?}");
+        let expected = if mode == "emit-object" {
+            "E_LINK_MODE_UNSUPPORTED"
+        } else {
+            "E_LINK_ISOLATE_UNSUPPORTED"
+        };
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(expected),
+            "{mode}: {out:?}"
+        );
     }
     println!(
         "CRANELIFT_TUPLE_NATIVE_PASS 13 shared + 3 additional positive + 30 rejection + 2 overflow + 2 no-fallback controls"

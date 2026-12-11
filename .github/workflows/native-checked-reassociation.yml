@@ -1,0 +1,30 @@
+name: Native checked addition reassociation differential
+on:
+  pull_request:
+    paths: ['src/**', 'Cargo.toml', 'Cargo.lock', 'tests/checked_i64_reassociation.rs', '.github/workflows/native-checked-reassociation.yml']
+  push:
+    branches: [main]
+    paths: ['src/**', 'Cargo.toml', 'Cargo.lock', 'tests/checked_i64_reassociation.rs', '.github/workflows/native-checked-reassociation.yml']
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          components: rustfmt
+      - name: Execute actual compiler and compare full-width checked outcomes
+        run: |
+          set -euo pipefail
+          ulimit -c 0
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object tests/checked_i64_reassociation.rs)" = 966dedd89aec71861204e40c1d471d8de840158e
+          rustfmt --edition 2021 --check tests/checked_i64_reassociation.rs
+          cargo test --locked --test checked_i64_reassociation -- --nocapture | tee "$RUNNER_TEMP/native.log"
+          grep -Fx 'CRANELIFT_REASSOCIATION_PASS cases=250 returns=150 traps=100 distinct=18' "$RUNNER_TEMP/native.log"
+          git diff --exit-code HEAD --

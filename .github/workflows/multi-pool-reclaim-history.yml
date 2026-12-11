@@ -1,0 +1,29 @@
+name: Actual bounded Loom reclaim history
+on:
+  pull_request:
+    paths: ['src/multi_pool_reservation_ledger_v1.rs', 'verification/multi-pool-ledger-loom/**', '.github/workflows/multi-pool-reclaim-history.yml']
+  push:
+    branches: [main]
+    paths: ['src/multi_pool_reservation_ledger_v1.rs', 'verification/multi-pool-ledger-loom/**', '.github/workflows/multi-pool-reclaim-history.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  loom:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute actual ledger with independent bounded history oracle
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          unset LOOM_MAX_PREEMPTIONS LOOM_MAX_BRANCHES LOOM_MAX_PERMUTATIONS LOOM_MAX_DURATION LOOM_CHECKPOINT_FILE
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/target"
+          timeout 300 cargo test --locked --manifest-path verification/multi-pool-ledger-loom/Cargo.toml --test reclaim_history -- --nocapture | tee "$RUNNER_TEMP/receipt"
+          grep -F '5 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/receipt"
+          git diff --exit-code HEAD --

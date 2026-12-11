@@ -1,0 +1,63 @@
+name: Transactional child ownership reference
+on:
+  pull_request:
+    paths: ['formal/TransactionalChildOwnership.smt2', '.github/workflows/transactional-child-ownership.yml']
+  push:
+    branches: [main]
+    paths: ['formal/TransactionalChildOwnership.smt2', '.github/workflows/transactional-child-ownership.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exact abstract proof and actual formula mutations
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          model=formal/TransactionalChildOwnership.smt2
+          test "$(git hash-object "$model")" = "$(git rev-parse "HEAD:$model")"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          python3 -I - <<'PY'
+          from pathlib import Path
+          import subprocess
+          data = Path("formal/TransactionalChildOwnership.smt2").read_bytes()
+          def solve(source):
+              p = subprocess.run(["z3","-in","-smt2"], input=source, capture_output=True, timeout=60, check=True)
+              result = p.stdout.decode().splitlines()
+              if p.stderr or len(result) != 17 or any(x not in ("sat","unsat") for x in result):
+                  raise SystemExit(repr(p.stderr) + repr(result))
+              return result
+          baseline = solve(data)
+          if baseline != ["unsat"] * 12 + ["sat"] * 5:
+              raise SystemExit("unexpected baseline: " + repr(baseline))
+          print("baseline", " ".join(baseline))
+          mutants = [
+              ("missing_rollback", b"(ite committed stagedLife false)", b"stagedLife", (2,8)),
+              ("detach_before_commit", b"(and adopt (not committed))", b"false", (2,8,9)),
+              ("notify_before_commit", b"(define-fun notice () Bool (and adopt committed observer (= oldOther 0)))", b"(define-fun notice () Bool (and adopt observer (= oldOther 0)))", (2,6)),
+              ("publish_before_reason", b"(and reasonReady (distinct failure 1))", b"(distinct failure 1)", (5,11)),
+          ]
+          for name, old, new, queries in mutants:
+              if data.count(old) != 1:
+                  raise SystemExit(name + ": mutation site not unique")
+              result = solve(data.replace(old,new,1))
+              if any(baseline[q-1] != "unsat" or result[q-1] != "sat" for q in queries):
+                  raise SystemExit(name + ": mutation not detected: " + repr(result))
+              print("OWNERSHIP_MUTANT_DETECTED", name, " ".join(result))
+          print("TRANSACTIONAL_CHILD_OWNERSHIP_PASS obligations=12 controls=5 mutations=4 transcripts=85")
+          PY
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'

@@ -1,0 +1,24 @@
+name: Shared-return full-width host lifetime parity
+on:
+  pull_request:
+    paths: ['src/lifetime_regions_v1.rs','verification/lifetime_shared_return_exhaustive.rs','verification/check-shared-return-full-width.sh','.github/workflows/shared-return-full-width.yml','rust-toolchain*']
+  push:
+    branches: [main]
+    paths: ['src/lifetime_regions_v1.rs','verification/lifetime_shared_return_exhaustive.rs','verification/check-shared-return-full-width.sh','.github/workflows/shared-return-full-width.yml','rust-toolchain*']
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          bash verification/check-shared-return-full-width.sh
+          git diff --exit-code HEAD --
