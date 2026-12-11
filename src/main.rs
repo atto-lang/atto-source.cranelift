@@ -643,10 +643,11 @@ fn run() -> Result<(), String> {
         // Closed standalone graphs may use the same fully validated object
         // emitter as conditional-return graphs. Imported graphs remain separate.
         if mode == "emit-object" {
-            // Preserve the source-level tuple/named actual admission boundary.
-            if source_tuple_or_named && functional_pipelines::requires_tuple_lowering(&functions) {
+            // Named scalar calls share the checked binder/emitter with JIT.
+            // Retain the existing source tuple/pattern AOT boundary.
+            if source_tuple_or_named && functional_pipelines::contains_tuple_for_aot(&functions) {
                 return Err(
-                    "E_LINK_MODE_UNSUPPORTED: tuple/named actual AOT is not qualified".into(),
+                    "E_LINK_MODE_UNSUPPORTED: tuple AOT is not qualified".into(),
                 );
             }
             let object = linked_native::emit_closed_object(&functions)?;

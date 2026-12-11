@@ -163,7 +163,7 @@ fn lex(text: &str) -> Result<Vec<String>, String> {
     tokens.push("<eof>".into());
     Ok(tokens)
 }
-pub(crate) const LINKED_MAX_ARITY: usize = 8;
+pub(crate) const LINKED_MAX_ARITY: usize = 12;
 // Temporary control-flow tree. The source parser admits only returns and
 // restricted scalar conditional statements and function-level integer rebindings.
 // No branch-local assignments, addressable storage or effects.
