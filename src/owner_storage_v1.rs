@@ -420,3 +420,61 @@ mod tests {
         assert_eq!(owner.len(), 1);
     }
 }
+
+// Bounded model checking of the actual write lease methods. No copy of
+// production operations and no allocator or scheduler stub.
+#[cfg(kani)]
+mod kani_write_lease {
+    use super::*;
+
+    #[kani::proof]
+    #[kani::unwind(12)]
+    fn actual_write_lease_i64() {
+        let prior = kani::any::<i64>();
+        let next = kani::any::<i64>();
+        let mut bytes = prior.to_le_bytes();
+        let mut lease = WriteLease { bytes: &mut bytes, kind: ScalarField::I64, thread_bound: PhantomData };
+        assert_eq!(lease.read(), Value::I64(prior));
+        assert_eq!(lease.write(Value::Bool(kani::any())), Err(Error::Kind));
+        assert_eq!(lease.read(), Value::I64(prior));
+        assert_eq!(lease.write(Value::F64Bits(kani::any())), Err(Error::Kind));
+        assert_eq!(lease.read(), Value::I64(prior));
+        assert_eq!(lease.write(Value::I64(next)), Ok(()));
+        assert_eq!(lease.read(), Value::I64(next));
+        assert_eq!(bytes, next.to_le_bytes());
+    }
+
+    #[kani::proof]
+    #[kani::unwind(12)]
+    fn actual_write_lease_bool() {
+        let prior = kani::any::<bool>();
+        let next = kani::any::<bool>();
+        let mut bytes = [u8::from(prior)];
+        let mut lease = WriteLease { bytes: &mut bytes, kind: ScalarField::Bool, thread_bound: PhantomData };
+        assert_eq!(lease.read(), Value::Bool(prior));
+        assert_eq!(lease.write(Value::I64(kani::any())), Err(Error::Kind));
+        assert_eq!(lease.read(), Value::Bool(prior));
+        assert_eq!(lease.write(Value::F64Bits(kani::any())), Err(Error::Kind));
+        assert_eq!(lease.read(), Value::Bool(prior));
+        assert_eq!(lease.write(Value::Bool(next)), Ok(()));
+        assert_eq!(lease.read(), Value::Bool(next));
+        assert_eq!(bytes, [u8::from(next)]);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(12)]
+    fn actual_write_lease_f64_bits() {
+        let prior = kani::any::<u64>();
+        let next = kani::any::<u64>();
+        let mut bytes = prior.to_le_bytes();
+        let mut lease = WriteLease { bytes: &mut bytes, kind: ScalarField::F64, thread_bound: PhantomData };
+        assert_eq!(lease.read(), Value::F64Bits(prior));
+        assert_eq!(lease.write(Value::I64(kani::any())), Err(Error::Kind));
+        assert_eq!(lease.read(), Value::F64Bits(prior));
+        assert_eq!(lease.write(Value::Bool(kani::any())), Err(Error::Kind));
+        assert_eq!(lease.read(), Value::F64Bits(prior));
+        assert_eq!(lease.write(Value::F64Bits(next)), Ok(()));
+        assert_eq!(lease.read(), Value::F64Bits(next));
+        assert_eq!(bytes, next.to_le_bytes());
+    }
+}
