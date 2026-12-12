@@ -25,7 +25,9 @@ impl Default for ActorTerminalDrainGate {
 
 impl ActorTerminalDrainGate {
     pub const fn new() -> Self {
-        Self { phase: Phase::Waiting }
+        Self {
+            phase: Phase::Waiting,
+        }
     }
 
     pub const fn phase(&self) -> Phase {
