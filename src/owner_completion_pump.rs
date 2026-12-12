@@ -135,10 +135,14 @@ impl OwnerCompletionPump {
     }
     pub fn run_one(&self, timeout: Duration, consume: impl FnOnce(u64)) -> Result<Outcome, Error> {
         if thread::current().id() != self.owner { return Ok(Outcome::Foreign); }
-        let s = self.state.lock().map_err(|_| Error::Poisoned)?;
+        let mut s = self.state.lock().map_err(|_| Error::Poisoned)?;
         if s.active { return Ok(Outcome::Busy); }
-        let (mut s, _) = self.changed.wait_timeout_while(s, timeout,
-            |s| s.queued == 0 && !(s.sealed && s.live == 0)).map_err(|_| Error::Poisoned)?;
+        // The predicate and claim use one lock. An immediate outcome must
+        // not enter the timed wait (in particular with a huge timeout).
+        if s.queued == 0 && !(s.sealed && s.live == 0) && !timeout.is_zero() {
+            (s, _) = self.changed.wait_timeout_while(s, timeout,
+                |s| s.queued == 0 && !(s.sealed && s.live == 0)).map_err(|_| Error::Poisoned)?;
+        }
         if s.queued == 0 {
             return Ok(if s.sealed && s.live == 0 { Outcome::Drained } else { Outcome::Timeout });
         }
