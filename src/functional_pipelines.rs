@@ -97,8 +97,8 @@ impl Raw {
         match self {
             Self::Tuple(_) | Self::TuplePattern(_, _, _) => true,
             Self::NamedActual(_, v) => v.contains_tuple_for_aot(),
-            Self::Literal(_) | Self::Bool(_) | Self::Name(_) => false,
-            Self::Not(v) => v.contains_tuple_for_aot(),
+            Self::Literal(_) | Self::Bool(_) | Self::Name(_) | Self::Text(_) => false,
+            Self::Not(v) | Self::Typed(_, v) => v.contains_tuple_for_aot(),
             Self::Add(a, b)
             | Self::Sub(a, b)
             | Self::Mul(a, b)
@@ -114,7 +114,7 @@ impl Raw {
             | Self::And(a, b)
             | Self::Or(a, b)
             | Self::Xor(a, b) => a.contains_tuple_for_aot() || b.contains_tuple_for_aot(),
-            Self::If(c, y, n) => {
+            Self::If(c, y, n) | Self::ReplaceLiteral(c, y, n) => {
                 c.contains_tuple_for_aot()
                     || y.contains_tuple_for_aot()
                     || n.contains_tuple_for_aot()
@@ -175,7 +175,7 @@ fn has_named_integer_intrinsic(expr: &Raw) -> bool {
             matches!(name.as_str(), "Integer.rem" | "Integer.mod" | "Integer.bitXor")
                 || args.iter().any(has_named_integer_intrinsic)
         }
-        Raw::Not(v) | Raw::NamedActual(_, v) => has_named_integer_intrinsic(v),
+        Raw::Not(v) | Raw::NamedActual(_, v) | Raw::Typed(_, v) => has_named_integer_intrinsic(v),
         Raw::Add(a, b)
         | Raw::Sub(a, b)
         | Raw::Mul(a, b)
@@ -191,7 +191,7 @@ fn has_named_integer_intrinsic(expr: &Raw) -> bool {
         | Raw::And(a, b)
         | Raw::Or(a, b)
         | Raw::Xor(a, b) => has_named_integer_intrinsic(a) || has_named_integer_intrinsic(b),
-        Raw::If(c, y, n) => {
+        Raw::If(c, y, n) | Raw::ReplaceLiteral(c, y, n) => {
             has_named_integer_intrinsic(c)
                 || has_named_integer_intrinsic(y)
                 || has_named_integer_intrinsic(n)
@@ -200,7 +200,7 @@ fn has_named_integer_intrinsic(expr: &Raw) -> bool {
         Raw::TuplePattern(values, _, body) => {
             values.iter().any(has_named_integer_intrinsic) || has_named_integer_intrinsic(body)
         }
-        Raw::Literal(_) | Raw::Bool(_) | Raw::Name(_) => false,
+        Raw::Literal(_) | Raw::Bool(_) | Raw::Name(_) | Raw::Text(_) => false,
     }
 }
 
