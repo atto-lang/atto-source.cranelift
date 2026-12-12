@@ -1,0 +1,72 @@
+; Packed 61-bit generation + 3-bit phase encoding, matching standalone C++ reference.
+; Pure bitvector model; no proof of memory ordering or actual scheduler implementation.
+(set-logic QF_BV)
+(define-fun pack ((g (_ BitVec 61)) (p (_ BitVec 3))) (_ BitVec 64) (concat g p))
+(define-fun gen ((s (_ BitVec 64))) (_ BitVec 61) ((_ extract 63 3) s))
+(define-fun phase ((s (_ BitVec 64))) (_ BitVec 3) ((_ extract 2 0) s))
+(define-fun valid ((s (_ BitVec 64))) Bool (and (not (= (gen s) (_ bv0 61))) (not (= (phase s) #b111))))
+(define-fun terminal ((p (_ BitVec 3))) Bool (or (= p #b100) (= p #b101)))
+(define-fun can-recycle ((s (_ BitVec 64)) (t (_ BitVec 61))) Bool (and (valid s) (= (gen s) t) (terminal (phase s)) (not (= t (bvnot (_ bv0 61))))))
+(define-fun next ((s (_ BitVec 64)) (t (_ BitVec 61))) (_ BitVec 64) (ite (can-recycle s t) (pack (bvadd t (_ bv1 61)) #b110) s))
+(declare-const g (_ BitVec 61))
+(declare-const p (_ BitVec 3))
+(declare-const s (_ BitVec 64))
+(declare-const t (_ BitVec 61))
+; 1 roundtrip
+(push)
+(assert (or (not (= (gen (pack g p)) g)) (not (= (phase (pack g p)) p))))
+(check-sat)
+(pop)
+; 2 valid input yields valid result
+(push)
+(assert (valid s)) (assert (not (valid (next s t))))
+(check-sat)
+(pop)
+; 3 generation strictly advances on accepted recycle
+(push)
+(assert (can-recycle s t)) (assert (not (bvugt (gen (next s t)) (gen s))))
+(check-sat)
+(pop)
+; 4 stale handle cannot change state
+(push)
+(assert (not (= t (gen s)))) (assert (not (= (next s t) s)))
+(check-sat)
+(pop)
+; 5 closing or initializing cannot recycle
+(push)
+(assert (or (= (phase s) #b010) (= (phase s) #b011) (= (phase s) #b110)))
+(assert (can-recycle s t))
+(check-sat)
+(pop)
+; 6 exhausted generation cannot recycle
+(push)
+(assert (= (gen s) (bvnot (_ bv0 61)))) (assert (can-recycle s t))
+(check-sat)
+(pop)
+; 7 successful recycle enters initializing, not active
+(push)
+(assert (can-recycle s t)) (assert (not (= (phase (next s t)) #b110)))
+(check-sat)
+(pop)
+; 8 rejected request preserves all bits
+(push)
+(assert (not (can-recycle s t))) (assert (not (= (next s t) s)))
+(check-sat)
+(pop)
+; 9 mutant: wrap on exhausted generation
+(push)
+(assert (= g (bvnot (_ bv0 61)))) (assert (not (valid (pack (bvadd g (_ bv1 61)) #b110))))
+(check-sat)
+(pop)
+; 10 mutant: closing admitted as terminal
+(push)
+(assert (valid s)) (assert (= (phase s) #b010)) (assert (= (gen s) t))
+(assert (not (= t (bvnot (_ bv0 61))))) (assert (not (can-recycle s t)))
+(check-sat)
+(pop)
+; 11 mutant: generation-blind recycle
+(push)
+(assert (valid s)) (assert (terminal (phase s))) (assert (not (= t (gen s))))
+(assert (not (= (gen s) (bvnot (_ bv0 61))))) (assert (not (can-recycle s t)))
+(check-sat)
+(pop)
