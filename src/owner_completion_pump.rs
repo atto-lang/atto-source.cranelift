@@ -122,6 +122,11 @@ impl OwnerCompletionPump {
         self.changed.notify_one();
         Ok(())
     }
+    /// Stable logical ledger predicate, not physical I/O retirement.
+    pub fn sealed_and_drained(&self) -> Result<bool, Error> {
+        let s = self.state.lock().map_err(|_| Error::Poisoned)?;
+        Ok(s.sealed && s.live == 0 && !s.active)
+    }
     // Advisory owner-only availability, not an execution lease.
     pub fn can_dispatch_here(&self) -> Result<bool, Error> {
         if thread::current().id() != self.owner { return Ok(false); }
@@ -371,4 +376,78 @@ mod tests {
         println!("RUST_OWNER_DIFFERENTIAL_PASS decisions=65536 scenarios=128");
     }
 
+}
+
+#[cfg(test)]
+mod seal_parity_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    #[test]
+    fn seal_conserves_all_accepted_work() {
+        let p = OwnerCompletionPump::new(1).unwrap();
+        assert!(!p.sealed_and_drained().unwrap());
+        let ticket = p.reserve().unwrap().unwrap();
+        p.seal().unwrap();
+        assert!(!p.sealed_and_drained().unwrap());
+        assert!(p.reserve().unwrap().is_none());
+        assert!(p.complete(&ticket,42).unwrap());
+        assert!(!p.sealed_and_drained().unwrap());
+        assert_eq!(p.run_one(Duration::ZERO, |v| {
+            assert_eq!(v,42);
+            assert!(!p.sealed_and_drained().unwrap());
+        }).unwrap(),Outcome::Ran);
+        assert!(p.sealed_and_drained().unwrap());
+        for _ in 0..128 {
+            let p = OwnerCompletionPump::new(8).unwrap();
+            let anchor=p.reserve().unwrap().unwrap();
+            let go=AtomicBool::new(false);
+            let accepted=AtomicUsize::new(0);
+            let cancelled=AtomicUsize::new(0);
+            let published=AtomicUsize::new(0);
+            let expected=std::array::from_fn::<_,17,_>(|_|AtomicBool::new(false));
+            thread::scope(|s|{
+                for id in 0..2 {
+                    let (p,go,accepted,cancelled,published,expected)=(&p,&go,&accepted,&cancelled,&published,&expected);
+                    s.spawn(move || {
+                        while !go.load(Ordering::Acquire) {thread::yield_now();}
+                        for i in 0..8 {
+                            if let Some(t)=p.reserve().unwrap(){
+                                accepted.fetch_add(1,Ordering::Relaxed);
+                                if i%2==0 {
+                                    assert!(p.cancel(&t).unwrap());
+                                    cancelled.fetch_add(1,Ordering::Relaxed);
+                                } else {
+                                    let value=1+id*8+i;
+                                    assert!(p.complete(&t,value as u64).unwrap());
+                                    expected[value].store(true,Ordering::Relaxed);
+                                    published.fetch_add(1,Ordering::Relaxed);
+                                }
+                            }
+                        }
+                    });
+                }
+                s.spawn(||{while !go.load(Ordering::Acquire){thread::yield_now();}p.seal().unwrap();});
+                go.store(true,Ordering::Release);
+            });
+            assert!(!p.sealed_and_drained().unwrap());
+            assert!(p.reserve().unwrap().is_none());
+            assert!(p.complete(&anchor,0).unwrap());
+            expected[0].store(true,Ordering::Relaxed);
+            let mut seen=[false;17];
+            let mut received=0;
+            while p.run_one(Duration::ZERO, |v| {
+                let i=v as usize;
+                assert!(i<17 && expected[i].load(Ordering::Relaxed) && !seen[i]);
+                assert!(!p.sealed_and_drained().unwrap());
+                seen[i]=true;
+            }).unwrap()==Outcome::Ran {received+=1;}
+            assert_eq!(seen,expected.map(|b|b.into_inner()));
+            assert_eq!(received,published.load(Ordering::Relaxed)+1);
+            assert_eq!(accepted.load(Ordering::Relaxed),cancelled.load(Ordering::Relaxed)+published.load(Ordering::Relaxed));
+            assert!(p.sealed_and_drained().unwrap());
+            assert!(!p.cancel(&anchor).unwrap());
+            p.seal().unwrap();
+            assert!(p.sealed_and_drained().unwrap());
+        }
+    }
 }
