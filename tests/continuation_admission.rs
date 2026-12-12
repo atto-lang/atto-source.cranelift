@@ -110,6 +110,21 @@ fn awaited_words_inside_comments_do_not_block_scalar_guest_execution() {
 }
 
 #[test]
+fn mutex_waits_require_a_scheduler_in_every_compiler_mode() {
+    let source = "pub suspends fnc main(): int {
+        val lock = new Mutex<Buffer<Envelope<int>>>(0);
+        using await lock.lock_async() as lease { return 42; }
+    }";
+    for mode in MODES {
+        let out = run(mode, source);
+        assert_eq!(out.status.code(), Some(1), "{mode}: unsupported mutex wait");
+        assert!(out.stdout.is_empty(), "{mode}: emitted an artifact");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("E_LOCK_UNSUPPORTED"), "{mode}: {err}");
+    }
+}
+
+#[test]
 fn exact_mixed_counted_sources_and_contextual_headers_fail_closed() {
     let sources = [
         include_str!("fixtures/select-source-v2/counted-distinct-alias-projection.atto"),
