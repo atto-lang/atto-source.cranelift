@@ -138,3 +138,51 @@ mod production_order_refinement {
         println!("PRODUCTION_ORDER_REFINEMENT cases=65536 accepted={accepted} fallback={fallback} rejected={rejected}");
     }
 }
+
+#[cfg(test)]
+mod production_order_five_vertices {
+    use super::*;
+    #[test]
+    fn exhaustive_five_vertex_no_entry_edge_correspondence() {
+        let names=["a","b","c","d","main"];
+        let (mut admitted,mut fallback,mut denied)=(0u32,0u32,0u32);
+        for bits in 0u32..(1<<20) {
+            let mut graph=[[false;5];5];
+            let mut decls=BTreeMap::new();
+            for i in 0..5 {
+                let mut calls=BTreeSet::new();
+                for j in 0..4 {
+                    graph[i][j]=bits&(1<<(4*i+j))!=0;
+                    if graph[i][j] {calls.insert(names[j]);}
+                }
+                decls.insert(names[i],Decl{source:names[i],calls,params:BTreeSet::new()});
+            }
+            // Independent bitset closure, with no production ordering logic.
+            let mut closure=[0u8;5];
+            for i in 0..5 {for j in 0..5 {if graph[i][j] {closure[i]|=1<<j;}}}
+            for k in 0..5 {for i in 0..5 {if closure[i]&(1<<k)!=0 {closure[i]|=closure[k];}}}
+            let result=order(&decls);
+            if closure[4]&15!=15 {
+                assert!(matches!(result,Ok(None)),"unreachable graph {bits}");fallback+=1;
+            } else if (0..5).any(|i|closure[i]&(1<<i)!=0) {
+                assert!(result.is_err(),"cycle {bits}");denied+=1;
+            } else {
+                let text=result.unwrap().unwrap();
+                let sequence:Vec<_>=text.lines().collect();
+                assert_eq!(sequence.len(),5);
+                let mut rank=[usize::MAX;5];
+                for (pos,name) in sequence.iter().enumerate() {
+                    let i=names.iter().position(|n|n==name).unwrap();
+                    assert_eq!(rank[i],usize::MAX);
+                    rank[i]=pos;
+                }
+                assert_eq!(rank[4],4);
+                for i in 0..5 {for j in 0..5 {if graph[i][j] {assert!(rank[j]<rank[i],"order {bits}");}}}
+                admitted+=1;
+            }
+        }
+        assert_eq!(admitted+fallback+denied,1048576);
+        assert!(admitted>0&&fallback>0&&denied>0);
+        println!("PRODUCTION_ORDER_FIVE cases=1048576 admitted={admitted} fallback={fallback} denied={denied}");
+    }
+}

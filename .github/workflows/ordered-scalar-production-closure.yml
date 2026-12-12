@@ -15,6 +15,12 @@ jobs:
       - name: Run production graph correspondence and native regression
         run: |
           set -euo pipefail
+          test "$(git rev-parse HEAD)" = '${{ github.event.pull_request.head.sha }}'
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
           cargo test --locked --lib production_order_refinement:: -- --nocapture | tee "$RUNNER_TEMP/order.log"
           grep -E '^PRODUCTION_ORDER_REFINEMENT cases=65536 accepted=[0-9]+ fallback=[0-9]+ rejected=[0-9]+$' "$RUNNER_TEMP/order.log"
+          cargo test --locked --release --lib production_order_five_vertices:: -- --nocapture | tee "$RUNNER_TEMP/five.log"
+          grep -E '^PRODUCTION_ORDER_FIVE cases=1048576 admitted=[0-9]+ fallback=[0-9]+ denied=[0-9]+
+          cargo test --locked --lib shared_scalar_call_order_native_incremental -- --nocapture
+ "$RUNNER_TEMP/five.log"
           cargo test --locked --lib shared_scalar_call_order_native_incremental -- --nocapture
