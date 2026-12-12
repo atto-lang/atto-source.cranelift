@@ -1,0 +1,36 @@
+name: Wrapper order trace formal proof
+on:
+  pull_request:
+    paths:
+      - 'formal/WrapperOrderTrace.smt2'
+      - '.github/workflows/wrapper-order-trace.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Replay exact-head model
+        env:
+          SOURCE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_HEAD"
+          test -z "$(git status --porcelain)"
+          echo "SOURCE_HEAD_TREE $(git rev-parse HEAD) $(git rev-parse 'HEAD^{tree}')"
+          test "$(git hash-object formal/WrapperOrderTrace.smt2)" = c324ab6c455a096ea6bd137f0b7402763d9faccc
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          timeout 60s z3 -smt2 formal/WrapperOrderTrace.smt2 > "$RUNNER_TEMP/wrapper-proof.out" 2> "$RUNNER_TEMP/wrapper-proof.err"
+          test ! -s "$RUNNER_TEMP/wrapper-proof.err"
+          cat "$RUNNER_TEMP/wrapper-proof.out"
+          printf '%s\n' unsat unsat unsat unsat unsat sat sat sat sat sat | diff - "$RUNNER_TEMP/wrapper-proof.out"
+          test -z "$(git status --porcelain)"
+          echo 'WRAPPER_TRACE_PROOF_PASS abstract_unsat=5 witness_sat=5 actual_compiler=NOT_EXECUTED'
