@@ -933,6 +933,17 @@ fn main() {
     {
         std::process::exit(portable_jsonl(&args));
     }
+    // The launcher requests a check-only operation with the default runtime
+    // policy. Reuse the existing bounded portable checker, not JIT execution.
+    if args.first().is_some_and(|a| a == "--permission-check=runtime") {
+        if args.len() != 3 || args[1] != "--check" || args[2].to_string_lossy().starts_with('-') {
+            eprintln!("E_ARGS: check transport requires exactly one .atto source");
+            std::process::exit(2);
+        }
+        let mut portable_args = args;
+        portable_args[0] = "--diagnostic-format=jsonl".into();
+        std::process::exit(portable_jsonl(&portable_args));
+    }
     if let Err(e) = run() {
         eprintln!("orescranelift: {e}");
         std::process::exit(1);
