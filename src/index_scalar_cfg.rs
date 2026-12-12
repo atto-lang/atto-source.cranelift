@@ -15,6 +15,7 @@ fn ty(t: ScalarType) -> &'static str {
     match t {
         ScalarType::Int => "int",
         ScalarType::Bool => "bool",
+        ScalarType::Text => "String",
     }
 }
 const RECEIPT_BYTE_LIMIT: usize = 1_048_576;

@@ -17,7 +17,9 @@ pub(super) fn emit_closed_object_with_arity(
     // precedes target setup and emission, including unreachable helpers.
     // The fixed native object ABI has four i64 argument slots. The JIT
     // and imported-module validator still requires a zero-argument main.
-    validate_direct_calls_with_entry(program, true, cap)?;
+    if validate_linked_graph(program, true, cap)?.1 {
+        return Err("E_LINK_TEXT_HOST_REQUIRED".into());
+    }
     if program.iter().any(|f| f.name == NAMED_STAGE) {
         return Err("E_LINK_AOT_NAMED_STAGE_UNSUPPORTED".into());
     }
@@ -59,7 +61,7 @@ pub(super) fn emit_closed_object_with_arity(
         signatures.insert(function.name.clone(), sig);
     }
     for function in program {
-        let mut ctx = prepare_function(&mut module, program, function, &ids, &signatures)?;
+        let mut ctx = prepare_function(&mut module, program, function, &ids, &signatures, None)?;
         module
             .define_function(ids[&function.name], &mut ctx)
             .map_err(|e| format!("E_LINK_AOT_DEFINE {e}"))?;

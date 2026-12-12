@@ -140,6 +140,196 @@ fn two_modern_import_spelling_guests_compile_to_real_native_clif_and_run() {
 }
 
 #[test]
+fn qualified_module_calls_use_the_selected_modules_own_native_helpers() {
+    let project = Project::new();
+    project.write(
+        "src/lib/math.atto",
+        "define pub module math as\n\
+           pub fnc step(int n): int { return increment(n); }\n\
+           fnc increment(int n): int { return Integer.rem(n, 100) + 1; }\n\
+         end\n",
+    );
+    project.write(
+        "src/lib/other.atto",
+        "define pub module math as\n\
+           pub fnc step(int n): int { return increment(n); }\n\
+           fnc increment(int n): int { return n + 2; }\n\
+         end\n",
+    );
+    let entry = project.write(
+        "src/qualified.atto",
+        "import module math as one from \"./lib/math.atto\";\n\
+         import module math as two from \"+src/lib/other.atto\";\n\
+         fnc increment(int n): int { return n + 100; }\n\
+         pub fnc main(): int { return two.step(one.step(n: 139)); }\n",
+    );
+    for mode in ["check", "ir", "run"] {
+        let output = invoke(mode, &entry);
+        assert!(
+            output.status.success(),
+            "{mode}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.stderr.is_empty());
+        match mode {
+            "check" => assert!(output.stdout.is_empty()),
+            "ir" => assert_eq!(
+                String::from_utf8_lossy(&output.stdout).matches("call ").count(),
+                4
+            ),
+            "run" => assert_eq!(output.stdout, b"42\n"),
+            _ => unreachable!(),
+        }
+    }
+}
+
+#[test]
+fn canonical_package_resolves_local_modules_within_declared_source_roots() {
+    let project = Project::new();
+    project.write(
+        ".atto.pkg.toml",
+        r#"
+            schema_version = "1"
+            [project]
+            name = "package-test"
+            root = "."
+            [source]
+            roots = ["src", "verification"]
+            import_paths = []
+        "#,
+    );
+    project.write(
+        "src/value.atto",
+        "define pub module value as pub fnc answer(): int { return 42; } end",
+    );
+    project.write(
+        "src/value.ores",
+        "define pub module value as pub fnc answer(): int { return 0; } end",
+    );
+    project.write(
+        "elsewhere/value.atto",
+        "define pub module value as pub fnc answer(): int { return 0; } end",
+    );
+    for spec in ["../src/value", "+/src/value.atto"] {
+        let file = if spec.starts_with("..") { "relative" } else { "root" };
+        let entry = project.write(
+            &format!("verification/{file}.atto"),
+            &format!("import module value from \"{spec}\";\npub fnc main(): int {{ return value.answer(); }}\n"),
+        );
+        let result = invoke("run", &entry);
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        assert_eq!(result.stdout, b"42\n");
+    }
+    for (file, spec, diagnostic) in [
+        ("escape", "../../src/value", "E_LINK_OUTSIDE_PACKAGE"),
+        ("outside", "../elsewhere/value", "E_LINK_OUTSIDE_SOURCE_ROOTS"),
+        ("legacy", "../src/value.ores", "E_LINK_PATH_SYNTAX"),
+    ] {
+        let entry = project.write(
+            &format!("verification/{file}.atto"),
+            &format!("import module value from \"{spec}\";\npub fnc main(): int {{ return value.answer(); }}\n"),
+        );
+        reject_all(&entry, diagnostic);
+    }
+    let fallback = Project::new();
+    fallback.write(".atto.pkg.toml", "schema_version = \"unexpected\"\n");
+    let entry = fallback.write("src/main.atto", ROOT_MAIN);
+    reject_all(&entry, "E_LINK_INVALID_MANIFEST");
+}
+
+#[test]
+fn module_imports_preserve_visibility_and_lexical_authority() {
+    let project = Project::new();
+    project.write(
+        "src/lib/math.atto",
+        "define pub module math as\n\
+           pub fnc run(int n): int { return private_step(n); }\n\
+           fnc private_step(int n): int { return n + 1; }\n\
+         end\n",
+    );
+    project.write(
+        "src/lib/private.atto",
+        "define module math as pub fnc run(int n): int { return n; } end\n",
+    );
+    project.write(
+        "src/lib/open.atto",
+        "define pub module math as pub fnc run(int n): int { return caller(n); } end\n",
+    );
+    for (name, body, diagnostic) in [
+        ("private-member", "return selected.private_step(41);", "E_LINK_MODULE_MEMBER_NOT_PUBLIC_OR_MISSING"),
+        ("missing-member", "return selected.missing(41);", "E_LINK_MODULE_MEMBER_NOT_PUBLIC_OR_MISSING"),
+        ("local-shadow", "val selected = 0; return selected.run(41);", "E_LINK_MODULE_ALIAS_SHADOW"),
+        ("bare-member", "return run(41);", "E_LINK_UNBOUND_CALLEE"),
+    ] {
+        let entry = project.write(
+            &format!("src/{name}.atto"),
+            &format!("import module math as selected from \"./lib/math.atto\";\npub fnc main(): int {{ {body} }}\n"),
+        );
+        reject_all(&entry, diagnostic);
+    }
+    for (name, selector, file, diagnostic) in [
+        ("private-module", "math", "private", "E_LINK_EXPORT_NOT_PUBLIC_OR_MISSING"),
+        ("wrong-name", "other", "math", "E_LINK_EXPORT_NOT_PUBLIC_OR_MISSING"),
+        ("ambient-capture", "math", "open", "E_LINK_UNBOUND_CALLEE"),
+    ] {
+        let entry = project.write(
+            &format!("src/{name}.atto"),
+            &format!("import module {selector} as selected from \"./lib/{file}.atto\";\nfnc caller(int n): int {{ return n; }}\npub fnc main(): int {{ return selected.run(42); }}\n"),
+        );
+        reject_all(&entry, diagnostic);
+    }
+}
+
+#[test]
+fn native_text_checks_nominal_types_and_stops_on_empty_needle() {
+    let project = Project::new();
+    project.write(
+        "src/text.atto",
+        "define pub module text as pub fnc echo(String value): String { return value; } end",
+    );
+    for (file, expression, diagnostic) in [
+        (
+            "not-a-handle",
+            "return text.echo(1) == \"x\" ? 42 : 0;",
+            "E_LINK_ARGUMENT_TYPE",
+        ),
+        (
+            "not-an-int",
+            "return text.echo(\"42\");",
+            "E_LINK_RETURN_TYPE",
+        ),
+        (
+            "typed-binding",
+            "val String value = 1; return 42;",
+            "E_LINK_BINDING_TYPE",
+        ),
+        (
+            "wrong-needle",
+            "return text.echo(\"x\").replace_literal(false, \"y\") == \"y\" ? 42 : 0;",
+            "E_LINK_TEXT_OPERANDS",
+        ),
+    ] {
+        let entry = project.write(
+            &format!("src/{file}.atto"),
+            &format!(
+                "import module text from \"./text.atto\";\npub fnc main(): int {{ {expression} }}\n"
+            ),
+        );
+        reject_all(&entry, diagnostic);
+    }
+    let failing = project.write(
+        "src/empty-needle.atto",
+        "import module text from \"./text.atto\";\n\
+         pub fnc main(): int { return text.echo(\"x\").replace_literal(\"\", \"y\") == \"x\" ? 42 : 0; }\n",
+    );
+    assert!(invoke("check", &failing).status.success());
+    let output = invoke("run", &failing);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("E_LINK_TEXT_OPERATION"));
+}
+
+#[test]
 fn import_visibility_and_package_authority_fail_before_native_ir() {
     let project = Project::new();
     let cases = [
@@ -743,26 +933,37 @@ fn multiline_block_comment_with_import_looking_text_is_not_a_module_import() {
 }
 
 #[test]
-fn genuine_import_after_unsupported_block_comment_still_fails_closed() {
+fn genuine_import_with_block_comment_trivia_compiles_and_runs() {
     let project = Project::new();
     let entry = project.write(
         "src/block-comment-plus-import.atto",
-        "/* deliberately unsupported module-header comment */\n\
-         import twice from \"+src/lib/helpers.atto\";\n\
-         pub fnc main(): int { return twice(21); }\n",
+        "/* nested /* documentation */\n\
+         import missing from \"+src/absent.atto\";\n\
+         */ import twice from \"+src/lib/helpers.atto\"; /* header note */\n\
+         pub fnc main(): int { return twice(/* input */ 21); }\n",
     );
     for mode in ["check", "ir", "run"] {
         let outcome = invoke(mode, &entry);
         assert_eq!(
             outcome.status.code(),
-            Some(1),
-            "{mode} admitted import with block comment"
+            Some(0),
+            "{mode}: {}",
+            String::from_utf8_lossy(&outcome.stderr)
         );
-        assert!(
-            outcome.stdout.is_empty(),
-            "{mode} emitted output from rejected source"
-        );
+        if mode == "run" {
+            assert_eq!(outcome.stdout, b"42\n");
+        }
     }
+}
+
+#[test]
+fn unterminated_comment_after_import_is_rejected_before_native_ir() {
+    let project = Project::new();
+    let entry = project.write(
+        "src/unterminated-comment.atto",
+        &format!("{ROOT_MAIN}/* unclosed\n"),
+    );
+    reject_all(&entry, "unterminated block comment");
 }
 
 #[test]
@@ -839,4 +1040,27 @@ fn shared_atto_xo_debit_corpus_executes_unchanged_linked_native_guests() {
         }
     }
     assert_eq!((seen.len(), values, overflows), (7, 3, 4));
+}
+
+#[test]
+fn file_local_module_native_visibility_and_namespace() {
+    let project = Project::new();
+    let valid = project.write("src/file-local.atto",
+        "define module Billing as fnc hidden(int x): int { return x+1; } pub fnc identity(int x): int { return hidden(x); } end define module Other as pub fnc identity(int x): int { return x+2; } end pub fnc main(): int { return Billing.identity(19)+Other.identity(20); }");
+    let result = invoke("run", &valid);
+    assert!(result.status.success(), "{:?}", result);
+    assert_eq!(String::from_utf8(result.stdout).unwrap().trim(), "42");
+    for (i, source) in [
+        "define module Billing as fnc hidden(int x): int { return x; } end pub fnc main(): int { return Billing.hidden(42); }",
+        "define module Billing as pub fnc identity(int x): int { return x; } end pub fnc main(): int { return identity(42); }",
+        "define module Billing as pub fnc identity(int x): int { return x; } end define module Billing as pub fnc other(): int { return 1; } end pub fnc main(): int { return 42; }",
+        "define module Billing as pub fnc identity(int x): int { return x; } pub fnc main(): int { return 42; }",
+    ].iter().enumerate() {
+        let path = project.write(&format!("src/file-local-deny-{i}.atto"), source);
+        for mode in ["check", "ir", "run"] {
+            let result = invoke(mode, &path);
+            assert!(!result.status.success(), "{mode}: {source}");
+            assert!(result.stdout.is_empty(), "{mode}: {source}");
+        }
+    }
 }
