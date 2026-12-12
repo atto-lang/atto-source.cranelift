@@ -1,0 +1,28 @@
+name: Shared scalar call order Cranelift guests
+on:
+  pull_request:
+    paths: ['src/**','fixtures/incremental-scalar-call-order-v1.json','.github/workflows/shared-scalar-call-order.yml']
+permissions: {contents: read}
+jobs:
+  guest:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify fixture and run native guest corpus
+        run: |
+          set -euo pipefail
+          test "$(git hash-object fixtures/incremental-scalar-call-order-v1.json)" = db5f2bdce2878ea7b1376b62cbb2b6ef930da61b
+          python3 - <<'PY'
+          import json,pathlib
+          p=pathlib.Path('src/shared_scalar_call_order_cases.rs').read_text()
+          c=json.loads(pathlib.Path('fixtures/incremental-scalar-call-order-v1.json').read_text())['cases']
+          expected='\n'.join('        ('+json.dumps(x['id'])+', '+json.dumps(x['source'])+', '+str(x['expected_exit'])+'),' for x in c)
+          if p.split('const CASES: &[(&str, &str, i64)] = &[\n',1)[1].split('\n];',1)[0]!=expected: raise RuntimeError('fixture mismatch')
+          PY
+          cargo test --locked --lib shared_scalar_call_order_native_incremental -- --nocapture | tee "$RUNNER_TEMP/corpus.log"
+          grep -Fx 'CRANELIFT_SHARED_SCALAR_PASS cases=48 invocations=144 rollback=48' "$RUNNER_TEMP/corpus.log"
+          cargo test --locked --lib shared_variable_inventory_native_incremental -- --nocapture | tee "$RUNNER_TEMP/inventory.log"
+          grep -Fx 'CRANELIFT_INVENTORY_PASS transitions=384 executions=1152 rollback=384' "$RUNNER_TEMP/inventory.log"
