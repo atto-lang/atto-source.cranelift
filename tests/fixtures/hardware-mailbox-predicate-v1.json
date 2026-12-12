@@ -1,0 +1,466 @@
+{
+  "schema": "atto.hardware-mailbox-predicate.v1",
+  "scope": "Clock-edge ready/valid scalar decision only; not hosted mailbox lifecycle, timing or actor lowering.",
+  "inputs": [
+    "rst",
+    "valid",
+    "full",
+    "nonempty",
+    "ready"
+  ],
+  "formulas": {
+    "out_valid": "((1 ^^ rst) & nonempty)",
+    "pop": "(((1 ^^ rst) & nonempty) & ready)",
+    "put": "(((1 ^^ rst) & valid) & ((1 ^^ full) | (nonempty & ready)))"
+  },
+  "rows": [
+    {
+      "inputs": {
+        "rst": 0,
+        "valid": 0,
+        "full": 0,
+        "nonempty": 0,
+        "ready": 0
+      },
+      "expected": {
+        "out_valid": 0,
+        "pop": 0,
+        "put": 0
+      }
+    },
+    {
+      "inputs": {
+        "rst": 1,
+        "valid": 0,
+        "full": 0,
+        "nonempty": 0,
+        "ready": 0
+      },
+      "expected": {
+        "out_valid": 0,
+        "pop": 0,
+        "put": 0
+      }
+    },
+    {
+      "inputs": {
+        "rst": 0,
+        "valid": 1,
+        "full": 0,
+        "nonempty": 0,
+        "ready": 0
+      },
+      "expected": {
+        "out_valid": 0,
+        "pop": 0,
+        "put": 1
+      }
+    },
+    {
+      "inputs": {
+        "rst": 1,
+        "valid": 1,
+        "full": 0,
+        "nonempty": 0,
+        "ready": 0
+      },
+      "expected": {
+        "out_valid": 0,
+        "pop": 0,
+        "put": 0
+      }
+    },
+    {
+      "inputs": {
+        "rst": 0,
+        "valid": 0,
+        "full": 1,
+        "nonempty": 0,
+        "ready": 0
+      },
+      "expected": {
+        "out_valid": 0,
+        "pop": 0,
+        "put": 0
+      }
+    },
+    {
+      "inputs": {
+        "rst": 1,
+        "valid": 0,
+        "full": 1,
+        "nonempty": 0,
+        "ready": 0
+      },
+      "expected": {
+        "out_valid": 0,
+        "pop": 0,
+        "put": 0
+      }
+    },
+    {
+      "inputs": {
+        "rst": 0,
+        "valid": 1,
+        "full": 1,
+        "nonempty": 0,
+        "ready": 0
+      },
+      "expected": {
+        "out_valid": 0,
+        "pop": 0,
+        "put": 0
+      }
+    },
+    {
+      "inputs": {
+        "rst": 1,
+        "valid": 1,
+        "full": 1,
+        "nonempty": 0,
+        "ready": 0
+      },
+      "expected": {
+        "out_valid": 0,
+        "pop": 0,
+        "put": 0
+      }
+    },
+    {
+      "inputs": {
+        "rst": 0,
+        "valid": 0,
+        "full": 0,
+        "nonempty": 1,
+        "ready": 0
+      },
+      "expected": {
+        "out_valid": 1,
+        "pop": 0,
+        "put": 0
+      }
+    },
+    {
+      "inputs": {
+        "rst": 1,
+        "valid": 0,
+        "full": 0,
+        "nonempty": 1,
+        "ready": 0
+      },
+      "expected": {
+        "out_valid": 0,
+        "pop": 0,
+        "put": 0
+      }
+    },
+    {
+      "inputs": {
+        "rst": 0,
+        "valid": 1,
+        "full": 0,
+        "nonempty": 1,
+        "ready": 0
+      },
+      "expected": {
+        "out_valid": 1,
+        "pop": 0,
+        "put": 1
+      }
+    },
+    {
+      "inputs": {
+        "rst": 1,
+        "valid": 1,
+        "full": 0,
+        "nonempty": 1,
+        "ready": 0
+      },
+      "expected": {
+        "out_valid": 0,
+        "pop": 0,
+        "put": 0
+      }
+    },
+    {
+      "inputs": {
+        "rst": 0,
+        "valid": 0,
+        "full": 1,
+        "nonempty": 1,
+        "ready": 0
+      },
+      "expected": {
+        "out_valid": 1,
+        "pop": 0,
+        "put": 0
+      }
+    },
+    {
+      "inputs": {
+        "rst": 1,
+        "valid": 0,
+        "full": 1,
+        "nonempty": 1,
+        "ready": 0
+      },
+      "expected": {
+        "out_valid": 0,
+        "pop": 0,
+        "put": 0
+      }
+    },
+    {
+      "inputs": {
+        "rst": 0,
+        "valid": 1,
+        "full": 1,
+        "nonempty": 1,
+        "ready": 0
+      },
+      "expected": {
+        "out_valid": 1,
+        "pop": 0,
+        "put": 0
+      }
+    },
+    {
+      "inputs": {
+        "rst": 1,
+        "valid": 1,
+        "full": 1,
+        "nonempty": 1,
+        "ready": 0
+      },
+      "expected": {
+        "out_valid": 0,
+        "pop": 0,
+        "put": 0
+      }
+    },
+    {
+      "inputs": {
+        "rst": 0,
+        "valid": 0,
+        "full": 0,
+        "nonempty": 0,
+        "ready": 1
+      },
+      "expected": {
+        "out_valid": 0,
+        "pop": 0,
+        "put": 0
+      }
+    },
+    {
+      "inputs": {
+        "rst": 1,
+        "valid": 0,
+        "full": 0,
+        "nonempty": 0,
+        "ready": 1
+      },
+      "expected": {
+        "out_valid": 0,
+        "pop": 0,
+        "put": 0
+      }
+    },
+    {
+      "inputs": {
+        "rst": 0,
+        "valid": 1,
+        "full": 0,
+        "nonempty": 0,
+        "ready": 1
+      },
+      "expected": {
+        "out_valid": 0,
+        "pop": 0,
+        "put": 1
+      }
+    },
+    {
+      "inputs": {
+        "rst": 1,
+        "valid": 1,
+        "full": 0,
+        "nonempty": 0,
+        "ready": 1
+      },
+      "expected": {
+        "out_valid": 0,
+        "pop": 0,
+        "put": 0
+      }
+    },
+    {
+      "inputs": {
+        "rst": 0,
+        "valid": 0,
+        "full": 1,
+        "nonempty": 0,
+        "ready": 1
+      },
+      "expected": {
+        "out_valid": 0,
+        "pop": 0,
+        "put": 0
+      }
+    },
+    {
+      "inputs": {
+        "rst": 1,
+        "valid": 0,
+        "full": 1,
+        "nonempty": 0,
+        "ready": 1
+      },
+      "expected": {
+        "out_valid": 0,
+        "pop": 0,
+        "put": 0
+      }
+    },
+    {
+      "inputs": {
+        "rst": 0,
+        "valid": 1,
+        "full": 1,
+        "nonempty": 0,
+        "ready": 1
+      },
+      "expected": {
+        "out_valid": 0,
+        "pop": 0,
+        "put": 0
+      }
+    },
+    {
+      "inputs": {
+        "rst": 1,
+        "valid": 1,
+        "full": 1,
+        "nonempty": 0,
+        "ready": 1
+      },
+      "expected": {
+        "out_valid": 0,
+        "pop": 0,
+        "put": 0
+      }
+    },
+    {
+      "inputs": {
+        "rst": 0,
+        "valid": 0,
+        "full": 0,
+        "nonempty": 1,
+        "ready": 1
+      },
+      "expected": {
+        "out_valid": 1,
+        "pop": 1,
+        "put": 0
+      }
+    },
+    {
+      "inputs": {
+        "rst": 1,
+        "valid": 0,
+        "full": 0,
+        "nonempty": 1,
+        "ready": 1
+      },
+      "expected": {
+        "out_valid": 0,
+        "pop": 0,
+        "put": 0
+      }
+    },
+    {
+      "inputs": {
+        "rst": 0,
+        "valid": 1,
+        "full": 0,
+        "nonempty": 1,
+        "ready": 1
+      },
+      "expected": {
+        "out_valid": 1,
+        "pop": 1,
+        "put": 1
+      }
+    },
+    {
+      "inputs": {
+        "rst": 1,
+        "valid": 1,
+        "full": 0,
+        "nonempty": 1,
+        "ready": 1
+      },
+      "expected": {
+        "out_valid": 0,
+        "pop": 0,
+        "put": 0
+      }
+    },
+    {
+      "inputs": {
+        "rst": 0,
+        "valid": 0,
+        "full": 1,
+        "nonempty": 1,
+        "ready": 1
+      },
+      "expected": {
+        "out_valid": 1,
+        "pop": 1,
+        "put": 0
+      }
+    },
+    {
+      "inputs": {
+        "rst": 1,
+        "valid": 0,
+        "full": 1,
+        "nonempty": 1,
+        "ready": 1
+      },
+      "expected": {
+        "out_valid": 0,
+        "pop": 0,
+        "put": 0
+      }
+    },
+    {
+      "inputs": {
+        "rst": 0,
+        "valid": 1,
+        "full": 1,
+        "nonempty": 1,
+        "ready": 1
+      },
+      "expected": {
+        "out_valid": 1,
+        "pop": 1,
+        "put": 1
+      }
+    },
+    {
+      "inputs": {
+        "rst": 1,
+        "valid": 1,
+        "full": 1,
+        "nonempty": 1,
+        "ready": 1
+      },
+      "expected": {
+        "out_valid": 0,
+        "pop": 0,
+        "put": 0
+      }
+    }
+  ]
+}

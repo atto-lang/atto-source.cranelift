@@ -1,0 +1,39 @@
+name: Three-owner native reclamation
+on:
+  pull_request:
+    paths: ['verification/three_owner_native.cpp','verification/run_three_owner_native.py','.github/workflows/three-owner-native-reclaim.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute exact-head native and mutation matrix
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          git init -q "$RUNNER_TEMP/provider"
+          GIT_TERMINAL_PROMPT=0 git -C "$RUNNER_TEMP/provider" -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.llvm.git 79405d71bbc004951b8c7444d5b81aad8df67924
+          git -C "$RUNNER_TEMP/provider" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/provider" rev-parse HEAD)" = 79405d71bbc004951b8c7444d5b81aad8df67924
+          git -C "$RUNNER_TEMP/provider" log -1 --format='PROVIDER_HEAD_TREE %H %T'
+          h="$RUNNER_TEMP/provider/src/main/cpp/oreslang/runtime"
+          test "$(git hash-object --no-filters "$h/MultiPoolReservationLedgerV1.hpp")" = 88677b213ef1f0fde8b7924d93df7208a49593d5
+          test "$(git hash-object --no-filters "$h/MultiPoolScopedAllocationV1.hpp")" = ef24c41f1b1bae1f0f8bae1050bd70ff4cd3257e
+          test "$(git hash-object --no-filters verification/three_owner_native.cpp)" = 202f55bee7998c4a5f72f22a61f7933c4d6ca7a7
+          test "$(git hash-object --no-filters verification/run_three_owner_native.py)" = 9e60859c18e5992d0f95150ff62a6a1d4d848aaa
+          python3 verification/run_three_owner_native.py "$h" verification/three_owner_native.cpp | tee "$RUNNER_TEMP/native.log"
+          grep -Fx 'THREE_OWNER_NATIVE_MATRIX_PASS modes=3 rounds=486 mutants=3' "$RUNNER_TEMP/native.log"
+          g++ -std=c++20 -Wall -Wextra -Werror -O1 -g -fsanitize=thread -fno-pie -no-pie -pthread -I"$h" verification/three_owner_native.cpp -o "$RUNNER_TEMP/tsan"
+          "$RUNNER_TEMP/tsan" | tee "$RUNNER_TEMP/tsan.log"
+          grep -Fx 'THREE_OWNER_NATIVE_PASS rounds=162 release_callbacks=486 denial_probes=2592 success=162 first_fail=162 second_fail=162' "$RUNNER_TEMP/tsan.log"
+          git diff --exit-code HEAD --
