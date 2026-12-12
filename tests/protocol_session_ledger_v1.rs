@@ -299,3 +299,89 @@ fn independent_ledgers_reject_colliding_authorities() {
     }
     assert_eq!(cases, 30);
 }
+
+#[test]
+fn capacity_settlement_preserves_issuance_and_other_slots() {
+    let mut cases = 0;
+    for capacity in 1usize..=4 {
+        for extra in 1u64..=4 {
+            for settlement in 0..5 {
+                let l = looping_ledger(capacity as u64 + extra, capacity);
+                let mut handles = Vec::new();
+                for _ in 0..capacity { handles.push(l.open().unwrap()); }
+                for _ in 0..3 { assert!(l.open().is_none()); }
+                let victim = handles.pop().unwrap();
+                if settlement == 0 { assert!(l.abort(&victim)); }
+                else {
+                    let p = l.prepare(&victim,"Close").unwrap();
+                    assert!(l.open().is_none());
+                    if settlement >= 2 { assert!(l.admit(&p) && l.open().is_none()); }
+                    if settlement >= 3 { assert!(l.commit(&p) && l.open().is_none()); }
+                    if settlement == 4 {
+                        let h = l.reply(&p,"Ack").unwrap();
+                        assert!(l.open().is_none() && l.complete(&h));
+                    } else {
+                        let expected = match settlement {
+                            1 => Cancellation::NotAdmitted,
+                            2 => Cancellation::OutcomeUnknown,
+                            _ => Cancellation::Committed,
+                        };
+                        assert_eq!(l.cancel_outcome(&p),expected);
+                    }
+                    assert!(!l.cancel(&p) && l.reply(&p,"Ack").is_none());
+                }
+                assert!(!l.abort(&victim));
+                for _ in 0..extra {
+                    let h = l.open().unwrap();
+                    assert!(l.open().is_none() && l.abort(&h));
+                }
+                assert!(l.open().is_none());
+                for h in handles {
+                    let p = l.prepare(&h,"Close").unwrap();
+                    assert!(l.admit(&p) && l.commit(&p));
+                    assert!(l.complete(&l.reply(&p,"Ack").unwrap()));
+                }
+                assert!(l.open().is_none());
+                cases += 1;
+            }
+        }
+    }
+    assert_eq!(cases,80);
+}
+
+#[test]
+fn concurrent_capacity_and_issuance_admission() {
+    for _ in 0..100 {
+        for last_id in [false, true] {
+            let l = looping_ledger(if last_id {1} else {3}, if last_id {2} else {1});
+            let gate = Barrier::new(2);
+            let (a,b) = std::thread::scope(|scope| {
+                let a = scope.spawn(|| { gate.wait(); l.open() });
+                let b = scope.spawn(|| { gate.wait(); l.open() });
+                (a.join().unwrap(), b.join().unwrap())
+            });
+            assert_ne!(a.is_some(),b.is_some());
+            assert!(l.open().is_none());
+            assert!(l.abort(&a.or(b).unwrap()));
+            for _ in 0..(if last_id {0} else {2}) {
+                assert!(l.abort(&l.open().unwrap()));
+            }
+            assert!(l.open().is_none());
+        }
+        for full in [false,true] {
+            let l = looping_ledger(3, if full {1} else {2});
+            let old = l.open().unwrap();
+            let gate = Barrier::new(2);
+            let (fresh,settled) = std::thread::scope(|scope| {
+                let a = scope.spawn(|| { gate.wait(); l.open() });
+                let b = scope.spawn(|| { gate.wait(); l.abort(&old) });
+                (a.join().unwrap(), b.join().unwrap())
+            });
+            assert!(settled && !l.abort(&old));
+            if !full { assert!(fresh.is_some()); }
+            let remaining = if let Some(h) = fresh { assert!(l.abort(&h)); 1 } else { 2 };
+            for _ in 0..remaining { assert!(l.abort(&l.open().unwrap())); }
+            assert!(l.open().is_none());
+        }
+    }
+}
