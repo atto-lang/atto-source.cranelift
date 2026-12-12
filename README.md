@@ -88,6 +88,11 @@ cargo run --locked -- ir tests/fixtures/clients-scalar-v1/01-precedence.ores
 
 This compiler does **not** currently support full AOT, actor-language compilation, untrusted-isolate sandboxing, ownership-bang lowering, the complete Atto parser, or five-backend parity. It is a stage-0 **trusted** scalar JIT, not a substitute for LLVM/Forge/Java backend verification. No Python scripts or test harnesses are imported.
 
+`tests/continuation_admission.rs` exercises the mutex-wait refusal in JIT, IR
+and object-emission modes. Enabling guest mutex waits requires a scheduler
+with generation-checked continuations and the
+[cooperative deadlock conformance cases](https://github.com/atto-lang/atto-platform-conformance/blob/main/contracts/cooperative-deadlock-v1.json).
+
 ### Scalar AOT objects and scoped spans
 
 `emit-object file.atto > guest.o` compiles a verified scalar function to a
