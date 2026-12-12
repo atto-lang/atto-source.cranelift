@@ -1,0 +1,27 @@
+name: Composed sealed owner drain rank (HOST_ONLY)
+on:
+  pull_request:
+    paths:
+      - 'src/owner_completion_pump.rs'
+      - 'verification/owner-composed-drain-rank-v1.rs'
+      - '.github/workflows/owner-composed-drain-rank-v1.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          for opt in 0 3; do
+            rustc --edition=2024 --test -D warnings -C opt-level="$opt" -C overflow-checks=yes verification/owner-composed-drain-rank-v1.rs -o "$RUNNER_TEMP/pump"
+            timeout 120 "$RUNNER_TEMP/pump" --nocapture | tee "$RUNNER_TEMP/result"
+            grep -Fx 'OWNER_COMPOSED_DRAIN_PASS histories=2240 steps=17920 claims=4480 guest=no' "$RUNNER_TEMP/result"
+          done
