@@ -248,3 +248,62 @@ fn lexical_noncallable_gate_name_does_not_fall_through_to_declared_function() {
         );
     }
 }
+
+#[test]
+fn closed_bool_match_fixed_int_locals_execute() {
+    let choose = "fnc choose(bool flag):int{val int result=match flag over on true -> {val int local=7;return local;} on false -> {const int local=9;return local;} end;return result;}";
+    for (flag, expected) in [("true", &b"7\n"[..]), ("false", &b"9\n"[..])] {
+        succeeds(
+            &format!("{choose} pub fnc main():int{{return choose({flag});}}"),
+            expected,
+        );
+    }
+    succeeds(
+        "fnc choose(bool flag):int{return match flag over on false -> 0,on true -> {int local=40;return local+2;} end;} pub fnc main():int{return choose(true);}",
+        b"42\n",
+    );
+    succeeds(
+        "fnc choose(bool flag,int n):int{return match flag over on true -> {const int local=42;return local;} on false -> {const int local=9223372036854775807+n;return local;} end;} pub fnc main():int{return choose(true,1);}",
+        b"42\n",
+    );
+}
+
+#[test]
+fn closed_bool_match_checks_both_branches_and_subject() {
+    for (subject, arm, diagnostic) in [
+        (
+            "flag",
+            "const int local=true;return local;",
+            "E_LINK_PATTERN_ELEMENT_TYPE",
+        ),
+        ("flag", "return false;", "E_LINK_PATTERN_ELEMENT_TYPE"),
+        (
+            "1",
+            "const int local=42;return local;",
+            "E_LINK_BOOLEAN_CONDITION",
+        ),
+    ] {
+        let text = format!(
+            "fnc choose(bool flag):int{{return match {subject} over on true -> {{return 7;}} on false -> {{{arm}}} end;}} pub fnc main():int{{return choose(true);}}"
+        );
+        rejects(&text, diagnostic);
+    }
+    for arms in [
+        "on true -> {let int local=7;return local;} on false -> 0",
+        "on true -> {const local=7;return local;} on false -> 0",
+        "on true -> {const bool local=true;return local;} on false -> 0",
+        "on true -> {const int local=1;val int local=2;return local;} on false -> 0",
+        "on true -> 7",
+        "on true -> 7,on true -> 8",
+    ] {
+        let text = format!(
+            "fnc choose(bool flag):int{{return match flag over {arms} end;}} pub fnc main():int{{return choose(true);}}"
+        );
+        let source = Source::new(&text);
+        for mode in ["check", "ir", "run"] {
+            let result = source.invoke(mode);
+            assert_eq!(result.status.code(), Some(1), "{mode}: {text}");
+            assert!(result.stdout.is_empty(), "{mode}: {text}");
+        }
+    }
+}

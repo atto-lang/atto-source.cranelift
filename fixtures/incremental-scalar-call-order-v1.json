@@ -1,0 +1,536 @@
+{
+  "format": "atto.incremental.scalar-call-order.v1",
+  "scope": "restricted closed scalar guest; no compiler-independent caching or performance requirement",
+  "qualification": "48 guest results exercised in adapted V8 on JavaScript current-main candidate; other backend execution pending",
+  "expected_semantics": "entrypoint return value (120 or 210; suitable for native process exit)",
+  "cases": [
+    {
+      "id": "order-00-original",
+      "order": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "source": "fnc a():int{return 10;} fnc b():int{return 20;} fnc pair(int x,int y):int{return x*10+y;} pub fnc main():int{return pair(a(),b());}",
+      "expected_exit": 120
+    },
+    {
+      "id": "order-00-swapped",
+      "order": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "source": "fnc a():int{return 10;} fnc b():int{return 20;} fnc pair(int x,int y):int{return x*10+y;} pub fnc main():int{return pair(b(),a());}",
+      "expected_exit": 210
+    },
+    {
+      "id": "order-01-original",
+      "order": [
+        0,
+        1,
+        3,
+        2
+      ],
+      "source": "fnc a():int{return 10;} fnc b():int{return 20;} pub fnc main():int{return pair(a(),b());} fnc pair(int x,int y):int{return x*10+y;}",
+      "expected_exit": 120
+    },
+    {
+      "id": "order-01-swapped",
+      "order": [
+        0,
+        1,
+        3,
+        2
+      ],
+      "source": "fnc a():int{return 10;} fnc b():int{return 20;} pub fnc main():int{return pair(b(),a());} fnc pair(int x,int y):int{return x*10+y;}",
+      "expected_exit": 210
+    },
+    {
+      "id": "order-02-original",
+      "order": [
+        0,
+        2,
+        1,
+        3
+      ],
+      "source": "fnc a():int{return 10;} fnc pair(int x,int y):int{return x*10+y;} fnc b():int{return 20;} pub fnc main():int{return pair(a(),b());}",
+      "expected_exit": 120
+    },
+    {
+      "id": "order-02-swapped",
+      "order": [
+        0,
+        2,
+        1,
+        3
+      ],
+      "source": "fnc a():int{return 10;} fnc pair(int x,int y):int{return x*10+y;} fnc b():int{return 20;} pub fnc main():int{return pair(b(),a());}",
+      "expected_exit": 210
+    },
+    {
+      "id": "order-03-original",
+      "order": [
+        0,
+        2,
+        3,
+        1
+      ],
+      "source": "fnc a():int{return 10;} fnc pair(int x,int y):int{return x*10+y;} pub fnc main():int{return pair(a(),b());} fnc b():int{return 20;}",
+      "expected_exit": 120
+    },
+    {
+      "id": "order-03-swapped",
+      "order": [
+        0,
+        2,
+        3,
+        1
+      ],
+      "source": "fnc a():int{return 10;} fnc pair(int x,int y):int{return x*10+y;} pub fnc main():int{return pair(b(),a());} fnc b():int{return 20;}",
+      "expected_exit": 210
+    },
+    {
+      "id": "order-04-original",
+      "order": [
+        0,
+        3,
+        1,
+        2
+      ],
+      "source": "fnc a():int{return 10;} pub fnc main():int{return pair(a(),b());} fnc b():int{return 20;} fnc pair(int x,int y):int{return x*10+y;}",
+      "expected_exit": 120
+    },
+    {
+      "id": "order-04-swapped",
+      "order": [
+        0,
+        3,
+        1,
+        2
+      ],
+      "source": "fnc a():int{return 10;} pub fnc main():int{return pair(b(),a());} fnc b():int{return 20;} fnc pair(int x,int y):int{return x*10+y;}",
+      "expected_exit": 210
+    },
+    {
+      "id": "order-05-original",
+      "order": [
+        0,
+        3,
+        2,
+        1
+      ],
+      "source": "fnc a():int{return 10;} pub fnc main():int{return pair(a(),b());} fnc pair(int x,int y):int{return x*10+y;} fnc b():int{return 20;}",
+      "expected_exit": 120
+    },
+    {
+      "id": "order-05-swapped",
+      "order": [
+        0,
+        3,
+        2,
+        1
+      ],
+      "source": "fnc a():int{return 10;} pub fnc main():int{return pair(b(),a());} fnc pair(int x,int y):int{return x*10+y;} fnc b():int{return 20;}",
+      "expected_exit": 210
+    },
+    {
+      "id": "order-06-original",
+      "order": [
+        1,
+        0,
+        2,
+        3
+      ],
+      "source": "fnc b():int{return 20;} fnc a():int{return 10;} fnc pair(int x,int y):int{return x*10+y;} pub fnc main():int{return pair(a(),b());}",
+      "expected_exit": 120
+    },
+    {
+      "id": "order-06-swapped",
+      "order": [
+        1,
+        0,
+        2,
+        3
+      ],
+      "source": "fnc b():int{return 20;} fnc a():int{return 10;} fnc pair(int x,int y):int{return x*10+y;} pub fnc main():int{return pair(b(),a());}",
+      "expected_exit": 210
+    },
+    {
+      "id": "order-07-original",
+      "order": [
+        1,
+        0,
+        3,
+        2
+      ],
+      "source": "fnc b():int{return 20;} fnc a():int{return 10;} pub fnc main():int{return pair(a(),b());} fnc pair(int x,int y):int{return x*10+y;}",
+      "expected_exit": 120
+    },
+    {
+      "id": "order-07-swapped",
+      "order": [
+        1,
+        0,
+        3,
+        2
+      ],
+      "source": "fnc b():int{return 20;} fnc a():int{return 10;} pub fnc main():int{return pair(b(),a());} fnc pair(int x,int y):int{return x*10+y;}",
+      "expected_exit": 210
+    },
+    {
+      "id": "order-08-original",
+      "order": [
+        1,
+        2,
+        0,
+        3
+      ],
+      "source": "fnc b():int{return 20;} fnc pair(int x,int y):int{return x*10+y;} fnc a():int{return 10;} pub fnc main():int{return pair(a(),b());}",
+      "expected_exit": 120
+    },
+    {
+      "id": "order-08-swapped",
+      "order": [
+        1,
+        2,
+        0,
+        3
+      ],
+      "source": "fnc b():int{return 20;} fnc pair(int x,int y):int{return x*10+y;} fnc a():int{return 10;} pub fnc main():int{return pair(b(),a());}",
+      "expected_exit": 210
+    },
+    {
+      "id": "order-09-original",
+      "order": [
+        1,
+        2,
+        3,
+        0
+      ],
+      "source": "fnc b():int{return 20;} fnc pair(int x,int y):int{return x*10+y;} pub fnc main():int{return pair(a(),b());} fnc a():int{return 10;}",
+      "expected_exit": 120
+    },
+    {
+      "id": "order-09-swapped",
+      "order": [
+        1,
+        2,
+        3,
+        0
+      ],
+      "source": "fnc b():int{return 20;} fnc pair(int x,int y):int{return x*10+y;} pub fnc main():int{return pair(b(),a());} fnc a():int{return 10;}",
+      "expected_exit": 210
+    },
+    {
+      "id": "order-10-original",
+      "order": [
+        1,
+        3,
+        0,
+        2
+      ],
+      "source": "fnc b():int{return 20;} pub fnc main():int{return pair(a(),b());} fnc a():int{return 10;} fnc pair(int x,int y):int{return x*10+y;}",
+      "expected_exit": 120
+    },
+    {
+      "id": "order-10-swapped",
+      "order": [
+        1,
+        3,
+        0,
+        2
+      ],
+      "source": "fnc b():int{return 20;} pub fnc main():int{return pair(b(),a());} fnc a():int{return 10;} fnc pair(int x,int y):int{return x*10+y;}",
+      "expected_exit": 210
+    },
+    {
+      "id": "order-11-original",
+      "order": [
+        1,
+        3,
+        2,
+        0
+      ],
+      "source": "fnc b():int{return 20;} pub fnc main():int{return pair(a(),b());} fnc pair(int x,int y):int{return x*10+y;} fnc a():int{return 10;}",
+      "expected_exit": 120
+    },
+    {
+      "id": "order-11-swapped",
+      "order": [
+        1,
+        3,
+        2,
+        0
+      ],
+      "source": "fnc b():int{return 20;} pub fnc main():int{return pair(b(),a());} fnc pair(int x,int y):int{return x*10+y;} fnc a():int{return 10;}",
+      "expected_exit": 210
+    },
+    {
+      "id": "order-12-original",
+      "order": [
+        2,
+        0,
+        1,
+        3
+      ],
+      "source": "fnc pair(int x,int y):int{return x*10+y;} fnc a():int{return 10;} fnc b():int{return 20;} pub fnc main():int{return pair(a(),b());}",
+      "expected_exit": 120
+    },
+    {
+      "id": "order-12-swapped",
+      "order": [
+        2,
+        0,
+        1,
+        3
+      ],
+      "source": "fnc pair(int x,int y):int{return x*10+y;} fnc a():int{return 10;} fnc b():int{return 20;} pub fnc main():int{return pair(b(),a());}",
+      "expected_exit": 210
+    },
+    {
+      "id": "order-13-original",
+      "order": [
+        2,
+        0,
+        3,
+        1
+      ],
+      "source": "fnc pair(int x,int y):int{return x*10+y;} fnc a():int{return 10;} pub fnc main():int{return pair(a(),b());} fnc b():int{return 20;}",
+      "expected_exit": 120
+    },
+    {
+      "id": "order-13-swapped",
+      "order": [
+        2,
+        0,
+        3,
+        1
+      ],
+      "source": "fnc pair(int x,int y):int{return x*10+y;} fnc a():int{return 10;} pub fnc main():int{return pair(b(),a());} fnc b():int{return 20;}",
+      "expected_exit": 210
+    },
+    {
+      "id": "order-14-original",
+      "order": [
+        2,
+        1,
+        0,
+        3
+      ],
+      "source": "fnc pair(int x,int y):int{return x*10+y;} fnc b():int{return 20;} fnc a():int{return 10;} pub fnc main():int{return pair(a(),b());}",
+      "expected_exit": 120
+    },
+    {
+      "id": "order-14-swapped",
+      "order": [
+        2,
+        1,
+        0,
+        3
+      ],
+      "source": "fnc pair(int x,int y):int{return x*10+y;} fnc b():int{return 20;} fnc a():int{return 10;} pub fnc main():int{return pair(b(),a());}",
+      "expected_exit": 210
+    },
+    {
+      "id": "order-15-original",
+      "order": [
+        2,
+        1,
+        3,
+        0
+      ],
+      "source": "fnc pair(int x,int y):int{return x*10+y;} fnc b():int{return 20;} pub fnc main():int{return pair(a(),b());} fnc a():int{return 10;}",
+      "expected_exit": 120
+    },
+    {
+      "id": "order-15-swapped",
+      "order": [
+        2,
+        1,
+        3,
+        0
+      ],
+      "source": "fnc pair(int x,int y):int{return x*10+y;} fnc b():int{return 20;} pub fnc main():int{return pair(b(),a());} fnc a():int{return 10;}",
+      "expected_exit": 210
+    },
+    {
+      "id": "order-16-original",
+      "order": [
+        2,
+        3,
+        0,
+        1
+      ],
+      "source": "fnc pair(int x,int y):int{return x*10+y;} pub fnc main():int{return pair(a(),b());} fnc a():int{return 10;} fnc b():int{return 20;}",
+      "expected_exit": 120
+    },
+    {
+      "id": "order-16-swapped",
+      "order": [
+        2,
+        3,
+        0,
+        1
+      ],
+      "source": "fnc pair(int x,int y):int{return x*10+y;} pub fnc main():int{return pair(b(),a());} fnc a():int{return 10;} fnc b():int{return 20;}",
+      "expected_exit": 210
+    },
+    {
+      "id": "order-17-original",
+      "order": [
+        2,
+        3,
+        1,
+        0
+      ],
+      "source": "fnc pair(int x,int y):int{return x*10+y;} pub fnc main():int{return pair(a(),b());} fnc b():int{return 20;} fnc a():int{return 10;}",
+      "expected_exit": 120
+    },
+    {
+      "id": "order-17-swapped",
+      "order": [
+        2,
+        3,
+        1,
+        0
+      ],
+      "source": "fnc pair(int x,int y):int{return x*10+y;} pub fnc main():int{return pair(b(),a());} fnc b():int{return 20;} fnc a():int{return 10;}",
+      "expected_exit": 210
+    },
+    {
+      "id": "order-18-original",
+      "order": [
+        3,
+        0,
+        1,
+        2
+      ],
+      "source": "pub fnc main():int{return pair(a(),b());} fnc a():int{return 10;} fnc b():int{return 20;} fnc pair(int x,int y):int{return x*10+y;}",
+      "expected_exit": 120
+    },
+    {
+      "id": "order-18-swapped",
+      "order": [
+        3,
+        0,
+        1,
+        2
+      ],
+      "source": "pub fnc main():int{return pair(b(),a());} fnc a():int{return 10;} fnc b():int{return 20;} fnc pair(int x,int y):int{return x*10+y;}",
+      "expected_exit": 210
+    },
+    {
+      "id": "order-19-original",
+      "order": [
+        3,
+        0,
+        2,
+        1
+      ],
+      "source": "pub fnc main():int{return pair(a(),b());} fnc a():int{return 10;} fnc pair(int x,int y):int{return x*10+y;} fnc b():int{return 20;}",
+      "expected_exit": 120
+    },
+    {
+      "id": "order-19-swapped",
+      "order": [
+        3,
+        0,
+        2,
+        1
+      ],
+      "source": "pub fnc main():int{return pair(b(),a());} fnc a():int{return 10;} fnc pair(int x,int y):int{return x*10+y;} fnc b():int{return 20;}",
+      "expected_exit": 210
+    },
+    {
+      "id": "order-20-original",
+      "order": [
+        3,
+        1,
+        0,
+        2
+      ],
+      "source": "pub fnc main():int{return pair(a(),b());} fnc b():int{return 20;} fnc a():int{return 10;} fnc pair(int x,int y):int{return x*10+y;}",
+      "expected_exit": 120
+    },
+    {
+      "id": "order-20-swapped",
+      "order": [
+        3,
+        1,
+        0,
+        2
+      ],
+      "source": "pub fnc main():int{return pair(b(),a());} fnc b():int{return 20;} fnc a():int{return 10;} fnc pair(int x,int y):int{return x*10+y;}",
+      "expected_exit": 210
+    },
+    {
+      "id": "order-21-original",
+      "order": [
+        3,
+        1,
+        2,
+        0
+      ],
+      "source": "pub fnc main():int{return pair(a(),b());} fnc b():int{return 20;} fnc pair(int x,int y):int{return x*10+y;} fnc a():int{return 10;}",
+      "expected_exit": 120
+    },
+    {
+      "id": "order-21-swapped",
+      "order": [
+        3,
+        1,
+        2,
+        0
+      ],
+      "source": "pub fnc main():int{return pair(b(),a());} fnc b():int{return 20;} fnc pair(int x,int y):int{return x*10+y;} fnc a():int{return 10;}",
+      "expected_exit": 210
+    },
+    {
+      "id": "order-22-original",
+      "order": [
+        3,
+        2,
+        0,
+        1
+      ],
+      "source": "pub fnc main():int{return pair(a(),b());} fnc pair(int x,int y):int{return x*10+y;} fnc a():int{return 10;} fnc b():int{return 20;}",
+      "expected_exit": 120
+    },
+    {
+      "id": "order-22-swapped",
+      "order": [
+        3,
+        2,
+        0,
+        1
+      ],
+      "source": "pub fnc main():int{return pair(b(),a());} fnc pair(int x,int y):int{return x*10+y;} fnc a():int{return 10;} fnc b():int{return 20;}",
+      "expected_exit": 210
+    },
+    {
+      "id": "order-23-original",
+      "order": [
+        3,
+        2,
+        1,
+        0
+      ],
+      "source": "pub fnc main():int{return pair(a(),b());} fnc pair(int x,int y):int{return x*10+y;} fnc b():int{return 20;} fnc a():int{return 10;}",
+      "expected_exit": 120
+    },
+    {
+      "id": "order-23-swapped",
+      "order": [
+        3,
+        2,
+        1,
+        0
+      ],
+      "source": "pub fnc main():int{return pair(b(),a());} fnc pair(int x,int y):int{return x*10+y;} fnc b():int{return 20;} fnc a():int{return 10;}",
+      "expected_exit": 210
+    }
+  ]
+}

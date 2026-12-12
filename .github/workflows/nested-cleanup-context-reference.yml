@@ -1,0 +1,50 @@
+name: Nested cleanup context inductive reference
+on:
+  pull_request:
+    paths:
+      - 'formal/NestedCleanupContext.smt2'
+      - '.github/workflows/nested-cleanup-context-reference.yml'
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Execute exact solver transcript
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
+          test "$(git hash-object formal/NestedCleanupContext.smt2)" = 'd15fbb6265af531c751d9f0439a0a40851f2d259'
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          timeout 60s z3 formal/NestedCleanupContext.smt2 | tee "$RUNNER_TEMP/nested.log"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat unsat unsat unsat | diff - "$RUNNER_TEMP/nested.log"
+          check_mutant() {
+            local name="$1" from="$2" to="$3" query="$4"
+            node --input-type=commonjs - "formal/NestedCleanupContext.smt2" "$RUNNER_TEMP/$name.smt2" "$from" "$to" <<'JS'
+          const fs = require('node:fs');
+          const [original, output, old, replacement] = process.argv.slice(2);
+          const text = fs.readFileSync(original, 'utf8');
+          if (text.split(old).length !== 2) throw new Error('mutation target must occur exactly once');
+          fs.writeFileSync(output, text.replace(old, () => replacement));
+          JS
+            timeout 60s z3 "$RUNNER_TEMP/$name.smt2" > "$RUNNER_TEMP/$name.log"
+            test "$(sed -n "${query}p" "$RUNNER_TEMP/$name.log")" = sat
+            echo "NESTED_MUTANT_DETECTED $name"
+          }
+          check_mutant wrong-parent-payload '(ite pop-child (select savedP (- depth 1)) payload)' '(ite pop-child payload payload)' 5
+          check_mutant early-pop '(> depth 0) (not active) (= remaining 0)' '(> depth 0) (not active) (>= remaining 0)' 6
+          check_mutant ignore-epoch 'active (= receiptEpoch epoch) (= receiptSlot' 'active (= receiptSlot' 7
+          check_mutant reuse-child-epoch '(ite push-child (+ nextEpoch 1) (ite pop-child' '(ite push-child nextEpoch (ite pop-child' 9
+          check_mutant drop-parent-obligation '(ite pop-child (select savedR (- depth 1)) (ite ack' '(ite pop-child (- (select savedR (- depth 1)) 1) (ite ack' 5
+          check_mutant overwrite-parent '(store savedP depth payload)' '(store savedP (- depth 1) payload)' 4
+          check_mutant suspend-changes-payload '(define-fun nv () Int (ite push-child childPayload (ite pop-child (select savedP (- depth 1)) payload)))' '(define-fun nv () Int (ite (= action 4) (+ payload 1) (ite push-child childPayload (ite pop-child (select savedP (- depth 1)) payload))))' 8
+          echo NESTED_CLEANUP_MUTATIONS_PASS_7
+          echo NESTED_CLEANUP_CONTEXT_PASS
+          git diff --exit-code HEAD --

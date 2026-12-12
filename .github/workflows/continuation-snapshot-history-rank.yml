@@ -1,0 +1,55 @@
+name: Formal continuation snapshot history rank
+on:
+  pull_request:
+    paths: ['formal/ContinuationFullSnapshotRetry.smt2', 'formal/ContinuationSnapshotHistoryRank.smt2', '.github/workflows/continuation-snapshot-history-rank.yml']
+  push:
+    branches: [main]
+    paths: ['formal/ContinuationFullSnapshotRetry.smt2', 'formal/ContinuationSnapshotHistoryRank.smt2', '.github/workflows/continuation-snapshot-history-rank.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install solver
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends z3
+      - name: Verify inductive rank and full snapshot non-recurrence
+        run: |
+          set -euo pipefail
+          base=formal/ContinuationFullSnapshotRetry.smt2
+          overlay=formal/ContinuationSnapshotHistoryRank.smt2
+          test "$(git hash-object "$base")" = a2e5f858413d19756c09e1182fb67d242f8f1db6
+          test "$(git hash-object "$overlay")" = ef494eaade5917a1ea8390f655c9116eb3aadad8
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat sat > "$RUNNER_TEMP/base.expected"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat > "$RUNNER_TEMP/rank.expected"
+          base_count=$(wc -l < "$RUNNER_TEMP/base.expected")
+          total_count=$((base_count + $(wc -l < "$RUNNER_TEMP/rank.expected")))
+          cat "$base" "$overlay" > "$RUNNER_TEMP/rank.smt2"
+          timeout 60s z3 -smt2 "$RUNNER_TEMP/rank.smt2" > "$RUNNER_TEMP/rank.out" 2> "$RUNNER_TEMP/rank.err"
+          test ! -s "$RUNNER_TEMP/rank.err"
+          cat "$RUNNER_TEMP/base.expected" "$RUNNER_TEMP/rank.expected" | diff - "$RUNNER_TEMP/rank.out"
+          check_mutant() {
+            local name="$1" expr="$2" relative="$3"
+            sed "$expr" "$overlay" > "$RUNNER_TEMP/$name.overlay"
+            ! cmp -s "$overlay" "$RUNNER_TEMP/$name.overlay"
+            cat "$base" "$RUNNER_TEMP/$name.overlay" > "$RUNNER_TEMP/$name.smt2"
+            timeout 60s z3 -smt2 "$RUNNER_TEMP/$name.smt2" > "$RUNNER_TEMP/$name.out" 2> "$RUNNER_TEMP/$name.err"
+            test ! -s "$RUNNER_TEMP/$name.err"
+            test "$(wc -l < "$RUNNER_TEMP/$name.out")" -eq "$total_count"
+            if grep -qvE '^(sat|unsat)$' "$RUNNER_TEMP/$name.out"; then return 1; fi
+            head -n "$base_count" "$RUNNER_TEMP/$name.out" | diff "$RUNNER_TEMP/base.expected" -
+            test "$(sed -n "$relative"'p' "$RUNNER_TEMP/rank.expected")" = unsat
+            test "$(sed -n "$((base_count + relative))p" "$RUNNER_TEMP/$name.out")" = sat
+            echo "SNAPSHOT_HISTORY_MUTANT_DETECTED $name"
+          }
+          check_mutant omit_closure 's/(ite c 1 0)/0/' 2
+          check_mutant omit_generation 's/(\* 3 g)/0/' 2
+          check_mutant omit_retired_phase 's/(ite (= p 2) 1 0)/0/' 2
+          check_mutant count_denials '/^(define-fun next-count /s/(ite f1 1 0)/1/' 5
+          check_mutant omit_admitted '/^(define-fun next-count /s/(ite f1 1 0)/0/' 5
+          check_mutant version_only 's/(assert matches-after)/(assert (= snapV v1))/' 6
+          echo "SNAPSHOT_HISTORY_PASS obligations=10 controls=4 mutations=6 total_queries=$total_count"

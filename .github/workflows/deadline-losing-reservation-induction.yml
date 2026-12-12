@@ -1,0 +1,37 @@
+name: Deadline losing reservation induction (reference only)
+on:
+  pull_request:
+    paths: ['formal/DeadlineLosingReservationInduction.smt2', '.github/workflows/deadline-losing-reservation-induction.yml']
+  push:
+    branches: [main]
+    paths: ['formal/DeadlineLosingReservationInduction.smt2', '.github/workflows/deadline-losing-reservation-induction.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exact symbolic induction and mutation transcript
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/DeadlineLosingReservationInduction.smt2)" = 3bf17b8ba18aff09ca518368d52bd490688a2fbb
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          timeout 60s z3 formal/DeadlineLosingReservationInduction.smt2 > "$RUNNER_TEMP/deadline-proof.out" 2> "$RUNNER_TEMP/deadline-proof.err"
+          test ! -s "$RUNNER_TEMP/deadline-proof.err"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat sat sat sat sat | diff - "$RUNNER_TEMP/deadline-proof.out"
+          cat "$RUNNER_TEMP/deadline-proof.out"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'

@@ -1,0 +1,43 @@
+name: STOP receipt CAS and physical reclaim reference
+on:
+  pull_request:
+    paths: ['formal/StopReceiptReclaimCAS.smt2', 'verification/stop-receipt-reclaim-cas.cpp', 'formal/StopReceiptReclaimCAS.md', '.github/workflows/stop-receipt-reclaim-cas.yml']
+  push:
+    branches: [main]
+    paths: ['formal/StopReceiptReclaimCAS.smt2', 'verification/stop-receipt-reclaim-cas.cpp', 'formal/StopReceiptReclaimCAS.md', '.github/workflows/stop-receipt-reclaim-cas.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exact SMT and native C++ reference with sanitizers
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/StopReceiptReclaimCAS.smt2)" = 5c4946add3b2019f1250217397eef39499acde41
+          test "$(git hash-object verification/stop-receipt-reclaim-cas.cpp)" = 137f2ade24184772a854c36d353932c502726c32
+          test "$(git hash-object formal/StopReceiptReclaimCAS.md)" = b2249b59b0e7a5c5965eba3538b34362985c5c9b
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          timeout 60s z3 -smt2 formal/StopReceiptReclaimCAS.smt2 > "$RUNNER_TEMP/stop-cas.log" 2> "$RUNNER_TEMP/stop-cas.err"
+          test ! -s "$RUNNER_TEMP/stop-cas.err"
+          cat "$RUNNER_TEMP/stop-cas.log"
+          { for i in {1..8}; do echo unsat; done; for i in {1..6}; do echo sat; done; } | diff - "$RUNNER_TEMP/stop-cas.log"
+          for cxx in g++ clang++; do
+            "$cxx" --version
+            "$cxx" -std=c++20 -O2 -Wall -Wextra -Werror -pthread verification/stop-receipt-reclaim-cas.cpp -o "$RUNNER_TEMP/stop-cas"
+            timeout 60s "$RUNNER_TEMP/stop-cas"
+            "$cxx" -std=c++20 -O1 -g -Wall -Wextra -Werror -pthread -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer verification/stop-receipt-reclaim-cas.cpp -o "$RUNNER_TEMP/stop-cas-san"
+            ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 timeout 90s "$RUNNER_TEMP/stop-cas-san"
+          done
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'

@@ -1,0 +1,106 @@
+name: Scoped allocation partial failure refinement
+on:
+  pull_request:
+    paths: ['formal/ScopedAllocationPartialFailure.smt2','verification/scoped-allocation-partial-failure.cpp','verification/scoped-allocation-reuse-v1.cpp','.github/workflows/scoped-allocation-partial-failure.yml']
+  push:
+    branches: [main]
+    paths: ['formal/ScopedAllocationPartialFailure.smt2','verification/scoped-allocation-partial-failure.cpp','verification/scoped-allocation-reuse-v1.cpp','.github/workflows/scoped-allocation-partial-failure.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  partial:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Replay model and execute actual shared scoped allocation
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/ScopedAllocationPartialFailure.smt2)" = 68df15a66c6d908ec8bf4f830a4184dc0eb6ffb9
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess
+          s=Path('formal/ScopedAllocationPartialFailure.smt2').read_text()
+          def solve(src):
+              p=subprocess.run(['z3','-in','-smt2'],input=src,text=True,capture_output=True,timeout=60,check=True)
+              r=p.stdout.splitlines()
+              assert not p.stderr and len(r)==12 and all(x in ('sat','unsat') for x in r),(r,p.stderr)
+              return r
+          assert solve(s)==['unsat']*8+['sat']*4
+          mutants=[('omit-second-cap','(<= b (- cb pb))','true',1),('early-refund','(and (= op 7) (= p 6))','(and (= op 7) (or (= p 6) (= p 2)))',2),('lose-first-backing','(ite second-fail 4','(ite second-fail 6',3),('lose-second-backing','(ite (= p 3) 5 6)','6',4),('early-first-failure-refund','(ite first-fail 6','(ite first-fail 0',8)]
+          for name,old,new,q in mutants:
+              assert s.count(old)==1 and solve(s.replace(old,new))[q-1]=='sat',name
+              print('PARTIAL_ALLOCATION_MUTANT',name,q)
+          print('PARTIAL_ALLOCATION_PASS unsat=8 sat=4 mutants=5')
+          PY
+          git init -q "$RUNNER_TEMP/provider"
+          GIT_TERMINAL_PROMPT=0 git -C "$RUNNER_TEMP/provider" -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.llvm.git d6294214ce76051de70b9c5381b389df0b72a152
+          git -C "$RUNNER_TEMP/provider" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/provider" rev-parse HEAD)" = d6294214ce76051de70b9c5381b389df0b72a152
+          test "$(git -C "$RUNNER_TEMP/provider" rev-parse HEAD^{tree})" = 82014c84456d3ddd69e0ff210b7767614e4b0abf
+          h="$RUNNER_TEMP/provider/src/main/cpp/oreslang/runtime"
+          test "$(git hash-object "$h/MultiPoolReservationLedgerV1.hpp")" = 88677b213ef1f0fde8b7924d93df7208a49593d5
+          test "$(git hash-object "$h/MultiPoolScopedAllocationV1.hpp")" = ef24c41f1b1bae1f0f8bae1050bd70ff4cd3257e
+          for opt in 0 2; do
+            g++ -std=c++20 -O"$opt" -Wall -Wextra -Werror -pthread -I"$h" verification/scoped-allocation-partial-failure.cpp -o "$RUNNER_TEMP/partial-$opt"
+            "$RUNNER_TEMP/partial-$opt" | tee "$RUNNER_TEMP/partial-$opt.log"
+            grep -Fx 'PARTIAL_ALLOCATION_ACTUAL_PASS cases=192 attempts=320 releases=192 denied=128' "$RUNNER_TEMP/partial-$opt.log"
+          done
+          clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -pthread -I"$h" verification/scoped-allocation-partial-failure.cpp -o "$RUNNER_TEMP/partial-san"
+          "$RUNNER_TEMP/partial-san" | tee "$RUNNER_TEMP/partial-san.log"
+          grep -Fx 'PARTIAL_ALLOCATION_ACTUAL_PASS cases=192 attempts=320 releases=192 denied=128' "$RUNNER_TEMP/partial-san.log"
+          python3 - "$h" <<'PY'
+          from pathlib import Path
+          import resource, shutil, signal, subprocess, sys, tempfile
+          resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+          headers = Path(sys.argv[1])
+          scope = (headers / "MultiPoolScopedAllocationV1.hpp").read_text()
+          ledger = (headers / "MultiPoolReservationLedgerV1.hpp").read_text()
+          mutations = [
+              ("early_refund", "scope",
+               "        for (auto& p : ptrs_) if (p) backing_.release(std::exchange(p, nullptr));\n        // The ledger is debited until every allocation has been relinquished.\n        if (!ledger_.acknowledge_reclaim(*receipt_)) std::terminate();",
+               "        if (!ledger_.acknowledge_reclaim(*receipt_)) std::terminate();\n        for (auto& p : ptrs_) if (p) backing_.release(std::exchange(p, nullptr));"),
+              ("skip_first_release", "scope",
+               "for (auto& p : ptrs_) if (p) backing_.release(std::exchange(p, nullptr));",
+               "for (std::size_t i = 1; i < Pools; ++i) if (ptrs_[i]) backing_.release(std::exchange(ptrs_[i], nullptr));"),
+              ("omit_second_capacity", "ledger",
+               "if (*request[i] > cap_[i] - used_[i]) return std::nullopt;",
+               "if (i == 0 && *request[i] > cap_[i] - used_[i]) return std::nullopt;"),
+          ]
+          for name, target, old, new in mutations:
+              with tempfile.TemporaryDirectory() as d:
+                  work = Path(d)
+                  source = scope if target == "scope" else ledger
+                  if source.count(old) != 1:
+                      raise SystemExit(f"{name}: missing or ambiguous mutation anchor")
+                  (work / "MultiPoolScopedAllocationV1.hpp").write_text(source.replace(old, new) if target == "scope" else scope)
+                  (work / "MultiPoolReservationLedgerV1.hpp").write_text(source.replace(old, new) if target == "ledger" else ledger)
+                  shutil.copy("verification/scoped-allocation-partial-failure.cpp", work)
+                  subprocess.run(["g++", "-std=c++20", "-O2", "-Wall", "-Wextra", "-Werror", "-pthread", "-I.", "scoped-allocation-partial-failure.cpp", "-o", "test"], cwd=work, check=True, timeout=30)
+                  result = subprocess.run([str(work / "test")], cwd=work, timeout=10, capture_output=True, text=True)
+                  if result.returncode != -signal.SIGABRT:
+                      raise SystemExit(f"{name}: expected assertion abort, got {result.returncode}: {result.stdout!r} {result.stderr!r}")
+                  print("NATIVE_MUTANT_DETECTED", name, result.returncode)
+          print("PARTIAL_ALLOCATION_NATIVE_MUTANTS_PASS mutants=3")
+          PY
+          test "$(git hash-object verification/scoped-allocation-reuse-v1.cpp)" = 0c45a0d27d2e3f76b0887c14b3ef13c36cb4593d
+          for opt in 0 2; do
+            g++ -std=c++20 -O"$opt" -Wall -Wextra -Werror -pthread -I"$h" verification/scoped-allocation-reuse-v1.cpp -o "$RUNNER_TEMP/reuse-$opt"
+            "$RUNNER_TEMP/reuse-$opt" | tee "$RUNNER_TEMP/reuse-$opt.log"
+            grep -Fx 'SCOPED_ALLOCATION_REUSE_PASS retries=256 exhausted=64 stale=320' "$RUNNER_TEMP/reuse-$opt.log"
+          done
+          clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -pthread -I"$h" verification/scoped-allocation-reuse-v1.cpp -o "$RUNNER_TEMP/reuse-san"
+          "$RUNNER_TEMP/reuse-san" | tee "$RUNNER_TEMP/reuse-san.log"
+          grep -Fx 'SCOPED_ALLOCATION_REUSE_PASS retries=256 exhausted=64 stale=320' "$RUNNER_TEMP/reuse-san.log"
+          git diff --exit-code HEAD --
+          git -C "$RUNNER_TEMP/provider" diff --exit-code HEAD --

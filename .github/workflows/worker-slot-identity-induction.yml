@@ -1,0 +1,63 @@
+name: Worker slot identity induction
+on:
+  pull_request:
+    paths: ['formal/WorkerSlotIdentityInductionV1.smt2', '.github/workflows/worker-slot-identity-induction.yml']
+  push:
+    branches: [main, 'ci/worker-slot-identity-*']
+    paths: ['formal/WorkerSlotIdentityInductionV1.smt2', '.github/workflows/worker-slot-identity-induction.yml']
+permissions:
+  contents: read
+jobs:
+  induction:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install hash-pinned solver
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/z3-env"
+          printf '%s\n' 'z3-solver==4.13.3.0 --hash=sha256:794843e4946ade1561e40a75ffc1163b45d36b493fd6cc269ad1d6a65bddb8e5' > "$RUNNER_TEMP/z3-requirements.txt"
+          "$RUNNER_TEMP/z3-env/bin/pip" --isolated install --index-url https://pypi.org/simple --no-deps --only-binary=:all: --require-hashes -r "$RUNNER_TEMP/z3-requirements.txt"
+          echo "$RUNNER_TEMP/z3-env/bin" >> "$GITHUB_PATH"
+      - name: Verify exact abstract model and weakened transitions
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git hash-object formal/WorkerSlotIdentityInductionV1.smt2)" = 0531ec365c73c19afda5734fa87637e327e2eba2
+          z3 --version | grep -Fx 'Z3 version 4.13.3 - 64 bit'
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          python3 -I - <<'PY'
+          from pathlib import Path
+          import subprocess
+          model = Path("formal/WorkerSlotIdentityInductionV1.smt2").read_text()
+          expected = ["unsat"] * 10 + ["sat"] * 5
+          def solve(source):
+              r = subprocess.run(["z3", "-in", "-smt2"], input=source, text=True, capture_output=True, check=True, timeout=60)
+              lines = r.stdout.splitlines()
+              if r.stderr or len(lines) != 15 or any(x not in ("sat", "unsat") for x in lines):
+                  raise RuntimeError("invalid solver transcript")
+              return lines
+          if solve(model) != expected:
+              raise RuntimeError("baseline mismatch")
+          for name, old, new, query in [
+              ("wrong-slot", "(and (= issuer slot) (= presented gen))", "(= presented gen)", 6),
+              ("stale-generation", "(and (= issuer slot) (= presented gen))", "(= issuer slot)", 7),
+              ("early-refund", "(ite cancel 2 (ite retire 0 phase))", "(ite cancel 0 (ite retire 0 phase))", 3),
+              ("omit-capacity", "(< (used phase) cap)", "true", 2),
+              ("omit-exhaustion", "(< gen maxgen)", "true", 9),
+          ]:
+              if model.count(old) != 1 or expected[query - 1] != "unsat" or solve(model.replace(old, new, 1))[query - 1] != "sat":
+                  raise RuntimeError("undetected mutation: " + name)
+              print("WORKER_SLOT_MUTANT_DETECTED", name)
+          print("WORKER_SLOT_INDUCTION_PASS 10 UNSAT 5 SAT 5 MUTANTS ABSTRACT_ONLY")
+          PY
+          test -z "$(git status --porcelain --untracked-files=all)"

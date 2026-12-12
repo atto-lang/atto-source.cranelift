@@ -1,0 +1,30 @@
+name: Inspection identity and credit composition
+on:
+  pull_request:
+    paths: ['formal/inspection-identity-credit-composition.mjs', '.github/workflows/inspection-identity-credit-composition.yml']
+  push:
+    branches: [main]
+    paths: ['formal/inspection-identity-credit-composition.mjs', '.github/workflows/inspection-identity-credit-composition.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bounded-reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exact bounded composition and mutation transcript
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/inspection-identity-credit-composition.mjs)" = '7df447917e8fb1674ae203895bcd1985b32ab6c6'
+          timeout 60s node formal/inspection-identity-credit-composition.mjs | tee "$RUNNER_TEMP/composition.json"
+          node -e 'const x=require(process.argv[1]); if(x.baseline.states!==493||x.baseline.edges!==1252||x.baseline.denied!==11566||Object.keys(x.baseline.covers).length!==5||!Object.values(x.baseline.covers).every(Boolean)||Object.keys(x.mutants).length!==5||!Object.values(x.mutants).every(m=>m.error&&m.trace.length>0))process.exit(1)' "$RUNNER_TEMP/composition.json"
+          git diff --exit-code HEAD --
+          echo 'BOUNDED_ABSTRACT_REFERENCE_ONLY'

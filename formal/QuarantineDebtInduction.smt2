@@ -1,0 +1,50 @@
+; Arbitrary nonnegative integer physical debt, one abstract task, atomic transitions.
+; stage: 0 registered, 1 clean-retired, 2 quarantined. phase: 0 active, 1 terminal, 2 failed.
+; Notification receipt is abstracted as one atomic action; no permit policy, identity or liveness proof.
+(set-logic ALL)
+(declare-datatypes ((S 0)) (((mk (phase Int) (stage Int) (q Int) (l Int) (rev Int) (cb Int) (notified Bool)))))
+(declare-const a S)
+(declare-const b S)
+(define-fun debt ((s S)) Int (+ (q s) (l s) (rev s)))
+(define-fun quiet ((s S)) Bool (and (> (stage s) 0) (notified s)))
+(define-fun inv ((s S)) Bool
+ (and (<= 0 (phase s)) (<= (phase s) 2) (<= 0 (stage s)) (<= (stage s) 2)
+      (>= (q s) 0) (<= 0 (l s)) (<= (l s) 1) (>= (rev s) 0) (<= 0 (cb s)) (<= (cb s) 1)
+      (=> (> (stage s) 0) (and (= (debt s) 0) (= (cb s) 0)))
+      (=> (= (stage s) 1) (= (phase s) 1))
+      (=> (= (stage s) 2) (= (phase s) 2))
+      (=> (= (cb s) 1) (and (= (stage s) 0) (> (phase s) 0) (= (debt s) 0)))
+      (=> (notified s) (> (phase s) 0))))
+(define-fun step ((s S) (t S)) Bool
+ (or
+  (and (= (phase s) 0) (= (stage s) 0) (= t (mk 0 0 (+ (q s) 1) (l s) (rev s) 0 (notified s))))
+  (and (= (phase s) 0) (= (stage s) 0) (= t (mk 0 0 (q s) (l s) (+ (rev s) 1) 0 (notified s))))
+  (and (> (q s) 0) (= (l s) 0) (= t (mk (phase s) (stage s) (- (q s) 1) 1 (rev s) (cb s) (notified s))))
+  (and (> (q s) 0) (= t (mk (phase s) (stage s) (- (q s) 1) (l s) (rev s) (cb s) (notified s))))
+  (and (= (l s) 1) (= t (mk (phase s) (stage s) (q s) 0 (rev s) (cb s) (notified s))))
+  (and (> (rev s) 0) (= t (mk (phase s) (stage s) (q s) (l s) (- (rev s) 1) (cb s) (notified s))))
+  (and (= (phase s) 0) (= t (mk 1 (stage s) (q s) (l s) (rev s) (cb s) (notified s))))
+  (and (= (stage s) 0) (= t (mk 2 0 (q s) (l s) (rev s) (cb s) (notified s))))
+  (and (= (stage s) 0) (= (phase s) 1) (= (debt s) 0) (= (cb s) 0) (= t (mk 1 0 0 0 0 1 (notified s))))
+  (and (= (cb s) 1) (= (phase s) 1) (= t (mk 1 1 0 0 0 0 (notified s))))
+  (and (= (cb s) 1) (= t (mk 2 0 0 0 0 0 (notified s))))
+  (and (= (stage s) 0) (= (phase s) 2) (= (debt s) 0) (= (cb s) 0) (= t (mk 2 2 0 0 0 0 (notified s))))
+  (and (or (= (stage s) 1) (and (= (phase s) 2) (= (l s) 0) (= (cb s) 0))) (= t (mk (phase s) (stage s) (q s) (l s) (rev s) (cb s) true)))))
+; Eight safety obligations.
+(push) (assert (not (inv (mk 0 0 0 0 0 0 false)))) (check-sat) (pop)
+(push) (assert (inv a)) (assert (step a b)) (assert (not (inv b))) (check-sat) (pop)
+(push) (assert (inv a)) (assert (step a b)) (assert (< (phase b) (phase a))) (check-sat) (pop)
+(push) (assert (inv a)) (assert (step a b)) (assert (> (stage a) 0)) (assert (distinct (stage b) (stage a))) (check-sat) (pop)
+(push) (assert (inv a)) (assert (quiet a)) (assert (or (> (debt a) 0) (> (cb a) 0) (not (notified a)))) (check-sat) (pop)
+(push) (assert (inv a)) (assert (step a b)) (assert (= (phase a) 2)) (assert (= (stage b) 1)) (check-sat) (pop)
+(push) (assert (inv a)) (assert (step a b)) (assert (notified a)) (assert (not (notified b))) (check-sat) (pop)
+(push) (assert (inv a)) (assert (step a b)) (assert (> (phase a) 0)) (assert (> (debt b) (debt a))) (check-sat) (pop)
+; Three positive witnesses: early logical failure, clean receipt, quarantine receipt.
+(push) (assert (inv a)) (assert (= (phase a) 2)) (assert (> (q a) 0)) (assert (not (notified a))) (assert (step a b)) (assert (notified b)) (assert (not (quiet b))) (check-sat) (pop)
+(push) (assert (inv a)) (assert (= (cb a) 1)) (assert (= (stage b) 1)) (assert (step a b)) (check-sat) (pop)
+(push) (assert (inv a)) (assert (= (phase a) 2)) (assert (= (stage a) 0)) (assert (= (stage b) 2)) (assert (step a b)) (check-sat) (pop)
+; Four counterexample controls: erase queue, live, revoker or callback obligations.
+(push) (assert (inv a)) (assert (= (phase a) 2)) (assert (> (q a) 0)) (assert (not (inv (mk 2 2 (q a) (l a) (rev a) (cb a) (notified a))))) (check-sat) (pop)
+(push) (assert (inv a)) (assert (= (phase a) 2)) (assert (= (l a) 1)) (assert (not (inv (mk 2 2 (q a) (l a) (rev a) (cb a) (notified a))))) (check-sat) (pop)
+(push) (assert (inv a)) (assert (= (phase a) 2)) (assert (> (rev a) 0)) (assert (not (inv (mk 2 2 (q a) (l a) (rev a) (cb a) (notified a))))) (check-sat) (pop)
+(push) (assert (inv a)) (assert (= (phase a) 2)) (assert (= (cb a) 1)) (assert (not (inv (mk 2 2 (q a) (l a) (rev a) (cb a) (notified a))))) (check-sat) (pop)

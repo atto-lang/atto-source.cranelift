@@ -1,0 +1,48 @@
+name: Carrier victim permutation arithmetic
+on:
+  pull_request:
+    paths: ['formal/CarrierVictimPermutation.smt2', 'formal/CarrierVictimMaxLanes.smt2', 'src/carrier_topology.rs', '.github/workflows/carrier-victim-permutation.yml']
+  push:
+    branches: [main]
+    paths: ['formal/CarrierVictimPermutation.smt2', 'formal/CarrierVictimMaxLanes.smt2', 'src/carrier_topology.rs', '.github/workflows/carrier-victim-permutation.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact model and replay ordered assertions
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/CarrierVictimPermutation.smt2)" = c1995a7b0854b6eb639953228b34e6356616293f # 
+          sudo apt-get update -qq
+          sudo apt-get install -y z3
+          timeout 60s z3 -smt2 formal/CarrierVictimPermutation.smt2 > "$RUNNER_TEMP/proof.out" 2> "$RUNNER_TEMP/proof.err"
+          test ! -s "$RUNNER_TEMP/proof.err"
+          echo "Z3_TRANSCRIPT_BEGIN"
+          cat "$RUNNER_TEMP/proof.out"
+          echo "Z3_TRANSCRIPT_END"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat sat sat sat | diff - "$RUNNER_TEMP/proof.out"
+      - name: Verify the 512-lane boundary
+        run: |
+          set -euo pipefail
+          test "$(git hash-object formal/CarrierVictimMaxLanes.smt2)" = "$(git rev-parse HEAD:formal/CarrierVictimMaxLanes.smt2)"
+          timeout 60 z3 -smt2 formal/CarrierVictimMaxLanes.smt2 > "$RUNNER_TEMP/max.out" 2> "$RUNNER_TEMP/max.err"
+          test ! -s "$RUNNER_TEMP/max.err"
+          printf '%s\n' unsat unsat unsat unsat unsat sat sat sat | diff - "$RUNNER_TEMP/max.out"
+          cat "$RUNNER_TEMP/max.out"
+      - name: Execute actual carrier topology planner tests
+        run: |
+          set -euo pipefail
+          rustc --edition=2024 --test src/carrier_topology.rs -o "$RUNNER_TEMP/carrier"
+          "$RUNNER_TEMP/carrier" --nocapture | tee "$RUNNER_TEMP/carrier.log"
+          grep -F '3 passed; 0 failed' "$RUNNER_TEMP/carrier.log"

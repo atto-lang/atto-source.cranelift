@@ -1,0 +1,50 @@
+name: Bounded reservation version exhaustion
+on:
+  pull_request:
+    paths: ['formal/bounded-version-exhaustion.smt2','.github/workflows/bounded-version-exhaustion.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exact-head proof and mutation replay
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/bounded-version-exhaustion.smt2)" = "$(git rev-parse HEAD:formal/bounded-version-exhaustion.smt2)"
+          sudo apt-get update
+          sudo apt-get install -y z3
+          z3 --version
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess
+          s=Path('formal/bounded-version-exhaustion.smt2').read_text()
+          def run(t):
+              p=subprocess.run(['z3','-in'],input=t,text=True,capture_output=True,check=True,timeout=30)
+              assert not p.stderr,p.stderr
+              out=p.stdout.split()
+              assert len(out)==10 and all(x in ('sat','unsat') for x in out),out
+              return out
+          assert run(s)==['unsat']*7+['sat']*3
+          for name,old,new,i in [
+              ('omit-exhaustion','(= sv pv) (< pv limit)','(= sv pv) true',3),
+              ('omit-stale-check','(= sv pv)','true',2),
+              ('partial-reject-write','(ite admit (+ pa ra) pa)','(+ pa ra)',4),
+              ('lost-version','(ite admit (+ pv 1) pv)','pv',5),
+              ('peer-version-reuse','(ite peer-ok (+ v 1) v)','v',6),
+              ('omit-second-capacity','(<= (+ sb rb) cb)','true',0)]:
+              assert s.count(old)==1,(name,s.count(old))
+              assert run(s.replace(old,new))[i]=='sat',name
+              print('BOUNDED_VERSION_MUTANT_DETECTED',name)
+          print('BOUNDED_VERSION_PASS unsat=7 sat=3 mutants=6')
+          PY

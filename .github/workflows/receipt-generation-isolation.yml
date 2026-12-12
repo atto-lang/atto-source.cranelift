@@ -1,0 +1,47 @@
+name: Receipt generation isolation SMT
+on:
+  pull_request:
+    paths: ['formal/ReceiptGenerationIsolation.smt2','.github/workflows/receipt-generation-isolation.yml']
+  push:
+    branches: ['formal/scoped-allocation-partial-failure-20261208']
+    paths: ['formal/ReceiptGenerationIsolation.smt2','.github/workflows/receipt-generation-isolation.yml']
+permissions:
+  contents: read
+jobs:
+  receipt-generation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact source and install Z3
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          test "$(git hash-object formal/ReceiptGenerationIsolation.smt2)" = a54a0349fc8625126a267096da7dc4c70de03be7
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+      - name: Prove receipt guards and detect omitted guards
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess
+          s = Path('formal/ReceiptGenerationIsolation.smt2').read_text()
+          def solve(src):
+              p = subprocess.run(['z3','-in','-smt2'],input=src,text=True,capture_output=True,timeout=60,check=True)
+              r = p.stdout.splitlines()
+              assert not p.stderr and len(r)==13 and all(x in ('sat','unsat') for x in r)
+              return r
+          assert solve(s)==['unsat']*10+['sat']*3
+          for old,new,i in [('(= receiptGen generation)','true',0),
+                            ('(= receiptOwner owner)','true',1),
+                            ('(= receiptSlot slot)','true',2),
+                            ('(< generation maxGen) (<= request','(<= generation maxGen) (<= request',6),
+                            ('(<= request (- cap peer))','true',8)]:
+              assert s.count(old)==1
+              assert solve(s.replace(old,new))[i]=='sat', i
+          print('RECEIPT_GENERATION_PASS unsat=10 sat=3 mutants=5')
+          PY

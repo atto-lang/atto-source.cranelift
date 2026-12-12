@@ -1,0 +1,56 @@
+name: Cross-pool atomicity u64
+on:
+  pull_request:
+    paths: ['formal/cross-pool-atomicity-u64.smt2','.github/workflows/cross-pool-atomicity-u64.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Replay exact-head model
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object --no-filters formal/cross-pool-atomicity-u64.smt2)" = 0bdb2b086864c2437ce39c6e70f4bfa537462ca9
+          git init -q "$RUNNER_TEMP/provider"
+          GIT_TERMINAL_PROMPT=0 git -C "$RUNNER_TEMP/provider" -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.llvm.git 79405d71bbc004951b8c7444d5b81aad8df67924
+          git -C "$RUNNER_TEMP/provider" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/provider" rev-parse HEAD)" = 79405d71bbc004951b8c7444d5b81aad8df67924
+          git -C "$RUNNER_TEMP/provider" log -1 --format='PROVIDER_HEAD_TREE %H %T'
+          test "$(git hash-object --no-filters "$RUNNER_TEMP/provider/src/main/cpp/oreslang/runtime/MultiPoolReservationLedgerV1.hpp")" = 88677b213ef1f0fde8b7924d93df7208a49593d5
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess
+          s=Path('formal/cross-pool-atomicity-u64.smt2').read_text()
+          def solve(t):
+              p=subprocess.run(['z3','-in'],input=t,text=True,capture_output=True,check=True,timeout=60)
+              assert not p.stderr,p.stderr
+              return p.stdout.split()
+          assert solve(s)==['unsat']*8+['sat']*4
+          for name,old,new,i in [
+              ('omit-second-fit','free-slot fit0 fit1 other-fit))','free-slot fit0 true other-fit))',0),
+              ('partial-debit','(ite admit (bvadd u0 d0) u0)','(ite fit0 (bvadd u0 d0) u0)',2),
+              ('absent-charge','(ite p0 q0 z)','q0',3),
+              ('empty-admit','(and (or p0 p1 other-selected) free-slot fit0 fit1 other-fit))','(and true free-slot fit0 fit1 other-fit))',4),
+              ('slot-omission','free-slot fit0 fit1 other-fit))','true fit0 fit1 other-fit))',5),
+              ('peer-omission','free-slot fit0 fit1 other-fit))','free-slot fit0 fit1 true))',6)]:
+              assert s.count(old)==1,name
+              r=solve(s.replace(old,new))
+              assert len(r)==12 and r[i]=='sat',(name,r)
+              print('MUTANT_DETECTED',name)
+          print('CROSS_POOL_PASS unsat=8 sat=4 mutants=6')
+          PY
+          test -z "$(git status --porcelain --untracked-files=all)"

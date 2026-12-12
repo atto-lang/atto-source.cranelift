@@ -1,0 +1,42 @@
+name: Reactor effect fixed-point exhaustive Rust reference
+on:
+  push:
+    branches:
+      - draft/vertx-reactor-effect-fixed-point-20261205
+    paths:
+      - 'tests/reactor_effect_fixed_point_reference.rs'
+      - '.github/workflows/reactor-effect-fixed-point-reference.yml'
+  pull_request:
+    paths:
+      - 'tests/reactor_effect_fixed_point_reference.rs'
+      - '.github/workflows/reactor-effect-fixed-point-reference.yml'
+permissions:
+  contents: read
+jobs:
+  reference-model:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout exact source head
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact Rust test source
+        shell: bash
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object tests/reactor_effect_fixed_point_reference.rs)" = ffe4a805c7b9a905a610cea84fb2dc1df68a502e
+          test "$(git ls-tree HEAD -- tests/reactor_effect_fixed_point_reference.rs)" = "100644 blob ffe4a805c7b9a905a610cea84fb2dc1df68a502e	tests/reactor_effect_fixed_point_reference.rs"
+          test -f tests/reactor_effect_fixed_point_reference.rs
+          test ! -L tests/reactor_effect_fixed_point_reference.rs
+          test -z "$(git status --porcelain --untracked-files=all)"
+      - name: Run exact Rust reference model
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustc --edition=2021 -D warnings --test tests/reactor_effect_fixed_point_reference.rs -o "$RUNNER_TEMP/reactor-effect-reference"
+          "$RUNNER_TEMP/reactor-effect-reference" --exact three_callable_effect_closure_is_fixed_seed_preserving_and_least --nocapture

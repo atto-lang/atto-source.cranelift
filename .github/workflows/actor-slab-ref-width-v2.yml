@@ -1,0 +1,52 @@
+name: Ref32 slab host-width regression
+on:
+  pull_request:
+    paths: ['src/actor_slab_heap.rs', 'formal/ActorSlabRefWidthV2.smt2', '.github/workflows/actor-slab-ref-width-v2.yml']
+  push:
+    branches: [main]
+    paths: ['src/actor_slab_heap.rs', 'formal/ActorSlabRefWidthV2.smt2', '.github/workflows/actor-slab-ref-width-v2.yml']
+permissions:
+  contents: read
+jobs:
+  host-width:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [x86_64-unknown-linux-gnu, i686-unknown-linux-gnu]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install target and verify exact source
+        env:
+          TARGET: ${{ matrix.target }}
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git hash-object src/actor_slab_heap.rs
+          rustc --version
+          if [ "$TARGET" = i686-unknown-linux-gnu ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends gcc-multilib
+            rustup target add "$TARGET"
+          fi
+          rustc --edition=2024 --target "$TARGET" --test src/actor_slab_heap.rs -o "$RUNNER_TEMP/slab"
+          for name in wide_ref32_rejection_preserves_live_allocation width_safe_extent_preflight compressed32_reference_width_boundary_parity; do
+            timeout 60s "$RUNNER_TEMP/slab" --exact "tests::$name" | tee "$RUNNER_TEMP/$name.out"
+            grep -F '1 passed; 0 failed' "$RUNNER_TEMP/$name.out"
+          done
+      - name: Verify full-width arithmetic abstraction
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        run: |
+          set -euo pipefail
+          test "$(git hash-object formal/ActorSlabRefWidthV2.smt2)" = 6e8a5a0490516757ba64324439777fc1040df0ea
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          timeout 60s z3 -smt2 formal/ActorSlabRefWidthV2.smt2 > "$RUNNER_TEMP/proof.out" 2> "$RUNNER_TEMP/proof.err"
+          test ! -s "$RUNNER_TEMP/proof.err"
+          printf '%s\n' unsat unsat unsat unsat unsat sat sat | diff - "$RUNNER_TEMP/proof.out"
+          git diff --exit-code

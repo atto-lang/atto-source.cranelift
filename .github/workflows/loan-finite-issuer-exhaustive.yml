@@ -1,0 +1,37 @@
+name: Finite issuer exhaustive reference
+on:
+  pull_request:
+    paths:
+      - 'formal/LoanFiniteIssuerExhaustiveReference.mjs'
+      - 'formal/LoanFiniteIssuerAllocation.smt2'
+      - '.github/workflows/loan-finite-issuer-exhaustive.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'formal/LoanFiniteIssuerExhaustiveReference.mjs'
+      - 'formal/LoanFiniteIssuerAllocation.smt2'
+      - '.github/workflows/loan-finite-issuer-exhaustive.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exhaust all bounded issuer states and negative controls
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/LoanFiniteIssuerExhaustiveReference.mjs)" = fd0ffbf1611348de0f03d90b219cd1b34e16295d
+          node --version
+          timeout 60s node formal/LoanFiniteIssuerExhaustiveReference.mjs | tee "$RUNNER_TEMP/issuer-reference.json"
+          node --input-type=module -e 'import assert from "node:assert/strict"; import fs from "node:fs"; assert.deepEqual(JSON.parse(fs.readFileSync(process.argv[1],"utf8")),{"states":1012,"transitions":38664,"allocate":502,"retire":3084,"denied":34066,"stutter":1012,"mutants":{"wrap":510,"rewind":3084,"ignoreAuth":3084,"ignoreEmpty":3084,"capacityBlocksRetire":1793,"clearOther":2964}})' "$RUNNER_TEMP/issuer-reference.json"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='EXECUTED_HEAD_TREE %H %T'

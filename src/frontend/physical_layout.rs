@@ -505,4 +505,116 @@ pub(crate) mod tests {
         chain[255].fields[0].1 = FieldType::Inline(0);
         assert_eq!(plan(&chain, limits).unwrap_err(), err("CYCLE"));
     }
+
+    // Shared physical-layout parity with the guarded sequential budget model.
+    // Explicit layout only; not a lifetime or native placement authorization.
+    #[test]
+    fn mixed_alignment_full_width_budget_parity() {
+        let alignments = [1u64, 2, 4, 8, 16, 32, 64];
+        let scalar = |size, align| FieldType::Scalar(Storage { size, align });
+        let owner = |s1, a1, s2, a2| Owner {
+            identity: "Pair".into(),
+            fields: vec![
+                ("first".into(), scalar(s1, a1)),
+                ("second".into(), scalar(s2, a2)),
+            ],
+        };
+        // Wider independent mathematical oracle: divide and multiply, not
+        // bit masks or the implementation's checked rounding function.
+        let up = |n: u128, a: u128| n.div_ceil(a) * a;
+        let mut cases = 0usize;
+        for a1 in alignments {
+            for a2 in alignments {
+                for n1 in 1..=4 {
+                    for n2 in 1..=4 {
+                        let (s1, s2) = (n1 * a1, n2 * a2);
+                        let a = a1.max(a2);
+                        let off = up(u128::from(s1), u128::from(a2)) as u64;
+                        let total = up(u128::from(off) + u128::from(s2), u128::from(a)) as u64;
+                        let o = [owner(s1, a1, s2, a2)];
+                        for budget in [total - 1, total, total + 1] {
+                            let limits = Limits {
+                                max_size: budget,
+                                max_align: 64,
+                                max_owners: 1,
+                                max_fields: 2,
+                            };
+                            let result = plan(&o, limits);
+                            if budget < total {
+                                assert_eq!(result.unwrap_err(), err("LIMIT"));
+                            } else {
+                                let p = result.unwrap();
+                                assert_eq!(
+                                    p[0].storage,
+                                    Storage {
+                                        size: total,
+                                        align: a
+                                    }
+                                );
+                                assert_eq!(
+                                    p[0].project(&p, &[0]).unwrap(),
+                                    (
+                                        0,
+                                        Storage {
+                                            size: s1,
+                                            align: a1
+                                        }
+                                    )
+                                );
+                                assert_eq!(
+                                    p[0].project(&p, &[1]).unwrap(),
+                                    (
+                                        off,
+                                        Storage {
+                                            size: s2,
+                                            align: a2
+                                        }
+                                    )
+                                );
+                            }
+                            cases += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(cases, 2352);
+        // Full-width endpoint: largest representable aligned storage, no
+        // native allocation takes place. Next addition must not wrap.
+        let limits = Limits {
+            max_size: u64::MAX,
+            max_align: 64,
+            max_owners: 1,
+            max_fields: 2,
+        };
+        let max_aligned = u64::MAX - 63;
+        let p = plan(&[owner(max_aligned - 64, 64, 64, 64)], limits).unwrap();
+        assert_eq!(
+            p[0].storage,
+            Storage {
+                size: max_aligned,
+                align: 64
+            }
+        );
+        assert_eq!(p[0].fields[1].offset, max_aligned - 64);
+        assert_eq!(
+            plan(&[owner(max_aligned, 64, 64, 64)], limits).unwrap_err(),
+            err("OVERFLOW")
+        );
+        assert_eq!(
+            plan(&[owner(max_aligned, 64, 1, 1)], limits).unwrap_err(),
+            err("OVERFLOW")
+        );
+        assert_eq!(
+            plan(
+                &[owner(max_aligned - 64, 64, 64, 64)],
+                Limits {
+                    max_size: max_aligned - 1,
+                    ..limits
+                }
+            )
+            .unwrap_err(),
+            err("LIMIT")
+        );
+    }
 }

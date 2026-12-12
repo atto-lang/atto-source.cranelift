@@ -1,0 +1,45 @@
+name: Abstract reservation commit recheck
+on:
+  pull_request:
+    paths:
+      - 'formal/ReservationCommitRecheck.smt2'
+      - '.github/workflows/reservation-commit-recheck.yml'
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Replay exact-head proof and mutation controls
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          src=formal/ReservationCommitRecheck.smt2
+          test "$(git hash-object "$src")" = ab81b618dd33e938400d00718dcc243690d51e19
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 -version
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          z3 -smt2 "$src" > "$d/baseline"
+          printf '%s\n' unsat unsat unsat unsat unsat sat sat > "$d/expected"
+          diff -u "$d/expected" "$d/baseline"
+          sed 's/(fits u v x y)/(fits pa pb x y)/' "$src" > "$d/stale.smt2"
+          sed 's/(fits u v x y)/(<= x (- ca u))/' "$src" > "$d/omit.smt2"
+          sed 's/(+ v (ite second y 0))/(+ v y)/' "$src" > "$d/partial.smt2"
+          for mutant in stale omit partial; do
+            z3 -smt2 "$d/$mutant.smt2" > "$d/$mutant"
+            test "$(wc -l < "$d/$mutant")" -eq 7
+          done
+          test "$(sed -n '1p' "$d/stale")" = sat
+          test "$(sed -n '1p' "$d/omit")" = sat
+          test "$(sed -n '2p' "$d/partial")" = sat
+          echo 'RESERVATION_RECHECK_PASS unsat=5 sat=2 controls=3'
+          git diff --exit-code HEAD --

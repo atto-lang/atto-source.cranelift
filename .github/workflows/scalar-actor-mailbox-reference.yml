@@ -1,0 +1,34 @@
+name: Bounded actor mailbox settlement reference
+on:
+  pull_request:
+    paths: ['verification/formal/scalar-actor-mailbox-conservation-v1.smt2', '.github/workflows/scalar-actor-mailbox-reference.yml']
+  push:
+    branches: [main]
+    paths: ['verification/formal/scalar-actor-mailbox-conservation-v1.smt2', '.github/workflows/scalar-actor-mailbox-reference.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exact abstract mailbox settlement model
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object verification/formal/scalar-actor-mailbox-conservation-v1.smt2)" = 9ec08afc69eb883f389bf2a372c4f36f3694896f
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 -version
+          timeout 60s z3 -smt2 verification/formal/scalar-actor-mailbox-conservation-v1.smt2 | tee "$RUNNER_TEMP/proof"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat sat sat sat sat sat | diff - "$RUNNER_TEMP/proof"
+          git diff --exit-code HEAD --
+          echo 'MAILBOX_CONSERVATION_REFERENCE_PASS unsat=7 sat=5 scope=ABSTRACT_MESSAGE_ACCOUNTING'

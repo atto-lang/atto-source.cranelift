@@ -1,0 +1,23 @@
+// Candidate closed signed integer ranges, inclusive endpoints.
+// An inverted range is empty. No endpoint arithmetic, allocation or I/O.
+pub fnc query_range_contains(int lower, int upper, int value) -> bool {
+  return lower <= value && value <= upper;
+}
+
+pub fnc query_range_lower(int left, int right) -> int {
+  if left > right then return left; fi
+  return right;
+}
+
+pub fnc query_range_upper(int left, int right) -> int {
+  if left < right then return left; fi
+  return right;
+}
+
+pub fnc query_range_intersects(int a, int b, int c, int d) -> bool {
+  return query_range_lower(a, c) <= query_range_upper(b, d);
+}
+
+pub fnc query_range_matches_both(int a, int b, int c, int d, int value) -> bool {
+  return query_range_contains(query_range_lower(a, c), query_range_upper(b, d), value);
+}

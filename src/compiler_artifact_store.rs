@@ -53,7 +53,10 @@ struct AdvisoryLock(File);
 impl AdvisoryLock {
     fn acquire(root: &File, mode: c_int) -> io::Result<Self> {
         let fd = open_child(
-            root, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC, 0,
+            root,
+            ".",
+            O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC,
+            0,
         )?;
         if unsafe { flock(fd.as_raw_fd(), mode | LOCK_NB) } != 0 {
             return Err(io::Error::last_os_error());

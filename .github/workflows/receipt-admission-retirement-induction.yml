@@ -1,0 +1,37 @@
+name: Dynamic receipt admission induction
+on:
+  pull_request:
+    paths: ['formal/ReceiptAdmissionRetirementInduction.smt2', '.github/workflows/receipt-admission-retirement-induction.yml']
+  push:
+    branches: [main]
+    paths: ['formal/ReceiptAdmissionRetirementInduction.smt2', '.github/workflows/receipt-admission-retirement-induction.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install solver
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends z3
+      - name: Execute exact induction obligations and reachable controls
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          src=formal/ReceiptAdmissionRetirementInduction.smt2
+          test "$(git hash-object "$src")" = "$(git rev-parse "HEAD:$src")"
+          z3 --version
+          timeout 60 z3 -smt2 "$src" > "$RUNNER_TEMP/induction.out" 2> "$RUNNER_TEMP/induction.err"
+          test ! -s "$RUNNER_TEMP/induction.err"
+          cat "$RUNNER_TEMP/induction.out"
+          { for i in {1..13}; do echo unsat; done; for i in {1..9}; do echo sat; done; } | diff - "$RUNNER_TEMP/induction.out"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='QUALIFIED_SOURCE_HEAD_TREE %H %T'
+          echo DYNAMIC_RECEIPT_INDUCTION_PASS

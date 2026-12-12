@@ -33,8 +33,13 @@ fn checked_cfg_and_native_object_agree_on_admitted_arithmetic() {
         let source = format!("pub fnc main(): int {{ return {expr}; }}\n");
         fs::write(&src, &source).unwrap();
         let baseline = Command::new(env!("CARGO_BIN_EXE_orescranelift"))
-            .arg("emit-object").arg(&src).output().unwrap();
-        assert!(baseline.status.success() && !baseline.stdout.is_empty() && baseline.stderr.is_empty());
+            .arg("emit-object")
+            .arg(&src)
+            .output()
+            .unwrap();
+        assert!(
+            baseline.status.success() && !baseline.stdout.is_empty() && baseline.stderr.is_empty()
+        );
         let cfg = Command::new(env!("CARGO_BIN_EXE_orescranelift"))
             .arg("--index-cfg-v1")
             .arg(&src)
@@ -72,7 +77,10 @@ fn checked_cfg_and_native_object_agree_on_admitted_arithmetic() {
             String::from_utf8_lossy(&artifact.stderr)
         );
         assert!(!artifact.stdout.is_empty() && artifact.stderr.is_empty());
-        assert_eq!(baseline.stdout, artifact.stdout, "index query altered object bytes for {expr}");
+        assert_eq!(
+            baseline.stdout, artifact.stdout,
+            "index query altered object bytes for {expr}"
+        );
         assert_eq!(fs::read(&src).unwrap(), source.as_bytes());
         fs::write(&obj, artifact.stdout).unwrap();
         fs::write(

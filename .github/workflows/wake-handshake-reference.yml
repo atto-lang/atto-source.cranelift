@@ -1,0 +1,33 @@
+name: Wake handshake reference model
+on:
+  pull_request:
+    paths:
+      - 'formal/verify_wake_handshake.mjs'
+      - '.github/workflows/wake-handshake-reference.yml'
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
+      - name: Exact-head bounded replay
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
+          REPO_ID: ${{ github.repository_id }}
+        run: |
+          set -euo pipefail
+          test "$HEAD_REPO_ID" = "$REPO_ID"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          node formal/verify_wake_handshake.mjs | tee "$RUNNER_TEMP/wake.json"
+          grep -Fx '{"scope":"SERIALIZED_WAKE_HANDSHAKE_REFERENCE","states":20,"transitions":300,"checks":2700,"mutants":{"dropEarly":2,"earlyReady":2,"ignoreCancel":6}}' "$RUNNER_TEMP/wake.json"
+          test -z "$(git status --porcelain --untracked-files=all)"

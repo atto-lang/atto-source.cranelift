@@ -1,0 +1,33 @@
+name: Inspection aggregate credit induction
+on:
+  pull_request:
+    paths: ['formal/inspection-aggregate-credit-induction.smt2', '.github/workflows/inspection-aggregate-credit-induction.yml']
+  push:
+    branches: [main]
+    paths: ['formal/inspection-aggregate-credit-induction.smt2', '.github/workflows/inspection-aggregate-credit-induction.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  abstract-reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y z3
+      - name: Check exact model and ordered solver obligations
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/inspection-aggregate-credit-induction.smt2)" = '4652ca55bda9a479e4e55d68c98ffe40e61ed614'
+          z3 -version
+          timeout 60s z3 -smt2 formal/inspection-aggregate-credit-induction.smt2 | tee "$RUNNER_TEMP/answers"
+          { for i in {1..7}; do echo unsat; done; for i in {1..8}; do echo sat; done; } | diff - "$RUNNER_TEMP/answers"
+          git diff --exit-code HEAD --
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'
+          echo 'ABSTRACT_REFERENCE_ONLY; IMPLEMENTATION_REFINEMENT_NOT_QUALIFIED'

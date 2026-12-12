@@ -1,0 +1,48 @@
+name: Finite continuation snapshot reachability
+on:
+  pull_request:
+    paths: ['verification/formal/continuation-snapshot-reachability.mjs', '.github/workflows/continuation-snapshot-reachability.yml']
+  push:
+    branches: [main]
+    paths: ['verification/formal/continuation-snapshot-reachability.mjs', '.github/workflows/continuation-snapshot-reachability.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
+      - name: Check exhaustive reachable-state transcript and mutations
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          model=verification/formal/continuation-snapshot-reachability.mjs
+          test "$(git hash-object "$model")" = cb8a45aeefee674ceb491156f13f98147ddfc01a
+          scratch=$(mktemp -d "$RUNNER_TEMP/snapshot-reach.XXXXXX")
+          trap 'rm -rf -- "$scratch"' EXIT
+          timeout 60s node "$model" > "$scratch/actual" 2> "$scratch/err"
+          test ! -s "$scratch/err"
+          cat > "$scratch/expected" <<'TRANSCRIPT'
+          MUTANT_DETECTED stale
+          MUTANT_DETECTED wrap
+          MUTANT_DETECTED admit-exhausted
+          MUTANT_DETECTED block-drain
+          MUTANT_DETECTED early-refund
+          MUTANT_DETECTED reopen
+          SNAPSHOT_REACHABILITY_PASS {"states":510,"transitions":4590,"commits":62,"staleDenials":226,"exhaustedDenials":470,"terminalAtLimit":158,"closeAtLimit":90,"profiles":15,"mutants":6}
+          TRANSCRIPT
+          diff -u "$scratch/expected" "$scratch/actual"
+          cat "$scratch/actual"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"

@@ -1,0 +1,50 @@
+name: AttoXP shared scalar delivery admission
+on:
+  pull_request:
+    paths: ['contracts/attoxp-delivery-v1/**', '.github/workflows/attoxp-delivery-v1.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  guest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact head and shared source
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object --no-filters contracts/attoxp-delivery-v1/admission.atto)" = bc8464391d7019722a81f5de32646a8b40d7e7b9
+          rustc --version
+          cargo --version
+      - name: Compile and execute actual Atto source and five negative controls
+        run: |
+          set -euo pipefail
+          src="$PWD/contracts/attoxp-delivery-v1/admission.atto"
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          cargo build --locked --bin orescranelift
+          compiler="$PWD/target/debug/orescranelift"
+          run_guest() {
+            timeout 10 "$compiler" run "$1" > "$tmp/observed"
+            printf '%s\n' "$2" > "$tmp/expected"
+            cmp "$tmp/expected" "$tmp/observed"
+          }
+          sha256sum "$compiler"
+          run_guest "$src" 42
+          for name in live permitted actor_matches generation_matches revision_matches; do
+            needle="flag($name)"
+            test "$(grep -oF "$needle" "$src" | wc -l)" -eq 1
+            sed "s/flag($name)/1/" "$src" > "$tmp/mutant.atto"
+            run_guest "$tmp/mutant.atto" 1
+            echo "NEGATIVE_CONTROL_PASS $name"
+          done
+          test "$(git hash-object --no-filters "$src")" = bc8464391d7019722a81f5de32646a8b40d7e7b9
+          echo "ATTOXP_DELIVERY_CRANELIFT_PASS cases=42 mutants=5"

@@ -1,0 +1,28 @@
+name: Ordinary CONTROL bounded dispatch oracle
+on:
+  pull_request:
+    paths: ['formal/ordinary-control-bounded-dispatch.mjs','.github/workflows/ordinary-control-bounded-dispatch.yml']
+  push:
+    branches: [main]
+    paths: ['formal/ordinary-control-bounded-dispatch.mjs','.github/workflows/ordinary-control-bounded-dispatch.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  oracle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute exact bounded reference
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
+          test "$(git hash-object formal/ordinary-control-bounded-dispatch.mjs)" = "1fbf8b858c0b2a321a6933a0b6157159008ac231"
+          timeout 60 node formal/ordinary-control-bounded-dispatch.mjs > "$RUNNER_TEMP/ordinary-control.json"
+          cat "$RUNNER_TEMP/ordinary-control.json"
+          node -e 'const a=require("node:assert/strict");const r=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8"));a.deepEqual(r.baseline,{states:748,edges:4444,witnesses:35428});a.deepEqual(Object.keys(r.detected).sort(),["append-increases-prefix","cap-inclusive","no-burst-charge","no-data-reset","remove-stutters","skip-prefix","urgent-reset"]);console.log("ORDINARY_CONTROL_BOUNDED_PASS")' "$RUNNER_TEMP/ordinary-control.json"
+          test -z "$(git status --porcelain --untracked-files=all)"

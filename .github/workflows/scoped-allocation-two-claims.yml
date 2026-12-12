@@ -1,0 +1,32 @@
+name: Abstract two-claim allocation proof
+on:
+  pull_request:
+    paths:
+      - 'formal/ScopedAllocationTwoClaims.smt2'
+      - '.github/workflows/scoped-allocation-two-claims.yml'
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify source and replay abstract proof
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/ScopedAllocationTwoClaims.smt2)" = 7525675fa8255997e72fa06ec311fed7344f9d55
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 -version
+          z3 -smt2 formal/ScopedAllocationTwoClaims.smt2 > "$RUNNER_TEMP/two-claim-results"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat > "$RUNNER_TEMP/two-claim-expected"
+          diff -u "$RUNNER_TEMP/two-claim-expected" "$RUNNER_TEMP/two-claim-results"
+          cat "$RUNNER_TEMP/two-claim-results"
+          git diff --exit-code HEAD --

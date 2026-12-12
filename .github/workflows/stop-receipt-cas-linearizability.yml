@@ -1,0 +1,41 @@
+name: STOP CAS concurrent history linearizability
+on:
+  pull_request:
+    paths: ['verification/stop-receipt-reclaim-cas.cpp', 'verification/stop-receipt-cas-linearizability.cpp', 'formal/StopReceiptCASLinearizability.md', '.github/workflows/stop-receipt-cas-linearizability.yml']
+  push:
+    branches: [main]
+    paths: ['verification/stop-receipt-reclaim-cas.cpp', 'verification/stop-receipt-cas-linearizability.cpp', 'formal/StopReceiptCASLinearizability.md', '.github/workflows/stop-receipt-cas-linearizability.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  histories:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exact reference and history checker, GCC and Clang
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object verification/stop-receipt-reclaim-cas.cpp)" = 137f2ade24184772a854c36d353932c502726c32
+          test "$(git hash-object verification/stop-receipt-cas-linearizability.cpp)" = ccf1318a93e060282041534c82bdede43d64bd2b
+          test "$(git hash-object formal/StopReceiptCASLinearizability.md)" = eafd23429ebe020c020853bc4e70280bfd3ccfe7
+          for cc in g++ clang++; do
+            for mode in optimized sanitized; do
+              flags=(-std=c++17 -pthread -O2)
+              if [ "$mode" = sanitized ]; then flags=(-std=c++17 -pthread -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all); fi
+              "$cc" "${flags[@]}" verification/stop-receipt-cas-linearizability.cpp -o "$RUNNER_TEMP/stop-history"
+              echo "STOP_CAS_HISTORY_RUN $cc $mode"
+              ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 timeout 120s "$RUNNER_TEMP/stop-history" | tee "$RUNNER_TEMP/history.log"
+              grep -Fx 'STOP_CAS_HISTORY_CONTROLS rejected=5 accepted=1' "$RUNNER_TEMP/history.log"
+              grep -E '^STOP_CAS_HISTORY_PASS rounds=192 operations=2304 ' "$RUNNER_TEMP/history.log"
+            done
+          done
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'

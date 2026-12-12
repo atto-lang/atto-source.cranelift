@@ -1,0 +1,46 @@
+name: Signed i64 division mathematical reference
+on:
+  pull_request:
+    paths:
+      - 'verification/formal/signed-i64-division-reference.smt2'
+      - '.github/workflows/signed-i64-division-reference.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'verification/formal/signed-i64-division-reference.smt2'
+      - '.github/workflows/signed-i64-division-reference.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install solver
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+      - name: Replay exact mathematical model
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          model=verification/formal/signed-i64-division-reference.smt2
+          test "$(git hash-object "$model")" = c0e275fed35bb220093a4654c447f854260c7384
+          test "$(git rev-parse "HEAD:$model")" = c0e275fed35bb220093a4654c447f854260c7384
+          z3 -version
+          timeout 60s z3 -smt2 "$model" | tee "$RUNNER_TEMP/division-actual"
+          printf '%s\n' unsat unsat unsat unsat unsat sat sat sat > "$RUNNER_TEMP/division-expected"
+          diff -u "$RUNNER_TEMP/division-expected" "$RUNNER_TEMP/division-actual"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
+          echo SIGNED_I64_DIVISION_REFERENCE_PASS unsat=5 sat=3

@@ -14,6 +14,25 @@ pub(crate) fn parse_cli_linked_native(source: &str) -> Result<(Vec<Fn>, bool), S
     Parser::new(source, LINKED_MAX_ARITY)?.parse_with_source_route()
 }
 
+// Select the complete, tokenized terminal overflow profile. No fallback after
+// selection; no import graph, generic or tuple/named-AOT expansion is granted.
+pub(crate) fn parse_cli_overflow_linked_native(source: &str) -> Result<Option<Vec<Fn>>, String> {
+    validate_source_envelope(source)?;
+    let tokens = match lex(source) {
+        Ok(tokens) => tokens,
+        Err(_) => return Ok(None),
+    };
+    if !tokens.iter().any(|t| t == "try") {
+        return Ok(None);
+    }
+    let (functions, source_tuple_or_named) =
+        Parser::new(source, LINKED_MAX_ARITY)?.parse_with_source_route()?;
+    if source_tuple_or_named || !requires_overflow_recovery(&functions) {
+        return Err("E_LINK_OVERFLOW_PROFILE".into());
+    }
+    Ok(Some(functions))
+}
+
 // Select only the bounded closed multi-function conditional-return profile.
 // Lexical tokens (not substring counts) distinguish the actual markers from
 // comments. Once selected, parse/validate/emit errors must not fall back.
@@ -50,6 +69,7 @@ impl Raw {
             | Self::Eq(a, b)
             | Self::Ne(a, b)
             | Self::BitAnd(a, b)
+            | Self::Shift(_, a, b)
             | Self::Lt(a, b)
             | Self::Le(a, b)
             | Self::Gt(a, b)
@@ -72,6 +92,44 @@ pub(crate) fn requires_tuple_lowering(functions: &[Fn]) -> bool {
             || f.locals.iter().any(|(_, v)| v.requires_tuple_lowering())
     })
 }
+// Keep actual tuple values and patterns outside the newly admitted named-call AOT profile.
+impl Raw {
+    fn contains_tuple_for_aot(&self) -> bool {
+        match self {
+            Self::Tuple(_) | Self::TuplePattern(_, _, _) => true,
+            Self::NamedActual(_, v) => v.contains_tuple_for_aot(),
+            Self::Literal(_) | Self::Bool(_) | Self::Name(_) => false,
+            Self::Not(v) => v.contains_tuple_for_aot(),
+            Self::Add(a, b)
+            | Self::Sub(a, b)
+            | Self::Mul(a, b)
+            | Self::Div(a, b)
+            | Self::Eq(a, b)
+            | Self::Ne(a, b)
+            | Self::BitAnd(a, b)
+            | Self::Shift(_, a, b)
+            | Self::Lt(a, b)
+            | Self::Le(a, b)
+            | Self::Gt(a, b)
+            | Self::Ge(a, b)
+            | Self::And(a, b)
+            | Self::Or(a, b)
+            | Self::Xor(a, b) => a.contains_tuple_for_aot() || b.contains_tuple_for_aot(),
+            Self::If(c, y, n) => {
+                c.contains_tuple_for_aot()
+                    || y.contains_tuple_for_aot()
+                    || n.contains_tuple_for_aot()
+            }
+            Self::Call(_, args) => args.iter().any(Self::contains_tuple_for_aot),
+        }
+    }
+}
+pub(crate) fn contains_tuple_for_aot(functions: &[Fn]) -> bool {
+    functions.iter().any(|f| {
+        f.result.contains_tuple_for_aot()
+            || f.locals.iter().any(|(_, v)| v.contains_tuple_for_aot())
+    })
+}
 // Dispatch a fully parsed single-main source to the typed linked backend
 // when it contains a named reduction. Never grant admission from raw text.
 fn has_named_boolean_call(expr: &Raw) -> bool {
@@ -87,6 +145,7 @@ fn has_named_boolean_call(expr: &Raw) -> bool {
         | Raw::Eq(a, b)
         | Raw::Ne(a, b)
         | Raw::BitAnd(a, b)
+        | Raw::Shift(_, a, b)
         | Raw::Lt(a, b)
         | Raw::Le(a, b)
         | Raw::Gt(a, b)
@@ -109,6 +168,57 @@ pub(crate) fn requires_named_boolean_lowering(functions: &[Fn]) -> bool {
     functions.iter().any(|f| {
         has_named_boolean_call(&f.result) || f.locals.iter().any(|(_, v)| has_named_boolean_call(v))
     })
+}
+
+fn has_named_integer_intrinsic(expr: &Raw) -> bool {
+    match expr {
+        Raw::Call(name, args) => {
+            matches!(name.as_str(), "Integer.rem" | "Integer.mod" | "Integer.bitXor")
+                || args.iter().any(has_named_integer_intrinsic)
+        }
+        Raw::Not(v) | Raw::NamedActual(_, v) => has_named_integer_intrinsic(v),
+        Raw::Add(a, b)
+        | Raw::Sub(a, b)
+        | Raw::Mul(a, b)
+        | Raw::Div(a, b)
+        | Raw::Eq(a, b)
+        | Raw::Ne(a, b)
+        | Raw::BitAnd(a, b)
+        | Raw::Shift(_, a, b)
+        | Raw::Lt(a, b)
+        | Raw::Le(a, b)
+        | Raw::Gt(a, b)
+        | Raw::Ge(a, b)
+        | Raw::And(a, b)
+        | Raw::Or(a, b)
+        | Raw::Xor(a, b) => has_named_integer_intrinsic(a) || has_named_integer_intrinsic(b),
+        Raw::If(c, y, n) => {
+            has_named_integer_intrinsic(c)
+                || has_named_integer_intrinsic(y)
+                || has_named_integer_intrinsic(n)
+        }
+        Raw::Tuple(values) => values.iter().any(has_named_integer_intrinsic),
+        Raw::TuplePattern(values, _, body) => {
+            values.iter().any(has_named_integer_intrinsic) || has_named_integer_intrinsic(body)
+        }
+        Raw::Literal(_) | Raw::Bool(_) | Raw::Name(_) => false,
+    }
+}
+
+pub(crate) fn requires_named_integer_intrinsic_lowering(functions: &[Fn]) -> bool {
+    functions.iter().any(|f| {
+        has_named_integer_intrinsic(&f.result)
+            || f.locals.iter().any(|(_, v)| has_named_integer_intrinsic(v))
+    })
+}
+
+// Route a completely parsed, closed single-main conditional through the
+// same typed native graph validator as private helper conditionals. Do not
+// use textual syntax guesses or expand the parameterized legacy entry ABI.
+pub(crate) fn requires_closed_conditional_lowering(functions: &[Fn]) -> bool {
+    matches!(functions, [f] if f.name == "main" && f.params.is_empty()
+        && f.return_type == ScalarType::Int && f.locals.is_empty()
+        && matches!(&f.result, Raw::If(..)))
 }
 
 struct Lower<'a> {
@@ -140,6 +250,7 @@ impl Lower<'_> {
             | Raw::Eq(_, _)
             | Raw::Ne(_, _)
             | Raw::BitAnd(_, _)
+            | Raw::Shift(_, _, _)
             | Raw::Lt(_, _)
             | Raw::Le(_, _)
             | Raw::Gt(_, _)
@@ -171,6 +282,27 @@ impl Lower<'_> {
                 Box::new(self.lowered(b, env, used, order, depth + 1)?),
             ),
             Raw::Div(_, _) => return Err("E_PIPE_DIV_REQUIRES_LINKED_NATIVE".into()),
+            Raw::Call(name, args) if name == "Integer.bitXor" => {
+                if args.len() != 2 {
+                    return Err("E_INTEGER_INTRINSIC_ARITY".into());
+                }
+                Expr::BitXor(
+                    Box::new(self.lowered(&args[0], env, used, order, depth + 1)?),
+                    Box::new(self.lowered(&args[1], env, used, order, depth + 1)?),
+                )
+            }
+            Raw::Call(name, args) if matches!(name.as_str(), "Integer.rem" | "Integer.mod") => {
+                if args.len() != 2 {
+                    return Err("E_INTEGER_INTRINSIC_ARITY".into());
+                }
+                let lhs = Box::new(self.lowered(&args[0], env, used, order, depth + 1)?);
+                let rhs = Box::new(self.lowered(&args[1], env, used, order, depth + 1)?);
+                if name == "Integer.rem" {
+                    Expr::NamedRem(lhs, rhs)
+                } else {
+                    Expr::NamedMod(lhs, rhs)
+                }
+            }
             Raw::Call(name, args) => {
                 let mut params = Vec::new();
                 for arg in args {
@@ -632,4 +764,5 @@ fn compile_functions(functions: Vec<Fn>) -> Result<Program, String> {
     })
 }
 
+include!("functional_pipelines_index.rs");
 include!("functional_pipelines_core.rs");

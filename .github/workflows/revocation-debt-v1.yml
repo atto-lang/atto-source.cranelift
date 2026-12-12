@@ -1,0 +1,65 @@
+name: Abstract revocation debt induction
+on:
+  pull_request:
+    paths: ['verification/formal/revocation-debt-v1.smt2', '.github/workflows/revocation-debt-v1.yml']
+  push:
+    branches: [main]
+    paths: ['verification/formal/revocation-debt-v1.smt2', '.github/workflows/revocation-debt-v1.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify induction and mutation controls
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          model=verification/formal/revocation-debt-v1.smt2
+          test "$(git hash-object "$model")" = "$(git rev-parse "HEAD:$model")"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          scratch=$(mktemp -d "$RUNNER_TEMP/revocation.XXXXXX")
+          trap 'rm -rf -- "$scratch"' EXIT
+          solve() {
+            timeout 60s z3 -smt2 "$1" > "$2" 2> "$2.stderr"
+            test ! -s "$2.stderr"
+          }
+          solve "$model" "$scratch/base"
+          { for i in $(seq 1 10); do echo unsat; done; for i in $(seq 1 5); do echo sat; done; } > "$scratch/expected"
+          diff -u "$scratch/expected" "$scratch/base"
+          mutation() {
+            local name="$1" old="$2" new="$3" query="$4"
+            node --input-type=commonjs - "$model" "$scratch/$name.smt2" "$old" "$new" <<'JS'
+          const fs = require('node:fs');
+          const [src,dst,old,replacement]=process.argv.slice(2);
+          const text=fs.readFileSync(src,'utf8');
+          if(old===replacement||text.split(old).length!==2)throw Error('invalid mutation target');
+          fs.writeFileSync(dst,text.replace(old,()=>replacement));
+          JS
+            solve "$scratch/$name.smt2" "$scratch/$name.out"
+            awk '$0 !~ /^(sat|unsat)$/ { bad=1 } END { exit (bad || NR != 15) }' "$scratch/$name.out"
+            test "$(sed -n "${query}p" "$scratch/$name.out")" = sat
+            echo "REVOCATION_MUTANT_DETECTED $name"
+          }
+          mutation missing_debt '(or capture (and debt (not finish)))' '(and debt (not finish))' 5
+          mutation early_retire '(and (= op 4) closing (not retired) (not slot) (not debt) (= leases 0))' '(and (= op 4) closing (not retired) (not slot) (= leases 0))' 4
+          mutation stranded_debt '(or capture (and debt (not finish)))' '(or capture debt)' 6
+          mutation attach_after_close '(and (= op 0) (not closing) (not retired) (not slot) (not external))' '(and (= op 0) (not retired) (not slot) (not external))' 7
+          mutation duplicate_return '(and (= op 2) external)' '(= op 2)' 8
+          mutation ignore_carrier '(and (= op 4) closing (not retired) (not slot) (not debt) (= leases 0))' '(and (= op 4) closing (not retired) (not slot) (not debt))' 4
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
+          echo 'REVOCATION_DEBT_PASS 10 UNSAT 5 SAT 6 MUTANTS ABSTRACT_ONLY'

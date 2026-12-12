@@ -1,0 +1,49 @@
+name: Dynamic cancellation retirement reachability
+on:
+  pull_request:
+    paths: ['verification/formal/dynamic-retirement-reachability.mjs', '.github/workflows/dynamic-retirement-reachability.yml']
+  push:
+    branches: [main]
+    paths: ['verification/formal/dynamic-retirement-reachability.mjs', '.github/workflows/dynamic-retirement-reachability.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
+      - name: Check complete retirement history transcript
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          model=verification/formal/dynamic-retirement-reachability.mjs
+          test "$(git hash-object "$model")" = 820d035ea6cd43dccc5f1d5ce488817ae824a1cb
+          scratch=$(mktemp -d "$RUNNER_TEMP/dynamic-retirement.XXXXXX")
+          trap 'rm -rf -- "$scratch"' EXIT
+          timeout 60s node "$model" > "$scratch/actual" 2> "$scratch/err"
+          test ! -s "$scratch/err"
+          cat > "$scratch/expected" <<'TRANSCRIPT'
+          MUTANT_DETECTED sealed-spawn
+          MUTANT_DETECTED skip-cleanup
+          MUTANT_DETECTED skip-batch
+          MUTANT_DETECTED skip-debt
+          MUTANT_DETECTED early-notice
+          MUTANT_DETECTED repeat-notice
+          MUTANT_DETECTED lost-cancel
+          DYNAMIC_RETIREMENT_PASS {"states":1866,"transitions":29856,"blockedBatch":8256,"blockedDebt":11352,"blockedCleanup":19180,"notices":48,"inherited":42,"mutants":7}
+          TRANSCRIPT
+          diff -u "$scratch/expected" "$scratch/actual"
+          cat "$scratch/actual"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"

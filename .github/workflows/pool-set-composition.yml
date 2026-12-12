@@ -1,0 +1,37 @@
+name: Global finite pool-set composition
+on:
+  pull_request:
+    paths:
+      - 'formal/PoolSetComposition.smt2'
+      - '.github/workflows/pool-set-composition.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install Z3
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+      - name: Execute exact global set proof
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/PoolSetComposition.smt2)" = d1488442874b2dee4ea2e10065f5320c102d9d5c
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          timeout 100s z3 -smt2 formal/PoolSetComposition.smt2 > "$RUNNER_TEMP/pool.out" 2> "$RUNNER_TEMP/pool.err"
+          test ! -s "$RUNNER_TEMP/pool.err"
+          { for i in {1..6}; do echo unsat; done; for i in {1..2}; do echo sat; done; } | diff - "$RUNNER_TEMP/pool.out"
+          cat "$RUNNER_TEMP/pool.out"
+          test -z "$(git status --porcelain --untracked-files=all)"

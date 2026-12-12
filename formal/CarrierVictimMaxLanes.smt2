@@ -1,0 +1,26 @@
+; Exact 512-lane boundary for the global compressed-rank mapping.
+; Complements the shared CarrierVictimPermutation model; no scheduler proof.
+(set-logic QF_LIA)
+(declare-const rotation Int)
+(declare-const rank Int)
+(declare-const other Int)
+(declare-const thief Int)
+(declare-const peer Int)
+(assert (and (<= (- 2147483648) rotation) (<= rotation 2147483647)
+             (<= 0 rank) (< rank 511) (<= 0 other) (< other 511)
+             (<= 0 thief) (< thief 512)))
+(define-fun k ((r Int)) Int (mod (+ rotation r) 511))
+(define-fun victim ((r Int)) Int (ite (< (k r) thief) (k r) (+ (k r) 1)))
+(define-fun compressed () Int (ite (< peer thief) peer (- peer 1)))
+(define-fun inverse () Int (mod (- compressed rotation) 511))
+; Domain, exclusion, injectivity, inverse reachability, and widened arithmetic.
+(push)(assert (or (< (victim rank) 0) (>= (victim rank) 512)))(check-sat)(pop)
+(push)(assert (= (victim rank) thief))(check-sat)(pop)
+(push)(assert (distinct rank other))(assert (= (victim rank) (victim other)))(check-sat)(pop)
+(push)(assert (and (<= 0 peer) (< peer 512) (distinct peer thief)))
+(assert (or (< inverse 0) (>= inverse 511) (distinct (victim inverse) peer)))(check-sat)(pop)
+(push)(assert (or (< (+ rotation rank) (- 9223372036854775808)) (> (+ rotation rank) 9223372036854775807)))(check-sat)(pop)
+; Negative controls: omit skip, omit modular reduction. Reachable extremes.
+(push)(assert (= (k rank) thief))(check-sat)(pop)
+(push)(assert (>= (+ rotation rank) 511))(check-sat)(pop)
+(push)(assert (= rotation (- 2147483648)))(assert (= thief 511))(assert (= rank 510))(check-sat)(pop)

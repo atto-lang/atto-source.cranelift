@@ -4,6 +4,24 @@
 
 Cranelift-based code generation and native compilation backend for AttoLang.
 
+## Native backend design role
+
+**Rapid native engine — Cranelift.** Motto: “Write, compile, execute.” Cranelift is the fast-iteration backend: prioritize compilation latency, compiler footprint and rapid dynamic execution over aggressive optimization or extensive adaptive runtime policy.
+
+Prefer compact core/alloc/std-lib implementations with predictable, lightweight defaults and explicit optional tuning. Incremental compilation, interactive tooling, embeddable execution, controlled hot-loading and JIT/AOT code generation are design priorities; sealed AOT must never fall back to runtime compilation.
+
+Forge is the opinionated adaptive production backend; LLVM is the precision and predictable-resource backend. See [Forge](https://github.com/atto-lang/atto-source.forge), [Cranelift](https://github.com/atto-lang/atto-source.cranelift), and [LLVM](https://github.com/atto-lang/atto-source.llvm).
+
+### Shared contracts and profile boundaries
+
+- One language: [atto-spec](https://github.com/atto-lang/atto-spec) defines observable semantics; portable core, alloc and std-lib APIs remain shared through [atto-common-source](https://github.com/atto-lang/atto-common-source). Backend selection must not silently change ownership, actor isolation, message ordering, error behavior or permission enforcement.
+- Runtime policy and backend are separate axes. Defaults may vary, but explicit constraints must be honored or rejected with a diagnostic; unsupported capabilities must be reported, not emulated silently. Profile names and capabilities belong in [atto-target-profiles](https://github.com/atto-lang/atto-target-profiles).
+- Automatic resource decisions must remain within explicit budgets and preserve cancellation, backpressure, lifecycle and exactly-once cleanup. Zero guest tracing-GC and process zero-GC are different claims. Sealed full guest AOT forbids runtime source compilation and silent interpreter/JIT fallback; see the [controlled dynamism policy](https://github.com/atto-lang/.github/blob/main/docs/AOT_ZERO_GC_DYNAMISM_POLICY.md).
+- **Verification priorities:** Prioritize equivalence of JIT and AOT lowering, bounded compilation resources, generation-safe code replacement and differential guest execution. Measure cold/warm compile latency, compiler RSS and artifact size separately from guest throughput.
+- Require exact-head positive and negative guest receipts, named toolchains and targets, nonzero executed steps, and separately identified host/model tests. A bounded model check is not an unbounded implementation proof.
+
+**Roadmap, not current feature support:** these priorities describe the intended architecture, not implemented APIs, measured performance rankings, or certified parity. The existing implementation and evidence sections below remain authoritative about present scope.
+
 ## Naming and specification migration
 
 This is the canonical [AttoLang backend repository](https://github.com/atto-lang/atto-source.cranelift). Use `.atto` for portable AttoLang source and update local remotes to `https://github.com/atto-lang/atto-source.cranelift.git`; do not use historical repository links or naming in new examples.

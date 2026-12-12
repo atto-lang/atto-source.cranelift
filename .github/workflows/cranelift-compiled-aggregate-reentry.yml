@@ -1,0 +1,27 @@
+name: Cranelift compiled aggregate reentry
+on:
+  pull_request:
+    paths: ['tests/named_aggregate_aot_allocations.rs','.github/workflows/cranelift-compiled-aggregate-reentry.yml','src/**','Cargo.toml','Cargo.lock','tests/support/hosted_elf_object.c']
+  push:
+    branches: [main]
+    paths: ['tests/named_aggregate_aot_allocations.rs','.github/workflows/cranelift-compiled-aggregate-reentry.yml','src/**','Cargo.toml','Cargo.lock','tests/support/hosted_elf_object.c']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute actual compiled objects and allocation observer
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
+          git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
+          cargo test --locked --test named_aggregate_aot_allocations -- --nocapture | tee "$RUNNER_TEMP/cranelift-receipt"
+          grep -Fx 'CRANELIFT_AGGREGATE_REENTRY_PASS guests=25 invocations=25600 allocation_controls=12' "$RUNNER_TEMP/cranelift-receipt"
+          git diff --exit-code HEAD --

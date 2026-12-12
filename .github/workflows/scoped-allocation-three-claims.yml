@@ -1,0 +1,28 @@
+name: Abstract three-claim allocation census
+on:
+  pull_request:
+    paths:
+      - 'verification/scoped-allocation-three-claims.mjs'
+      - '.github/workflows/scoped-allocation-three-claims.yml'
+permissions:
+  contents: read
+jobs:
+  census:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact head and execute bounded model
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object verification/scoped-allocation-three-claims.mjs)" = 0bd3976eaa71a6dd07e9c1b0dcbe6626320e3caf
+          node --version
+          node verification/scoped-allocation-three-claims.mjs | tee "$RUNNER_TEMP/three-claim-results"
+          grep -Fx 'configurations=1024 reachable_state_instances=48184 transitions=1156416 violations=0 controls=3' "$RUNNER_TEMP/three-claim-results"
+          git diff --exit-code HEAD --

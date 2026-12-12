@@ -1,0 +1,49 @@
+name: Carrier STOP quiescence ranking
+on:
+  pull_request:
+    paths: ['formal/CarrierStopQuiescenceRank.smt2', 'formal/CarrierStopExactLength.smt2', 'verification/carrier_stop_rank_mutations.py', 'verification/bounded_stop.py', 'verification/carrier_stop_exact_length_mutations.py', '.github/workflows/carrier-stop-quiescence-rank.yml']
+  push:
+    branches: [main]
+    paths: ['formal/CarrierStopQuiescenceRank.smt2', 'formal/CarrierStopExactLength.smt2', 'verification/carrier_stop_rank_mutations.py', 'verification/bounded_stop.py', 'verification/carrier_stop_exact_length_mutations.py', '.github/workflows/carrier-stop-quiescence-rank.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install solver
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends z3
+      - name: Verify conservation, ranking, and negative controls
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/CarrierStopQuiescenceRank.smt2)" = 780a90fbeaf71d6d138df4c206ff361797d2989d
+          z3 -version
+          timeout 60s z3 -smt2 formal/CarrierStopQuiescenceRank.smt2 > "$RUNNER_TEMP/stop-rank.log" 2> "$RUNNER_TEMP/stop-rank.err"
+          test ! -s "$RUNNER_TEMP/stop-rank.err"
+          cat "$RUNNER_TEMP/stop-rank.log"
+          { for i in {1..10}; do echo unsat; done; for i in {1..7}; do echo sat; done; } | diff - "$RUNNER_TEMP/stop-rank.log"
+          test "$(git hash-object verification/carrier_stop_rank_mutations.py)" = f631462c662ded1716e38664f7fa80cbb80d7ab5
+          python3 -I verification/carrier_stop_rank_mutations.py
+          python3 -I -O verification/carrier_stop_rank_mutations.py
+          test "$(git hash-object verification/bounded_stop.py)" = e295d419bd3f5064af0afca9f3f5d09fbf07d2ce
+          python3 -I verification/bounded_stop.py
+          python3 -I -O verification/bounded_stop.py
+          test "$(git hash-object formal/CarrierStopExactLength.smt2)" = 02084952b8f2c4ab2fb78623ccaa054f929b5147
+          timeout 60s z3 -smt2 formal/CarrierStopExactLength.smt2 > "$RUNNER_TEMP/stop-length.log" 2> "$RUNNER_TEMP/stop-length.err"
+          test ! -s "$RUNNER_TEMP/stop-length.err"
+          cat "$RUNNER_TEMP/stop-length.log"
+          { for i in {1..6}; do echo unsat; done; for i in {1..2}; do echo sat; done; } | diff - "$RUNNER_TEMP/stop-length.log"
+          test "$(git hash-object verification/carrier_stop_exact_length_mutations.py)" = e58d9920608769872ee69637cc3c5861d8fefcc1
+          python3 -I verification/carrier_stop_exact_length_mutations.py
+          python3 -I -O verification/carrier_stop_exact_length_mutations.py
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'

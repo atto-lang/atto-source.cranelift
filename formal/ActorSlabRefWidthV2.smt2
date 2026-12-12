@@ -1,0 +1,52 @@
+; Arithmetic abstraction of the Rust/Cranelift Ref32 and page extent guards.
+; Models 32- and 64-bit usize; does not execute the allocator or model memory.
+(set-logic QF_LIA)
+(declare-const word Int)
+(declare-const reserve Int)
+(declare-const width Int)
+(declare-const first Int)
+(declare-const count Int)
+(declare-const bytes Int)
+(declare-const slot Int)
+(declare-const slots Int)
+(define-fun span () Int 34359738360)
+(define-fun off () Int (* 8 (- word 1)))
+(define-fun cfg () Bool (and (or (= width 4294967295) (= width 18446744073709551615)) (> reserve 0) (<= reserve span) (<= reserve width) (= (mod reserve 4096) 0)))
+(define-fun valid_word () Bool (and (<= 1 word) (<= word 4294967295)))
+(define-fun pages () Int (div reserve 4096))
+(define-fun run () Bool (and cfg (<= 0 first) (> count 0) (<= first pages) (<= count (- pages first))))
+; Full-width decode precedes usize conversion.
+(push)
+(assert (and cfg valid_word (< off reserve) (or (< off 0) (> off width) (>= (div off 4096) pages))))
+(check-sat)
+(pop)
+; Guarded high-water addition and page multiplication fit both host widths.
+(push)
+(assert (and run (or (> (+ first count) 4294967295) (> (* (+ first count) 4096) width) (> (* pages 48) width))))
+(check-sat)
+(pop)
+; Large run payload and address of its end remain inside reservation.
+(push)
+(assert (and run (or (< (- (* count 4096) 64) 0) (> (+ (* first 4096) 64) width) (> (+ (* first 4096) 64 (- (* count 4096) 64)) reserve))))
+(check-sat)
+(pop)
+; Every admitted handle-table entry fits the guarded table and host extent.
+(push)
+(assert (and cfg (> slots 0) (< slots 1073741824) (<= (+ (* slots 8) 64) reserve) (<= 0 slot) (< slot slots) (or (> (+ (* slot 8) 64 8) reserve) (> (+ (* slot 8) 64 8) width))))
+(check-sat)
+(pop)
+; For a valid large object request the rounded page count fits the reserve.
+(push)
+(assert (and cfg (> bytes 0) (<= bytes (- reserve 64)) (or (<= (div (+ bytes 64 4095) 4096) 0) (> (* 4096 (div (+ bytes 64 4095) 4096)) reserve))))
+(check-sat)
+(pop)
+; Negative control: narrowing before validating can alias a small offset.
+(push)
+(assert (and cfg (= width 4294967295) (= reserve 4096) valid_word (>= off reserve) (= (mod off 4294967296) 64)))
+(check-sat)
+(pop)
+; Positive control: last aligned page fits on a 32-bit host.
+(push)
+(assert (and run (= width 4294967295) (= reserve 4294963200) (= count 1) (= (+ first count) pages)))
+(check-sat)
+(pop)

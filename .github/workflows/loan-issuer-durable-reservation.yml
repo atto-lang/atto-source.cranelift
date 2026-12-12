@@ -1,0 +1,37 @@
+name: Loan issuer durable reservation induction
+on:
+  pull_request:
+    paths:
+      - 'formal/LoanIssuerDurableReservation.smt2'
+      - '.github/workflows/loan-issuer-durable-reservation.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'formal/LoanIssuerDurableReservation.smt2'
+      - '.github/workflows/loan-issuer-durable-reservation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exact ordered solver results
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/LoanIssuerDurableReservation.smt2)" = 3abbe95ec765e4374ed471a19edd70e677c92d25
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          timeout 60s z3 formal/LoanIssuerDurableReservation.smt2 | tee "$RUNNER_TEMP/issuer-proof.log"
+          { for ((i=0;i<11;i++)); do echo unsat; done; for ((i=0;i<6;i++)); do echo sat; done; } | diff - "$RUNNER_TEMP/issuer-proof.log"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'

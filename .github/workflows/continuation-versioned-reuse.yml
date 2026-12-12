@@ -1,0 +1,52 @@
+name: Formal continuation versioned reuse
+on:
+  pull_request:
+    paths: ['formal/ContinuationVersionedReuse.smt2', '.github/workflows/continuation-versioned-reuse.yml']
+  push:
+    branches: [main]
+    paths: ['formal/ContinuationVersionedReuse.smt2', '.github/workflows/continuation-versioned-reuse.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install solver
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+      - name: Verify saturated snapshot and generation reuse
+        run: |
+          set -euo pipefail
+          model=formal/ContinuationVersionedReuse.smt2
+          test "$(git hash-object "$model")" = 49622846e0a56a5e4f2b88ac9c90a40f846df854
+          expected="$RUNNER_TEMP/version.expected"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat sat sat > "$expected"
+          timeout 60s z3 "$model" > "$RUNNER_TEMP/version.log" 2> "$RUNNER_TEMP/version.err"
+          test ! -s "$RUNNER_TEMP/version.err"
+          diff "$expected" "$RUNNER_TEMP/version.log"
+          check_mutant() {
+            local name="$1" expr="$2" query="$3"
+            sed "$expr" "$model" > "$RUNNER_TEMP/$name.smt2"
+            ! cmp -s "$model" "$RUNNER_TEMP/$name.smt2"
+            timeout 60s z3 "$RUNNER_TEMP/$name.smt2" > "$RUNNER_TEMP/$name.log" 2> "$RUNNER_TEMP/$name.err"
+            test ! -s "$RUNNER_TEMP/$name.err"
+            test "$(wc -l < "$RUNNER_TEMP/$name.log")" -eq 21
+            if grep -qvE '^(sat|unsat)$' "$RUNNER_TEMP/$name.log"; then return 1; fi
+            test "$(sed -n "${query}p" "$expected")" = unsat
+            test "$(sed -n "${query}p" "$RUNNER_TEMP/$name.log")" = sat
+            echo "VERSIONED_REUSE_MUTANT_DETECTED $name"
+          }
+          check_mutant stale_snapshot 's/(= v2 v)))/true))/' 6
+          check_mutant saturated_admit 's/(not c) (< vv vmax)/(not c)/' 9
+          check_mutant wrap_version 's/(+ vv 1) vv)/(+ vv 1) 0)/' 3
+          check_mutant block_drain '/^(define-fun settle /s/(and (= op 2)/(and (< v vmax) (= op 2)/' 11
+          check_mutant stale_generation '/^(define-fun settle /s/(= token g)/true/' 12
+          check_mutant early_refund 's/(ite retire 2/(ite retire 0/' 13
+          check_mutant peer_write '/^(define-fun b2 /s/(ite firstA b p2)/(ite firstA p2 p2)/' 15
+          check_mutant reset_generation '/^(define-fun g2 /s/(+ g (ite alloc 1 0))/(ite settle 0 (+ g (ite alloc 1 0)))/' 14
+          echo 'VERSIONED_REUSE_PASS obligations=15 controls=6 mutations=8 total_queries=21'

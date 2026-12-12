@@ -1,0 +1,28 @@
+name: Q15 machine-width finishing reference
+on:
+  pull_request:
+    paths: ['formal/q15-machine-finish/**','.github/workflows/q15-machine-finish.yml']
+  push:
+    branches: [main]
+    paths: ['formal/q15-machine-finish/**','.github/workflows/q15-machine-finish.yml']
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact head and run proof and portable reference
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          sudo apt-get update -qq
+          sudo apt-get install -y z3 gcc clang
+          z3 --version
+          bash formal/q15-machine-finish/run.sh

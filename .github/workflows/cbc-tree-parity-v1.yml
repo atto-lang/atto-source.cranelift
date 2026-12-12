@@ -1,0 +1,32 @@
+name: CBC tree accounting host reference (Cranelift repository)
+on:
+  pull_request:
+    paths: ['verification/cbc-tree-parity-v1.rs', '.github/workflows/cbc-tree-parity-v1.yml']
+permissions:
+  contents: read
+jobs:
+  host-reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Compile and compare canonical reference digest
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object verification/cbc-tree-parity-v1.rs)" = 6071531741d25eb725cf359db6d42ed6edab83de
+          rustc --version
+          for opt in 0 3; do
+            rustc --edition=2021 -D warnings -C opt-level=$opt -C overflow-checks=yes verification/cbc-tree-parity-v1.rs -o "$RUNNER_TEMP/probe"
+            timeout 60 "$RUNNER_TEMP/probe" > "$RUNNER_TEMP/trace"
+            test "$(wc -l < "$RUNNER_TEMP/trace")" -eq 104976
+            printf '%s  %s\n' 15b567505ebbe820d9af35bdb71ec495b41fd3f7c45cf8ed00f1bb846fbca913 "$RUNNER_TEMP/trace" | sha256sum -c -
+            timeout 60 "$RUNNER_TEMP/probe" --full-state > "$RUNNER_TEMP/full-trace"
+            test "$(wc -l < "$RUNNER_TEMP/full-trace")" -eq 104976
+            printf '%s  %s\n' 81b5a328d023c514e205324652befbb008b3ed38394a93f2808b78b61bc81056 "$RUNNER_TEMP/full-trace" | sha256sum -c -
+          done

@@ -1,0 +1,114 @@
+{
+  "schema": "atto-line-ending-guest-v1",
+  "status": "TEST_PLAN_NOT_EXECUTED",
+  "encoding": "ascii-bytes-hex",
+  "backends": [
+    "java",
+    "rs",
+    "llvm",
+    "net",
+    "cranelift",
+    "wasm",
+    "js",
+    "forge",
+    "wasmtime"
+  ],
+  "cases": [
+    {
+      "id": "line-comment-lf",
+      "sourceHex": "2f2f2066616b65202f2a0a70756220666e63206d61696e28293a20696e74207b2072657475726e2034323b207d",
+      "expected": {
+        "kind": "return",
+        "value": 42
+      }
+    },
+    {
+      "id": "line-comment-cr",
+      "sourceHex": "2f2f2066616b65202f2a0d70756220666e63206d61696e28293a20696e74207b2072657475726e2034323b207d",
+      "expected": {
+        "kind": "return",
+        "value": 42
+      }
+    },
+    {
+      "id": "line-comment-crlf",
+      "sourceHex": "2f2f2066616b65202f2a0d0a70756220666e63206d61696e28293a20696e74207b2072657475726e2034323b207d",
+      "expected": {
+        "kind": "return",
+        "value": 42
+      }
+    },
+    {
+      "id": "nested-block-lf",
+      "sourceHex": "2f2a206f757465720a2f2a20696e6e6572202a2f202a2f2070756220666e63206d61696e28293a20696e74207b2072657475726e2034323b207d",
+      "expected": {
+        "kind": "return",
+        "value": 42
+      }
+    },
+    {
+      "id": "nested-block-cr",
+      "sourceHex": "2f2a206f757465720d2f2a20696e6e6572202a2f202a2f2070756220666e63206d61696e28293a20696e74207b2072657475726e2034323b207d",
+      "expected": {
+        "kind": "return",
+        "value": 42
+      }
+    },
+    {
+      "id": "nested-block-crlf",
+      "sourceHex": "2f2a206f757465720d0a2f2a20696e6e6572202a2f202a2f2070756220666e63206d61696e28293a20696e74207b2072657475726e2034323b207d",
+      "expected": {
+        "kind": "return",
+        "value": 42
+      }
+    },
+    {
+      "id": "trailing-line-lf",
+      "sourceHex": "70756220666e63206d61696e28293a20696e74207b2072657475726e2034323b207d202f2f20696e657274202f2a0a",
+      "expected": {
+        "kind": "return",
+        "value": 42
+      }
+    },
+    {
+      "id": "trailing-line-cr",
+      "sourceHex": "70756220666e63206d61696e28293a20696e74207b2072657475726e2034323b207d202f2f20696e657274202f2a0d",
+      "expected": {
+        "kind": "return",
+        "value": 42
+      }
+    },
+    {
+      "id": "trailing-line-crlf",
+      "sourceHex": "70756220666e63206d61696e28293a20696e74207b2072657475726e2034323b207d202f2f20696e657274202f2a0d0a",
+      "expected": {
+        "kind": "return",
+        "value": 42
+      }
+    },
+    {
+      "id": "unterminated-block-lf",
+      "sourceHex": "2f2a206f757465720a2f2a20696e6e6572202a2f2070756220666e63206d61696e28293a20696e74207b2072657475726e2034323b207d",
+      "expected": {
+        "kind": "reject",
+        "phase": "compile"
+      }
+    },
+    {
+      "id": "unterminated-block-cr",
+      "sourceHex": "2f2a206f757465720d2f2a20696e6e6572202a2f2070756220666e63206d61696e28293a20696e74207b2072657475726e2034323b207d",
+      "expected": {
+        "kind": "reject",
+        "phase": "compile"
+      }
+    },
+    {
+      "id": "unterminated-block-crlf",
+      "sourceHex": "2f2a206f757465720d0a2f2a20696e6e6572202a2f2070756220666e63206d61696e28293a20696e74207b2072657475726e2034323b207d",
+      "expected": {
+        "kind": "reject",
+        "phase": "compile"
+      }
+    }
+  ]
+}

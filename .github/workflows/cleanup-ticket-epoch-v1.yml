@@ -1,0 +1,53 @@
+name: Cleanup ticket epoch reference proof
+on:
+  pull_request:
+    paths:
+      - 'verification/formal/cleanup-ticket-epoch-v1.smt2'
+      - '.github/workflows/cleanup-ticket-epoch-v1.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'verification/formal/cleanup-ticket-epoch-v1.smt2'
+      - '.github/workflows/cleanup-ticket-epoch-v1.yml'
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exact model and mutation controls
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          file=verification/formal/cleanup-ticket-epoch-v1.smt2
+          test "$(git hash-object "$file")" = 94e0ece24ecc0cd94b77084a8bd94f460e263785
+          sudo apt-get update -qq
+          sudo apt-get install -y z3
+          z3 --version
+          timeout 30s z3 -smt2 "$file" > "$RUNNER_TEMP/ticket-proof"
+          { for i in {1..7}; do echo unsat; done; for i in {1..7}; do echo sat; done; } | diff - "$RUNNER_TEMP/ticket-proof"
+          echo ABSTRACT_TICKET_BASELINE_7_UNSAT_7_SAT
+          model=$(cat "$file")
+          mutation() {
+            local old="$1" query="$2" changed actual
+            changed=${model/"$old"/true}
+            test "$changed" != "$model"
+            actual=$(printf '%s\n' "$changed" | timeout 30s z3 -in -smt2)
+            local -a results
+            mapfile -t results <<< "$actual"
+            test "${#results[@]}" -eq 14
+            test "${results[query-1]}" = sat
+            echo "TICKET_MUTANT_DETECTED $old"
+          }
+          mutation '(= callback_epoch epoch)' 2
+          mutation '(= callback_ticket issued)' 2
+          mutation '(distinct epoch max64)' 5
+          mutation '(distinct issued max64)' 5

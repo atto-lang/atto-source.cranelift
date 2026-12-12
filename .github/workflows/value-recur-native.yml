@@ -1,0 +1,30 @@
+name: Closed signed-i64 value-loop native differential
+on:
+  pull_request:
+    paths: ['src/**', 'Cargo.toml', 'Cargo.lock', 'tests/value_recur_native.rs', '.github/workflows/value-recur-native.yml']
+  push:
+    paths: ['src/**', 'Cargo.toml', 'Cargo.lock', 'tests/value_recur_native.rs', '.github/workflows/value-recur-native.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exact-head native value-loop guest and existing regressions
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          cargo test --locked --test value_recur_native -- --nocapture | tee "$RUNNER_TEMP/guest.log"
+          grep -Fx 'CRANELIFT_VALUE_RECUR_PASS guests=158 denials=7 eager_trap=1 lazy_break=1' "$RUNNER_TEMP/guest.log"
+          cargo test --locked --test named_recursive_native --test immutable_scalar_locals
+          git diff --exit-code HEAD --

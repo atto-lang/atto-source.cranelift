@@ -1,0 +1,41 @@
+name: Q31 merge, finish machine and order proofs (host model only)
+on:
+  pull_request:
+    paths: ['formal/q31-merge-machine.smt2','formal/q31-finish-machine.smt2','formal/q31-finish-order.smt2','.github/workflows/q31-finish-machine.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact head and execute all three proofs
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/q31-finish-machine.smt2)" = 8635eb5d69ba9c01b544049fae237d584cff4e79
+          test "$(git hash-object formal/q31-finish-order.smt2)" = f9ff4aa6e1d244138da5ba471ea9c22ffe519a9f
+          test "$(git hash-object formal/q31-merge-machine.smt2)" = 756496973b8ebb7878558e316d5b7e178d2a3c29
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 -version
+          observed="$(timeout 60s z3 -smt2 formal/q31-merge-machine.smt2)"
+          printf '%s\n' "$observed"
+          test "$observed" = "$(printf '%s\n' unsat unsat unsat unsat unsat unsat sat sat sat)"
+          observed="$(timeout 60s z3 -smt2 formal/q31-finish-machine.smt2)"
+          printf '%s\n' "$observed"
+          test "$observed" = "$(printf '%s\n' unsat unsat unsat unsat sat sat sat)"
+          observed="$(timeout 60s z3 -smt2 formal/q31-finish-order.smt2)"
+          printf '%s\n' "$observed"
+          test "$observed" = "$(printf '%s\n' unsat unsat unsat unsat unsat unsat sat sat sat sat)"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'

@@ -1,0 +1,51 @@
+; ARM NEON pairwise widening arithmetic, assuming exact signed-i16 products.
+; Machine-width bitvector model, not a proof of compiler lowering or hardware.
+(set-logic QF_BV)
+(declare-const p (_ BitVec 32))
+(declare-const q (_ BitVec 32))
+(define-fun lo () (_ BitVec 32) (bvneg (_ bv1073709056 32)))
+(define-fun hi () (_ BitVec 32) (_ bv1073741824 32))
+(define-fun valid ((x (_ BitVec 32))) Bool (and (bvsge x lo) (bvsle x hi)))
+(define-fun admitted () Bool (and (valid p) (valid q)))
+(define-fun wide () (_ BitVec 64) (bvadd ((_ sign_extend 32) p) ((_ sign_extend 32) q)))
+(define-fun gold () (_ BitVec 65) (bvadd ((_ sign_extend 33) p) ((_ sign_extend 33) q)))
+(define-fun narrow () (_ BitVec 64) ((_ sign_extend 32) (bvadd p q)))
+; Nonvacuity, both largest products.
+(push)
+(assert (and admitted (= p hi) (= q hi)))
+(check-sat)
+(pop)
+; Pairwise widening never wraps at machine width, even for full signed i32.
+(push)
+(assert (not (= ((_ sign_extend 1) wide) gold)))
+(check-sat)
+(pop)
+; Precise signed pair bounds.
+(push)
+(assert (and admitted (or (bvslt wide (bvneg (_ bv2147418112 64))) (bvsgt wide (_ bv2147483648 64)))))
+(check-sat)
+(pop)
+; Widened result is invariant under operand permutation.
+(push)
+(assert (not (= wide (bvadd ((_ sign_extend 32) q) ((_ sign_extend 32) p)))))
+(check-sat)
+(pop)
+; Negative pair cannot hit INT32_MIN.
+(push)
+(assert (and admitted (bvsle wide (bvneg (_ bv2147483648 64)))))
+(check-sat)
+(pop)
+; For valid products, narrow-first addition differs exactly at +2^31.
+(push)
+(assert (and admitted (not (= (not (= narrow wide)) (= wide (_ bv2147483648 64))))))
+(check-sat)
+(pop)
+; Defect witnesses: narrow-first addition, zero extension of negative lane.
+(push)
+(assert (and (= p hi) (= q hi) (not (= narrow wide))))
+(check-sat)
+(pop)
+(push)
+(assert (and (= p lo) (= q (_ bv0 32)) (not (= wide (bvadd ((_ zero_extend 32) p) ((_ sign_extend 32) q))))))
+(check-sat)
+(pop)

@@ -168,7 +168,7 @@ fn history(held: bool, ops: [Op; 3], round: usize) -> usize {
                     thread::yield_now();
                 }
                 let begin = clock.fetch_add(1, Ordering::SeqCst);
-                if (round + i) % 3 == 0 {
+                if (round + i).is_multiple_of(3) {
                     thread::yield_now();
                 }
                 let mut claim: Option<Execution> = None;

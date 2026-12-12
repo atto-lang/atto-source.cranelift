@@ -1,0 +1,91 @@
+name: Checked sequence status linked guest parity
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'tests/fixtures/checked_sequence_*.c'
+      - 'formal/checked_sequence.smt2'
+      - '.github/workflows/checked-sequence-status.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify revision and install tools
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object tests/fixtures/checked_sequence_host.c)" = 9492dcb5838b342cfa4e48fb5f4dbbc6911250ce
+          test "$(git hash-object tests/fixtures/checked_sequence_control.c)" = f16752c101d12d00ccbb0925360b1c9de80bbbb6
+          test "$(git hash-object formal/checked_sequence.smt2)" = 5fffe963ad7f1dcc59cd03bedd2359d869052dd3
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang libclang-rt-dev binutils z3
+      - name: Validate oracle and formal obligations
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          trap 'rm -rf -- "$work"' EXIT
+          oracle=tests/fixtures/checked_sequence_host.c
+          control=tests/fixtures/checked_sequence_control.c
+          expected='CHECKED_SEQUENCE_OK normal=3558 mul_overflow=2730 divide_zero=297 div_overflow=6'
+          for opt in 0 2; do
+            clang -std=c11 -Wall -Wextra -Werror -O"$opt" -fsanitize=undefined -fno-sanitize-recover=all "$oracle" "$control" -o "$work/control"
+            test "$("$work/control")" = "$expected"
+          done
+          for mutant in EAGER WRITE_FAIL BAD_STATUS; do
+            clang -std=c11 -Wall -Wextra -Werror -O2 -fsanitize=undefined -D"$mutant" "$oracle" "$control" -o "$work/control"
+            if "$work/control"; then echo "mutant survived: $mutant"; exit 1; fi
+          done
+          z3 -smt2 formal/checked_sequence.smt2 > "$work/solver.txt"
+          printf 'unsat\nunsat\nunsat\nunsat\nunsat\nsat\nsat\nsat\n' > "$work/expected.txt"
+          cmp "$work/expected.txt" "$work/solver.txt"
+      - name: Build actual compiler
+        run: |
+          set -euo pipefail
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/atto-cranelift-sequence-build"
+          cargo build --locked --release --bin orescranelift
+          sha256sum "$CARGO_TARGET_DIR/release/orescranelift"
+      - name: Execute compiled direct and named helper guests
+        run: |
+          set -euo pipefail
+          ulimit -c 0
+          compiler="$RUNNER_TEMP/atto-cranelift-sequence-build/release/orescranelift"
+          oracle="$PWD/tests/fixtures/checked_sequence_host.c"
+          work="$(mktemp -d)"
+          trap 'rm -rf -- "$work"' EXIT
+          cd "$work"
+          printf '%s\n' 'pub fnc main(a:int,b:int,c:int):int{return (a*b)/c;}' > direct.atto
+          printf '%s\n' 'fnc multiply(int a,int b):int{return a*b;}' 'fnc divide(int a,int b):int{return a/b;}' 'pub fnc main(a:int,b:int,c:int):int{return divide(multiply(a,b),c);}' > named.atto
+          for variant in direct named; do
+            timeout 30 "$compiler" emit-object "$variant.atto" > "$variant.o" 2> compiler.stderr
+            test ! -s compiler.stderr
+            test -s "$variant.o"
+            readelf -h "$variant.o" > elf.txt
+            grep -q 'Type:.*REL' elf.txt
+            sha256sum "$variant.atto" "$variant.o"
+            for opt in 0 2; do
+              clang -O"$opt" -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all "$oracle" "$variant.o" -o guest
+              timeout 20 ./guest > guest.stdout 2> guest.stderr
+              test ! -s guest.stderr
+              grep -Fx 'CHECKED_SEQUENCE_OK normal=3558 mul_overflow=2730 divide_zero=297 div_overflow=6' guest.stdout
+              echo "EXECUTED variant=$variant host_opt=O$opt cases=6591"
+            done
+          done
+          cd "$GITHUB_WORKSPACE"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'
+          echo 'CHECKED_SEQUENCE_LINKED_GUEST_PASS calls=26364'

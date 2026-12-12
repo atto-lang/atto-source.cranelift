@@ -1,0 +1,35 @@
+name: Atomic publication axiomatic reference and mutation replay
+on:
+  pull_request:
+    paths: ['formal/atomic_publication_litmus.smt2','formal/replay_atomic_publication_litmus_mutations.sh','.github/workflows/atomic-publication-reference-litmus.yml']
+  push:
+    branches: [main]
+    paths: ['formal/atomic_publication_litmus.smt2','formal/replay_atomic_publication_litmus_mutations.sh','.github/workflows/atomic-publication-reference-litmus.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exact reference and four actual formula mutations
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/atomic_publication_litmus.smt2)" = b22014090f3e0f35bdeb59976a0b125399b351a0
+          test "$(git hash-object formal/replay_atomic_publication_litmus_mutations.sh)" = 0b888a329a6ff268385aa46bcdeb85629f5e084f
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          bash -n formal/replay_atomic_publication_litmus_mutations.sh
+          bash formal/replay_atomic_publication_litmus_mutations.sh | tee "$RUNNER_TEMP/proof.out"
+          grep -Fx 'PUBLICATION_LITMUS_MUTATIONS_PASS 2 UNSAT 7 SAT 4 MUTATIONS' "$RUNNER_TEMP/proof.out"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='QUALIFIED_SOURCE_HEAD_TREE %H %T'

@@ -1,0 +1,41 @@
+name: Domain identity CAS safety
+on:
+  push:
+    paths: ['formal/DomainIdentityCas.smt2', '.github/workflows/domain-identity-cas.yml']
+  pull_request:
+    paths: ['formal/DomainIdentityCas.smt2', '.github/workflows/domain-identity-cas.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install solver
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y z3
+          z3 --version
+      - name: Exact transcript
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git hash-object formal/DomainIdentityCas.smt2)" = 792f23a928c862966d2c87be3f6c85f0a4532954
+          timeout 60s z3 -smt2 formal/DomainIdentityCas.smt2 2> "$RUNNER_TEMP/cas.err" | tee "$RUNNER_TEMP/cas.out"
+          test ! -s "$RUNNER_TEMP/cas.err"
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          labels=["no counter decrease UNSAT","exhaustion sticky UNSAT","zero sticky UNSAT","duplicate successful ID UNSAT","stale CAS denied UNSAT","two final IDs SAT","mutant fetch-add wraps SAT","mutant stale read store duplicates SAT"]
+          expected=[v for l in labels for v in (l,l.split()[-1].lower())]
+          if (Path(os.environ["RUNNER_TEMP"])/"cas.out").read_text().splitlines()!=expected:
+              raise SystemExit("unexpected solver transcript")
+          print("DOMAIN_IDENTITY_CAS_PASS 5 UNSAT 3 SAT")
+          PY
+          git diff --exit-code HEAD --

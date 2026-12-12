@@ -1,0 +1,29 @@
+name: Multi-dispatch lease identity reference
+on:
+  pull_request:
+    paths: ['formal/multi-dispatch-lease-identity.mjs', '.github/workflows/multi-dispatch-lease-identity.yml']
+  push:
+    branches: [main]
+    paths: ['formal/multi-dispatch-lease-identity.mjs', '.github/workflows/multi-dispatch-lease-identity.yml']
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exact reference and negative controls
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/multi-dispatch-lease-identity.mjs)" = 2b55f831c98c77eca935b8ef414f75418587fc1f
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          node formal/multi-dispatch-lease-identity.mjs | tee "$RUNNER_TEMP/multi-dispatch.json"
+          node --input-type=module -e 'import fs from "node:fs"; import assert from "node:assert/strict"; const x=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); assert.equal(x.scope,"BOUNDED_ABSTRACT_FIXED_INVENTORY_ONLY"); assert.deepEqual(x.results.map(r=>[r.inventory,r.states,r.edges,r.changed,r.retired,r.mutations.length]),[[2,67,1072,160,4,6],[3,371,8533,1227,8,6]]); console.log("MULTI_DISPATCH_LEASE_IDENTITY_PASS");' "$RUNNER_TEMP/multi-dispatch.json"
+          git diff --exit-code HEAD --

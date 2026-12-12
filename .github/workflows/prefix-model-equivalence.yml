@@ -1,0 +1,40 @@
+name: Prefix model equivalence
+on:
+  pull_request:
+    paths:
+      - 'formal/PrefixModelEquivalence.smt2'
+      - 'formal/ArbitraryPrefixAccounting.smt2'
+      - 'formal/ArbitraryPrefixRetirement.smt2'
+      - 'formal/PartialWritePrefixAccounting.smt2'
+      - '.github/workflows/prefix-model-equivalence.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute pinned equivalence proof
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/ArbitraryPrefixAccounting.smt2)" = 98ed086aba220b8de8e349d445cc14a7099aae39
+          test "$(git hash-object formal/ArbitraryPrefixRetirement.smt2)" = d0d0f6cf23f13ffadd61274da6cee11c8e2623a4
+          test "$(git hash-object formal/PartialWritePrefixAccounting.smt2)" = 958732d317b23daba92abeca18ee4ea766fd5a38
+          test "$(git hash-object formal/PrefixModelEquivalence.smt2)" = 99f6c4bd28f826d64301da4caa48eb869f6846a2
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          timeout 30s z3 -smt2 formal/PrefixModelEquivalence.smt2 > "$RUNNER_TEMP/prefix-equivalence.out" 2> "$RUNNER_TEMP/prefix-equivalence.err"
+          test ! -s "$RUNNER_TEMP/prefix-equivalence.err"
+          cat "$RUNNER_TEMP/prefix-equivalence.out"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat sat sat sat sat | diff - "$RUNNER_TEMP/prefix-equivalence.out"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'

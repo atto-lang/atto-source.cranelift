@@ -1,0 +1,56 @@
+; Forge checked atomic i64: full-width arithmetic guards and SC transition lemmas.
+; Hand-transcribed model of checked_i64.hpp and checked_atomic_i64_v1.hpp.
+; No claim of C++ memory-model mechanization or implementation extraction.
+(set-logic QF_BV)
+(set-option :timeout 10000)
+(define-fun lo () (_ BitVec 64) #x8000000000000000)
+(define-fun hi () (_ BitVec 64) #x7fffffffffffffff)
+(define-fun zero () (_ BitVec 64) #x0000000000000000)
+(declare-const a (_ BitVec 64))
+(declare-const b (_ BitVec 64))
+(declare-const cell (_ BitVec 64))
+(define-fun wide ((x (_ BitVec 64))) (_ BitVec 65) ((_ sign_extend 1) x))
+(define-fun fits ((x (_ BitVec 65))) Bool (and (bvsle (wide lo) x) (bvsle x (wide hi))))
+(define-fun add_guard ((x (_ BitVec 64)) (y (_ BitVec 64))) Bool
+  (or (and (bvsgt y zero) (bvsgt x (bvsub hi y)))
+      (and (bvslt y zero) (bvslt x (bvsub lo y)))))
+(define-fun sub_guard ((x (_ BitVec 64)) (y (_ BitVec 64))) Bool
+  (or (and (bvsgt y zero) (bvslt x (bvadd lo y)))
+      (and (bvslt y zero) (bvsgt x (bvadd hi y)))))
+(define-fun add_over ((x (_ BitVec 64)) (y (_ BitVec 64))) Bool (not (fits (bvadd (wide x) (wide y)))))
+(define-fun sub_over ((x (_ BitVec 64)) (y (_ BitVec 64))) Bool (not (fits (bvsub (wide x) (wide y)))))
+(echo "add_guard_equivalence")
+(push)(assert (distinct (add_guard a b) (add_over a b)))(check-sat)(pop)
+(echo "sub_guard_equivalence")
+(push)(assert (distinct (sub_guard a b) (sub_over a b)))(check-sat)(pop)
+(echo "add_thresholds_defined")
+(push)(assert (or (and (bvsgt b zero) (not (fits (bvsub (wide hi) (wide b))))) (and (bvslt b zero) (not (fits (bvsub (wide lo) (wide b)))))))(check-sat)(pop)
+(echo "sub_thresholds_defined")
+(push)(assert (or (and (bvsgt b zero) (not (fits (bvadd (wide lo) (wide b))))) (and (bvslt b zero) (not (fits (bvadd (wide hi) (wide b)))))))(check-sat)(pop)
+(echo "accepted_add_exact")
+(push)(assert (not (add_guard a b)))(assert (distinct (wide (bvadd a b)) (bvadd (wide a) (wide b))))(check-sat)(pop)
+(echo "accepted_sub_exact")
+(push)(assert (not (sub_guard a b)))(assert (distinct (wide (bvsub a b)) (bvsub (wide a) (wide b))))(check-sat)(pop)
+; At an SC successful CAS, expected equals the current cell. A failed CAS
+; refreshes expected to the observed cell; the checked loop recomputes.
+(echo "successful_add_cas_refines")
+(push)(assert (= cell a))(assert (not (add_guard a b)))(assert (or (add_over cell b) (distinct (wide (bvadd a b)) (bvadd (wide cell) (wide b)))))(check-sat)(pop)
+(echo "successful_sub_cas_refines")
+(push)(assert (= cell a))(assert (not (sub_guard a b)))(assert (or (sub_over cell b) (distinct (wide (bvsub a b)) (bvsub (wide cell) (wide b)))))(check-sat)(pop)
+; Return-overflow can linearize at the preceding load/failed-CAS observation,
+; not necessarily at the later response. These are observation-level lemmas.
+(echo "overflow_add_observation_sound")
+(push)(assert (add_guard a b))(assert (not (add_over a b)))(check-sat)(pop)
+(echo "overflow_sub_observation_sound")
+(push)(assert (sub_guard a b))(assert (not (sub_over a b)))(check-sat)(pop)
+; Positive feasibility / mutation witnesses. These are existential, not proofs.
+(echo "add_omitted_negative_guard_mutation")
+(push)(assert (bvslt b zero))(assert (add_over a b))(assert (not (and (bvsgt b zero) (bvsgt a (bvsub hi b)))))(check-sat)(pop)
+(echo "sub_omitted_negative_guard_mutation")
+(push)(assert (bvslt b zero))(assert (sub_over a b))(assert (not (and (bvsgt b zero) (bvslt a (bvadd lo b)))))(check-sat)(pop)
+(echo "stale_add_store_mutation")
+(push)(assert (distinct cell a))(assert (not (add_guard a b)))(assert (not (add_over cell b)))(assert (distinct (bvadd a b) (bvadd cell b)))(check-sat)(pop)
+(echo "stale_sub_store_mutation")
+(push)(assert (distinct cell a))(assert (not (sub_guard a b)))(assert (not (sub_over cell b)))(assert (distinct (bvsub a b) (bvsub cell b)))(check-sat)(pop)
+(echo "overflow_observed_then_value_changes")
+(push)(assert (add_guard a b))(assert (not (add_guard cell b)))(check-sat)(pop)

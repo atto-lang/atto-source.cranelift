@@ -1,0 +1,30 @@
+name: Phase-locked release arithmetic (HOST_ONLY)
+on:
+  pull_request:
+    paths: ['src/phase_locked_release.rs', 'src/lib.rs', '.github/workflows/phase-locked-release-host.yml']
+  push:
+    branches: [main]
+    paths: ['src/phase_locked_release.rs', 'src/lib.rs', '.github/workflows/phase-locked-release-host.yml']
+permissions:
+  contents: read
+jobs:
+  arithmetic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exact standalone Rust helper tests (no guest execution)
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          test -z "$(git status --porcelain)"
+          rustc --version
+          for opt in 0 2; do
+            rustc --edition=2021 --test -D warnings -C opt-level=$opt -C overflow-checks=yes src/phase_locked_release.rs -o "$RUNNER_TEMP/phase-$opt"
+            "$RUNNER_TEMP/phase-$opt" --nocapture
+          done

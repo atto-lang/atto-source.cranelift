@@ -1,0 +1,22 @@
+; Signed 64-bit multiply by eight versus three checked doublings.
+; Widen to 67 bits; compare fault and successful values. Expected unsat, sat.
+(set-logic QF_BV)
+(declare-const x (_ BitVec 64))
+(define-fun fits ((v (_ BitVec 67))) Bool (= v ((_ sign_extend 3) ((_ extract 63 0) v))))
+(define-fun w () (_ BitVec 67) ((_ sign_extend 3) x))
+(define-fun d1 () (_ BitVec 67) (bvadd w w))
+(define-fun d2 () (_ BitVec 67) (bvadd d1 d1))
+(define-fun d3 () (_ BitVec 67) (bvadd d2 d2))
+(define-fun product () (_ BitVec 67) (bvmul w (_ bv8 67)))
+(define-fun fault_ref () Bool (not (fits product)))
+(define-fun fault_staged () Bool (not (and (fits d1) (fits d2) (fits d3))))
+(push)
+(assert (or (xor fault_ref fault_staged) (and (not fault_ref) (distinct ((_ extract 63 0) product) ((_ extract 63 0) d3)))))
+(check-sat)
+(pop)
+(push)
+; Mutation: unchecked wrapping shift always reports success.
+(assert fault_ref)
+(assert (= x #x1000000000000000))
+(check-sat)
+(pop)

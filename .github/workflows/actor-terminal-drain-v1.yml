@@ -1,0 +1,30 @@
+name: Cranelift host terminal drain gate
+on:
+  pull_request:
+    paths:
+      - 'src/actor_terminal_drain.rs'
+      - 'src/lib.rs'
+      - '.github/workflows/actor-terminal-drain-v1.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  terminal-drain:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute exact-head host reducer
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object src/actor_terminal_drain.rs)" = ef14ec7fb16c1b459dd41e7cfa3be8b291f28eea
+          test "$(git hash-object src/lib.rs)" = 32bf72a087c083a01f3995ca8c3a908f6ecc89d0
+          rustc --edition=2021 --test -D warnings -O src/actor_terminal_drain.rs -o "$RUNNER_TEMP/drain"
+          "$RUNNER_TEMP/drain" --nocapture | tee "$RUNNER_TEMP/drain.txt"
+          grep -Fxq 'PASS RUST_TERMINAL_DRAIN histories=279936 transitions=1959552 checks=7838208' "$RUNNER_TEMP/drain.txt"

@@ -1,0 +1,34 @@
+name: Inspection authenticated cardinality
+on:
+  pull_request:
+    paths: ['formal/inspection-authenticated-cardinality.smt2', '.github/workflows/inspection-authenticated-cardinality.yml']
+  push:
+    branches: [main]
+    paths: ['formal/inspection-authenticated-cardinality.smt2', '.github/workflows/inspection-authenticated-cardinality.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  abstract-reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y z3
+      - name: Exact ordered solver obligations
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/inspection-authenticated-cardinality.smt2)" = 'be3e8b2763d89c083b43fe49e93937c2f9db7ec2'
+          z3 -version
+          timeout 60s z3 -smt2 formal/inspection-authenticated-cardinality.smt2 > "$RUNNER_TEMP/answers" 2> "$RUNNER_TEMP/errors"
+          test ! -s "$RUNNER_TEMP/errors"
+          cat "$RUNNER_TEMP/answers"
+          { for i in {1..10}; do echo unsat; done; for i in {1..8}; do echo sat; done; } | diff - "$RUNNER_TEMP/answers"
+          git diff --exit-code HEAD --
+          echo 'ABSTRACT_REFERENCE_ONLY'

@@ -1,0 +1,51 @@
+name: Formal full snapshot retry
+on:
+  pull_request:
+    paths:
+      - 'formal/ContinuationFullSnapshotRetry.smt2'
+      - '.github/workflows/continuation-full-snapshot-retry.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'formal/ContinuationFullSnapshotRetry.smt2'
+      - '.github/workflows/continuation-full-snapshot-retry.yml'
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install solver
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends z3
+      - name: Check full snapshot retry and saturation
+        run: |
+          set -euo pipefail
+          model=formal/ContinuationFullSnapshotRetry.smt2
+          test "$(git hash-object "$model")" = a2e5f858413d19756c09e1182fb67d242f8f1db6
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat sat > "$RUNNER_TEMP/base.expected"
+          timeout 60s z3 "$model" > "$RUNNER_TEMP/base.out" 2> "$RUNNER_TEMP/base.err"
+          test ! -s "$RUNNER_TEMP/base.err"
+          diff "$RUNNER_TEMP/base.expected" "$RUNNER_TEMP/base.out"
+          check_mutant() {
+            local name="$1" expr="$2" query="$3"
+            sed "$expr" "$model" > "$RUNNER_TEMP/$name.smt2"
+            ! cmp -s "$model" "$RUNNER_TEMP/$name.smt2"
+            timeout 60s z3 "$RUNNER_TEMP/$name.smt2" > "$RUNNER_TEMP/$name.out" 2> "$RUNNER_TEMP/$name.err"
+            test ! -s "$RUNNER_TEMP/$name.err"
+            test "$(wc -l < "$RUNNER_TEMP/$name.out")" -eq 15
+            if grep -qvE '^(sat|unsat)$' "$RUNNER_TEMP/$name.out"; then return 1; fi
+            test "$(sed -n "$query"'p' "$RUNNER_TEMP/base.expected")" = unsat
+            test "$(sed -n "$query"'p' "$RUNNER_TEMP/$name.out")" = sat
+            echo "FULL_SNAPSHOT_RETRY_MUTANT_DETECTED $name"
+          }
+          check_mutant version_only 's/(and (= v v1) (= a a1) (= b b1) (= ga ga1) (= gb gb1) (= closed c1))/(= v v1)/' 4
+          check_mutant ignore_close '/^(define-fun same /s/ (= closed c1)//' 7
+          check_mutant ignore_a '/^(define-fun same /s/ (= a a1)//' 4
+          check_mutant ignore_b '/^(define-fun same /s/ (= b b1)//' 4
+          check_mutant stale_answer 's/(ite same old-ok fresh-ok)/old-ok/' 3
+          check_mutant stale_retry 's/(ite same old-a fa)/old-a/' 3
+          echo 'FULL_SNAPSHOT_RETRY_PASS obligations=10 controls=5 mutations=6 total_queries=15'

@@ -212,7 +212,10 @@ fn shared_tuple_native_and_boundaries() {
         } else {
             "E_LINK_ISOLATE_UNSUPPORTED"
         };
-        assert!(String::from_utf8_lossy(&out.stderr).contains(expected), "{mode}: {out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(expected),
+            "{mode}: {out:?}"
+        );
     }
     println!(
         "CRANELIFT_TUPLE_NATIVE_PASS 13 shared + 3 additional positive + 30 rejection + 2 overflow + 2 no-fallback controls"

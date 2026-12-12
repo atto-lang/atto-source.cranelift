@@ -1,0 +1,27 @@
+name: Q31 admission oracle SMT
+on:
+  pull_request:
+    paths:
+      - 'formal/q31-admission-oracle.smt2'
+      - '.github/workflows/q31-admission-oracle-smt.yml'
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact proof and expected solver results
+        run: |
+          set -eu
+          test "$(git hash-object formal/q31-admission-oracle.smt2)" = 703f54fee9868a1a3ce5c522818c8554f6fbf6c4
+          sudo apt-get update -qq
+          sudo apt-get install -y z3
+          z3 -version
+          timeout 60 z3 formal/q31-admission-oracle.smt2 > actual.txt
+          printf '%s\n' sat sat unsat unsat unsat unsat unsat sat sat sat sat > expected.txt
+          diff -u expected.txt actual.txt
+          cat actual.txt

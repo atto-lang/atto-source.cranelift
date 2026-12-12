@@ -1,0 +1,33 @@
+name: Scalar checked i64 multiply wide reference
+on:
+  pull_request:
+    paths: ['formal/ScalarCheckedMulWide.smt2', 'formal/ScalarCheckedMulOracle.c', '.github/workflows/scalar-checked-mul-wide.yml']
+  push:
+    branches: [main]
+    paths: ['formal/ScalarCheckedMulWide.smt2', 'formal/ScalarCheckedMulOracle.c', '.github/workflows/scalar-checked-mul-wide.yml']
+permissions:
+  contents: read
+jobs:
+  proof-and-host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends z3
+      - name: Verify exact symbolic transcript and native host oracle
+        run: |
+          set -euo pipefail
+          test "$(git hash-object formal/ScalarCheckedMulWide.smt2)" = 7947ab4f659e18c6b55f4366c108319e2a91211d
+          test "$(git hash-object formal/ScalarCheckedMulOracle.c)" = 086522e136a3636b8be17c54a89bb065414e6c27
+          timeout 60s z3 formal/ScalarCheckedMulWide.smt2 | tee "$RUNNER_TEMP/mul-proof.log"
+          printf '%s\n' unsat unsat unsat unsat sat sat sat sat sat sat | diff - "$RUNNER_TEMP/mul-proof.log"
+          for cc in gcc clang; do
+            for opt in 0 2; do
+              "$cc" -std=c11 -O"$opt" -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all formal/ScalarCheckedMulOracle.c -o "$RUNNER_TEMP/mul-oracle"
+              timeout 30s "$RUNNER_TEMP/mul-oracle" | tee "$RUNNER_TEMP/mul-$cc-$opt.log"
+              grep -Fx 'CHECKED_MUL_HOST_PASS total=16609 accepted=8312 positive_overflow=4137 negative_overflow=4160 zero=1396' "$RUNNER_TEMP/mul-$cc-$opt.log"
+            done
+          done
+          git diff --exit-code HEAD --

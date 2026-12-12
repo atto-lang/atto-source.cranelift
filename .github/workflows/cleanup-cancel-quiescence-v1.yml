@@ -1,0 +1,53 @@
+name: Cleanup cancellation quiescence reference proof
+on:
+  pull_request:
+    paths:
+      - 'verification/formal/cleanup-cancel-quiescence-v1.smt2'
+      - '.github/workflows/cleanup-cancel-quiescence-v1.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'verification/formal/cleanup-cancel-quiescence-v1.smt2'
+      - '.github/workflows/cleanup-cancel-quiescence-v1.yml'
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exact model and mutation controls
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          file=verification/formal/cleanup-cancel-quiescence-v1.smt2
+          test "$(git hash-object "$file")" = 5d2efdd2cf2b17e31817597ceab12443619f7001
+          sudo apt-get update -qq
+          sudo apt-get install -y z3
+          z3 --version
+          timeout 30s z3 -smt2 "$file" > "$RUNNER_TEMP/cancel-proof"
+          { for i in {1..8}; do echo unsat; done; for i in {1..5}; do echo sat; done; } | diff - "$RUNNER_TEMP/cancel-proof"
+          echo ABSTRACT_CANCEL_BASELINE_8_UNSAT_5_SAT
+          model=$(cat "$file")
+          mutation() {
+            local old="$1" new="$2" query="$3" changed actual
+            changed=${model/"$old"/"$new"}
+            test "$changed" != "$model"
+            actual=$(printf '%s\n' "$changed" | timeout 30s z3 -in -smt2)
+            local -a results
+            mapfile -t results <<< "$actual"
+            test "${#results[@]}" -eq 13
+            test "${results[query-1]}" = sat
+            echo "CANCEL_MUTANT_DETECTED query=$query"
+          }
+          mutation 'active quiet (= ce epoch)' 'active (= ce epoch)' 4
+          mutation '(and (= op 1) active (= ce epoch) (= ct ticket))' '(and (= op 1) active (= ct ticket))' 5
+          mutation '(or admit (and active (not settle)))' '(or admit (and active (not settle) (not request)))' 3
+          mutation '(and (= op 3) (not retired) (not active) (= remaining 0))' '(and (= op 3) (not retired) (not active))' 6

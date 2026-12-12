@@ -1,0 +1,26 @@
+name: Cooperative lease retirement reference
+on:
+  push:
+    paths: ['formal/cooperative-lease-retirement-reference.mjs', '.github/workflows/cooperative-lease-retirement-reference.yml']
+  pull_request:
+    paths: ['formal/cooperative-lease-retirement-reference.mjs', '.github/workflows/cooperative-lease-retirement-reference.yml']
+permissions:
+  contents: read
+jobs:
+  model:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify and run reference
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git hash-object formal/cooperative-lease-retirement-reference.mjs)" = "8cbb513a48a3c5f86e827148a0a6236f851d7bc4"
+          node formal/cooperative-lease-retirement-reference.mjs
+          git diff --exit-code HEAD --

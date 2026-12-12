@@ -1,0 +1,44 @@
+name: Continuation snapshot arbitration reference
+on:
+  pull_request:
+    paths: ['formal/ContinuationSnapshotArbitration.smt2', '.github/workflows/continuation-snapshot-arbitration.yml']
+  push:
+    branches: [main]
+    paths: ['formal/ContinuationSnapshotArbitration.smt2', '.github/workflows/continuation-snapshot-arbitration.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Versioned snapshot safety and actual mutation
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          model=formal/ContinuationSnapshotArbitration.smt2
+          test "$(git hash-object "$model")" = e71eef068d09745ceb6c828c3b98da5d61b2cecf
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          timeout 60s z3 -smt2 "$model" > "$RUNNER_TEMP/base.out" 2> "$RUNNER_TEMP/base.err"
+          test ! -s "$RUNNER_TEMP/base.err"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat unsat unsat | diff - "$RUNNER_TEMP/base.out"
+          test "$(grep -Fc '(= v2 ver) (= (ite chooseA a2 b2) 0)' "$model")" = 1
+          sed 's/(= v2 ver) (= (ite chooseA a2 b2) 0)/true (= (ite chooseA a2 b2) 0)/' "$model" > "$RUNNER_TEMP/mutant.smt2"
+          ! cmp -s "$model" "$RUNNER_TEMP/mutant.smt2"
+          timeout 60s z3 -smt2 "$RUNNER_TEMP/mutant.smt2" > "$RUNNER_TEMP/mutant.out" 2> "$RUNNER_TEMP/mutant.err"
+          test ! -s "$RUNNER_TEMP/mutant.err"
+          printf '%s\n' unsat unsat unsat unsat unsat sat sat sat unsat unsat unsat unsat sat sat sat sat | diff - "$RUNNER_TEMP/mutant.out"
+          cat "$RUNNER_TEMP/base.out" "$RUNNER_TEMP/mutant.out"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'
+          echo 'SNAPSHOT_ARBITRATION_PASS obligations=12 controls=4 mutant_witnesses=2'

@@ -1,0 +1,42 @@
+name: Checked signed shift distance reference
+on:
+  pull_request:
+    paths: ['formal/CheckedSignedShiftDistance.smt2', '.github/workflows/checked-signed-shift-distance.yml']
+  push:
+    branches: [main]
+    paths: ['formal/CheckedSignedShiftDistance.smt2', '.github/workflows/checked-signed-shift-distance.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact signed shift model
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/CheckedSignedShiftDistance.smt2)" = 4be17c5a3704bfd9ea4a2f4c5f998959fbbb334c
+          sudo apt-get update -qq
+          sudo apt-get install -y z3
+          z3 --version
+          timeout 60s z3 -smt2 formal/CheckedSignedShiftDistance.smt2 2> "$RUNNER_TEMP/shift.err" | tee "$RUNNER_TEMP/shift.out"
+          test ! -s "$RUNNER_TEMP/shift.err"
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          labels = ['guard_equivalence', 'negative_never_admitted', 'safe_count_is_in_range', 'admitted_count_preserved', 'arithmetic_shift_sign_complement', 'arithmetic_shift_sign_preserved', 'mutant_mask_invalid_count', 'mutant_signed_upper_bound_only', 'mutant_logical_instead_of_arithmetic', 'mutant_inclusive_64']
+          expected = [v for i, label in enumerate(labels) for v in (label, 'unsat' if i < 6 else 'sat')]
+          if (Path(os.environ['RUNNER_TEMP']) / 'shift.out').read_text().splitlines() != expected:
+              raise SystemExit('unexpected solver transcript')
+          print('SHIFT_PROOF_PASS 6 UNSAT 4 SAT')
+          PY
+          git diff --exit-code HEAD --
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'

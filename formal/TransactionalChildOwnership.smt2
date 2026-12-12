@@ -1,0 +1,53 @@
+; Abstract ownership insertion transaction under an exclusive graph gate.
+; One selected child, two distinct parents for adoption, arbitrary fixed other
+; memberships. The staging state is not externally observable. No heap, callback
+; execution, weak-memory, cycle detection or scheduler implementation proof.
+(set-logic QF_LIA)
+(declare-const adopt Bool)
+(declare-const inherited Bool)
+(declare-const failure Int)
+(declare-const oldOther Int)
+(declare-const newOther Int)
+(declare-const oldActiveOther Int)
+(declare-const newActiveOther Int)
+(declare-const observer Bool)
+; failure 0: none; 1: lifetime insert; 2: active insert; 3: inherited reason.
+(assert (and (not (and adopt inherited)) (<= 0 failure 3)
+  (=> (= failure 2) (not inherited)) (=> (= failure 3) inherited)
+  (<= 0 oldActiveOther oldOther) (<= 0 newActiveOther newOther)))
+(define-fun bit ((b Bool)) Int (ite b 1 0))
+(define-fun needActive () Bool (not inherited))
+(define-fun reasonReady () Bool (or (not inherited) (distinct failure 3)))
+(define-fun stagedLife () Bool (and reasonReady (distinct failure 1)))
+(define-fun stagedActive () Bool (and stagedLife needActive (distinct failure 2)))
+(define-fun committed () Bool (and stagedLife (or (not needActive) stagedActive)))
+; Public state after the gate: rollback only the newly staged entries.
+(define-fun targetLife () Bool (ite committed stagedLife false))
+(define-fun targetActive () Bool (ite committed stagedActive false))
+(define-fun sourceLife () Bool (and adopt (not committed)))
+(define-fun sourceActive () Bool sourceLife)
+(define-fun notice () Bool (and adopt committed observer (= oldOther 0)))
+(define-fun beforeLife () Int (+ oldOther newOther (bit adopt)))
+(define-fun afterLife () Int (+ oldOther newOther (bit sourceLife) (bit targetLife)))
+(define-fun beforeActive () Int (+ oldActiveOther newActiveOther (bit adopt)))
+(define-fun afterActive () Int (+ oldActiveOther newActiveOther (bit sourceActive) (bit targetActive)))
+; 1-12: public-boundary invariants, strong failure guarantee, conservation.
+(push) (assert (or (and targetActive (not targetLife)) (and sourceActive (not sourceLife)))) (check-sat) (pop)
+(push) (assert (not committed)) (assert (or (distinct sourceLife adopt) (distinct sourceActive adopt) targetLife targetActive notice)) (check-sat) (pop)
+(push) (assert adopt) (assert committed) (assert (not (and targetLife targetActive (not sourceLife) (not sourceActive)))) (check-sat) (pop)
+(push) (assert (not adopt)) (assert committed) (assert (or (not targetLife) (distinct targetActive needActive) sourceLife sourceActive)) (check-sat) (pop)
+(push) (assert inherited) (assert targetLife) (assert (not reasonReady)) (check-sat) (pop)
+(push) (assert (not committed)) (assert notice) (check-sat) (pop)
+(push) (assert (distinct notice (and adopt committed observer (= oldOther 0)))) (check-sat) (pop)
+(push) (assert (distinct afterLife (+ beforeLife (bit (and committed (not adopt)))))) (check-sat) (pop)
+(push) (assert (distinct afterActive (+ beforeActive (bit (and committed (not adopt) needActive))))) (check-sat) (pop)
+(push) (assert (= failure 2)) (assert (or committed targetLife targetActive)) (check-sat) (pop)
+(push) (assert (= failure 3)) (assert (or committed targetLife targetActive)) (check-sat) (pop)
+(push) (assert (= failure 0)) (assert (not committed)) (check-sat) (pop)
+; 13-17: successful adoption, siblings, partial insertion failure, inherited
+; cancellation and failed inherited reason preparation are all feasible.
+(push) (assert (and adopt (= failure 0) observer (= oldOther 0) notice)) (check-sat) (pop)
+(push) (assert (and adopt (= failure 0) observer (> oldOther 0) committed (not notice))) (check-sat) (pop)
+(push) (assert (and adopt (= failure 2) stagedLife (not committed) sourceLife (not targetLife))) (check-sat) (pop)
+(push) (assert (and inherited (= failure 0) committed targetLife (not targetActive))) (check-sat) (pop)
+(push) (assert (and inherited (= failure 3) (not reasonReady) (not committed) (not targetLife))) (check-sat) (pop)

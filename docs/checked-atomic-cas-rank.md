@@ -1,0 +1,9 @@
+# Conditional checked atomic CAS retry progress
+
+This is an abstract ranking model, complementary to the [SC arithmetic reference](checked-atomic-sc-reference.md). It does not prove fairness, lock freedom, wait freedom, scheduler service, hardware timing, or compiler lowering.
+
+Assumptions: each retry is attributable to one independently charged interference event (a changed observation), or a spurious weak-CAS failure; there are finite remaining ghost budgets for both classes. For strong CAS the spurious budget is zero. An admitted loop step is successful CAS, observed overflow, or a charged retry. The rank is remaining interference plus remaining spurious failures plus one while active, zero when terminal. Every admitted step decreases it and preserves nonnegative budgets. Consequently at most the initial sum of budgets retries plus one terminal step are needed **provided steps continue to execute and each retry is charged**. This is conditional termination of the abstract transition relation, not unconditional implementation progress. Arbitrarily long finite retry prefixes remain possible in the absence of a bound. The witness for a million-event budget does not prove an infinite execution.
+
+Forge and Rust strengthen requests to SC strong CAS; Java uses strong CAS for RMW; LLVM native host uses weak CAS with explicit ordering. Mapping implementation observations to charges and proving scheduling or memory-model assumptions are separate obligations. The model does not impose finite interference on general concurrent programs.
+
+Run `python3 formal/replay_checked_atomic_cas_rank.py` and `python3 -O formal/replay_checked_atomic_cas_rank.py` with Z3. Eight UNSAT obligations and five SAT witnesses (including two mutation controls) are required. No backend certification status is changed.

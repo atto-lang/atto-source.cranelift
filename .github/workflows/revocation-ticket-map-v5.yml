@@ -1,0 +1,83 @@
+name: Retired-ticket exclusion and irreversible close v5
+on:
+  pull_request:
+    paths: ['verification/formal/revocation-ticket-map-v5.smt2', '.github/workflows/revocation-ticket-map-v5.yml']
+  push:
+    branches: [main]
+    paths: ['verification/formal/revocation-ticket-map-v5.smt2', '.github/workflows/revocation-ticket-map-v5.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exact parametric ticket-map induction and mutants
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          model=verification/formal/revocation-ticket-map-v5.smt2
+          test "$(git hash-object "$model")" = "$(git rev-parse "HEAD:$model")"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          scratch=$(mktemp -d "$RUNNER_TEMP/ticket-map.XXXXXX")
+          trap 'rm -rf -- "$scratch"' EXIT
+          shape() {
+            awk '$0 !~ /^(sat|unsat)$/ {bad=1} END {exit (bad || NR != 29)}' "$1"
+          }
+          solve() {
+            if ! timeout 60s z3 -smt2 "$1" > "$2" 2> "$2.stderr"; then cat "$2" "$2.stderr" >&2; return 1; fi
+            if test -s "$2.stderr"; then cat "$2.stderr" >&2; return 1; fi
+            if ! shape "$2"; then cat "$2" >&2; return 1; fi
+          }
+          solve "$model" "$scratch/base"
+          { for i in $(seq 1 15); do echo unsat; done; for i in $(seq 1 6); do echo sat; done; for i in $(seq 1 5); do echo unsat; done; for i in $(seq 1 3); do echo sat; done; } > "$scratch/expected"
+          diff -u "$scratch/expected" "$scratch/base"
+          mutation() {
+            local name="$1" old="$2" new="$3" query="$4"
+            node --input-type=commonjs - "$model" "$scratch/$name.smt2" "$old" "$new" <<'JS'
+          const fs=require('node:fs');
+          const [src,dst,old,replacement]=process.argv.slice(2);
+          const text=fs.readFileSync(src,'utf8');
+          if(old===replacement||text.split(old).length!==2)throw Error('nonunique mutation');
+          fs.writeFileSync(dst,text.replace(old,()=>replacement));
+          JS
+            solve "$scratch/$name.smt2" "$scratch/$name.out"
+            test "$(sed -n "${query}p" "$scratch/$name.out")" = sat
+            echo "TICKET_MAP_MUTANT_DETECTED $name"
+          }
+          mutation wrong_slot '(store phase idx 2)' '(store phase a 2)' 5
+          mutation stale_return '(and (= op 2) (valid idx) (= (select phase idx) 2) (= presented (select tickets idx)))' '(and (= op 2) (valid idx) (= (select phase idx) 2))' 6
+          mutation stale_capture '(and (= op 1) (valid idx) (= (select phase idx) 1) (= presented (select tickets idx)))' '(and (= op 1) (valid idx) (= (select phase idx) 1))' 7
+          mutation invalid_index '(and (= op 2) (valid idx) (= (select phase idx) 2) (= presented (select tickets idx)))' '(and (= op 2) (= (select phase idx) 2) (= presented (select tickets idx)))' 8
+          mutation duplicate_return '(and (= op 2) (valid idx) (= (select phase idx) 2) (= presented (select tickets idx)))' '(and (= op 2) (valid idx) (= presented (select tickets idx)))' 9
+          mutation close_bypass '(and (= op 0) (valid idx) (not closing) (= (select phase idx) 0) (< issued bound))' '(and (= op 0) (valid idx) (= (select phase idx) 0) (< issued bound))' 10
+          mutation wrap '(and (= op 0) (valid idx) (not closing) (= (select phase idx) 0) (< issued bound))' '(and (= op 0) (valid idx) (not closing) (= (select phase idx) 0) (<= issued bound))' 11
+          mutation frozen_issuance '(ite admit (+ issued 1) issued)' 'issued' 12
+          mutation reused_ticket '(store tickets idx (+ issued 1))' '(store tickets idx issued)' 13
+          mutation uncleared_ticket '(store tickets idx 0)' 'tickets' 15
+          mutation retired_reuse '(store tickets idx (+ issued 1))' '(store tickets idx issued)' 23
+          mutation retired_capture '(and (= op 1) (valid idx) (= (select phase idx) 1) (= presented (select tickets idx)))' '(and (= op 1) (valid idx) (= (select phase idx) 1))' 24
+          mutation unclose '(or closing close)' 'close' 25
+          mutation close_mutates_counter '(ite admit (+ issued 1) issued)' '(ite (or admit close) (+ issued 1) issued)' 26
+          head -n 28 "$scratch/base" > "$scratch/short"
+          { cat "$scratch/base"; echo sat; } > "$scratch/extra"
+          sed '1s/unsat/unknown/' "$scratch/base" > "$scratch/unknown"
+          for bad in short extra unknown; do
+            if shape "$scratch/$bad"; then exit 1; fi
+            echo "TICKET_MAP_TRANSCRIPT_REJECTED $bad"
+          done
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
+          echo 'TICKET_MAP_PASS 20 UNSAT 9 SAT 14 MUTANT_CHECKS 3 CONTROLS ABSTRACT_ONLY'

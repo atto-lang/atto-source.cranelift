@@ -1,0 +1,54 @@
+name: Supervisor STOP identity exhaustion (HOST_REFERENCE_ONLY)
+on:
+  pull_request:
+    paths:
+      - 'src/supervisor_stop.rs'
+      - 'formal/DomainIdentityCas.smt2'
+      - 'formal/StopTicketExhaustion.smt2'
+      - '.github/workflows/supervisor-stop-identity-exhaustion.yml'
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify source-local exact head
+        env:
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          HEAD_ID: ${{ github.event.pull_request.head.repo.id }}
+          REPO_ID: ${{ github.repository_id }}
+        run: |
+          set -euo pipefail
+          test "$HEAD_ID" = "$REPO_ID"
+          test "$(git rev-parse HEAD)" = "$HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git rev-parse HEAD:src/supervisor_stop.rs)" = "$(git hash-object --no-filters src/supervisor_stop.rs)"
+      - name: Execute actual host ledger tests
+        run: |
+          set -euo pipefail
+          rustc --version
+          cargo --version
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/stop-target"
+          cargo test --locked supervisor_stop::tests:: -- --nocapture | tee "$RUNNER_TEMP/stop-tests.txt"
+          grep -F 'domain_counter_zero_and_exhaustion_are_sticky ... ok' "$RUNNER_TEMP/stop-tests.txt"
+          grep -F 'child_and_stop_turn_exhaustion_preserve_ledger_and_existing_authority ... ok' "$RUNNER_TEMP/stop-tests.txt"
+          test -z "$(git status --porcelain --untracked-files=all)"
+      - name: Execute abstract STOP ticket proof and defect controls
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          src=formal/StopTicketExhaustion.smt2
+          test "$(git hash-object --no-filters "$src")" = d2deab74f7348cffa9fd570eb09aa4ad126d426e
+          timeout 60s z3 -smt2 "$src" > "$RUNNER_TEMP/stop-proof.out" 2> "$RUNNER_TEMP/stop-proof.err"
+          test ! -s "$RUNNER_TEMP/stop-proof.err"
+          cat "$RUNNER_TEMP/stop-proof.out"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat sat sat | diff -u - "$RUNNER_TEMP/stop-proof.out"
+          test -z "$(git status --porcelain --untracked-files=all)"

@@ -1,0 +1,53 @@
+name: Formal continuation generation reuse
+on:
+  pull_request:
+    paths:
+      - 'formal/ContinuationGenerationReuse.smt2'
+      - '.github/workflows/continuation-generation-reuse.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'formal/ContinuationGenerationReuse.smt2'
+      - '.github/workflows/continuation-generation-reuse.yml'
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install solver
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+      - name: Verify nonwrapping reuse and receipt authorization
+        run: |
+          set -euo pipefail
+          model=formal/ContinuationGenerationReuse.smt2
+          test "$(git hash-object "$model")" = 5f07ac8bc7386b505a6b2c17e09d432af12875c4
+          expected="$RUNNER_TEMP/reuse.expected"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat sat sat > "$expected"
+          timeout 60s z3 "$model" | tee "$RUNNER_TEMP/reuse.log"
+          diff "$expected" "$RUNNER_TEMP/reuse.log"
+          check_mutant() {
+            local name="$1" expr="$2" query="$3"
+            sed "$expr" "$model" > "$RUNNER_TEMP/$name.smt2"
+            if cmp -s "$model" "$RUNNER_TEMP/$name.smt2"; then echo "unchanged mutant: $name" >&2; return 1; fi
+            timeout 60s z3 "$RUNNER_TEMP/$name.smt2" > "$RUNNER_TEMP/$name.log"
+            test "$(wc -l < "$RUNNER_TEMP/$name.log")" -eq 21
+            if grep -qvE '^(sat|unsat)$' "$RUNNER_TEMP/$name.log"; then return 1; fi
+            test "$(sed -n "${query}p" "$expected")" = unsat
+            test "$(sed -n "${query}p" "$RUNNER_TEMP/$name.log")" = sat
+            echo "GENERATION_REUSE_MUTANT_DETECTED $name"
+          }
+          check_mutant stale_token 's/(= token generation)/(<= token generation)/' 7
+          check_mutant wrong_owner '/^(define-fun authenticated /s/(and (= caller owner) (= token generation))/(= token generation)/' 8
+          check_mutant early_reuse '/^(define-fun allocate /s/(= phase 0)/(or (= phase 0) (= phase 2))/' 6
+          check_mutant wrap '/^(define-fun next-gen /s/(+ generation 1)/0/' 3
+          check_mutant early_refund 's/(ite retire 2/(ite retire 0/' 12
+          check_mutant reopen_exhausted 's/(ite (= generation limit) 3 0)/0/' 14
+          check_mutant bypass_close '/^(define-fun allocate /s/ admissionOpen / /' 10
+          echo 'GENERATION_REUSE_PASS obligations=15 controls=6 mutations=7 total_queries=21'

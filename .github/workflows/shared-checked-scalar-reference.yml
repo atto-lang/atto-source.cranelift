@@ -1,0 +1,62 @@
+name: Shared checked scalar reference and helper equivalence
+on:
+  pull_request:
+    paths:
+      - 'formal/CheckedScalar*'
+      - 'formal/RunCheckedScalarStack*'
+      - 'formal/GenerateCheckedScalarStackDotnet.mjs'
+      - '.github/workflows/shared-checked-scalar-reference.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'formal/CheckedScalar*'
+      - 'formal/RunCheckedScalarStack*'
+      - 'formal/GenerateCheckedScalarStackDotnet.mjs'
+      - '.github/workflows/shared-checked-scalar-reference.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute exact reference and ordered solver controls
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/CheckedScalarStackProbeReference.mjs)" = cb900be6704471c61a5534983bdb25f192981da2
+          test "$(git hash-object formal/CheckedScalarChunkEquivalence.smt2)" = 3fc70380e0af731ff6af4a82098198272f06546a
+          test "$(git hash-object formal/CheckedScalarHelperEquivalence.smt2)" = 7ad38e360181515f2fa6070248f00af2c4444ae7
+          node formal/CheckedScalarStackProbeReference.mjs > "$RUNNER_TEMP/vectors.json"
+          node --input-type=module - "$RUNNER_TEMP/vectors.json" <<'JS'
+          import assert from 'node:assert/strict';
+          import {readFileSync} from 'node:fs';
+          const v=JSON.parse(readFileSync(process.argv[2],'utf8'));
+          assert.equal(v.schema,'checked-scalar-stack-probes-v1');
+          assert.equal(v.cases.length,182);
+          assert.equal(v.cases.filter(c=>c.status===70).length,54);
+          assert.deepEqual(v.mutants,[3,51,54]);
+          console.log('REFERENCE_ONLY_PASS cases=182 traps=54');
+          JS
+          sudo apt-get update -qq
+          sudo apt-get install -y z3
+          while read -r path u s; do
+            { for ((i=0;i<u;i++)); do echo unsat; done; for ((i=0;i<s;i++)); do echo sat; done; } > "$RUNNER_TEMP/expected"
+            timeout 60s z3 "$path" | tee "$RUNNER_TEMP/actual"
+            diff -u "$RUNNER_TEMP/expected" "$RUNNER_TEMP/actual"
+            echo "MODEL_PASS $path unsat=$u sat=$s"
+          done <<'MODELS'
+          formal/CheckedScalarChunkEquivalence.smt2 4 3
+          formal/CheckedScalarHelperEquivalence.smt2 7 5
+          MODELS
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'
+          echo 'Reference and solver only; no guest execution or release promotion.'

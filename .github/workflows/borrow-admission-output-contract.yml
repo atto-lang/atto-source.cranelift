@@ -1,0 +1,44 @@
+name: Borrow admission output contract
+on:
+  pull_request:
+    paths:
+      - 'tests/borrow-admission-*.mjs'
+      - '.github/workflows/borrow-admission-output-contract.yml'
+      - 'formal/BorrowReceiptScope.smt2'
+permissions:
+  contents: read
+jobs:
+  harness-contract:
+    if: ${{ github.event.pull_request.head.repo.id == github.repository_id }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Execute exact-head harness-only checks
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          node --version
+          node tests/borrow-admission-executable-v1.mjs --self-test
+          node --test tests/borrow-admission-output-v1.test.mjs tests/borrow-admission-harness-output.test.mjs
+          test -z "$(git status --porcelain --untracked-files=all)"
+          echo HARNESS_ONLY_NOT_BACKEND_QUALIFICATION
+      - name: Verify abstract receipt scope
+        run: |
+          set -euo pipefail
+          test "$(git hash-object --no-filters formal/BorrowReceiptScope.smt2)" = 5b479954854cce776c8ed4ef3f3570d1bdd43f7a
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          timeout 60s z3 -smt2 formal/BorrowReceiptScope.smt2 > "$RUNNER_TEMP/borrow-scope.out" 2> "$RUNNER_TEMP/borrow-scope.err"
+          test ! -s "$RUNNER_TEMP/borrow-scope.err"
+          cat "$RUNNER_TEMP/borrow-scope.out"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat sat sat sat sat sat sat unsat unsat unsat unsat unsat sat sat sat | diff -u - "$RUNNER_TEMP/borrow-scope.out"
+          test -z "$(git status --porcelain --untracked-files=all)"

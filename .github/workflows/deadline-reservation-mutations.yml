@@ -1,0 +1,62 @@
+name: Deadline reservation actual mutation replay
+on:
+  push:
+    paths: ['formal/DeadlineLosingReservationInduction.smt2', '.github/workflows/deadline-reservation-mutations.yml']
+  pull_request:
+    paths: ['formal/DeadlineLosingReservationInduction.smt2', '.github/workflows/deadline-reservation-mutations.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install solver
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends z3
+      - name: Replay exact reference and actual guard mutations
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git hash-object formal/DeadlineLosingReservationInduction.smt2)" = 3bf17b8ba18aff09ca518368d52bd490688a2fbb
+          z3 --version
+          python3 -I - <<'PY'
+          from pathlib import Path
+          import subprocess
+          model = Path("formal/DeadlineLosingReservationInduction.smt2").read_bytes()
+          def solve(data):
+              p = subprocess.run(["z3", "-in", "-smt2"], input=data, capture_output=True, timeout=60, check=True)
+              if p.stderr:
+                  raise SystemExit(repr(p.stderr))
+              results = p.stdout.decode().splitlines()
+              if len(results) != 10 or any(x not in ("sat", "unsat") for x in results):
+                  raise SystemExit("invalid transcript: " + repr(results))
+              return results
+          baseline = solve(model)
+          if baseline != ["unsat"] * 6 + ["sat"] * 4:
+              raise SystemExit("baseline mismatch: " + repr(baseline))
+          print("baseline", " ".join(baseline))
+          mutations = [
+              ("ignore_timer_debt", b"(and terminal (not retired) (= debt 0)", b"(and terminal (not retired) (= other 0)", 4),
+              ("allow_stale_reserve", b"(and (not terminal) (= timer 0)", b"(and (= timer 0)", 5),
+              ("allow_double_settlement", b"(and terminal (= timer 1)", b"(and terminal (or (= timer 1) (= timer 2))", 6),
+          ]
+          for name, old, new, query in mutations:
+              if model.count(old) != 1:
+                  raise SystemExit(name + ": mutation site missing or ambiguous")
+              modified = model.replace(old, new, 1)
+              result = solve(modified)
+              if result[1] != "sat" or result[query - 1] != "sat":
+                  raise SystemExit(name + ": mutation not detected: " + repr(result))
+              print(name, " ".join(result))
+          print("DEADLINE_RESERVATION_MUTATIONS_PASS baseline=10 mutants=3 transcripts=40")
+          PY
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'

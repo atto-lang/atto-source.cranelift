@@ -24,8 +24,8 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
-          test "$(git hash-object src/actor_slab_heap.rs)" = 5bb126f218f91bf7032286ca2e262f2445776703
-          test "$(git hash-object src/actor_slab_temporal_heap.rs)" = b212c4a88d306eed590e25763864b9adcbd8b540
+          test "$(git hash-object src/actor_slab_heap.rs)" = 7e5d7922763e4d70c4efc7523cece0d922a25b10
+          test "$(git hash-object src/actor_slab_temporal_heap.rs)" = 399109033e7497b56409a8b52d15532761dc5d53
           test "$(git hash-object verification/actor-slab-temporal-standalone.rs)" = f8ecc05b78631b4ba798af65351dc0e102bd6edf
           test "$(git hash-object tests/fixtures/actor_slab_heap_golden_v1.txt)" = 13f1c83d17f94ffeb5383f88f6c87d1db31c734a
           test "$(git hash-object tests/fixtures/actor_slab_heap_golden_v3.txt)" = b0a2bf8f00f0117550fc50084da4e0f4b58d5af5
