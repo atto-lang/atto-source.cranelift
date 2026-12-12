@@ -1,0 +1,22 @@
+name: Federated scalar Cranelift native guest
+on:
+  pull_request:
+    paths: ['src/**','Cargo.toml','Cargo.lock','verification/federated-scalar-v1.sh','.github/workflows/federated-scalar-v1.yml']
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact head
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED"
+      - run: cargo build --locked --release --bin orescranelift
+      - name: Execute native compiled objects
+        run: bash verification/federated-scalar-v1.sh "$PWD/target/release/orescranelift"
