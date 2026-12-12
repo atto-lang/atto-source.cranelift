@@ -146,7 +146,7 @@ fn qualified_module_calls_use_the_selected_modules_own_native_helpers() {
         "src/lib/math.atto",
         "define pub module math as\n\
            pub fnc step(int n): int { return increment(n); }\n\
-           fnc increment(int n): int { return n + 1; }\n\
+           fnc increment(int n): int { return Integer.rem(n, 100) + 1; }\n\
          end\n",
     );
     project.write(
@@ -161,7 +161,7 @@ fn qualified_module_calls_use_the_selected_modules_own_native_helpers() {
         "import module math as one from \"./lib/math.atto\";\n\
          import module math as two from \"+src/lib/other.atto\";\n\
          fnc increment(int n): int { return n + 100; }\n\
-         pub fnc main(): int { return two.step(one.step(n: 39)); }\n",
+         pub fnc main(): int { return two.step(one.step(n: 139)); }\n",
     );
     for mode in ["check", "ir", "run"] {
         let output = invoke(mode, &entry);

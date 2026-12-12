@@ -1,0 +1,85 @@
+; MODEL_ONLY: bounded visited-set progress for a 64-node scalar alias graph.
+; Assumes injective mapping from declared alias names to indices 0..63.
+; This is a set abstraction of the Rust BTreeSet, not extracted Rust IR.
+(set-logic QF_BV)
+(declare-const visited (_ BitVec 64))
+(declare-const node (_ BitVec 6))
+(declare-const other (_ BitVec 6))
+(define-fun bit ((n (_ BitVec 6))) (_ BitVec 64)
+  (bvshl #x0000000000000001 ((_ zero_extend 58) n)))
+(define-fun has ((m (_ BitVec 64)) (n (_ BitVec 6))) Bool
+  (distinct (bvand m (bit n)) #x0000000000000000))
+(define-fun fresh () Bool (not (has visited node)))
+(define-fun marked () (_ BitVec 64) (bvor visited (bit node)))
+; Nonvacuity: fresh step exists.
+(push)
+(assert fresh)
+(check-sat)
+(pop)
+; One-hot encoding never vanishes or contains two set bits.
+(push)
+(assert (or (= (bit node) #x0000000000000000)
+  (distinct (bvand (bit node) (bvsub (bit node) #x0000000000000001)) #x0000000000000000)))
+(check-sat)
+(pop)
+; Distinct graph indices have disjoint bits.
+(push)
+(assert (distinct node other))
+(assert (distinct (bvand (bit node) (bit other)) #x0000000000000000))
+(check-sat)
+(pop)
+; Fresh step makes strict progress and remembers the current node.
+(push)
+(assert fresh)
+(assert (or (= marked visited) (not (has marked node))))
+(check-sat)
+(pop)
+; No previously visited alias is forgotten.
+(push)
+(assert (has visited other))
+(assert (not (has marked other)))
+(check-sat)
+(pop)
+; Every other membership is unchanged: exactly one new element if fresh.
+(push)
+(assert (distinct node other))
+(assert (distinct (has marked other) (has visited other)))
+(check-sat)
+(pop)
+; A repeated node cannot be freshly admitted.
+(push)
+(assert fresh)
+(assert (not (has marked node)))
+(check-sat)
+(pop)
+; The full set has no fresh step.
+(push)
+(assert (= visited #xffffffffffffffff))
+(assert fresh)
+(check-sat)
+(pop)
+; Two distinct fresh steps commute and preserve mutual freshness.
+(push)
+(assert (and fresh (distinct node other) (not (has visited other))))
+(assert (or (has marked other) (has (bvor visited (bit other)) node)
+  (distinct (bvor marked (bit other)) (bvor (bvor visited (bit other)) (bit node)))))
+(check-sat)
+(pop)
+; Mutation: ignoring the repeated-node guard permits no-progress acceptance.
+(push)
+(assert (has visited node))
+(assert (= marked visited))
+(check-sat)
+(pop)
+; Mutation: overwriting the set with the current bit forgets a prior node.
+(push)
+(assert (and fresh (distinct node other) (has visited other)))
+(assert (not (has (bit node) other)))
+(check-sat)
+(pop)
+; Mutation: modulo-32 alias encoding collides for different declared nodes.
+(push)
+(assert (distinct node other))
+(assert (= ((_ extract 4 0) node) ((_ extract 4 0) other)))
+(check-sat)
+(pop)

@@ -9,6 +9,18 @@ assert.equal(createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).
 const corpus=JSON.parse(bytes);
 assert.equal(corpus.cases.length,72);
 assert.equal(new Set(corpus.cases.map(c=>[c.flag,c.a,c.b].join(','))).size,72);
+// Check the corpus independently before invoking the compiler. In particular,
+// an unrecognized fault label must never be interpreted as integer overflow.
+const lo=-(1n<<63n),hi=(1n<<63n)-1n;
+const parseI64=s=>{assert.equal(typeof s,'string');assert.match(s,/^(?:0|-?[1-9][0-9]*)$/);const n=BigInt(s);assert.ok(n>=lo&&n<=hi);return n;};
+for(const c of corpus.cases){
+ assert.deepEqual(Object.keys(c).sort(),['a','b','expected','fault','flag']);
+ const flag=parseI64(c.flag),a=parseI64(c.a),b=parseI64(c.b);
+ const fault=flag===0n?null:b===0n?'division_by_zero':a===lo&&b===-1n?'integer_overflow':null;
+ assert.equal(c.fault,fault);
+ assert.equal(c.expected,fault===null?(flag===0n?42n:a/b).toString():null);
+}
+
 const dir=mkdtempSync(join(tmpdir(),'atto-lazy-division-'));
 const invoke=(cmd,args)=>{const r=spawnSync(cmd,args,{cwd:dir,encoding:'utf8',timeout:60000,maxBuffer:8*1024*1024});assert.ifError(r.error);return r;};
 const run=(cmd,args)=>{const r=invoke(cmd,args);assert.equal(r.signal,null);assert.equal(r.status,0,r.stderr);return r.stdout;};

@@ -6,6 +6,12 @@ const MAX_SOURCE: usize = 16 * 1024;
 const MAX_FUNCTION_TOKENS: usize = 512;
 const MAX_UNIT_TOKENS: usize = 4096;
 const MAX_RETURN_GUARDS: usize = 16;
+// Function-level `val` locals. Linked-native lowering gives each one SSA value
+// evaluated exactly once in lexical order, so this is a parse budget only.
+pub(crate) const FUNCTION_LOCAL_LIMIT: usize = 16;
+// Functions per standalone linked translation unit (call depth is bounded
+// separately by the linked core).
+pub(crate) const LINKED_MAX_FUNCTIONS: usize = 32;
 const MAX_SET_JOINS: usize = 16;
 const MAX_DEPTH: usize = 32;
 const MAX_EXPANSION: usize = 2048;
@@ -120,6 +126,9 @@ fn lex_scalar(text: &str, linked_text: bool) -> Result<Vec<String>, String> {
                     i += 1;
                 }
             }
+        } else if bytes[i..].starts_with(b"^^") {
+            // Integer bitwise XOR (atto-spec ch. 22). Never the boolean xor.
+            i += 2;
         } else if bytes[i..].starts_with(b"^?") {
             i += 2;
             if bytes.get(i) == Some(&b'=') {
@@ -143,8 +152,7 @@ fn lex_scalar(text: &str, linked_text: bool) -> Result<Vec<String>, String> {
             || bytes[i..].starts_with(b">=")
         {
             i += 2;
-        } else if b"(){}[]:,;+-*/=!|^&<>?".contains(&bytes[i]) || (linked_text && bytes[i] == b'.')
-        {
+        } else if b"(){}[]:,;.+-*/=!|^&<>?".contains(&bytes[i]) {
             i += 1;
         } else {
             return Err("E_PIPE_LEX_UNSUPPORTED".into());
@@ -175,7 +183,7 @@ fn lex_scalar(text: &str, linked_text: bool) -> Result<Vec<String>, String> {
     tokens.push("<eof>".into());
     Ok(tokens)
 }
-pub(crate) const LINKED_MAX_ARITY: usize = 8;
+pub(crate) const LINKED_MAX_ARITY: usize = 12;
 // Temporary control-flow tree. The source parser admits only returns and
 // restricted scalar conditional statements and function-level integer rebindings.
 // No branch-local assignments, addressable storage or effects.
@@ -388,6 +396,9 @@ impl<'a> Parser<'a> {
                     | "suspends"
                     | "async"
                     | "critical"
+                    | "try"
+                    | "catch"
+                    | "finally"
                     | "trap"
                     | "panic"
                     | "raise"
@@ -660,6 +671,17 @@ impl<'a> Parser<'a> {
                 LinkScope::Entry { aliases, .. } if aliases.contains(&name));
             if self.peek() == "(" || (self.peek() == "." && qualified) {
                 Raw::Call(self.call_target(name)?, self.args(depth)?)
+            } else if (name == "Integer" || !self.linked_text()) && self.eat(".") {
+                let operation = self.name()?;
+                if name != "Integer" || !matches!(operation.as_str(), "rem" | "mod") {
+                    return Err("E_LINK_INTRINSIC_UNSUPPORTED".into());
+                }
+                self.need("(")?;
+                let lhs = self.expr(0, depth + 1, None)?;
+                self.need(",")?;
+                let rhs = self.expr(0, depth + 1, None)?;
+                self.need(")")?;
+                Raw::Call(format!("Integer.{operation}"), vec![lhs, rhs])
             } else {
                 Raw::Name(name)
             }
@@ -688,6 +710,7 @@ impl<'a> Parser<'a> {
                 "<" | "<=" | ">" | ">=" => 13,
                 "eq" | "neq" | "==" | "!=" => 12,
                 "&" => 11,
+                "^^" => 10,
                 "and" | "&&" => 8,
                 "xor" => 7,
                 "or" | "||" => 6,
@@ -738,6 +761,12 @@ impl<'a> Parser<'a> {
                 "&" => Raw::BitAnd(
                     Box::new(lhs),
                     Box::new(self.expr(bp + 1, depth + 1, pipe.as_deref())?),
+                ),
+                // Integer XOR is the reserved Integer.bitXor intrinsic; the
+                // linked checker rejects non-int operands (no boolean ^^).
+                "^^" => Raw::Call(
+                    "Integer.bitXor".into(),
+                    vec![lhs, self.expr(bp + 1, depth + 1, pipe.as_deref())?],
                 ),
                 "<" => Raw::Lt(
                     Box::new(lhs),
@@ -878,10 +907,51 @@ impl<'a> Parser<'a> {
                 value = Raw::Typed(ScalarType::Text, Box::new(value));
             }
             self.need(";")?;
-            if locals.len() >= 4 {
+            if locals.len() >= FUNCTION_LOCAL_LIMIT {
                 return Err("E_PIPE_LOCAL_LIMIT".into());
             }
             locals.push((n, value));
+        }
+        // V1 only: a terminal typed overflow handler with an empty finally.
+        // The private marker is not a user-callable identifier.
+        if self.eat("try") {
+            self.need("{")?;
+            self.need("return")?;
+            let protected = self.expr(0, 0, None)?;
+            self.need(";")?;
+            self.need("}")?;
+            self.need("catch")?;
+            self.need("(")?;
+            let binding = self.name()?;
+            if params.contains(&binding) || locals.iter().any(|(name, _)| name == &binding) {
+                return Err("E_LINK_OVERFLOW_CATCH_SHADOW".into());
+            }
+            self.need(")")?;
+            self.need("{")?;
+            self.need("if")?;
+            self.need(&binding)?;
+            self.need("is")?;
+            self.need("type")?;
+            self.need("ArithmeticOverflowError")?;
+            self.need("{")?;
+            self.need("return")?;
+            let fallback = self.overflow_literal()?;
+            self.need(";")?;
+            self.need("}")?;
+            self.need("else")?;
+            self.need("{")?;
+            // Nonmatching failures propagate only on an explicit rethrow.
+            self.need("throw")?;
+            self.need(&binding)?;
+            self.need(";")?;
+            self.need("}")?;
+            self.eat("fi");
+            self.need("}")?;
+            self.need("finally")?;
+            self.need("{")?;
+            self.need("}")?;
+            self.need("}")?;
+            return Ok(Raw::Call(OVERFLOW_REGION.into(), vec![protected, Raw::Literal(fallback)]));
         }
         let mut guards = (0, 0);
         let visible: Vec<(String, bool)> = params
@@ -890,7 +960,7 @@ impl<'a> Parser<'a> {
             .chain(locals.iter().map(|(name, _)| name.clone()))
             .map(|name| (name, false))
             .collect();
-        let flow = self.return_flow(&mut guards, 0, Some((&visible, 4 - locals.len())))?;
+        let flow = self.return_flow(&mut guards, 0, Some((&visible, FUNCTION_LOCAL_LIMIT - locals.len())))?;
         if flow.falls() {
             return Err("E_PIPE_PARSE expected return".into());
         }
@@ -922,6 +992,17 @@ impl<'a> Parser<'a> {
         }
         let mut budget = MAX_EXPANSION;
         lower_return_flow(Some(&flow), Vec::new(), &mut budget, 0)
+    }
+    fn overflow_literal(&mut self) -> Result<i64, String> {
+        let negative = self.eat("-");
+        let digits = self.peek();
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return Err("E_LINK_OVERFLOW_LITERAL".into());
+        }
+        let spelling = if negative { format!("-{digits}") } else { digits.to_owned() };
+        let value = spelling.parse::<i64>().map_err(|_| "E_LINK_OVERFLOW_LITERAL")?;
+        self.at += 1;
+        Ok(value)
     }
     fn return_flow(
         &mut self,
@@ -1274,7 +1355,7 @@ impl<'a> Parser<'a> {
                 locals,
                 result,
             });
-            if fns.len() > 16 {
+            if fns.len() > LINKED_MAX_FUNCTIONS {
                 return Err("E_PIPE_FUNCTION_LIMIT".into());
             }
         }
@@ -1290,6 +1371,13 @@ impl<'a> Parser<'a> {
 
 /// Compiler-only symbol: the source lexer cannot spell '$'.
 pub(crate) const NAMED_STAGE: &str = "$closed_named_stage";
+/// Internal terminal overflow region, never a source-callable name.
+pub(crate) const OVERFLOW_REGION: &str = "$closed_overflow_region";
+
+// Shared by both the executable frontend and host library parser.
+pub(crate) fn requires_overflow_recovery(functions: &[Fn]) -> bool {
+    functions.iter().any(|f| matches!(&f.result, Raw::Call(name, _) if name == OVERFLOW_REGION))
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LinkedImportKind {
@@ -1312,7 +1400,11 @@ pub(crate) fn parse_linked_native(entry: &str, units: &[LinkedUnit]) -> Result<V
     }
     validate_source_envelope(entry)?;
     if units.is_empty() {
-        return Parser::new(entry, LINKED_MAX_ARITY)?.parse();
+        let selected = Parser::new(entry, LINKED_MAX_ARITY)?.parse()?;
+        if requires_overflow_recovery(&selected) {
+            return Err("E_LINK_OVERFLOW_IMPORT_UNSUPPORTED".into());
+        }
+        return Ok(selected);
     }
     let mut imported = Vec::new();
     let mut module_aliases = HashSet::new();
@@ -1345,6 +1437,9 @@ pub(crate) fn parse_linked_native(entry: &str, units: &[LinkedUnit]) -> Result<V
             }
             parser.need("as")?;
             let (functions, _, _) = parser.parse_functions("end")?;
+            if requires_overflow_recovery(&functions) {
+                return Err("E_LINK_OVERFLOW_IMPORT_UNSUPPORTED".into());
+            }
             for mut function in functions {
                 let symbol = format!("{prefix}.{}", function.name);
                 if function.public
@@ -1361,6 +1456,9 @@ pub(crate) fn parse_linked_native(entry: &str, units: &[LinkedUnit]) -> Result<V
             continue;
         }
         let candidates = Parser::with_scope(text, LINKED_MAX_ARITY, LinkScope::File)?.parse()?;
+        if requires_overflow_recovery(&candidates) {
+            return Err("E_LINK_OVERFLOW_IMPORT_UNSUPPORTED".into());
+        }
         let mut exported = candidates
             .into_iter()
             .filter(|f| f.name == *requested && f.public);
@@ -1387,6 +1485,9 @@ pub(crate) fn parse_linked_native(entry: &str, units: &[LinkedUnit]) -> Result<V
         },
     )?
     .parse()?;
+    if requires_overflow_recovery(&selected) {
+        return Err("E_LINK_OVERFLOW_IMPORT_UNSUPPORTED".into());
+    }
     selected.extend(imported);
     Ok(selected)
 }

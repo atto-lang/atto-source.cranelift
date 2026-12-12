@@ -23,7 +23,8 @@ struct Prepared {
 }
 
 fn prepare(program: &[ScalarFn]) -> Result<Prepared, String> {
-    let (_, uses_text) = validate_linked_graph(program)?;
+    let (_, uses_text) =
+        validate_linked_graph(program, false, crate::functional_pipelines::LINKED_MAX_ARITY)?;
     let mut jit = JITBuilder::new(default_libcall_names()).map_err(|e| e.to_string())?;
     if uses_text {
         jit.symbol(TEXT_CONCAT, text_runtime::concat as *const u8);

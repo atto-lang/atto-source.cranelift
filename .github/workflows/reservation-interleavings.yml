@@ -1,0 +1,28 @@
+name: Abstract reservation interleavings
+on:
+  pull_request:
+    paths:
+      - 'verification/reservation-interleavings.mjs'
+      - '.github/workflows/reservation-interleavings.yml'
+permissions:
+  contents: read
+jobs:
+  model:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact head and execute bounded history checker
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object verification/reservation-interleavings.mjs)" = 2a3200f7c5c5a542c1bd137d0062668c9ee6924e
+          node --version
+          node verification/reservation-interleavings.mjs | tee "$RUNNER_TEMP/reservation-interleavings"
+          grep -Fx 'configurations=1296 schedules=30 histories=38880 non_linearizable=0 controls=3' "$RUNNER_TEMP/reservation-interleavings"
+          git diff --exit-code HEAD --
