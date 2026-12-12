@@ -1081,9 +1081,7 @@ impl Parser {
         self.parse_with_index_metadata()
             .map(|(functions, route, _)| (functions, route))
     }
-    fn parse_with_index_metadata(
-        mut self,
-    ) -> Result<(Vec<Fn>, bool, IndexMetadata), String> {
+    fn parse_with_index_metadata(mut self) -> Result<(Vec<Fn>, bool, IndexMetadata), String> {
         let mut fns = Vec::new();
         let mut index_metadata = Vec::new();
         while self.peek() != "<eof>" {
@@ -1159,9 +1157,7 @@ impl Parser {
 }
 
 /// Host-only source identity metadata from the same parser and lowered graph.
-pub(crate) fn parse_index_native(
-    source: &str,
-) -> Result<(Vec<Fn>, IndexMetadata), String> {
+pub(crate) fn parse_index_native(source: &str) -> Result<(Vec<Fn>, IndexMetadata), String> {
     validate_source_envelope(source)?;
     let (functions, _, metadata) =
         Parser::new(source, LINKED_MAX_ARITY)?.parse_with_index_metadata()?;
