@@ -534,6 +534,11 @@ fn run() -> Result<(), String> {
             .map_err(|e| e.to_string());
     }
     if path.extension().and_then(|ext| ext.to_str()) == Some("atto")
+        && let Some(functions) = functional_pipelines::parse_cli_file_modules(source)?
+    {
+        return run_linked_native(&mode, &values, &functions);
+    }
+    if path.extension().and_then(|ext| ext.to_str()) == Some("atto")
         && let Some(functions) = functional_pipelines::parse_cli_overflow_linked_native(source)?
     {
         if mode == "emit-object" {

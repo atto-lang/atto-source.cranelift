@@ -1041,3 +1041,26 @@ fn shared_atto_xo_debit_corpus_executes_unchanged_linked_native_guests() {
     }
     assert_eq!((seen.len(), values, overflows), (7, 3, 4));
 }
+
+#[test]
+fn file_local_module_native_visibility_and_namespace() {
+    let project = Project::new();
+    let valid = project.write("src/file-local.atto",
+        "define module Billing as fnc hidden(int x): int { return x+1; } pub fnc identity(int x): int { return hidden(x); } end define module Other as pub fnc identity(int x): int { return x+2; } end pub fnc main(): int { return Billing.identity(19)+Other.identity(20); }");
+    let result = invoke("run", &valid);
+    assert!(result.status.success(), "{:?}", result);
+    assert_eq!(String::from_utf8(result.stdout).unwrap().trim(), "42");
+    for (i, source) in [
+        "define module Billing as fnc hidden(int x): int { return x; } end pub fnc main(): int { return Billing.hidden(42); }",
+        "define module Billing as pub fnc identity(int x): int { return x; } end pub fnc main(): int { return identity(42); }",
+        "define module Billing as pub fnc identity(int x): int { return x; } end define module Billing as pub fnc other(): int { return 1; } end pub fnc main(): int { return 42; }",
+        "define module Billing as pub fnc identity(int x): int { return x; } pub fnc main(): int { return 42; }",
+    ].iter().enumerate() {
+        let path = project.write(&format!("src/file-local-deny-{i}.atto"), source);
+        for mode in ["check", "ir", "run"] {
+            let result = invoke(mode, &path);
+            assert!(!result.status.success(), "{mode}: {source}");
+            assert!(result.stdout.is_empty(), "{mode}: {source}");
+        }
+    }
+}
