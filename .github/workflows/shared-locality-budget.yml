@@ -1,0 +1,35 @@
+name: Shared locality budget qualification
+on:
+  pull_request:
+    paths:
+      - 'src/locality_budget.rs'
+      - 'src/lib.rs'
+      - '.github/workflows/shared-locality-budget.yml'
+permissions:
+  contents: read
+jobs:
+  locality:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact-head host policy
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
+          REPO_ID: ${{ github.repository_id }}
+        run: |
+          set -euo pipefail
+          test "$HEAD_REPO_ID" = "$REPO_ID"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object --no-filters src/locality_budget.rs)" = 8e3b5243bd9a0a2be1d9a9be4d2c8947acc6fb1b
+          for opt in 0 3; do
+            rustc --edition=2021 -D warnings --test -C opt-level="$opt" src/locality_budget.rs -o "$RUNNER_TEMP/locality-$opt"
+            "$RUNNER_TEMP/locality-$opt"
+          done
+          cargo check --locked --lib
+          test -z "$(git status --porcelain --untracked-files=all)"

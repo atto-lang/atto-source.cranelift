@@ -65,6 +65,10 @@ int main(void) {
         println!("CRANELIFT_PLACEMENT_RECONSTRUCTION_NATIVE_PASS {opt} 10000");
     }
     for (from, to) in [
+        ("self.left = left; self.right = right;", "self.left = left;"),
+        ("self.left = left; self.right = right;", "self.left = left; self.left = right;"),
+        ("new Payload(20,11)", "new Payload(20)"),
+        ("new Payload(20,11)", "new Payload(true,11)"),
         (
             "unref! p; destroy! s; new Payload(20,11)",
             "destroy! s; new Payload(20,11)",
@@ -94,5 +98,5 @@ int main(void) {
         assert_eq!(output.status.code(), Some(1), "{bad}: {:?}", output);
         assert!(output.stdout.is_empty(), "{bad}");
     }
-    println!("CRANELIFT_PLACEMENT_RECONSTRUCTION_NEGATIVE_PASS count=7");
+    println!("CRANELIFT_PLACEMENT_RECONSTRUCTION_NEGATIVE_PASS count=11");
 }

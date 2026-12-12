@@ -1,0 +1,42 @@
+name: Cranelift scalar CFG exact receipt budget
+on:
+  pull_request:
+    paths:
+      - 'src/index_scalar_cfg.rs'
+      - 'src/index_declarations_v1.rs'
+      - 'formal/quoted-cfg-receipt-budget.smt2'
+      - '.github/workflows/scalar-cfg-receipt-budget.yml'
+permissions:
+  contents: read
+jobs:
+  budget:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Exact-source proof and checked compiler projection
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object src/index_scalar_cfg.rs)" = 90b9c1fdb79afb56349a89303d1acd2c031b4107
+          test "$(git hash-object src/index_declarations_v1.rs)" = 003ad5a08c6a3581a13b46660a0e65f55e47aa1f
+          test "$(git hash-object formal/quoted-cfg-receipt-budget.smt2)" = 269ad81bacb280d4846009a7bc71a571ffcf53ae
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          rustc --version
+          z3 --version
+          printf '%s\n' unsat unsat unsat unsat sat sat > "$RUNNER_TEMP/expected"
+          timeout 60s z3 -smt2 formal/quoted-cfg-receipt-budget.smt2 > "$RUNNER_TEMP/actual" 2> "$RUNNER_TEMP/errors"
+          test ! -s "$RUNNER_TEMP/errors"
+          diff -u "$RUNNER_TEMP/expected" "$RUNNER_TEMP/actual"
+          cat "$RUNNER_TEMP/actual"
+          cargo test --locked --bin orescranelift index_scalar_cfg::tests -- --nocapture | tee "$RUNNER_TEMP/receipt"
+          grep -Fqx 'CRANELIFT_CFG_RECEIPT_BOUNDARY_PASS exact=2 one_over=2 preflight=3' "$RUNNER_TEMP/receipt"
+          git diff --exit-code HEAD --

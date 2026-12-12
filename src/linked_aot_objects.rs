@@ -224,6 +224,29 @@ mod tests {
     // The combined tree must project the same source admitted by the
     // native object producer, not a separate mock or source variant.
     #[test]
+    fn braced_return_linked_aot_v1() {
+        for (body, arg, expected, status) in [
+            ("if a > 0 { return 42; } return 0;", 1, 42, 0),
+            ("if a < 0 { return 0; } else { return 42; }", 1, 42, 0),
+            ("if a > 0 { if a eq 1 { return 42; } } return 0;", 1, 42, 0),
+            ("if a > 0 then if a eq 1 { return 42; } fi return 0;", 1, 42, 0),
+            ("if a < 0 then if a eq 1 { return 1; } else return 42; fi return 0;", 1, 42, 0),
+            ("if a > 0 { return 1/a; } return 42;", 0, 42, 0),
+            ("if a > 0 { return 9223372036854775807 + a; } return 42;", 1, -99, 1),
+        ] {
+            let source = format!("fnc choose(int a): int {{ {body} }} pub fnc main(): int {{ return choose({arg}); }}");
+            let mut session = LinkedObjectSession::default();
+            let cold = session.build(&source, true).unwrap_or_else(|e| panic!("{body}: {e}"));
+            assert_eq!((cold.compiled,cold.reused,cold.objects.len()),(2,0,2));
+            run(&cold, expected, status);
+            let warm=session.build(&source,false).unwrap();
+            assert_eq!((warm.compiled,warm.reused),(0,2));
+            assert_eq!(warm.objects,cold.objects);
+            run(&warm,expected,status);
+        }
+        println!("BRACED_LINKED_AOT_PASS fixtures=7 native_executions=14");
+    }
+    #[test]
     fn gradual_combined_cfg_and_linked_aot() {
         for (name, expr, args, opcode, status, expected) in [
             ("add", "a + b", "40, 2", "CheckedAdd", 0, 42),
@@ -879,7 +902,10 @@ mod tests {
             a.replace("flag ? 39 : 40", "flag ? 39 : missing()"),
         ] {
             assert!(session.build(&bad, false).is_err(), "{bad}");
-            assert_eq!(session.build(&b, false).unwrap().reused, 3);
+            let recovered = session.build(&b, false).unwrap();
+            assert_eq!((recovered.compiled, recovered.reused), (0, 3));
+            assert_eq!(recovered.objects, edit.objects);
+            run(&recovered, 43, 0);
         }
         for (body, expected, status) in [
             ("true ? 42 : 1/0", 42, 0),
@@ -890,14 +916,20 @@ mod tests {
             ("true ? false ? 1 : 42 : 2", 42, 0),
             ("1+2 eq 3 ? 40+2 : 1", 42, 0),
             ("(true ? 40 : 1) + 2", 42, 0),
+            ("false ? 1/0 : 42", 42, 0),
+            ("true ? 1/0 : 42", -99, 2),
+            ("false ? 9223372036854775807 + 1 : 42", 42, 0),
+            ("true ? 9223372036854775807 + 1 : 42", -99, 1),
         ] {
             let source = format!("pub fnc main():int{{return {body};}}");
             let result = session
                 .build(&source, true)
                 .unwrap_or_else(|e| panic!("{body}: {e}"));
+            // Checked native failures preserve the caller output sentinel.
+            println!("TERNARY_CASE {body} expected={expected} status={status}");
             run(&result, expected, status);
         }
-        println!("CLIF_TERNARY_INCREMENTAL_PASS guests=42/43 lazy=8 negatives=6");
+        println!("CLIF_TERNARY_INCREMENTAL_PASS guests=42/43 lazy=12 negatives=6");
     }
 
     #[test]

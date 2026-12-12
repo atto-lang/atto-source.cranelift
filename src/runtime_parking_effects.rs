@@ -464,4 +464,75 @@ mod tests {
             "four-node oracle must reject one-hop inference"
         );
     }
+
+    #[test]
+    fn exhaustive_mixed_direct_and_external_effects() {
+        let mut checked = 0usize;
+        let mut dropped_external_counterexamples = 0usize;
+        for graph in 0usize..512 {
+            let mut reachable = [0usize; 3];
+            for (i, row) in reachable.iter_mut().enumerate() {
+                *row = (1 << i) | ((graph >> (3 * i)) & 7);
+            }
+            for k in 0..3 {
+                let via = reachable[k];
+                for row in &mut reachable {
+                    if *row & (1 << k) != 0 {
+                        *row |= via;
+                    }
+                }
+            }
+            let mut nodes: Vec<_> = (0..3)
+                .map(|i| {
+                    let calls = (0..3)
+                        .filter(|&j| graph & (1 << (3 * i + j)) != 0)
+                        .map(Some)
+                        .collect();
+                    node(ParkingEffects::default(), calls)
+                })
+                .collect();
+            for labels in 0usize..64 {
+                for external in 0usize..8 {
+                    let mut local = [0usize; 3];
+                    for (i, n) in nodes.iter_mut().enumerate() {
+                        let bits = (labels >> (2 * i)) & 3;
+                        n.direct = ParkingEffects {
+                            explicit_suspend: bits & 1 != 0,
+                            runtime_park: bits & 2 != 0,
+                            unresolved: false,
+                        };
+                        n.calls.retain(Option::is_some);
+                        let unresolved = external & (1 << i) != 0;
+                        if unresolved {
+                            n.calls.push(None);
+                        }
+                        local[i] = bits | (usize::from(unresolved) << 2);
+                    }
+                    let actual = infer_parking(&nodes).unwrap();
+                    for (i, &row) in reachable.iter().enumerate() {
+                        let mut expected = 0usize;
+                        for (j, &bits) in local.iter().enumerate() {
+                            if row & (1 << j) != 0 {
+                                expected |= bits;
+                            }
+                        }
+                        assert_eq!(actual[i].explicit_suspend, expected & 1 != 0);
+                        assert_eq!(actual[i].runtime_park, expected & 2 != 0);
+                        assert_eq!(actual[i].unresolved, expected & 4 != 0);
+                        assert_eq!(actual[i].requires_resumable_frame(), expected != 0);
+                        assert_eq!(
+                            actual[i].requires_suspend_annotation(),
+                            expected & 1 != 0
+                        );
+                        assert_eq!(actual[i].safe_with_exclusive_loan(), expected == 0);
+                        // Mutation control: dropping unresolved calls must be observable.
+                        dropped_external_counterexamples += usize::from(expected & 4 != 0);
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(checked, 786_432);
+        assert_eq!(dropped_external_counterexamples, 589_824);
+    }
 }
