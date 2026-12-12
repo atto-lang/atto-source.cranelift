@@ -1,0 +1,17 @@
+// Candidate freestanding relational admission, no allocation or I/O.
+pub fnc query_row_valid(int count, int ordinal) -> bool {
+  return count >= 0 && ordinal >= 0 && ordinal < count;
+}
+
+pub fnc query_count_can_advance(int selected, int visited, int count) -> bool {
+  return selected >= 0 && visited >= selected && visited < count;
+}
+
+pub fnc query_flag(bool selected) -> int {
+  if selected then return 1; fi
+  return 0;
+}
+
+pub fnc query_flag_valid(int flag) -> bool {
+  return flag == 0 || flag == 1;
+}

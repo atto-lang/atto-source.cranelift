@@ -20,7 +20,8 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
-          test "$(git hash-object src/index_loan_ranges_v1.rs)" = ee4ff3a5996e0cc0f1955bddf1f4bd65017e5a4f
+          test "$(git hash-object src/index_loan_ranges_v1.rs)" = 003495f496e7af09b85f469b05574b6595f188ce
+          test "$(git hash-object verification/kani-index-loan-ranges.rs)" = 87a67542bc3add6bdb01902155c21c8322cb2179
           rustc --edition=2021 --test -O src/index_loan_ranges_v1.rs -o "$RUNNER_TEMP/geometry"
           "$RUNNER_TEMP/geometry" --nocapture
           cargo install --locked kani-verifier --version 0.68.0

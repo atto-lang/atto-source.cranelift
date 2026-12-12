@@ -5,15 +5,26 @@ const MAX_SOURCE: usize = 16 * 1024;
 const MAX_FUNCTION_TOKENS: usize = 512;
 const MAX_UNIT_TOKENS: usize = 4096;
 const MAX_RETURN_GUARDS: usize = 16;
+// Function-level `val` locals. Linked-native lowering gives each one SSA value
+// evaluated exactly once in lexical order, so this is a parse budget only.
+pub(crate) const FUNCTION_LOCAL_LIMIT: usize = 16;
+// Functions per standalone linked translation unit (call depth is bounded
+// separately by the linked core).
+pub(crate) const LINKED_MAX_FUNCTIONS: usize = 32;
 const MAX_SET_JOINS: usize = 16;
 const MAX_DEPTH: usize = 32;
 const MAX_EXPANSION: usize = 2048;
+
+type IndexMetadata = Vec<Option<Vec<(String, IndexBindingKind)>>>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ScalarType {
     Int,
     Bool,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ShiftOp { Left, LogicalRight, ArithmeticRight }
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum Raw {
@@ -23,6 +34,7 @@ pub(crate) enum Raw {
     Eq(Box<Raw>, Box<Raw>),
     Ne(Box<Raw>, Box<Raw>),
     BitAnd(Box<Raw>, Box<Raw>),
+    Shift(ShiftOp, Box<Raw>, Box<Raw>),
     Lt(Box<Raw>, Box<Raw>),
     Le(Box<Raw>, Box<Raw>),
     Gt(Box<Raw>, Box<Raw>),
@@ -103,6 +115,9 @@ fn lex(text: &str) -> Result<Vec<String>, String> {
                     i += 1;
                 }
             }
+        } else if bytes[i..].starts_with(b"^^") {
+            // Integer bitwise XOR (atto-spec ch. 22). Never the boolean xor.
+            i += 2;
         } else if bytes[i..].starts_with(b"^?") {
             i += 2;
             if bytes.get(i) == Some(&b'=') {
@@ -113,6 +128,8 @@ fn lex(text: &str) -> Result<Vec<String>, String> {
             while i < bytes.len() && bytes[i].is_ascii_digit() {
                 i += 1;
             }
+        } else if bytes[i..].starts_with(b"<<<") || bytes[i..].starts_with(b">>>") {
+            i += 3;
         } else if bytes[i..].starts_with(b"|>")
             || bytes[i..].starts_with(b"<|")
             || bytes[i..].starts_with(b"->")
@@ -124,7 +141,7 @@ fn lex(text: &str) -> Result<Vec<String>, String> {
             || bytes[i..].starts_with(b">=")
         {
             i += 2;
-        } else if b"(){}[]:,;+-*/=!|^&<>".contains(&bytes[i]) {
+        } else if b"(){}[]:,;.+-*/=!|^&<>?".contains(&bytes[i]) {
             i += 1;
         } else {
             return Err("E_PIPE_LEX_UNSUPPORTED".into());
@@ -155,12 +172,16 @@ fn lex(text: &str) -> Result<Vec<String>, String> {
     tokens.push("<eof>".into());
     Ok(tokens)
 }
-pub(crate) const LINKED_MAX_ARITY: usize = 8;
+pub(crate) const LINKED_MAX_ARITY: usize = 12;
 // Temporary control-flow tree. The source parser admits only returns and
 // restricted scalar conditional statements and function-level integer rebindings.
 // No branch-local assignments, addressable storage or effects.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum IndexBindingKind { Immutable, Mutable, Set }
+pub(crate) enum IndexBindingKind {
+    Immutable,
+    Mutable,
+    Set,
+}
 enum ReturnFlow {
     Return(Raw),
     // A checked, once-only integer declaration or new SSA version.
@@ -202,6 +223,7 @@ fn raw_nodes(value: &Raw) -> usize {
         | Raw::Eq(a, b)
         | Raw::Ne(a, b)
         | Raw::BitAnd(a, b)
+        | Raw::Shift(_, a, b)
         | Raw::Lt(a, b)
         | Raw::Le(a, b)
         | Raw::Gt(a, b)
@@ -238,7 +260,9 @@ fn lower_return_flow<'a>(
             spend_flow_budget(budget, raw_nodes(value))?;
             Ok(value.clone())
         }
-        ReturnFlow::Bind { name, init, tail, .. } => {
+        ReturnFlow::Bind {
+            name, init, tail, ..
+        } => {
             // Reuse the existing checked once-only integer binding IR. The
             // initializer is evaluated only on the path reaching this node.
             spend_flow_budget(budget, 1 + raw_nodes(init))?;
@@ -337,6 +361,9 @@ impl Parser {
                     | "suspends"
                     | "async"
                     | "critical"
+                    | "try"
+                    | "catch"
+                    | "finally"
                     | "trap"
                     | "panic"
                     | "raise"
@@ -430,29 +457,38 @@ impl Parser {
     // TuplePattern nodes supply lazy branching and integer-only, once-only
     // bindings. No cleanup, mutation, guard, wildcard or arbitrary statement.
     fn closed_bool_match(&mut self, depth: usize) -> Result<Raw, String> {
-        if depth > MAX_DEPTH { return Err("E_PIPE_DEPTH".into()); }
+        if depth > MAX_DEPTH {
+            return Err("E_PIPE_DEPTH".into());
+        }
         let subject = self.expr(0, depth + 1, None)?;
         self.need("over")?;
         let mut arms: [Option<Raw>; 2] = [None, None];
         for _ in 0..2 {
             self.need("on")?;
-            let index = if self.eat("true") { 1 } else if self.eat("false") { 0 }
-                else { return Err("E_LINK_MATCH_BOOL_PATTERN".into()); };
-            if arms[index].is_some() { return Err("E_LINK_MATCH_DUPLICATE".into()); }
+            let index = if self.eat("true") {
+                1
+            } else if self.eat("false") {
+                0
+            } else {
+                return Err("E_LINK_MATCH_BOOL_PATTERN".into());
+            };
+            if arms[index].is_some() {
+                return Err("E_LINK_MATCH_DUPLICATE".into());
+            }
             self.need("->")?;
             let braced = self.eat("{");
             let mut locals = Vec::new();
             if braced {
                 while matches!(self.peek(), "val" | "const" | "int") {
-                    if locals.len() >= 4 { return Err("E_PIPE_LOCAL_LIMIT".into()); }
-                    if self.eat("val") || self.eat("const") {
-                        self.need("int")?;
-                    } else {
-                        self.need("int")?;
+                    if locals.len() >= 4 {
+                        return Err("E_PIPE_LOCAL_LIMIT".into());
                     }
+                    let _ = self.eat("val") || self.eat("const");
+                    self.need("int")?;
                     let name = self.name()?;
-                    if matches!(name.as_str(), "_" | "self" | "arguments") ||
-                        locals.iter().any(|(n, _)| n == &name) {
+                    if matches!(name.as_str(), "_" | "self" | "arguments")
+                        || locals.iter().any(|(n, _)| n == &name)
+                    {
                         return Err("E_LINK_MATCH_DUP_LOCAL".into());
                     }
                     self.need("=")?;
@@ -463,12 +499,18 @@ impl Parser {
                 self.need("return")?;
             }
             let value = self.expr(0, depth + 1, None)?;
-            if braced { self.need(";")?; self.need("}")?; }
+            if braced {
+                self.need(";")?;
+                self.need("}")?;
+            }
             // Check each result as int, even in the unselected arm. The
             // compiler-private name cannot be spelled by the source lexer.
             let result_name = format!("$match_result_{}", self.at);
-            let mut body = Raw::TuplePattern(vec![value], vec![Some(result_name.clone())],
-                Box::new(Raw::Name(result_name)));
+            let mut body = Raw::TuplePattern(
+                vec![value],
+                vec![Some(result_name.clone())],
+                Box::new(Raw::Name(result_name)),
+            );
             for (name, init) in locals.into_iter().rev() {
                 body = Raw::TuplePattern(vec![init], vec![Some(name)], Box::new(body));
             }
@@ -477,9 +519,11 @@ impl Parser {
         }
         self.need("end")?;
         let [no, yes] = arms;
-        Ok(Raw::If(Box::new(subject),
+        Ok(Raw::If(
+            Box::new(subject),
             Box::new(yes.ok_or("E_LINK_MATCH_COVERAGE")?),
-            Box::new(no.ok_or("E_LINK_MATCH_COVERAGE")?)))
+            Box::new(no.ok_or("E_LINK_MATCH_COVERAGE")?),
+        ))
     }
 
     fn expr(&mut self, min: u8, depth: usize, direction: Option<&str>) -> Result<Raw, String> {
@@ -553,7 +597,18 @@ impl Parser {
             Raw::Bool(false)
         } else {
             let name = self.name()?;
-            if self.peek() == "(" {
+            if self.eat(".") {
+                let operation = self.name()?;
+                if name != "Integer" || !matches!(operation.as_str(), "rem" | "mod") {
+                    return Err("E_LINK_INTRINSIC_UNSUPPORTED".into());
+                }
+                self.need("(")?;
+                let lhs = self.expr(0, depth + 1, None)?;
+                self.need(",")?;
+                let rhs = self.expr(0, depth + 1, None)?;
+                self.need(")")?;
+                Raw::Call(format!("Integer.{operation}"), vec![lhs, rhs])
+            } else if self.peek() == "(" {
                 Raw::Call(name, self.args(depth)?)
             } else {
                 Raw::Name(name)
@@ -564,14 +619,17 @@ impl Parser {
             let op = self.peek().to_owned();
             let bp = match op.as_str() {
                 "*" | "/" => 20,
-                "+" | "-" => 14,
+                "+" | "-" => 16,
+                "<<<" | ">>>" | "ashr" => 14,
                 "<" | "<=" | ">" | ">=" => 13,
                 "eq" | "neq" | "==" | "!=" => 12,
                 "&" => 11,
+                "^^" => 10,
                 "and" | "&&" => 8,
                 "xor" => 7,
                 "or" | "||" => 6,
                 "|>" | "<|" => 5,
+                "?" => 4,
                 _ => 0,
             };
             if bp == 0 || bp < min {
@@ -579,6 +637,16 @@ impl Parser {
             }
             self.at += 1;
             lhs = match op.as_str() {
+                // Complete ternary only: missing ':' rejects, never
+                // reinterpret postfix propagation. The false arm recurses
+                // at the same binding power for right-associative nesting.
+                // Reuse checked, lazy Raw::If instead of evaluating branches.
+                "?" => {
+                    let yes = self.expr(0, depth + 1, None)?;
+                    self.need(":")?;
+                    let no = self.expr(bp, depth + 1, None)?;
+                    Raw::If(Box::new(lhs), Box::new(yes), Box::new(no))
+                }
                 "+" => Raw::Add(
                     Box::new(lhs),
                     Box::new(self.expr(bp + 1, depth + 1, pipe.as_deref())?),
@@ -595,9 +663,24 @@ impl Parser {
                     Box::new(lhs),
                     Box::new(self.expr(bp + 1, depth + 1, pipe.as_deref())?),
                 ),
+                "<<<" | ">>>" | "ashr" => Raw::Shift(
+                    match op.as_str() {
+                        "<<<" => ShiftOp::Left,
+                        ">>>" => ShiftOp::LogicalRight,
+                        _ => ShiftOp::ArithmeticRight,
+                    },
+                    Box::new(lhs),
+                    Box::new(self.expr(bp + 1, depth + 1, pipe.as_deref())?),
+                ),
                 "&" => Raw::BitAnd(
                     Box::new(lhs),
                     Box::new(self.expr(bp + 1, depth + 1, pipe.as_deref())?),
+                ),
+                // Integer XOR is the reserved Integer.bitXor intrinsic; the
+                // linked checker rejects non-int operands (no boolean ^^).
+                "^^" => Raw::Call(
+                    "Integer.bitXor".into(),
+                    vec![lhs, self.expr(bp + 1, depth + 1, pipe.as_deref())?],
                 ),
                 "<" => Raw::Lt(
                     Box::new(lhs),
@@ -719,7 +802,12 @@ impl Parser {
         }
         Ok(lhs)
     }
-    fn body(&mut self, locals: &mut Vec<(String, Raw)>, params: &[String], index_bindings: &mut Option<Vec<(String, IndexBindingKind)>>) -> Result<Raw, String> {
+    fn body(
+        &mut self,
+        locals: &mut Vec<(String, Raw)>,
+        params: &[String],
+        index_bindings: &mut Option<Vec<(String, IndexBindingKind)>>,
+    ) -> Result<Raw, String> {
         // Typed val belongs to the checked binding path below. Untyped
         // legacy val retains its existing local representation.
         while self.peek() == "val" && self.tokens.get(self.at + 1).is_some_and(|t| t != "int") {
@@ -728,10 +816,51 @@ impl Parser {
             self.need("=")?;
             let value = self.expr(0, 0, None)?;
             self.need(";")?;
-            if locals.len() >= 4 {
+            if locals.len() >= FUNCTION_LOCAL_LIMIT {
                 return Err("E_PIPE_LOCAL_LIMIT".into());
             }
             locals.push((n, value));
+        }
+        // V1 only: a terminal typed overflow handler with an empty finally.
+        // The private marker is not a user-callable identifier.
+        if self.eat("try") {
+            self.need("{")?;
+            self.need("return")?;
+            let protected = self.expr(0, 0, None)?;
+            self.need(";")?;
+            self.need("}")?;
+            self.need("catch")?;
+            self.need("(")?;
+            let binding = self.name()?;
+            if params.contains(&binding) || locals.iter().any(|(name, _)| name == &binding) {
+                return Err("E_LINK_OVERFLOW_CATCH_SHADOW".into());
+            }
+            self.need(")")?;
+            self.need("{")?;
+            self.need("if")?;
+            self.need(&binding)?;
+            self.need("is")?;
+            self.need("type")?;
+            self.need("ArithmeticOverflowError")?;
+            self.need("{")?;
+            self.need("return")?;
+            let fallback = self.overflow_literal()?;
+            self.need(";")?;
+            self.need("}")?;
+            self.need("else")?;
+            self.need("{")?;
+            // Nonmatching failures propagate only on an explicit rethrow.
+            self.need("throw")?;
+            self.need(&binding)?;
+            self.need(";")?;
+            self.need("}")?;
+            self.eat("fi");
+            self.need("}")?;
+            self.need("finally")?;
+            self.need("{")?;
+            self.need("}")?;
+            self.need("}")?;
+            return Ok(Raw::Call(OVERFLOW_REGION.into(), vec![protected, Raw::Literal(fallback)]));
         }
         let mut guards = (0, 0);
         let visible: Vec<(String, bool)> = params
@@ -740,7 +869,7 @@ impl Parser {
             .chain(locals.iter().map(|(name, _)| name.clone()))
             .map(|name| (name, false))
             .collect();
-        let flow = self.return_flow(&mut guards, 0, Some((&visible, 4 - locals.len())))?;
+        let flow = self.return_flow(&mut guards, 0, Some((&visible, FUNCTION_LOCAL_LIMIT - locals.len())))?;
         if flow.falls() {
             return Err("E_PIPE_PARSE expected return".into());
         }
@@ -753,7 +882,12 @@ impl Parser {
             let mut current = &flow;
             loop {
                 match current {
-                    ReturnFlow::Bind { name, index_kind: Some(kind), tail, .. } => {
+                    ReturnFlow::Bind {
+                        name,
+                        index_kind: Some(kind),
+                        tail,
+                        ..
+                    } => {
                         names.push((name.clone(), *kind));
                         current = tail;
                     }
@@ -767,6 +901,17 @@ impl Parser {
         }
         let mut budget = MAX_EXPANSION;
         lower_return_flow(Some(&flow), Vec::new(), &mut budget, 0)
+    }
+    fn overflow_literal(&mut self) -> Result<i64, String> {
+        let negative = self.eat("-");
+        let digits = self.peek();
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return Err("E_LINK_OVERFLOW_LITERAL".into());
+        }
+        let spelling = if negative { format!("-{digits}") } else { digits.to_owned() };
+        let value = spelling.parse::<i64>().map_err(|_| "E_LINK_OVERFLOW_LITERAL")?;
+        self.at += 1;
+        Ok(value)
     }
     fn return_flow(
         &mut self,
@@ -817,7 +962,11 @@ impl Parser {
                 return Ok(ReturnFlow::Bind {
                     name,
                     init,
-                    index_kind: Some(if mutable { IndexBindingKind::Mutable } else { IndexBindingKind::Immutable }),
+                    index_kind: Some(if mutable {
+                        IndexBindingKind::Mutable
+                    } else {
+                        IndexBindingKind::Immutable
+                    }),
                     tail: Box::new(tail),
                 });
             }
@@ -944,7 +1093,8 @@ impl Parser {
         // One assignment to a pre-existing mutable integer per arm.
         // The existing typed, lazy Raw::If produces the joined value.
         // No arm-local declarations, multi-target or mixed return/set flow.
-        if !braced && self.peek() == "set"
+        if !braced
+            && self.peek() == "set"
             && let Some((visible, _)) = scope
         {
             guards.1 += 1;
@@ -1038,9 +1188,10 @@ impl Parser {
             .map(|(functions, _)| functions)
     }
     fn parse_with_source_route(self) -> Result<(Vec<Fn>, bool), String> {
-        self.parse_with_index_metadata().map(|(functions, route, _)| (functions, route))
+        self.parse_with_index_metadata()
+            .map(|(functions, route, _)| (functions, route))
     }
-    fn parse_with_index_metadata(mut self) -> Result<(Vec<Fn>, bool, Vec<Option<Vec<(String, IndexBindingKind)>>>), String> {
+    fn parse_with_index_metadata(mut self) -> Result<(Vec<Fn>, bool, IndexMetadata), String> {
         let mut fns = Vec::new();
         let mut index_metadata = Vec::new();
         while self.peek() != "<eof>" {
@@ -1107,7 +1258,7 @@ impl Parser {
                 locals,
                 result,
             });
-            if fns.len() > 16 {
+            if fns.len() > LINKED_MAX_FUNCTIONS {
                 return Err("E_PIPE_FUNCTION_LIMIT".into());
             }
         }
@@ -1115,15 +1266,15 @@ impl Parser {
     }
 }
 
-/// Host-only source identity metadata from the same parser and lowered graph.
-pub(crate) fn parse_index_native(source: &str) -> Result<(Vec<Fn>, Vec<Option<Vec<(String, IndexBindingKind)>>>), String> {
-    validate_source_envelope(source)?;
-    let (functions, _, metadata) = Parser::new(source, LINKED_MAX_ARITY)?.parse_with_index_metadata()?;
-    Ok((functions, metadata))
-}
-
 /// Compiler-only symbol: the source lexer cannot spell '$'.
 pub(crate) const NAMED_STAGE: &str = "$closed_named_stage";
+/// Internal terminal overflow region, never a source-callable name.
+pub(crate) const OVERFLOW_REGION: &str = "$closed_overflow_region";
+
+// Shared by both the executable frontend and host library parser.
+pub(crate) fn requires_overflow_recovery(functions: &[Fn]) -> bool {
+    functions.iter().any(|f| matches!(&f.result, Raw::Call(name, _) if name == OVERFLOW_REGION))
+}
 
 /// Preserve the separately parsed function graph and symbolic calls for
 /// real native function lowering. This path never substitutes argument trees.
@@ -1136,12 +1287,18 @@ pub(crate) fn parse_linked_native(
     }
     validate_source_envelope(entry)?;
     let mut selected = Parser::new(entry, LINKED_MAX_ARITY)?.parse()?;
+    if requires_overflow_recovery(&selected) {
+        return Err("E_LINK_OVERFLOW_IMPORT_UNSUPPORTED".into());
+    }
     for (requested, local, text) in units {
         if reserved_sum_name(requested) || reserved_sum_name(local) {
             return Err("E_PIPE_TAGGED_SUM_UNSUPPORTED: typed Option/Result/trap is unsupported by the Cranelift scalar backend".into());
         }
         validate_source_envelope(text)?;
         let candidates = Parser::new(text, LINKED_MAX_ARITY)?.parse()?;
+        if requires_overflow_recovery(&candidates) {
+            return Err("E_LINK_OVERFLOW_IMPORT_UNSUPPORTED".into());
+        }
         let mut exported = candidates
             .into_iter()
             .filter(|f| f.name == *requested && f.public);

@@ -1,0 +1,244 @@
+{
+  "schema": "atto.checked-i32.guarded-guest.v1",
+  "status": "SOURCE_ONLY_UNATTESTED",
+  "profile": "checked-i32 conservative full-domain admission; not a requirement for general-purpose compiler rejection",
+  "entry": {
+    "name": "main",
+    "params": [
+      "i32"
+    ],
+    "result": "i32"
+  },
+  "source_reference": "atto-lang/atto-source.java@9464358b4c8bffb849fdca7bb8247777d2f669ca",
+  "vectors": [
+    -2147483648,
+    -2147483647,
+    -32768,
+    -1,
+    0,
+    1,
+    32767,
+    2147483646,
+    2147483647
+  ],
+  "positive": [
+    {
+      "id": "upper",
+      "source": "pub fnc main(i32 x): i32 {\n    const i32 min = -2147483648; const i32 max = 2147483647; const i32 zero = 0; const i32 one = 1;\n    do if x < max then return x + one; fi return x;\n}\n",
+      "oracle": "inc",
+      "expected": [
+        -2147483647,
+        -2147483646,
+        -32767,
+        0,
+        1,
+        2,
+        32768,
+        2147483647,
+        2147483647
+      ]
+    },
+    {
+      "id": "lower-reversed",
+      "source": "pub fnc main(i32 x): i32 {\n    const i32 min = -2147483648; const i32 max = 2147483647; const i32 zero = 0; const i32 one = 1;\n    do if min < x then return x - one; fi return x;\n}\n",
+      "oracle": "dec",
+      "expected": [
+        -2147483648,
+        -2147483648,
+        -32769,
+        -2,
+        -1,
+        0,
+        32766,
+        2147483645,
+        2147483646
+      ]
+    },
+    {
+      "id": "endpoint-negation",
+      "source": "pub fnc main(i32 x): i32 {\n    const i32 min = -2147483648; const i32 max = 2147483647; const i32 zero = 0; const i32 one = 1;\n    do if x eq min then return x; else return -x; fi\n}\n",
+      "oracle": "neg",
+      "expected": [
+        -2147483648,
+        2147483647,
+        32768,
+        1,
+        0,
+        -1,
+        -32767,
+        -2147483646,
+        -2147483647
+      ]
+    },
+    {
+      "id": "reversed-upper",
+      "source": "pub fnc main(i32 x): i32 {\n    const i32 min = -2147483648; const i32 max = 2147483647; const i32 zero = 0; const i32 one = 1;\n    do if max > x then return x + one; fi return x;\n}\n",
+      "oracle": "inc",
+      "expected": [
+        -2147483647,
+        -2147483646,
+        -32767,
+        0,
+        1,
+        2,
+        32768,
+        2147483647,
+        2147483647
+      ]
+    },
+    {
+      "id": "compound-and",
+      "source": "pub fnc main(i32 x): i32 {\n    const i32 min = -2147483648; const i32 max = 2147483647; const i32 zero = 0; const i32 one = 1;\n    do if x > min && x < max then return -x; fi return x;\n}\n",
+      "oracle": "neg-interior",
+      "expected": [
+        -2147483648,
+        2147483647,
+        32768,
+        1,
+        0,
+        -1,
+        -32767,
+        -2147483646,
+        2147483647
+      ]
+    },
+    {
+      "id": "compound-false-or",
+      "source": "pub fnc main(i32 x): i32 {\n    const i32 min = -2147483648; const i32 max = 2147483647; const i32 zero = 0; const i32 one = 1;\n    do if x eq min || x eq max then return x; else return -x; fi\n}\n",
+      "oracle": "neg-interior",
+      "expected": [
+        -2147483648,
+        2147483647,
+        32768,
+        1,
+        0,
+        -1,
+        -32767,
+        -2147483646,
+        2147483647
+      ]
+    },
+    {
+      "id": "alternative-hull",
+      "source": "pub fnc main(i32 x): i32 {\n    const i32 min = -2147483648; const i32 max = 2147483647; const i32 zero = 0; const i32 one = 1;\n    do if x < zero || x < max then return x + one; fi return x;\n}\n",
+      "oracle": "inc",
+      "expected": [
+        -2147483647,
+        -2147483646,
+        -32767,
+        0,
+        1,
+        2,
+        32768,
+        2147483647,
+        2147483647
+      ]
+    },
+    {
+      "id": "rhs-and",
+      "source": "pub fnc main(i32 x): i32 {\n    const i32 min = -2147483648; const i32 max = 2147483647; const i32 zero = 0; const i32 one = 1;\n    do if x < max && x + one > zero then return one; fi return zero;\n}\n",
+      "oracle": "rhs-and",
+      "expected": [
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        1,
+        1,
+        0
+      ]
+    },
+    {
+      "id": "rhs-or",
+      "source": "pub fnc main(i32 x): i32 {\n    const i32 min = -2147483648; const i32 max = 2147483647; const i32 zero = 0; const i32 one = 1;\n    do if x eq max || x + one > zero then return one; fi return zero;\n}\n",
+      "oracle": "rhs-or",
+      "expected": [
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "id": "reversed-endpoint-exclusion",
+      "source": "pub fnc main(i32 x): i32 {\n    const i32 min = -2147483648; const i32 max = 2147483647; const i32 zero = 0; const i32 one = 1;\n    do if min neq x then return -x; fi return x;\n}\n",
+      "oracle": "neg",
+      "expected": [
+        -2147483648,
+        2147483647,
+        32768,
+        1,
+        0,
+        -1,
+        -32767,
+        -2147483646,
+        -2147483647
+      ]
+    }
+  ],
+  "negative": [
+    {
+      "id": "inclusive-upper",
+      "source": "pub fnc main(i32 x): i32 {\n    const i32 min = -2147483648; const i32 max = 2147483647; const i32 zero = 0; const i32 one = 1;\n    do if x <= max then return x + one; fi return x;\n}\n",
+      "profileExpectation": "REJECT_BEFORE_EMISSION",
+      "overflowWitness": 2147483647,
+      "generalRuntimeExpectation": "CHECKED_OVERFLOW_OR_STATIC_REJECTION"
+    },
+    {
+      "id": "wrong-direction",
+      "source": "pub fnc main(i32 x): i32 {\n    const i32 min = -2147483648; const i32 max = 2147483647; const i32 zero = 0; const i32 one = 1;\n    do if x eq max then return x + one; fi return x;\n}\n",
+      "profileExpectation": "REJECT_BEFORE_EMISSION",
+      "overflowWitness": 2147483647,
+      "generalRuntimeExpectation": "CHECKED_OVERFLOW_OR_STATIC_REJECTION"
+    },
+    {
+      "id": "interior-exclusion",
+      "source": "pub fnc main(i32 x): i32 {\n    const i32 min = -2147483648; const i32 max = 2147483647; const i32 zero = 0; const i32 one = 1;\n    do if x neq zero then return x + one; fi return x;\n}\n",
+      "profileExpectation": "REJECT_BEFORE_EMISSION",
+      "overflowWitness": 2147483647,
+      "generalRuntimeExpectation": "CHECKED_OVERFLOW_OR_STATIC_REJECTION"
+    },
+    {
+      "id": "unsafe-or",
+      "source": "pub fnc main(i32 x): i32 {\n    const i32 min = -2147483648; const i32 max = 2147483647; const i32 zero = 0; const i32 one = 1;\n    do if x < zero || x >= max then return x + one; fi return x;\n}\n",
+      "profileExpectation": "REJECT_BEFORE_EMISSION",
+      "overflowWitness": 2147483647,
+      "generalRuntimeExpectation": "CHECKED_OVERFLOW_OR_STATIC_REJECTION"
+    },
+    {
+      "id": "unsafe-false-and",
+      "source": "pub fnc main(i32 x): i32 {\n    const i32 min = -2147483648; const i32 max = 2147483647; const i32 zero = 0; const i32 one = 1;\n    do if x < zero && x < max then return x; else return x + one; fi\n}\n",
+      "profileExpectation": "REJECT_BEFORE_EMISSION",
+      "overflowWitness": 2147483647,
+      "generalRuntimeExpectation": "CHECKED_OVERFLOW_OR_STATIC_REJECTION"
+    },
+    {
+      "id": "unsafe-rhs-and",
+      "source": "pub fnc main(i32 x): i32 {\n    const i32 min = -2147483648; const i32 max = 2147483647; const i32 zero = 0; const i32 one = 1;\n    do if x <= max && x + one > zero then return one; fi return zero;\n}\n",
+      "profileExpectation": "REJECT_BEFORE_EMISSION",
+      "overflowWitness": 2147483647,
+      "generalRuntimeExpectation": "CHECKED_OVERFLOW_OR_STATIC_REJECTION"
+    },
+    {
+      "id": "unsafe-rhs-or",
+      "source": "pub fnc main(i32 x): i32 {\n    const i32 min = -2147483648; const i32 max = 2147483647; const i32 zero = 0; const i32 one = 1;\n    do if x < max || x + one > zero then return one; fi return zero;\n}\n",
+      "profileExpectation": "REJECT_BEFORE_EMISSION",
+      "overflowWitness": 2147483647,
+      "generalRuntimeExpectation": "CHECKED_OVERFLOW_OR_STATIC_REJECTION"
+    },
+    {
+      "id": "min-negation",
+      "source": "pub fnc main(i32 x): i32 {\n    const i32 min = -2147483648; const i32 max = 2147483647; const i32 zero = 0; const i32 one = 1;\n    return -min;\n}\n",
+      "profileExpectation": "REJECT_BEFORE_EMISSION",
+      "overflowWitness": -2147483648,
+      "generalRuntimeExpectation": "CHECKED_OVERFLOW_OR_STATIC_REJECTION"
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+name: Wide pool concrete ledger parity
+on:
+  pull_request:
+    paths: ['src/multi_pool_reservation_ledger_v1.rs', 'tests/wide_pool_ledger_parity.rs', '.github/workflows/wide-pool-ledger-parity.yml']
+  push:
+    branches: [main]
+    paths: ['src/multi_pool_reservation_ledger_v1.rs', 'tests/wide_pool_ledger_parity.rs', '.github/workflows/wide-pool-ledger-parity.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute actual wide-pool ledger against independent accounting
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object src/multi_pool_reservation_ledger_v1.rs)" = a49463e0de0453c58026a7f1129699e468a12c76
+          test "$(git hash-object tests/wide_pool_ledger_parity.rs)" = ef6603e48b77b4a09079971f201d7cc5f3b97d8e
+          rustc --edition=2021 --test tests/wide_pool_ledger_parity.rs -o "$RUNNER_TEMP/wide-ledger-test" && "$RUNNER_TEMP/wide-ledger-test" --nocapture
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'

@@ -1,16 +1,21 @@
-//! Host scalar ordinal helper only, not guest lowering.
+//! Signed-boundary adapter for the independent scan oracle.
+//! Exercise the actual compiler-host implementation, not a copied algorithm.
+#[path = "../../src/cleanup_capture_map.rs"]
+mod actual;
 pub fn prefix(count: i32) -> Option<u64> {
-    match count {0..=63=>Some((1u64<<count)-1),64=>Some(u64::MAX),_=>None}
+    actual::prefix(usize::try_from(count).ok()?)
 }
-pub fn valid(capacity:i32,mask:u64)->bool{
-    prefix(capacity).is_some_and(|limit|mask&!limit==0 && mask&mask.wrapping_add(1)==0)
+pub fn valid(capacity: i32, mask: u64) -> bool {
+    usize::try_from(capacity).is_ok_and(|cap| actual::valid(cap, mask))
 }
-pub fn next_init(capacity:i32,mask:u64)->Option<u32>{
-    let n=mask.count_ones();
-    (valid(capacity,mask)&&n<(capacity as u32)).then_some(n)
+pub fn next_init(capacity: i32, mask: u64) -> Option<u32> {
+    actual::next_init(usize::try_from(capacity).ok()?, mask)
+        .and_then(|n| u32::try_from(n).ok())
 }
-pub fn next_drop(capacity:i32,mask:u64)->Option<u32>{
-    if !valid(capacity,mask){return None;}
-    mask.count_ones().checked_sub(1)
+pub fn next_drop(capacity: i32, mask: u64) -> Option<u32> {
+    actual::next_drop(usize::try_from(capacity).ok()?, mask)
+        .and_then(|n| u32::try_from(n).ok())
 }
-pub fn complete(capacity:i32,mask:u64)->bool{prefix(capacity)==Some(mask)}
+pub fn complete(capacity: i32, mask: u64) -> bool {
+    usize::try_from(capacity).is_ok_and(|cap| actual::complete(cap, mask))
+}

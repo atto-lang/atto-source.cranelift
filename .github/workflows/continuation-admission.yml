@@ -1,0 +1,26 @@
+name: Actual continuation compiler admission
+on:
+  pull_request:
+    paths: ['src/**','tests/continuation_admission.rs','tests/fixtures/**','Cargo.toml','Cargo.lock','.github/workflows/continuation-admission.yml']
+permissions:
+  contents: read
+jobs:
+  admission:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Execute actual CLI rejection and positive controls
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          cargo test --locked --test continuation_admission -- --nocapture | tee "$RUNNER_TEMP/admission.log"
+          grep -F 'test unsupported_suspension_in_helpers_cannot_be_erased_before_admission ... ok' "$RUNNER_TEMP/admission.log"
+          grep -E '^test result: ok\. ([4-9]|[1-9][0-9]+) passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;' "$RUNNER_TEMP/admission.log"
+          git diff --exit-code HEAD --
