@@ -528,3 +528,68 @@ mod coherent_snapshot_tests {
         println!("RUST_SNAPSHOT_PASS samples=98304 rounds=32");
     }
 }
+
+#[cfg(test)]
+mod active_snapshot_overlap_tests {
+    use super::*;
+    use std::sync::mpsc::sync_channel;
+    use std::panic::{catch_unwind,AssertUnwindSafe};
+    const WAIT:Duration=Duration::from_secs(5);
+    fn expect(p:&OwnerCompletionPump,credits:[usize;5],sealed:bool){
+        let s=p.resource_snapshot().unwrap();
+        assert_eq!([s.free,s.reserved,s.ready,s.running,s.retired],credits);
+        assert_eq!(s.capacity,credits.iter().sum::<usize>());
+        assert_eq!(s.sealed,sealed);
+        assert_eq!(s.drained,sealed&&s.reserved+s.ready+s.running==0);
+    }
+    #[test]
+    fn active_snapshot_overlap_and_unwind(){
+        let mut cases=0;
+        for n in [1,2,4]{
+            for last in [false,true]{for fault in [false,true]{for seal in [false,true]{
+                for _ in 0..64{
+                    let p=OwnerCompletionPump::with_seed(n,2,if last{1}else{0}).unwrap();
+                    let first=p.reserve().unwrap().unwrap();
+                    assert!(p.complete(&first,7).unwrap());
+                    let (entered,entry)=sync_channel(0);
+                    let (finished,done)=sync_channel(0);
+                    thread::scope(|scope|{
+                        let (pump,ticket)=(&p,&first);
+                        let worker=scope.spawn(move ||{
+                            entry.recv_timeout(WAIT).unwrap();
+                            expect(pump,[n-1,0,0,1,0],false);
+                            assert_eq!(pump.run_one(Duration::ZERO,|_|panic!("foreign callback")),Ok(Outcome::Foreign));
+                            let mut others=Vec::new();
+                            for _ in 1..n{others.push(pump.reserve().unwrap().unwrap());}
+                            expect(pump,[0,n-1,0,1,0],false);
+                            assert!(pump.reserve().unwrap().is_none());
+                            assert!(!pump.cancel(ticket).unwrap()&&!pump.complete(ticket,99).unwrap());
+                            if seal{pump.seal().unwrap();}
+                            for (i,t) in others.iter().enumerate(){assert!(pump.complete(t,8+i as u64).unwrap());}
+                            expect(pump,[0,0,n-1,1,0],seal);
+                            finished.send(()).unwrap();
+                        });
+                        let result=catch_unwind(AssertUnwindSafe(||p.run_one(Duration::ZERO,|v|{
+                            assert_eq!(v,7);entered.send(()).unwrap();done.recv_timeout(WAIT).unwrap();
+                            expect(&p,[0,0,n-1,1,0],seal);
+                            assert_eq!(p.run_one(Duration::ZERO,|_|panic!("nested")),Ok(Outcome::Busy));
+                            assert!(p.reserve().unwrap().is_none());
+                            if fault{std::panic::panic_any(17u8);}
+                        })));
+                        worker.join().unwrap();
+                        if fault{assert_eq!(result.unwrap_err().downcast_ref::<u8>(),Some(&17));}
+                        else{assert_eq!(result.unwrap().unwrap(),Outcome::Ran);}
+                    });
+                    expect(&p,[usize::from(!last),0,n-1,0,usize::from(last)],seal);
+                    assert!(!p.complete(&first,99).unwrap()&&!p.cancel(&first).unwrap());
+                    for i in 1..n{assert_eq!(p.run_one(Duration::ZERO,|v|assert_eq!(v,7+i as u64)).unwrap(),Outcome::Ran);}
+                    p.seal().unwrap();
+                    expect(&p,[if last{0}else{n},0,0,0,if last{n}else{0}],true);
+                    cases+=1;
+                }
+            }}}
+        }
+        assert_eq!(cases,1536);
+        println!("RUST_ACTIVE_SNAPSHOT_OVERLAP_PASS cases={cases}");
+    }
+}
