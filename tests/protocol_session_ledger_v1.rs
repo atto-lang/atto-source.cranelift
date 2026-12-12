@@ -348,3 +348,40 @@ fn capacity_settlement_preserves_issuance_and_other_slots() {
     }
     assert_eq!(cases,80);
 }
+
+#[test]
+fn concurrent_capacity_and_issuance_admission() {
+    for _ in 0..100 {
+        for last_id in [false, true] {
+            let l = looping_ledger(if last_id {1} else {3}, if last_id {2} else {1});
+            let gate = Barrier::new(2);
+            let (a,b) = std::thread::scope(|scope| {
+                let a = scope.spawn(|| { gate.wait(); l.open() });
+                let b = scope.spawn(|| { gate.wait(); l.open() });
+                (a.join().unwrap(), b.join().unwrap())
+            });
+            assert_ne!(a.is_some(),b.is_some());
+            assert!(l.open().is_none());
+            assert!(l.abort(&a.or(b).unwrap()));
+            for _ in 0..(if last_id {0} else {2}) {
+                assert!(l.abort(&l.open().unwrap()));
+            }
+            assert!(l.open().is_none());
+        }
+        for full in [false,true] {
+            let l = looping_ledger(3, if full {1} else {2});
+            let old = l.open().unwrap();
+            let gate = Barrier::new(2);
+            let (fresh,settled) = std::thread::scope(|scope| {
+                let a = scope.spawn(|| { gate.wait(); l.open() });
+                let b = scope.spawn(|| { gate.wait(); l.abort(&old) });
+                (a.join().unwrap(), b.join().unwrap())
+            });
+            assert!(settled && !l.abort(&old));
+            if !full { assert!(fresh.is_some()); }
+            let remaining = if let Some(h) = fresh { assert!(l.abort(&h)); 1 } else { 2 };
+            for _ in 0..remaining { assert!(l.abort(&l.open().unwrap())); }
+            assert!(l.open().is_none());
+        }
+    }
+}
