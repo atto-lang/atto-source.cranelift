@@ -1,0 +1,38 @@
+name: Reusable borrow ticket proof
+on:
+  pull_request:
+    paths: ['formal/BorrowTicket.smt2', 'verification/check_borrow_ticket.py', '.github/workflows/borrow-ticket.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Replay exact-head reusable borrow invariant
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain)"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/BorrowTicket.smt2)" = fb673a537ea6c318683193a0a8770df5634a315e
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          timeout 60s z3 -smt2 formal/BorrowTicket.smt2 > "$RUNNER_TEMP/ticket.out" 2> "$RUNNER_TEMP/ticket.err"
+          test ! -s "$RUNNER_TEMP/ticket.err"
+          cat "$RUNNER_TEMP/ticket.out"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat | diff - "$RUNNER_TEMP/ticket.out"
+          test -z "$(git status --porcelain)"
+          test "$(git hash-object verification/check_borrow_ticket.py)" = 0c4dc8e3603c32a6f426cc8ef824a5f9e74f7bf5
+          timeout 60s python3 verification/check_borrow_ticket.py | tee "$RUNNER_TEMP/borrow-bounded.out"
+          grep -Fx 'BORROW_TICKET_BOUNDED_PASS states=488 transitions=134200 unchanged=131309 changed=2891' "$RUNNER_TEMP/borrow-bounded.out"
+          test -z "$(git status --porcelain)"
+          echo 'BORROW_TICKET_PASS abstract_unsat=10 positive_sat=1 defect_sat=3 actual_scheduler=NOT_EXECUTED'
