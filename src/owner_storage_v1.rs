@@ -495,6 +495,54 @@ mod tests {
         }
     }
     #[test]
+    fn child_signal_race_is_local_and_sibling_reopens() {
+        for mode in [LayoutMode::Aos, LayoutMode::Soa, LayoutMode::AoSoa { lanes: 4 }] {
+            for width in [AddressWidth::Bits32, AddressWidth::Bits64] {
+                for iteration in 0..16 {
+                    let mut owner=OwnerStorage::new(schema(),2,mode,width).unwrap();
+                    let (mut root,root_signal)=owner.open_scope();
+                    let row=root.append(1,0,&[Value::I64(iteration),Value::Bool(true),Value::F64Bits(3)]).unwrap();
+                    let (mut child,child_signal)=root.open_child().unwrap();
+                    let (mut grandchild,grandchild_signal)=child.open_child().unwrap();
+                    {
+                        let mut lease=grandchild.write_lease(row,0).unwrap();
+                        let winners=std::thread::scope(|threads| {
+                            let gate=Arc::new(std::sync::Barrier::new(4));
+                            let mut tasks=Vec::new();
+                            for _ in 0..4 {
+                                let signal=child_signal.clone();
+                                let gate=Arc::clone(&gate);
+                                tasks.push(threads.spawn(move || {gate.wait();signal.cancel()}));
+                            }
+                            tasks.into_iter().map(|t|usize::from(t.join().unwrap())).sum::<usize>()
+                        });
+                        assert_eq!(winners,1);
+                        assert!(grandchild_signal.is_cancelled());
+                        assert!(!root_signal.is_cancelled());
+                        lease.write(Value::I64(iteration+1)).unwrap();
+                    }
+                    assert!(matches!(grandchild.read_lease(row,0),Err(ScopeError::Cancelled)));
+                    grandchild.finish();
+                    assert!(!grandchild_signal.cancel());
+                    assert!(matches!(child.open_child(),Err(ScopeError::Cancelled)));
+                    child.finish();
+                    assert!(!child_signal.cancel());
+                    let (mut sibling,sibling_signal)=root.open_child().unwrap();
+                    assert!(!sibling_signal.is_cancelled());
+                    assert_eq!(sibling.read_lease(row,0).unwrap().read(),Value::I64(iteration+1));
+                    let fresh=sibling.append_zeroed_row(2,1).unwrap();
+                    assert_eq!(sibling.read_lease(fresh,0).unwrap().read(),Value::I64(0));
+                    sibling.finish();
+                    assert!(!sibling_signal.cancel());
+                    assert!(!root_signal.is_cancelled());
+                    root.finish();
+                    assert!(!root_signal.cancel());
+                    assert_eq!((owner.len(),owner.generation()),(2,3));
+                }
+            }
+        }
+    }
+    #[test]
     fn scope_depth_and_unwind_exit_are_terminal() {
         fn descend(scope: &mut OwnerScope<'_>, depth: u8) {
             if depth == MAX_SCOPE_DEPTH {
