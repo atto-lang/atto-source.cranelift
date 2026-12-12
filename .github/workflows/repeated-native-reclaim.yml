@@ -1,0 +1,55 @@
+name: Repeated native reclamation
+on:
+  pull_request:
+    paths: ['verification/repeated_native.cpp','verification/run_repeated_native.py','.github/workflows/repeated-native-reclaim.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Replay exact candidate and mutation controls
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          git init -q "$RUNNER_TEMP/provider"
+          GIT_TERMINAL_PROMPT=0 git -C "$RUNNER_TEMP/provider" -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.llvm.git 79405d71bbc004951b8c7444d5b81aad8df67924
+          git -C "$RUNNER_TEMP/provider" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/provider" rev-parse HEAD)" = 79405d71bbc004951b8c7444d5b81aad8df67924
+          git -C "$RUNNER_TEMP/provider" log -1 --format='PROVIDER_HEAD_TREE %H %T'
+          h="$RUNNER_TEMP/provider/src/main/cpp/oreslang/runtime"
+          test "$(git hash-object --no-filters "$h/MultiPoolReservationLedgerV1.hpp")" = 88677b213ef1f0fde8b7924d93df7208a49593d5
+          test "$(git hash-object --no-filters "$h/MultiPoolScopedAllocationV1.hpp")" = ef24c41f1b1bae1f0f8bae1050bd70ff4cd3257e
+          test "$(git hash-object --no-filters verification/repeated_native.cpp)" = 4ea5f3df427bdfd4ae4a592229df3ce36b1914c1
+          test "$(git hash-object --no-filters verification/run_repeated_native.py)" = 7d4c5b923eb5bfd7872ebca1d892a218a00461de
+          python3 verification/run_repeated_native.py "$h" verification/repeated_native.cpp | tee "$RUNNER_TEMP/repeat.log"
+          grep -Fx 'REPEATED_NATIVE_MATRIX_PASS modes=3 limits=4 rounds=702 mutants=5' "$RUNNER_TEMP/repeat.log"
+          d=$(mktemp -d "$RUNNER_TEMP/repeated-tsan.XXXXXX")
+          cp "$h/MultiPoolScopedAllocationV1.hpp" verification/repeated_native.cpp "$d/"
+          python3 - "$h/MultiPoolReservationLedgerV1.hpp" "$d/MultiPoolReservationLedgerV1.hpp" <<'PY'
+          from pathlib import Path
+          import sys
+          s=Path(sys.argv[1]).read_text()
+          old='e.generation == std::numeric_limits<std::uint64_t>::max()'
+          assert s.count(old)==1
+          Path(sys.argv[2]).write_text(s.replace(old,'e.generation == RETIREMENT_LIMIT'))
+          PY
+          for limit in 2 3 4 8; do
+            g++ -std=c++20 -Wall -Wextra -Werror -O1 -g -fsanitize=thread -fno-pie -no-pie -pthread -DRETIREMENT_LIMIT="$limit" "$d/repeated_native.cpp" -o "$d/tsan"
+            "$d/tsan" > "$d/tsan.out" 2> "$d/tsan.err"
+            cat "$d/tsan.out"
+            test ! -s "$d/tsan.err"
+            n=$((limit-1))
+            grep -Fx "REPEATED_NATIVE_PASS limit=$limit rounds=$((18*n)) release_callbacks=$((36*n)) denial_probes=$((192*n)) success=$((12*n)) first_fail=$((12*n)) second_fail=$((12*n))" "$d/tsan.out"
+          done
+          echo 'REPEATED_NATIVE_TSAN_PASS limits=4 rounds=234'
+          git diff --exit-code HEAD --
