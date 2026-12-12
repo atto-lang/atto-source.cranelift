@@ -100,6 +100,8 @@ pub mod locality_budget;
 pub mod actor_adt_data_wire_v1;
 /// Serialized validated DATA copy-admission host mailbox.
 pub mod actor_adt_mailbox_v1;
+/// Trusted host unary protocol authority; no compiled guest transition lowering.
+pub mod protocol_session_ledger_v1;
 
 /// Canonical host metadata codec; not resolver authority or cache admission.
 pub mod incremental_declaration_id;
