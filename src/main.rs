@@ -2,6 +2,8 @@
 #[allow(dead_code)]
 mod actor_isolation_access_v1;
 mod backend;
+mod callable_metadata_plan_v1;
+mod closed_metadata_scalar_v1;
 mod counted_static_ready;
 pub mod critical_gate;
 mod frontend;
@@ -220,7 +222,7 @@ fn run() -> Result<(), String> {
     let mut argv = std::env::args_os();
     let _ = argv.next();
     let mode = argv.next().ok_or(
-        "usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-object-i32|emit-object-static-i32|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-contextual-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object|emit-sequence-object|emit-sequence-heap32-object-v1 <file.atto|file.ores> [i64 args...] or hotload-capabilities",
+        "usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-object-i32|emit-object-static-i32|emit-object-static-i32-scale|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-contextual-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object|emit-sequence-object|emit-sequence-heap32-object-v1 <file.atto|file.ores> [i64 args...] or hotload-capabilities",
     )?.into_string().map_err(|_| "invalid command mode encoding")?;
     if mode == "--venv-compiler-facts-v1" {
         if argv.next().is_some() {
@@ -265,8 +267,11 @@ fn run() -> Result<(), String> {
             .map_err(|e| e.to_string());
     }
     // Explicit trusted-host adapter. No file discovery, JIT or implicit imports.
-    if mode == "emit-namespace-provider-object" || mode == "emit-qualified-provider-object-v1" {
-        let identity = if mode == "emit-qualified-provider-object-v1" {
+    if mode == "emit-namespace-provider-object"
+        || mode == "emit-qualified-provider-object-v1"
+        || mode == "emit-portable-provider-object-v1"
+    {
+        let identity = if mode != "emit-namespace-provider-object" {
             let package = argv
                 .next()
                 .ok_or("missing package")?
@@ -319,6 +324,14 @@ fn run() -> Result<(), String> {
         }
         let source = std::str::from_utf8(&bytes).map_err(|_| "invalid UTF-8")?;
         let object = match identity {
+            Some((package, version)) if mode == "emit-portable-provider-object-v1" => {
+                if arity != 0 {
+                    return Err("E_NAMESPACE_ARITY: portable v1 requires zero arguments".into());
+                }
+                namespace_provider::compile_portable(
+                    source, &package, &version, &namespace, &symbol,
+                )?
+            }
             Some((package, version)) => namespace_provider::compile_qualified(
                 source, &package, &version, &namespace, &symbol, arity,
             )?,
@@ -359,6 +372,25 @@ fn run() -> Result<(), String> {
             .write_all(&object)
             .map_err(|e| e.to_string());
     }
+    // Explicit closed metadata profile. No general parser or JIT fallback.
+    if mode == "emit-metadata-scalar-object-v1" {
+        let path = std::path::PathBuf::from(argv.next().ok_or("E_METADATA_CLOSED")?);
+        if argv.next().is_some() || path.extension().and_then(|s| s.to_str()) != Some("atto") {
+            return Err("E_METADATA_CLOSED".into());
+        }
+        let mut bytes = Vec::new();
+        open_source_file(&path)?
+            .take(4097)
+            .read_to_end(&mut bytes)
+            .map_err(|e| e.to_string())?;
+        let text = std::str::from_utf8(&bytes).map_err(|_| "E_METADATA_CLOSED")?;
+        let functions = closed_metadata_scalar_v1::parse(text)?;
+        let object = linked_native::emit_metadata_closed_object(&functions)?;
+        return std::io::stdout()
+            .lock()
+            .write_all(&object)
+            .map_err(|e| e.to_string());
+    }
     // AOT may never silently fall back to the in-process stage-0 JIT.
     if mode == "aot" || mode == "full-aot" {
         return Err("full AOT executable linking is not implemented by the Cranelift scalar backend; refusing JIT fallback".into());
@@ -374,6 +406,7 @@ fn run() -> Result<(), String> {
             | "emit-object-u64"
             | "emit-object-i32"
             | "emit-object-static-i32"
+            | "emit-object-static-i32-scale"
             | "emit-object-strict"
             | "emit-attached-struct-object"
             | "emit-contextual-object"
@@ -384,7 +417,7 @@ fn run() -> Result<(), String> {
             | "emit-sequence-heap32-object-v1"
             | "emit-growing-array-host-backed-v1"
     ) {
-        return Err("usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-object-i32|emit-object-static-i32|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-contextual-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object|emit-sequence-object|emit-sequence-heap32-object-v1 <file.atto|file.ores> [i64 args...] or hotload-capabilities".into());
+        return Err("usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-object-i32|emit-object-static-i32|emit-object-static-i32-scale|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-contextual-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object|emit-sequence-object|emit-sequence-heap32-object-v1 <file.atto|file.ores> [i64 args...] or hotload-capabilities".into());
     }
     let path = std::path::PathBuf::from(argv.next().ok_or("missing source file")?);
     // The stage-0 JIT ABI takes at most four i64 arguments. Reject surplus
@@ -399,6 +432,7 @@ fn run() -> Result<(), String> {
             | "emit-object-u64"
             | "emit-object-i32"
             | "emit-object-static-i32"
+            | "emit-object-static-i32-scale"
             | "emit-object-strict"
             | "emit-attached-struct-object"
             | "emit-contextual-object"
@@ -513,11 +547,21 @@ fn run() -> Result<(), String> {
             .write_all(&object)
             .map_err(|e| e.to_string());
     }
-    if matches!(mode.as_str(), "emit-object-i32" | "emit-object-static-i32") {
+    if matches!(
+        mode.as_str(),
+        "emit-object-i32" | "emit-object-static-i32" | "emit-object-static-i32-scale"
+    ) {
         if path.extension().and_then(|ext| ext.to_str()) != Some("atto") {
             return Err("E_CHECKED_I32_SOURCE: expected .atto".into());
         }
-        let object = guarded_i32::emit(source, mode == "emit-object-static-i32")?;
+        if mode == "emit-object-static-i32-scale" && !values.is_empty() {
+            return Err("E_CHECKED_I32_SOURCE: expected no runtime arguments".into());
+        }
+        let object = if mode == "emit-object-static-i32-scale" {
+            guarded_i32::emit_scale(source)?
+        } else {
+            guarded_i32::emit(source, mode == "emit-object-static-i32")?
+        };
         return std::io::stdout()
             .lock()
             .write_all(&object)
@@ -563,6 +607,18 @@ fn run() -> Result<(), String> {
             .lock()
             .write_all(&object)
             .map_err(|e| e.to_string());
+    }
+    if path.extension().and_then(|ext| ext.to_str()) == Some("atto")
+        && let Some(functions) = functional_pipelines::parse_cli_overflow_linked_native(source)?
+    {
+        if mode == "emit-object" {
+            let object = linked_native::emit_closed_object(&functions)?;
+            return std::io::stdout()
+                .lock()
+                .write_all(&object)
+                .map_err(|e| e.to_string());
+        }
+        return run_linked_native(&mode, &values, &functions);
     }
     // This is a closed, validated scalar graph, not the imported-module
     // cache/JIT lane. The entire object is built before any bytes are written.
@@ -628,16 +684,24 @@ fn run() -> Result<(), String> {
                 && !source.contains(": int ->")
                 && (functions.len() > 1
                     || functional_pipelines::requires_named_boolean_lowering(&functions)
+                    // Keep the ordinary standalone scalar ABI and depth contract.
+                    // The alternate typed lane is needed only for forms outside
+                    // that grammar, not for a standalone depth-budget denial.
+                    || (functions.first().is_some_and(|f| f.params.is_empty())
+                        && functional_pipelines::requires_named_integer_intrinsic_lowering(
+                            &functions,
+                        )
+                        && frontend::parse(source)
+                            .is_err_and(|error| error != "expression depth budget exceeded"))
                     || functional_pipelines::requires_closed_conditional_lowering(&functions))))
     {
         // Closed standalone graphs may use the same fully validated object
         // emitter as conditional-return graphs. Imported graphs remain separate.
         if mode == "emit-object" {
-            // Preserve the source-level tuple/named actual admission boundary.
-            if source_tuple_or_named && functional_pipelines::requires_tuple_lowering(&functions) {
-                return Err(
-                    "E_LINK_MODE_UNSUPPORTED: tuple/named actual AOT is not qualified".into(),
-                );
+            // Named scalar calls share the checked binder/emitter with JIT.
+            // Retain the existing source tuple/pattern AOT boundary.
+            if source_tuple_or_named && functional_pipelines::contains_tuple_for_aot(&functions) {
+                return Err("E_LINK_MODE_UNSUPPORTED: tuple AOT is not qualified".into());
             }
             let object = linked_native::emit_closed_object(&functions)?;
             return std::io::stdout()
@@ -840,6 +904,8 @@ fn portable_jsonl(args: &[std::ffi::OsString]) -> i32 {
         .read_to_string(&mut source)
         .is_err()
         || source.len() > 1024 * 1024
+        || source.starts_with('\u{feff}')
+        || source.contains('\0')
     {
         return io();
     }
