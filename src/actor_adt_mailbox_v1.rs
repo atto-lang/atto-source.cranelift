@@ -26,6 +26,13 @@ pub struct Stats {
     pub bytes: usize,
     pub closed: bool,
 }
+/// Host dequeue result, not a processing or durable settlement receipt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PollOutcome {
+    Message(Value),
+    OpenEmpty,
+    ClosedDrained,
+}
 pub struct Mailbox {
     owner: Arc<()>,
     next: u64,
@@ -100,10 +107,30 @@ impl Mailbox {
         self.bytes -= self.pending.remove(&t.serial).expect("verified ticket").0;
         Ok(())
     }
+    pub fn poll(&mut self) -> PollOutcome {
+        if let Some((n, v)) = self.queued.pop_front() {
+            self.bytes -= n;
+            PollOutcome::Message(v)
+        } else if self.closed {
+            PollOutcome::ClosedDrained
+        } else {
+            PollOutcome::OpenEmpty
+        }
+    }
     pub fn receive(&mut self) -> Option<Value> {
-        let (n, v) = self.queued.pop_front()?;
-        self.bytes -= n;
-        Some(v)
+        match self.poll() {
+            PollOutcome::Message(value) => Some(value),
+            PollOutcome::OpenEmpty | PollOutcome::ClosedDrained => None,
+        }
+    }
+    /// Terminal forced discard, distinct from close() (graceful drain).
+    /// Returns a count, not a per-message settlement receipt.
+    pub fn abort(&mut self) -> usize {
+        self.close();
+        let discarded = self.queued.len();
+        self.queued.clear();
+        self.bytes = 0;
+        discarded
     }
     pub fn close(&mut self) {
         self.closed = true;
@@ -315,5 +342,95 @@ mod mixed_trace_tests {
             }
         }
         println!("MIXED_ADT_TRACE_PASS|traces=118098|transitions=590490");
+    }
+}
+
+#[cfg(test)]
+mod typed_lifecycle_tests {
+    use super::*;
+    use crate::actor_adt_data_wire_v1::encode;
+
+    #[test]
+    fn bounded_lifecycle_conservation() {
+        let frame = encode(&Value::None).unwrap();
+        for start in 0..117649 {
+            let mut code = start;
+            let mut m = Mailbox::new(2, 14).unwrap();
+            let mut tickets = Vec::new();
+            let mut pending = Vec::new();
+            let (mut queued, mut accepted, mut delivered, mut discarded) = (0, 0, 0, 0);
+            let mut closed = false;
+            for _ in 0..6 {
+                let op = code % 7;
+                code /= 7;
+                match op {
+                    0 => {
+                        let result = m.reserve(&frame);
+                        if !closed && pending.len() + queued < 2 {
+                            tickets.push(result.unwrap());
+                            pending.push(tickets.len() - 1);
+                        } else {
+                            assert!(result.is_err());
+                        }
+                    }
+                    1 | 2 => {
+                        if let Some(ticket) = tickets.last() {
+                            let index = tickets.len() - 1;
+                            let pos = pending.iter().position(|i| *i == index);
+                            let result = if op == 1 {
+                                m.commit(ticket)
+                            } else {
+                                m.rollback(ticket)
+                            };
+                            if let Some(pos) = pos {
+                                assert!(result.is_ok());
+                                pending.remove(pos);
+                                if op == 1 {
+                                    queued += 1;
+                                    accepted += 1;
+                                }
+                            } else {
+                                assert!(result.is_err());
+                            }
+                        }
+                    }
+                    3 => {
+                        let expected = if queued > 0 {
+                            queued -= 1;
+                            delivered += 1;
+                            PollOutcome::Message(Value::None)
+                        } else if closed {
+                            PollOutcome::ClosedDrained
+                        } else {
+                            PollOutcome::OpenEmpty
+                        };
+                        assert_eq!(m.poll(), expected);
+                    }
+                    4 => {
+                        m.close();
+                        closed = true;
+                        pending.clear();
+                    }
+                    5 => {
+                        assert_eq!(m.abort(), queued);
+                        discarded += queued;
+                        queued = 0;
+                        closed = true;
+                        pending.clear();
+                    }
+                    _ => assert!(m.reserve(b"bad").is_err()),
+                }
+                assert_eq!(
+                    m.stats(),
+                    Stats {
+                        reserved: pending.len(),
+                        queued,
+                        bytes: 7 * (pending.len() + queued),
+                        closed,
+                    }
+                );
+                assert_eq!(accepted, delivered + discarded + queued);
+            }
+        }
     }
 }
