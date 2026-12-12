@@ -6,6 +6,8 @@
 /// Pinned Rust host allocator substrate; not guest integration.
 pub mod actor_slab_heap;
 pub mod actor_slab_temporal_heap;
+/// Trusted host terminal drain gate; not guest scheduling or release authority.
+pub mod actor_terminal_drain;
 pub mod backend;
 pub mod compiler_artifact_receipt;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -15,6 +17,8 @@ pub mod compiler_cache_key;
 mod compiler_cache_key_policy;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod compiler_cache_ledger;
+/// Bounded constructor rank planning; no native guest lowering yet.
+pub mod constructor_delegation_rank;
 #[path = "frontend_host.rs"]
 pub mod frontend;
 /// Host-only serialized task polling meter; no guest checkpoint lowering.
@@ -24,6 +28,8 @@ pub mod incremental_native;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub mod incremental_object;
 pub mod isolate;
+/// Checked host-side AoS/SoA/AoSoA physical layout arithmetic. No guest heap ABI.
+pub mod layout;
 /// Bounded lifetime host solver; not guest admission.
 pub mod lifetime_regions_v1;
 pub mod sha256;
@@ -77,5 +83,24 @@ pub mod carrier_topology;
 // Validated trusted-host provider API; raw export names remain internal.
 mod namespace_provider;
 pub use namespace_provider::{
-    compile_arity as compile_namespace_provider, compile_qualified as compile_qualified_provider,
+    compile_arity as compile_namespace_provider, compile_portable as compile_portable_provider,
+    compile_qualified as compile_qualified_provider,
 };
+
+/// Trusted host owner-backed scalar storage, not guest lowering.
+pub mod owner_storage_v1;
+
+/// Fixed trusted-host AOT cell kernels; not arbitrary guest pointer admission.
+pub mod owner_storage_aot_v1;
+
+/// Bounded actor DATA host codec; no guest lowering or authority.
+pub mod actor_adt_data_wire_v1;
+/// Serialized validated DATA copy-admission host mailbox.
+pub mod actor_adt_mailbox_v1;
+
+/// Canonical host metadata codec; not resolver authority or cache admission.
+pub mod incremental_declaration_id;
+
+/// Opt-in closed scalar native object compiler with identity wrapper elision.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub use linked_native::compile_identity_wrappers;

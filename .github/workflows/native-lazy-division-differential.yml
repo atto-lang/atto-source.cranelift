@@ -20,7 +20,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           test "$(git write-tree)" = "$(git rev-parse HEAD^{tree})"
-          test "$(git hash-object tests/research-lazy-division-guest.mjs)" = df51d73ee7b4c7516f918f7783ed2323f96cf04b
+          test "$(git hash-object tests/research-lazy-division-guest.mjs)" = b034095281934bb91866141b22b1e3b4c065b400
           test "$(git hash-object tests/fixtures/research-lazy-division-corpus-v1.json)" = 327ce5e87e0dfee41702c7595cf422ecccd1ba40
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
           cargo build --locked --bin orescranelift

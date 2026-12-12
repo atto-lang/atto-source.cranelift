@@ -1,0 +1,62 @@
+name: Abstract owner scope cancellation composition
+on:
+  pull_request:
+    paths: ['formal/OwnerScopeCancellationComposition.smt2','formal/owner-scope-cancellation-explore.py','.github/workflows/owner-scope-cancellation-composition.yml']
+  push:
+    branches: [main]
+    paths: ['formal/OwnerScopeCancellationComposition.smt2','formal/owner-scope-cancellation-explore.py','.github/workflows/owner-scope-cancellation-composition.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  composition:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Replay abstract transition composition
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/OwnerScopeCancellationComposition.smt2)" = 075b8889307ed247f899250a63062b43f539baa2
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          python3 - <<'PY'
+          import pathlib, subprocess
+          model = pathlib.Path('formal/OwnerScopeCancellationComposition.smt2').read_text()
+          def solve(src):
+              p = subprocess.run(['z3','-in','-smt2'],input=src,text=True,capture_output=True,timeout=60,check=True)
+              out = p.stdout.splitlines()
+              if p.stderr or len(out) != 16 or any(v not in ('sat','unsat') for v in out):
+                  raise SystemExit(f'invalid solver result: {out} {p.stderr}')
+              return out
+          if solve(model) != ['unsat']*12+['sat']*4:
+              raise SystemExit('baseline mismatch')
+          mutants = [
+              ('read-after-cancel','(and (= action 0) open (not writer)','(and (= action 0) (not closed) (not writer)',4),
+              ('write-after-cancel','(and (= action 1) open idle)','(and (= action 1) (not closed) idle)',4),
+              ('append-after-cancel','(and (= action 2) open idle','(and (= action 2) (not closed) idle',12),
+              ('forget-cancellation','(or cancelled cancel)','cancel',3),
+              ('revoke-on-cancel','(ite ar (+ readers 1) (ite rr (- readers 1) readers))','(ite cancel 0 (ite ar (+ readers 1) (ite rr (- readers 1) readers)))',5),
+              ('finish-with-borrow','(and (= action 7) (not closed) idle)','(and (= action 7) (not closed))',6),
+              ('commit-on-fault','(and settle (not fault))','settle',7),
+              ('commit-without-token','(and settle (not fault))','(and (= action 6) (not fault))',8),
+              ('no-generation-advance','(ite commit (+ gen 1) gen)','gen',9),
+              ('ignore-capacity','(and (= action 2) open idle (< len cap) (< gen maxgen))','(and (= action 2) open idle (< gen maxgen))',2),
+          ]
+          for name,old,new,q in mutants:
+              if model.count(old)!=1 or solve(model.replace(old,new,1))[q-1]!='sat':
+                  raise SystemExit('undetected mutation: '+name)
+              print('OWNER_SCOPE_MUTANT_DETECTED',name,q)
+          print('OWNER_SCOPE_PROOF_PASS baseline=16 unsat=12 sat=4 mutants=10')
+          PY
+          python3 -B formal/owner-scope-cancellation-explore.py | tee "$RUNNER_TEMP/owner-scope.log"
+          grep -Fx "FINITE_REFERENCE_PASS {'configurations': 20, 'states': 560, 'edges': 5040, 'witnesses': 72}" "$RUNNER_TEMP/owner-scope.log"
+          git diff --exit-code HEAD --
