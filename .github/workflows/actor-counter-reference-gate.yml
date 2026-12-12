@@ -1,0 +1,37 @@
+name: Counter V2 pinned reference gate
+on:
+  pull_request:
+    paths:
+      - 'contracts/actor-counter-identical-source-v1/**'
+      - 'formal/CounterV2*'
+      - 'tools/actor-counter-parity.mjs'
+      - 'tools/actor-counter-reference-gate.mjs'
+      - 'tests/actor-counter-parity.test.mjs'
+      - '.github/workflows/actor-counter-reference-gate.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install source-local solver
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends z3
+          z3 -version
+          node --version
+      - name: Execute pinned references, not guests
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          node tools/actor-counter-reference-gate.mjs
+          test -z "$(git status --porcelain --untracked-files=all)"

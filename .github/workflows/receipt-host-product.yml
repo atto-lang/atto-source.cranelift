@@ -17,10 +17,17 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30
+        with:
+          toolchain: 1.88.0
       - name: Execute actual ledger differential
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
           rustc --edition=2021 -D warnings -C opt-level=3 -C overflow-checks=yes verification/receipt-host-product/adapter.rs -o "$RUNNER_TEMP/receipt"
-          python3 verification/receipt-host-product/oracle.py "$RUNNER_TEMP/receipt"
+          test "$(git hash-object verification/receipt-host-product/replay.rs)" = d7b0c33451e79d1ee4b58c796d9b47148d489944
+          rustc --edition=2021 -D warnings -O --test verification/receipt-host-product/replay.rs -o "$RUNNER_TEMP/receipt-replay-tests"
+          timeout 60s "$RUNNER_TEMP/receipt-replay-tests"
+          rustc --edition=2021 -D warnings -O verification/receipt-host-product/replay.rs -o "$RUNNER_TEMP/receipt-replay"
+          timeout 150s "$RUNNER_TEMP/receipt-replay" product "$RUNNER_TEMP/receipt"
           git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'

@@ -1,0 +1,28 @@
+name: Production scalar dependency ordering refinement
+on:
+  pull_request:
+    paths: ['src/ordered_scalar_helpers.rs','src/frontend.rs','Cargo.toml','Cargo.lock','.github/workflows/ordered-scalar-production-closure.yml']
+  workflow_dispatch:
+permissions: {contents: read}
+jobs:
+  refinement:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Run production graph correspondence and native regression
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          cargo test --locked --lib production_order_refinement:: -- --nocapture | tee "$RUNNER_TEMP/order.log"
+          grep -E '^PRODUCTION_ORDER_REFINEMENT cases=65536 accepted=[0-9]+ fallback=[0-9]+ rejected=[0-9]+$' "$RUNNER_TEMP/order.log"
+          cargo test --locked --release --lib production_order_five_vertices:: -- --nocapture | tee "$RUNNER_TEMP/five.log"
+          grep -E '^PRODUCTION_ORDER_FIVE cases=1048576 admitted=[0-9]+ fallback=[0-9]+ denied=[0-9]+$' "$RUNNER_TEMP/five.log"
+          cargo test --locked --lib shared_scalar_call_order_native_incremental -- --nocapture | tee "$RUNNER_TEMP/corpus.log"
+          grep -Fx 'CRANELIFT_SHARED_SCALAR_PASS cases=48 invocations=144 rollback=48' "$RUNNER_TEMP/corpus.log"
