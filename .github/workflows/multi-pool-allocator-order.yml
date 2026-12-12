@@ -23,7 +23,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
-          test "$(git hash-object 'src/multi_pool_reservation_ledger_v1.rs')" = a49463e0de0453c58026a7f1129699e468a12c76
+          test "$(git hash-object 'src/multi_pool_reservation_ledger_v1.rs')" = a57a14ed2c62367a42e0859fe8b2b26d534680a8
           test "$(git hash-object 'src/multi_pool_scoped_allocation_v1.rs')" = 6f659ccf863ad59ce0b51cf2e344ed9650073d30
           test "$(git hash-object 'verification/multi_pool_allocator_order.rs')" = 65dbb042e06651ee2ab6924dbe5ec672ad344aeb
           test "$(git hash-object 'verification/multi_pool_scope_escape_compile_fail.rs')" = abaae9cc80a5aa71f24f7f6364ef827b8e0e3a9a
