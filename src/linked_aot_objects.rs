@@ -879,7 +879,10 @@ mod tests {
             a.replace("flag ? 39 : 40", "flag ? 39 : missing()"),
         ] {
             assert!(session.build(&bad, false).is_err(), "{bad}");
-            assert_eq!(session.build(&b, false).unwrap().reused, 3);
+            let recovered = session.build(&b, false).unwrap();
+            assert_eq!((recovered.compiled, recovered.reused), (0, 3));
+            assert_eq!(recovered.objects, edit.objects);
+            run(&recovered, 43, 0);
         }
         for (body, expected, status) in [
             ("true ? 42 : 1/0", 42, 0),
@@ -890,14 +893,20 @@ mod tests {
             ("true ? false ? 1 : 42 : 2", 42, 0),
             ("1+2 eq 3 ? 40+2 : 1", 42, 0),
             ("(true ? 40 : 1) + 2", 42, 0),
+            ("false ? 1/0 : 42", 42, 0),
+            ("true ? 1/0 : 42", -99, 2),
+            ("false ? 9223372036854775807 + 1 : 42", 42, 0),
+            ("true ? 9223372036854775807 + 1 : 42", -99, 1),
         ] {
             let source = format!("pub fnc main():int{{return {body};}}");
             let result = session
                 .build(&source, true)
                 .unwrap_or_else(|e| panic!("{body}: {e}"));
+            // Checked native failures preserve the caller output sentinel.
+            println!("TERNARY_CASE {body} expected={expected} status={status}");
             run(&result, expected, status);
         }
-        println!("CLIF_TERNARY_INCREMENTAL_PASS guests=42/43 lazy=8 negatives=6");
+        println!("CLIF_TERNARY_INCREMENTAL_PASS guests=42/43 lazy=12 negatives=6");
     }
 
     #[test]
