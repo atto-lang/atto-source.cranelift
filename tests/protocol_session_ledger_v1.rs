@@ -266,3 +266,36 @@ fn ordinal_matrix_matches_native_and_java() {
     }
     assert_eq!(cases, 12);
 }
+
+#[test]
+fn independent_ledgers_reject_colliding_authorities() {
+    let mut cases = 0;
+    for limit in 1..=4 {
+        for generation in 1..=limit {
+            let l = looping_ledger(limit, 1);
+            let m = looping_ledger(limit, 1);
+            for _ in 1..generation { assert!(l.restart() && m.restart()); }
+            let mut h = l.open().unwrap();
+            let mut foreign = m.open().unwrap();
+            assert!(l.prepare(&foreign,"Read").is_none() && m.prepare(&h,"Read").is_none());
+            for _ in 1..=limit {
+                let p = l.prepare(&h,"Read").unwrap();
+                let q = m.prepare(&foreign,"Read").unwrap();
+                assert!(!l.admit(&q) && !m.admit(&p));
+                assert!(l.admit(&p) && m.admit(&q));
+                assert!(!l.commit(&q) && !m.commit(&p));
+                assert!(l.commit(&p) && m.commit(&q));
+                assert!(l.reply(&q,"Ack").is_none() && m.reply(&p,"Ack").is_none());
+                assert_eq!(l.cancel_outcome(&q),Cancellation::Rejected);
+                assert_eq!(m.cancel_outcome(&p),Cancellation::Rejected);
+                assert!(l.reply(&p,"Wrong").is_none() && m.reply(&q,"Wrong").is_none());
+                h = l.reply(&p,"Ack").unwrap();
+                foreign = m.reply(&q,"Ack").unwrap();
+                assert!(!l.abort(&foreign) && !m.abort(&h));
+                cases += 1;
+            }
+            assert!(l.abort(&h) && m.abort(&foreign));
+        }
+    }
+    assert_eq!(cases, 30);
+}
