@@ -1,7 +1,7 @@
 //! Standalone host reference: fixed owner, bounded reservations, FIFO completion.
 //! Allocates tables only at construction; blocking mutex/condition variable.
 //! No guest entry authority, external I/O cancellation or physical retirement.
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, atomic::{AtomicU64,Ordering as AtomicOrdering}};
 use std::thread::{self, ThreadId};
 use std::time::Duration;
 
@@ -92,19 +92,25 @@ impl OwnerCompletionPump {
         Ok(Some(Ticket { identity: self.identity.clone(), slot: i, generation }))
     }
     pub fn complete(&self, ticket: &Ticket, value: u64) -> Result<bool, Error> {
+        self.complete_with_hint(ticket,value,None).map(|(accepted,_)|accepted)
+    }
+    // Internal sharded reference: update ready bit while the local ledger is locked.
+    pub(crate) fn complete_with_hint(&self,ticket:&Ticket,value:u64,hint:Option<(&AtomicU64,u64)>)->Result<(bool,bool),Error>{
         let mut s = self.state.lock().map_err(|_| Error::Poisoned)?;
         if !Arc::ptr_eq(&ticket.identity, &self.identity) || !s.valid(ticket)
-            || s.slots[ticket.slot].phase != Phase::Reserved { return Ok(false); }
+            || s.slots[ticket.slot].phase != Phase::Reserved { return Ok((false,false)); }
         let i = ticket.slot;
         s.slots[i].phase = Phase::Ready;
         s.slots[i].value = value;
         let tail = s.tail;
         s.ready[tail] = i;
         s.tail = (tail + 1) % s.ready.len();
+        let became_ready=s.queued==0;
         s.queued += 1;
+        if became_ready{if let Some((bits,bit))=hint{bits.fetch_or(bit,AtomicOrdering::Release);}}
         drop(s);
         self.changed.notify_one();
-        Ok(true)
+        Ok((true,became_ready))
     }
     pub fn cancel(&self, ticket: &Ticket) -> Result<bool, Error> {
         let mut s = self.state.lock().map_err(|_| Error::Poisoned)?;
@@ -129,6 +135,9 @@ impl OwnerCompletionPump {
         Ok(!s.active)
     }
     pub fn run_one(&self, timeout: Duration, consume: impl FnOnce(u64)) -> Result<Outcome, Error> {
+        self.run_one_with_hint(timeout,None,consume)
+    }
+    pub(crate) fn run_one_with_hint(&self,timeout:Duration,hint:Option<(&AtomicU64,u64)>,consume:impl FnOnce(u64))->Result<Outcome,Error>{
         if thread::current().id() != self.owner { return Ok(Outcome::Foreign); }
         let s = self.state.lock().map_err(|_| Error::Poisoned)?;
         if s.active { return Ok(Outcome::Busy); }
@@ -146,6 +155,7 @@ impl OwnerCompletionPump {
         let i = s.ready[s.head];
         s.head = (s.head + 1) % s.ready.len();
         s.queued -= 1;
+        if s.queued==0{if let Some((bits,bit))=hint{bits.fetch_and(!bit,AtomicOrdering::AcqRel);}}
         let value = s.slots[i].value;
         s.slots[i].phase = Phase::Running;
         s.active = true;
