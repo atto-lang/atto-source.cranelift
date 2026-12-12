@@ -89,12 +89,46 @@ fn closed_public_helpers_native_objects() {
         }
         println!("PUBLIC_HELPER_NATIVE_PASS {source}");
     }
+    // The linked object ABI now supports up to four integer entry arguments.
+    // Exercise that extension without relaxing the separate linked JIT boundary.
+    let parameterized = "pub fnc f(int x):int{return x+1;} pub fnc main(int x):int{return f(x);}";
+    let out = compile(parameterized);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.stderr.is_empty() && !out.stdout.is_empty());
+    fs::write(&obj, out.stdout).unwrap();
+    fs::write(&host, "#include <stdint.h>\nextern int32_t oreslang_scalar_entry(int64_t,int64_t,int64_t,int64_t,int64_t*);\nint main(void){int64_t out=-99; if(oreslang_scalar_entry(41,0,0,0,&out)!=0 || out!=42)return 1; out=-99; if(oreslang_scalar_entry(-5,0,0,0,&out)!=0 || out!=-4)return 2; out=-99; return oreslang_scalar_entry(INT64_MAX,0,0,0,&out)!=1 || out!=-99;}\n").unwrap();
+    for opt in ["-O0", "-O2"] {
+        let out = Command::new("cc")
+            .args(["-std=c11", "-Wall", "-Wextra", "-Werror", opt])
+            .arg(&host)
+            .arg(&obj)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert!(Command::new(&exe).status().unwrap().success());
+    }
+    let jit = Command::new(compiler)
+        .arg("run")
+        .arg(&src)
+        .arg("41")
+        .output()
+        .unwrap();
+    assert_eq!(jit.status.code(), Some(1));
+    assert!(jit.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&jit.stderr).contains("E_LINK_MAIN_ARITY"));
     for source in [
         "pub fnc f(bool x):bool{return x;} pub fnc main():int{if f(1) then return 42; fi return 0;}",
         "pub fnc f(int x):bool{return x;} pub fnc main():int{return 42;}",
         "pub fnc f(int x):int{return f(x);} pub fnc main():int{return 42;}",
         "pub fnc f(int x):int{return x;} fnc f(int x):int{return x;} pub fnc main():int{return 42;}",
-        "pub fnc f(int x):int{return x;} pub fnc main(int x):int{return f(x);}",
+        "pub fnc f(int x):int{return x;} pub fnc main(bool x):int{return f(1);}",
+        "pub fnc f(int x):int{return x;} pub fnc main(int a,int b,int c,int d,int e):int{return f(e);}",
         "pub fnc f(int x):int{return x;} pub fnc main():bool{return true;}",
     ] {
         let out = compile(source);
@@ -103,5 +137,7 @@ fn closed_public_helpers_native_objects() {
         assert!(!String::from_utf8_lossy(&out.stderr).contains("panicked at"));
         println!("PUBLIC_HELPER_NATIVE_REJECT {source}");
     }
-    println!("PUBLIC_HELPER_AOT_COMPLETE native=14 rejected=6");
+    println!(
+        "PUBLIC_HELPER_AOT_COMPLETE native=16 rejected=7 parameterized_abi_calls=6 jit_parameterized_rejected=1"
+    );
 }
