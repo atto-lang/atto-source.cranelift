@@ -1,0 +1,28 @@
+name: Q31 signed64 intermediate reference
+on:
+  pull_request:
+    paths:
+      - formal/q31-signed64-intermediates.smt2
+      - .github/workflows/q31-signed64-intermediates.yml
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Execute bit-vector reference
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
+          test "$(git hash-object formal/q31-signed64-intermediates.smt2)" = 19dcd4b31425c0f07c38900c3107e9f37bd6023d
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          timeout 60 z3 formal/q31-signed64-intermediates.smt2 > "$RUNNER_TEMP/actual"
+          printf '%s\n' sat unsat unsat unsat unsat sat sat sat > "$RUNNER_TEMP/expected"
+          diff -u "$RUNNER_TEMP/expected" "$RUNNER_TEMP/actual"
+          cat "$RUNNER_TEMP/actual"
