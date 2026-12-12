@@ -4051,38 +4051,65 @@ fn reject_source_unicode_controls(text: &str) -> Result<(), String> {
 fn reject_unimplemented_mutex_construction(text: &str) -> Result<(), String> {
     // This scanner only classifies constructors, never admits executable code.
     let mut scan = Parser::with_mutex_scan(text, true)?;
-    let mut window = [Token::End; 6];
-    loop {
+    let mut previous = Token::End;
+    while scan.current != Token::End {
         let token = scan.current;
-        if token == Token::End {
-            break;
-        }
-        window.rotate_left(1);
-        window[5] = token;
-        if matches!(
-            &window[1..],
-            [
-                Token::Word("Mutex"),
-                Token::Punct(b'<'),
-                Token::Word(_),
-                Token::Punct(b'>'),
-                Token::Punct(b'(')
-            ]
-        ) {
-            if window[0] == Token::Word("new") {
+        scan.next()?;
+        if token == Token::Word("Mutex")
+            && scan.current == Token::Punct(b'<')
+            && scan_mutex_type_arguments(&mut scan)?
+            && scan.current == Token::Punct(b'(')
+        {
+            if previous == Token::Word("new") {
                 return Err(
                     "E_LOCK_UNSUPPORTED: no compiled MutexLease or scheduler exists for Cranelift"
                         .into(),
                 );
             }
             return Err(
-                "E_NEW_REQUIRED: Mutex<T> is a nominal resource class; use new Mutex<int>(value)"
+                "E_NEW_REQUIRED: Mutex<T> is a nominal resource class; use new Mutex<T>(value)"
                     .into(),
             );
         }
-        scan.next()?;
+        previous = token;
     }
     Ok(())
+}
+
+// Read balanced nominal type arguments only. Preserve the first token that
+// cannot be part of the type so the outer admission scan can inspect it.
+fn scan_mutex_type_arguments(scan: &mut Parser<'_>) -> Result<bool, String> {
+    let mut depth = 1;
+    let mut needs_type = true;
+    let mut can_open_generic = false;
+    scan.next()?;
+    while depth > 0 {
+        match scan.current {
+            Token::Word(_) if needs_type => {
+                needs_type = false;
+                can_open_generic = true;
+            }
+            Token::Punct(b'<') if can_open_generic => {
+                if depth == 128 {
+                    return Err("Mutex<T> generic nesting limit exceeded".into());
+                }
+                depth += 1;
+                needs_type = true;
+                can_open_generic = false;
+            }
+            Token::Punct(b',') if !needs_type => {
+                needs_type = true;
+                can_open_generic = false;
+            }
+            Token::Punct(b'>') if !needs_type => {
+                depth -= 1;
+                can_open_generic = false;
+            }
+            _ => return Ok(false),
+        }
+        scan.next()?;
+    }
+    Ok(true)
 }
 
 // Separate bounded declaration-header probe. Never emits a Program or
@@ -5897,10 +5924,7 @@ mod tests {
     use super::*;
     #[test]
     fn mutex_new_constructor_is_required_but_not_yet_runtime_supported() {
-        // Constructor grammar applies to all simple nominal type arguments,
-        // not just the currently executable scalar int. Nested type arguments
-        // remain outside this narrowly bounded source admission gate.
-        for ty in ["int", "bool", "float", "Buffer"] {
+        for ty in ["int", "bool", "float", "Buffer", "Buffer<Envelope<int>>"] {
             let old = format!("pub fnc main():int {{ val counter = Mutex<{ty}>(0); return 0; }}");
             let canonical =
                 format!("pub fnc main():int {{ val counter = new Mutex<{ty}>(0); return 0; }}");
