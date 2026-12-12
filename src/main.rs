@@ -15,7 +15,6 @@ mod sequence_native;
 mod functional_pipelines;
 mod index_declarations_v1;
 mod index_scalar_cfg;
-mod isolate;
 pub mod layout;
 mod linked_native;
 mod module_link;
@@ -38,6 +37,7 @@ pub mod proxy_mailbox_ticket_v1;
 pub mod proxy_receipt_gate_v1;
 pub mod uhl1;
 use std::io::{Read, Write};
+use orescranelift::isolate;
 
 // Resolve source paths through openat directory descriptors with O_NOFOLLOW at
 // EVERY component, not just the leaf. A symlink swap between path validation
