@@ -1,0 +1,47 @@
+name: Shared stdlib hot-deploy routing on Cranelift (compiled guest)
+on:
+  pull_request:
+    paths:
+      - 'src/functional_pipelines.rs'
+      - 'src/functional_pipelines_core.rs'
+      - 'src/linked_native*.rs'
+      - 'tests/integer_xor_linked_native.rs'
+      - 'tests/atto_stdlib_deploy_route_cranelift.c'
+      - 'tests/fixtures/atto-hot-deploy/**'
+      - 'scripts/test-atto-stdlib-deploy-route.sh'
+      - '.github/workflows/atto-stdlib-deploy-route.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  guest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Shared stdlib (immutable public common-source revision)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: atto-lang/atto-common-source
+          ref: f3d8fae75f0ff53ebeda66883e673684a378c4cf
+          path: _common
+          persist-credentials: false
+      - name: Integer ^^ and linked budgets, then the shared module as a guest
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git -C _common rev-parse HEAD)" = f3d8fae75f0ff53ebeda66883e673684a378c4cf
+          test "$(git -C _common hash-object --no-filters stdlib/core/deploy_route.atto)" = 4c9d662fa27630b4d45a18a32ab0bc2f96e3f6c3
+          test "$(git -C _common hash-object --no-filters contracts/v1/hot-deploy/bucket-vectors-v1.txt)" = a68933d2472f744b0ad668fe51460052844803d9
+          test "$(git hash-object --no-filters tests/fixtures/atto-hot-deploy/bucket-vectors-v1.txt)" = a68933d2472f744b0ad668fe51460052844803d9
+          sudo apt-get update -qq
+          sudo apt-get install -y clang llvm
+          cargo test --locked --release --test integer_xor_linked_native
+          cargo build --locked --release --bin orescranelift
+          ATTO_COMMON_SOURCE="$PWD/_common" ATTOC_CRANELIFT="$PWD/target/release/orescranelift" \
+            CC=clang OBJCOPY=llvm-objcopy scripts/test-atto-stdlib-deploy-route.sh

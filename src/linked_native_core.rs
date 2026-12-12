@@ -7,11 +7,11 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{FuncId, Module};
 use std::collections::HashMap;
 
-const MAX_FUNCTIONS: usize = 16;
+const MAX_FUNCTIONS: usize = crate::functional_pipelines::LINKED_MAX_FUNCTIONS;
 const MAX_CALL_DEPTH: usize = 16;
 const MAX_EXPR_DEPTH: usize = 32;
 const MAX_EXPR_NODES: usize = 4096;
-const MAX_LOCALS: usize = 4;
+const MAX_LOCALS: usize = crate::functional_pipelines::FUNCTION_LOCAL_LIMIT;
 const NAMED_DEPTH: &str = "$named_depth";
 const MAX_NAMED_EDGES: i64 = 1024;
 
@@ -191,7 +191,7 @@ fn inspect_expression(
             }
             // Match the reserved integer intrinsic lowering exactly. Check
             // operands in source order and keep ordinary expression budgets.
-            if matches!(target.as_str(), "Integer.rem" | "Integer.mod") {
+            if matches!(target.as_str(), "Integer.rem" | "Integer.mod" | "Integer.bitXor") {
                 if scope.contains_key(target) || functions.contains_key(target) {
                     return Err("E_INTEGER_INTRINSIC_SHADOW".into());
                 }
@@ -615,6 +615,17 @@ fn emit_expr(
                 builder.switch_to_block(merge);
                 builder.seal_block(merge);
                 return Ok(builder.block_params(merge)[0]);
+            }
+            if name == "Integer.bitXor" {
+                if arguments.len() != 2 {
+                    return Err("E_INTEGER_INTRINSIC_ARITY".into());
+                }
+                // Total on i64: no failure edge. Operands in source order.
+                let lhs =
+                    emit_expr(&arguments[0], builder, scope, refs, failure, depth + 1)?;
+                let rhs =
+                    emit_expr(&arguments[1], builder, scope, refs, failure, depth + 1)?;
+                return Ok(builder.ins().bxor(lhs, rhs));
             }
             if matches!(name.as_str(), "Integer.rem" | "Integer.mod") {
                 if arguments.len() != 2 {
