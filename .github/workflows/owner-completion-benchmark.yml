@@ -1,0 +1,32 @@
+name: Rust owner completion benchmark
+on:
+  pull_request:
+    paths:
+      - 'verification/owner-completion-benchmark.rs'
+      - 'src/owner_completion_pump.rs'
+      - '.github/workflows/owner-completion-benchmark.yml'
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Execute exact benchmark
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          rustc --version
+          lscpu
+          rustc --edition=2021 -D warnings -C opt-level=3 verification/owner-completion-benchmark.rs -o "$RUNNER_TEMP/bench"
+          for run in 1 2 3; do
+            timeout 90 "$RUNNER_TEMP/bench" | tee "$RUNNER_TEMP/result"
+            grep -Fx 'RUST_OWNER_BENCH_PASS capacities=3 rounds=600000 samples=60000' "$RUNNER_TEMP/result"
+          done
+          git diff --exit-code HEAD --
