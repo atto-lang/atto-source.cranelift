@@ -90,3 +90,51 @@ pub(super) fn admit(text:&str)->Option<Result<Program,String>>{
     let source=match order(&declarations){Ok(Some(s))=>s,Ok(None)=>return None,Err(e)=>return Some(Err(e))};
     Some(Parser::new(&source).and_then(quantity_scalar::parse_plain_helpers))
 }
+
+#[cfg(test)]
+mod production_order_refinement {
+    use super::*;
+    #[test]
+    fn exhaustive_four_vertex_order_matches_independent_closure() {
+        let names=["a","b","c","main"];
+        let (mut accepted,mut fallback,mut rejected)=(0u32,0u32,0u32);
+        for bits in 0u32..(1<<16) {
+            let mut graph=[[false;4];4];
+            let mut declarations=BTreeMap::new();
+            for i in 0..4 {
+                let mut calls=BTreeSet::new();
+                for j in 0..4 {
+                    graph[i][j]=bits&(1<<(i*4+j))!=0;
+                    if graph[i][j] { calls.insert(names[j]); }
+                }
+                declarations.insert(names[i],Decl{source:names[i],calls,params:BTreeSet::new()});
+            }
+            let mut closure=graph;
+            for k in 0..4 {for i in 0..4 {for j in 0..4 {
+                closure[i][j]=closure[i][j]||(closure[i][k]&&closure[k][j]);
+            }}}
+            let result=order(&declarations);
+            if (0..4).any(|i| graph[i][3]) {
+                assert!(result.is_err(),"entry edge {bits}"); rejected+=1;
+            } else if (0..3).any(|i| !closure[3][i]) {
+                assert!(matches!(result,Ok(None)),"fallback {bits}"); fallback+=1;
+            } else if (0..4).any(|i| closure[i][i]) {
+                assert!(result.is_err(),"cycle {bits}"); rejected+=1;
+            } else {
+                let sequence=result.unwrap().unwrap();
+                let ordered:Vec<_>=sequence.lines().collect();
+                assert_eq!(ordered.len(),4);
+                assert_eq!(ordered.iter().copied().collect::<BTreeSet<_>>().len(),4);
+                let rank=|i:usize|ordered.iter().position(|n|*n==names[i]).unwrap();
+                assert_eq!(rank(3),3);
+                for i in 0..4 {for j in 0..4 {
+                    if graph[i][j] {assert!(rank(j)<rank(i),"dependency order {bits}");}
+                }}
+                accepted+=1;
+            }
+        }
+        assert_eq!(accepted+fallback+rejected,65536);
+        assert!(accepted>0&&fallback>0&&rejected>0);
+        println!("PRODUCTION_ORDER_REFINEMENT cases=65536 accepted={accepted} fallback={fallback} rejected={rejected}");
+    }
+}
