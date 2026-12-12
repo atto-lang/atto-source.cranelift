@@ -1,7 +1,7 @@
 name: Native reusable borrow reference
 on:
   pull_request:
-    paths: ['verification/borrow_ticket_reference.cpp', 'formal/BorrowOwnerIdentity.smt2', '.github/workflows/native-borrow-ticket.yml']
+    paths: ['verification/borrow_ticket_reference.cpp', 'formal/BorrowOwnerIdentity.smt2', 'formal/OwnerAllocator.smt2', 'verification/owner_allocator.hpp', 'verification/check_owner_allocator.cpp', '.github/workflows/native-borrow-ticket.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,13 +22,27 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           test -z "$(git status --porcelain)"
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
-          test "$(git hash-object verification/borrow_ticket_reference.cpp)" = 22a7ecca992daf86c90441663ec66dcd1367c7df
+          test "$(git hash-object verification/borrow_ticket_reference.cpp)" = f70340d96ea0c767bae07ac5dbb53dee30b41b15
           test "$(git hash-object formal/BorrowOwnerIdentity.smt2)" = 4ceb93c495f70436bf07e3f90663611fac36bb20
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends z3
           timeout 60s z3 -smt2 formal/BorrowOwnerIdentity.smt2 > "$RUNNER_TEMP/owner.out" 2> "$RUNNER_TEMP/owner.err"
           test ! -s "$RUNNER_TEMP/owner.err"
           printf '%s\n' unsat unsat unsat unsat sat sat | diff - "$RUNNER_TEMP/owner.out"
+          test "$(git hash-object formal/OwnerAllocator.smt2)" = 0f6bde4071d4b7743a898870e348f051a78b9eac
+          test "$(git hash-object verification/owner_allocator.hpp)" = c22b460330193b9ad12dbd01356ae6808ce250e3
+          test "$(git hash-object verification/check_owner_allocator.cpp)" = b6dddbef8b1340d9715f5f716e955f908e87ce4b
+          timeout 60s z3 -smt2 formal/OwnerAllocator.smt2 > "$RUNNER_TEMP/alloc.out" 2> "$RUNNER_TEMP/alloc.err"
+          test ! -s "$RUNNER_TEMP/alloc.err"
+          printf '%s\n' unsat unsat unsat unsat unsat sat | diff - "$RUNNER_TEMP/alloc.out"
+          for opt in 0 2; do
+            g++ -std=c++20 -pthread -Wall -Wextra -Werror -O"$opt" verification/check_owner_allocator.cpp -o "$RUNNER_TEMP/owner-$opt"
+            timeout 120s "$RUNNER_TEMP/owner-$opt" | tee "$RUNNER_TEMP/owner-$opt.out"
+            grep -Fx 'OWNER_ALLOCATOR_PASS normal=32768 boundary_attempts=512 boundary_success=17 post_exhaustion=128' "$RUNNER_TEMP/owner-$opt.out"
+          done
+          clang++ -std=c++20 -pthread -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all verification/check_owner_allocator.cpp -o "$RUNNER_TEMP/owner-san"
+          ASAN_OPTIONS=detect_leaks=1 timeout 120s "$RUNNER_TEMP/owner-san" | tee "$RUNNER_TEMP/owner-san.out"
+          grep -Fx 'OWNER_ALLOCATOR_PASS normal=32768 boundary_attempts=512 boundary_success=17 post_exhaustion=128' "$RUNNER_TEMP/owner-san.out"
           g++ --version
           clang++ --version
           for opt in 0 2; do
