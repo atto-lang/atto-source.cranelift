@@ -383,6 +383,7 @@ pub(crate) struct Parser<'a> {
     attached_scalar_values: bool,
     conditional_ternary: bool,
     finite_matcher_profile: bool,
+    portable_unresolved: Option<(&'a str, usize)>,
 }
 
 fn identifier_start_width(text: &str, at: usize) -> usize {
@@ -476,6 +477,7 @@ impl<'a> Parser<'a> {
             attached_scalar_values: false,
             conditional_ternary: false,
             finite_matcher_profile: false,
+            portable_unresolved: None,
         };
         p.next()?;
         Ok(p)
@@ -2187,6 +2189,7 @@ impl<'a> Parser<'a> {
                 Err("process print is outside the Cranelift stage-0 scalar profile; no implicit console fallback is permitted".into())
             }
             Token::Word(s) => {
+                let token_end = self.pos;
                 self.next()?;
                 if self.named_aggregate_locals.contains_key(s) {
                     return self.named_aggregate_projection(s);
@@ -2203,6 +2206,12 @@ impl<'a> Parser<'a> {
                 } else if let Some(index) = self.parameters.iter().position(|p| p == s) {
                     Expr::Param(index)
                 } else {
+                    // Capture only the original token of the unresolved lookup.
+                    if let Some(start)=token_end.checked_sub(s.len()) {
+                        if self.input.get(start..token_end)==Some(s) {
+                            self.portable_unresolved=Some((s,start));
+                        }
+                    }
                     // Lexically valid non-ASCII names are not unsupported ASCII keywords.
                     if !s.is_ascii() {
                         return Err(format!("E_UNBOUND_LOCAL: unbound identifier: {s}"));
@@ -7487,4 +7496,119 @@ pub(crate) fn hosted_stdio_plan(source: &str) -> Result<(Vec<Vec<u8>>, i64), Str
         return Err(deny());
     }
     Ok((records, result))
+}
+
+// Closed scalar diagnostic pilot: authenticate the entire original token
+// sequence, then invoke the same expression lookup and full scalar parser.
+// Unsupported reserved/contextual tokens never qualify as unresolved names.
+pub(crate) enum PortableCheck<'a> {
+    Accepted(Program),
+    Unresolved { subject: &'a str, start: usize },
+    Unsupported,
+}
+pub(crate) fn portable_check(text: &str) -> PortableCheck<'_> {
+    use PortableCheck::*;
+    if validate_source_envelope(text).is_err() || preflight_execution_domains(text).is_err() {
+        return Unsupported;
+    }
+    let Ok(mut p) = Parser::new(text) else {
+        return Unsupported;
+    };
+    for token in [
+        Token::Word("pub"),
+        Token::Word("fnc"),
+        Token::Word("main"),
+        Token::Punct(b'('),
+        Token::Punct(b')'),
+        Token::Punct(b':'),
+        Token::Word("int"),
+        Token::Punct(b'{'),
+        Token::Word("return"),
+    ] {
+        if p.expect(token).is_err() {
+            return Unsupported;
+        }
+    }
+    let candidate = p.current;
+    let end = p.pos;
+    if !matches!(candidate, Token::Word(_) | Token::Number(_)) {
+        return Unsupported;
+    }
+    // Verify the remaining source with an independent lexer cursor, not substring matching.
+    let Ok(mut scan) = Parser::new(text) else {
+        return Unsupported;
+    };
+    for _ in 0..9 {
+        if scan.next().is_err() {
+            return Unsupported;
+        }
+    }
+    if scan.next().is_err()
+        || scan.expect(Token::Punct(b';')).is_err()
+        || scan.expect(Token::Punct(b'}')).is_err()
+        || scan.current != Token::End
+    {
+        return Unsupported;
+    }
+    match parse(text) {
+        Ok(program) => Accepted(program),
+        Err(_) => {
+            let Token::Word(name) = candidate else {
+                return Unsupported;
+            };
+            let mut bytes = name.bytes();
+            if name.len() > 128
+                || !bytes
+                    .next()
+                    .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+                || !bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                || is_java_v1_reserved_parameter_name(name)
+                || matches!(
+                    name,
+                    "sync"
+                        | "task"
+                        | "critical"
+                        | "suspends"
+                        | "Integer"
+                        | "Pair"
+                        | "Entry"
+                        | "io"
+                        | "stdio"
+                        | "print"
+                        | "rt"
+                        | "int"
+                        | "bool"
+                        | "i32"
+                        | "i64"
+                        | "u64"
+                        | "uint"
+                        | "pipe"
+                        | "rpipe"
+                        | "Option"
+                        | "Result"
+                        | "None"
+                        | "Some"
+                        | "Ok"
+                        | "Err"
+                )
+            {
+                return Unsupported;
+            }
+            // Stage-0's legacy fallback conflates unknown/unsupported names.
+            // Only this bounded grammar and typed lookup witness may map it.
+            if p.atom(0).is_ok() {
+                return Unsupported;
+            }
+            let Some((subject, start)) = p.portable_unresolved else {
+                return Unsupported;
+            };
+            if subject != name
+                || start.checked_add(name.len()) != Some(end)
+                || text.get(start..end) != Some(name)
+            {
+                return Unsupported;
+            }
+            Unresolved { subject, start }
+        }
+    }
 }

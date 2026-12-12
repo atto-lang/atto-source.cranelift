@@ -90,5 +90,10 @@ pub mod owner_storage_v1;
 /// Fixed trusted-host AOT cell kernels; not arbitrary guest pointer admission.
 pub mod owner_storage_aot_v1;
 
+/// Bounded actor DATA host codec; no guest lowering or authority.
+pub mod actor_adt_data_wire_v1;
+/// Serialized validated DATA copy-admission host mailbox.
+pub mod actor_adt_mailbox_v1;
+
 /// Canonical host metadata codec; not resolver authority or cache admission.
 pub mod incremental_declaration_id;
