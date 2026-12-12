@@ -224,6 +224,29 @@ mod tests {
     // The combined tree must project the same source admitted by the
     // native object producer, not a separate mock or source variant.
     #[test]
+    fn braced_return_linked_aot_v1() {
+        for (body, arg, expected, status) in [
+            ("if a > 0 { return 42; } return 0;", 1, 42, 0),
+            ("if a < 0 { return 0; } else { return 42; }", 1, 42, 0),
+            ("if a > 0 { if a eq 1 { return 42; } } return 0;", 1, 42, 0),
+            ("if a > 0 then if a eq 1 { return 42; } fi return 0;", 1, 42, 0),
+            ("if a < 0 then if a eq 1 { return 1; } else return 42; fi return 0;", 1, 42, 0),
+            ("if a > 0 { return 1/a; } return 42;", 0, 42, 0),
+            ("if a > 0 { return 9223372036854775807 + a; } return 42;", 1, -99, 1),
+        ] {
+            let source = format!("fnc choose(int a): int {{ {body} }} pub fnc main(): int {{ return choose({arg}); }}");
+            let mut session = LinkedObjectSession::default();
+            let cold = session.build(&source, true).unwrap_or_else(|e| panic!("{body}: {e}"));
+            assert_eq!((cold.compiled,cold.reused,cold.objects.len()),(2,0,2));
+            run(&cold, expected, status);
+            let warm=session.build(&source,false).unwrap();
+            assert_eq!((warm.compiled,warm.reused),(0,2));
+            assert_eq!(warm.objects,cold.objects);
+            run(&warm,expected,status);
+        }
+        println!("BRACED_LINKED_AOT_PASS fixtures=7 native_executions=14");
+    }
+    #[test]
     fn gradual_combined_cfg_and_linked_aot() {
         for (name, expr, args, opcode, status, expected) in [
             ("add", "a + b", "40, 2", "CheckedAdd", 0, 42),

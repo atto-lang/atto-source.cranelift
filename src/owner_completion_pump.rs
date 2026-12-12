@@ -42,6 +42,13 @@ impl State {
         self.live -= 1;
     }
 }
+/// Coherent diagnostic credits, not admission or physical I/O authority.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResourceSnapshot {
+    pub capacity: usize, pub free: usize, pub reserved: usize,
+    pub ready: usize, pub running: usize, pub retired: usize,
+    pub sealed: bool, pub drained: bool,
+}
 pub struct OwnerCompletionPump {
     owner: ThreadId,
     identity: Arc<()>,
@@ -122,6 +129,21 @@ impl OwnerCompletionPump {
         self.changed.notify_one();
         Ok(())
     }
+    /// Stable logical ledger predicate, not physical I/O retirement.
+    pub fn sealed_and_drained(&self) -> Result<bool, Error> {
+        let s = self.state.lock().map_err(|_| Error::Poisoned)?;
+        Ok(s.sealed && s.live == 0 && !s.active)
+    }
+    pub fn resource_snapshot(&self) -> Result<ResourceSnapshot, Error> {
+        let s = self.state.lock().map_err(|_| Error::Poisoned)?;
+        let running = usize::from(s.active);
+        Ok(ResourceSnapshot {
+            capacity: s.slots.len(), free: s.free.len(),
+            reserved: s.live - s.queued - running, ready: s.queued, running,
+            retired: s.slots.len() - s.free.len() - s.live,
+            sealed: s.sealed, drained: s.sealed && s.live == 0 && !s.active,
+        })
+    }
     // Advisory owner-only availability, not an execution lease.
     pub fn can_dispatch_here(&self) -> Result<bool, Error> {
         if thread::current().id() != self.owner { return Ok(false); }
@@ -130,10 +152,14 @@ impl OwnerCompletionPump {
     }
     pub fn run_one(&self, timeout: Duration, consume: impl FnOnce(u64)) -> Result<Outcome, Error> {
         if thread::current().id() != self.owner { return Ok(Outcome::Foreign); }
-        let s = self.state.lock().map_err(|_| Error::Poisoned)?;
+        let mut s = self.state.lock().map_err(|_| Error::Poisoned)?;
         if s.active { return Ok(Outcome::Busy); }
-        let (mut s, _) = self.changed.wait_timeout_while(s, timeout,
-            |s| s.queued == 0 && !(s.sealed && s.live == 0)).map_err(|_| Error::Poisoned)?;
+        // The predicate and claim use one lock. An immediate outcome must
+        // not enter the timed wait (in particular with a huge timeout).
+        if s.queued == 0 && !(s.sealed && s.live == 0) && !timeout.is_zero() {
+            (s, _) = self.changed.wait_timeout_while(s, timeout,
+                |s| s.queued == 0 && !(s.sealed && s.live == 0)).map_err(|_| Error::Poisoned)?;
+        }
         if s.queued == 0 {
             return Ok(if s.sealed && s.live == 0 { Outcome::Drained } else { Outcome::Timeout });
         }
@@ -371,4 +397,134 @@ mod tests {
         println!("RUST_OWNER_DIFFERENTIAL_PASS decisions=65536 scenarios=128");
     }
 
+}
+
+#[cfg(test)]
+mod seal_parity_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    #[test]
+    fn seal_conserves_all_accepted_work() {
+        let p = OwnerCompletionPump::new(1).unwrap();
+        assert!(!p.sealed_and_drained().unwrap());
+        let ticket = p.reserve().unwrap().unwrap();
+        p.seal().unwrap();
+        assert!(!p.sealed_and_drained().unwrap());
+        assert!(p.reserve().unwrap().is_none());
+        assert!(p.complete(&ticket,42).unwrap());
+        assert!(!p.sealed_and_drained().unwrap());
+        assert_eq!(p.run_one(Duration::ZERO, |v| {
+            assert_eq!(v,42);
+            assert!(!p.sealed_and_drained().unwrap());
+        }).unwrap(),Outcome::Ran);
+        assert!(p.sealed_and_drained().unwrap());
+        for _ in 0..128 {
+            let p = OwnerCompletionPump::new(8).unwrap();
+            let anchor=p.reserve().unwrap().unwrap();
+            let go=AtomicBool::new(false);
+            let accepted=AtomicUsize::new(0);
+            let cancelled=AtomicUsize::new(0);
+            let published=AtomicUsize::new(0);
+            let expected=std::array::from_fn::<_,17,_>(|_|AtomicBool::new(false));
+            thread::scope(|s|{
+                for id in 0..2 {
+                    let (p,go,accepted,cancelled,published,expected)=(&p,&go,&accepted,&cancelled,&published,&expected);
+                    s.spawn(move || {
+                        while !go.load(Ordering::Acquire) {thread::yield_now();}
+                        for i in 0..8 {
+                            if let Some(t)=p.reserve().unwrap(){
+                                accepted.fetch_add(1,Ordering::Relaxed);
+                                if i%2==0 {
+                                    assert!(p.cancel(&t).unwrap());
+                                    cancelled.fetch_add(1,Ordering::Relaxed);
+                                } else {
+                                    let value=1+id*8+i;
+                                    assert!(p.complete(&t,value as u64).unwrap());
+                                    expected[value].store(true,Ordering::Relaxed);
+                                    published.fetch_add(1,Ordering::Relaxed);
+                                }
+                            }
+                        }
+                    });
+                }
+                s.spawn(||{while !go.load(Ordering::Acquire){thread::yield_now();}p.seal().unwrap();});
+                go.store(true,Ordering::Release);
+            });
+            assert!(!p.sealed_and_drained().unwrap());
+            assert!(p.reserve().unwrap().is_none());
+            assert!(p.complete(&anchor,0).unwrap());
+            expected[0].store(true,Ordering::Relaxed);
+            let mut seen=[false;17];
+            let mut received=0;
+            while p.run_one(Duration::ZERO, |v| {
+                let i=v as usize;
+                assert!(i<17 && expected[i].load(Ordering::Relaxed) && !seen[i]);
+                assert!(!p.sealed_and_drained().unwrap());
+                seen[i]=true;
+            }).unwrap()==Outcome::Ran {received+=1;}
+            assert_eq!(seen,expected.map(|b|b.into_inner()));
+            assert_eq!(received,published.load(Ordering::Relaxed)+1);
+            assert_eq!(accepted.load(Ordering::Relaxed),cancelled.load(Ordering::Relaxed)+published.load(Ordering::Relaxed));
+            assert!(p.sealed_and_drained().unwrap());
+            assert!(!p.cancel(&anchor).unwrap());
+            p.seal().unwrap();
+            assert!(p.sealed_and_drained().unwrap());
+        }
+    }
+}
+
+#[cfg(test)]
+mod coherent_snapshot_tests {
+    use super::*;
+    use std::sync::Barrier;
+    fn inv(s: ResourceSnapshot) {
+        assert!(s.running <= 1);
+        assert_eq!(s.capacity, s.free+s.reserved+s.ready+s.running+s.retired);
+        assert_eq!(s.drained,s.sealed && s.reserved+s.ready+s.running==0);
+    }
+    fn expect(p: &OwnerCompletionPump, credits: [usize;5], sealed: bool, drained: bool) {
+        let s=p.resource_snapshot().unwrap(); inv(s);
+        assert_eq!([s.free,s.reserved,s.ready,s.running,s.retired],credits);
+        assert_eq!((s.sealed,s.drained),(sealed,drained));
+    }
+    #[test]
+    fn coherent_snapshot_exhaustion_and_concurrent_samples() {
+        let p=OwnerCompletionPump::with_seed(2,u64::MAX,u64::MAX-1).unwrap();
+        expect(&p,[2,0,0,0,0],false,false);
+        let a=p.reserve().unwrap().unwrap();let b=p.reserve().unwrap().unwrap();
+        expect(&p,[0,2,0,0,0],false,false);
+        assert!(p.cancel(&a).unwrap());expect(&p,[0,1,0,0,1],false,false);
+        assert!(p.complete(&b,7).unwrap());expect(&p,[0,0,1,0,1],false,false);
+        p.seal().unwrap();expect(&p,[0,0,1,0,1],true,false);
+        assert_eq!(p.run_one(Duration::ZERO,|v|{assert_eq!(v,7);expect(&p,[0,0,0,1,1],true,false);}).unwrap(),Outcome::Ran);
+        expect(&p,[0,0,0,0,2],true,true);
+        let exhausted=OwnerCompletionPump::with_seed(2,u64::MAX,u64::MAX).unwrap();
+        expect(&exhausted,[0,0,0,0,2],false,false);
+        for _ in 0..32 {
+            let q=OwnerCompletionPump::new(8).unwrap();let anchor=q.reserve().unwrap().unwrap();
+            let start=Barrier::new(3);
+            thread::scope(|s|{
+                for _ in 0..2 {
+                    s.spawn(||{
+                        start.wait();
+                        for _ in 0..1024 {
+                            if let Some(t)=q.reserve().unwrap(){assert!(q.cancel(&t).unwrap());}
+                            inv(q.resource_snapshot().unwrap());
+                        }
+                    });
+                }
+                start.wait();
+                for i in 0..1024 {
+                    if i==512 {q.seal().unwrap();}
+                    let sample=q.resource_snapshot().unwrap();inv(sample);
+                    assert!(!sample.drained && sample.reserved>=1);
+                }
+            });
+            expect(&q,[7,1,0,0,0],true,false);
+            assert!(q.complete(&anchor,1).unwrap());
+            assert_eq!(q.run_one(Duration::ZERO,|_|expect(&q,[7,0,0,1,0],true,false)).unwrap(),Outcome::Ran);
+            expect(&q,[8,0,0,0,0],true,true);
+        }
+        println!("RUST_SNAPSHOT_PASS samples=98304 rounds=32");
+    }
 }

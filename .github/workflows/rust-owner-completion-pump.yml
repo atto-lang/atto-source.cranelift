@@ -21,7 +21,7 @@ jobs:
         run: |
           set -eu
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
-          test "$(git hash-object src/owner_completion_pump.rs)" = 60e81e6a1b6c39633f447bf2da124e3aa8725a86
+          test "$(git hash-object src/owner_completion_pump.rs)" = 16d1c656a3fd9b7b829e6af540bf9cca1fb16bfe
           rustc --version
           rustc --edition=2021 -D warnings --test src/owner_completion_pump.rs -o /tmp/atto-pump-debug
           timeout 45 /tmp/atto-pump-debug

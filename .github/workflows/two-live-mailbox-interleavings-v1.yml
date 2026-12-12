@@ -1,0 +1,27 @@
+name: Two live ADT mailbox interleavings (HOST_ONLY)
+on:
+  pull_request:
+    paths:
+      - 'src/actor_adt_mailbox_v1.rs'
+      - 'src/actor_adt_data_wire_v1.rs'
+      - 'verification/two-live-mailbox-interleavings-v1.rs'
+      - '.github/workflows/two-live-mailbox-interleavings-v1.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          rustc --version
+          rustc --edition=2024 --test -C opt-level=2 -C overflow-checks=yes verification/two-live-mailbox-interleavings-v1.rs -o "$RUNNER_TEMP/mailbox"
+          "$RUNNER_TEMP/mailbox" --nocapture | tee "$RUNNER_TEMP/result"
+          grep -Fx 'TWO_LIVE_MAILBOX_PASS|histories=25740|steps=411840|peerLiveClose=25740|peerLiveAbort=21690|foreignLive=25740|guest=no' "$RUNNER_TEMP/result"

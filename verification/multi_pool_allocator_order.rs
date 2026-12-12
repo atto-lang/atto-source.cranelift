@@ -107,3 +107,49 @@ fn actual_allocator_observes_charge_until_last_free(){
     assert_eq!((cases,successful,rollbacks,frees),(756,432,324,810));
     println!("ALLOCATOR_ORDER_PASS cases={cases} success={successful} rollback={rollbacks} observed_frees={frees}");
 }
+
+#[test]
+fn restricted_array_allocation_and_publication_failure() {
+    let mut failures=0; let mut retries=0;
+    for budget in 8..=248 {
+        let l=L::new([248,8,0]);
+        let mut peer=ScopedAllocation::new(&l,[None,Some(8),None]).unwrap();
+        peer.data_mut(1).unwrap()[0]=91;
+        for fail in 1..=2 {
+            let guard=Armed::start(&l,[248,8,0],if fail==1{1}else{0});
+            let result=ScopedAllocation::new(&l,[Some(248),None,None]);
+            let rejected=match result {
+                Err(AllocationError::BackingUnavailable)=>fail==1,
+                Err(_)=>false,
+                Ok(mut scope)=>{
+                    // Actual native backing exists, but the caller declines
+                    // publication. Drop must settle the charge before retry.
+                    scope.data_mut(0).unwrap()[budget-1]=17;
+                    drop(scope);
+                    fail==2
+                }
+            };
+            let measured=guard.stop();
+            assert!(rejected&&!measured.bad);
+            assert_eq!((measured.attempts,measured.allocs,measured.frees,measured.bytes),
+                       (1,fail-1,fail-1,0));
+            assert_eq!(l.used(),Ok([0,8,0]));
+            assert_eq!(peer.data(1).unwrap()[0],91);
+            failures+=1;
+            {
+                let mut retry=ScopedAllocation::new(&l,[Some(248),None,None]).unwrap();
+                assert_eq!(l.used(),Ok([248,8,0]));
+                assert!(retry.data(0).unwrap().iter().all(|x|*x==0));
+                retry.data_mut(0).unwrap()[budget-1]=42;
+                assert_eq!(retry.data(0).unwrap()[budget-1],42);
+            }
+            retries+=1;
+            assert_eq!(l.used(),Ok([0,8,0]));
+            assert_eq!(peer.data(1).unwrap()[0],91);
+        }
+        drop(peer);
+        assert_eq!(l.used(),Ok([0;3]));
+    }
+    assert_eq!((failures,retries),(482,482));
+    println!("SCOPED_ARRAY_FAILURE_PASS faults={failures} retries={retries}");
+}

@@ -1,0 +1,26 @@
+define protocol FileSession
+as
+    initial Unopened
+    state Unopened as
+        on OpenFile -> Opened replies OpenResult
+    end
+    state Opened as
+        on ReadFile -> Opened replies ReadResult
+        on CloseFile -> Closed replies CloseResult
+    end
+    terminal state Closed
+end
+define actor FileServer implements FileSession as end
+pub fnc main(): int {
+    val unopened = await spawn FileServer();
+    val opening = unopened.call(OpenFile());
+    val (opened_result: OpenResult, opened) = await opening?;
+    val reading = opened.call(ReadFile());
+    val (first: ReadResult, after_read) = await reading?;
+    val reading_again = after_read.call(ReadFile());
+    val (second: ReadResult, after_second_read) = await reading_again?;
+    val closing = after_second_read.call(CloseFile());
+    val (closed_result: CloseResult, closed) = await closing?;
+    closed.complete_protocol();
+    return 0;
+}
