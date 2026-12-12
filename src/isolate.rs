@@ -2,6 +2,7 @@
 //! This is NOT machine-code sandboxing and does not admit untrusted guests.
 //! Untrusted JIT requires independently proven isolation, quotas and interruption.
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -27,8 +28,18 @@ pub struct ActorTicket {
     isolate: IsolateHandle,
     id: u64,
     epoch: u64,
-    authority: Arc<()>,
+    settled: Arc<AtomicBool>,
 }
+/// Read-only completion of the exact STOP request. An old receipt stays
+/// bound to its original incarnation even after its numeric ID is reused.
+pub struct ActorStopReceipt(Arc<AtomicBool>);
+
+impl ActorStopReceipt {
+    pub fn is_settled(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
 pub struct ResourcePin {
     isolate: IsolateHandle,
     actor: ActorTicket,
@@ -45,13 +56,21 @@ pub struct Snapshot {
 }
 struct ActorState {
     epoch: u64,
-    authority: Arc<()>,
+    settled: Arc<AtomicBool>,
     pins: usize,
+    stopping: bool,
+}
+#[derive(Clone, Copy)]
+enum PinPhase {
+    Pending,
+    Ready(i64),
+    Claimed,
 }
 struct PinState {
     actor_id: u64,
     actor_epoch: u64,
     authority: Arc<()>,
+    phase: PinPhase,
 }
 struct Tenant {
     phase: Phase,
@@ -93,11 +112,58 @@ fn check_actor<'a>(s: &'a Tenant, h: &ActorTicket) -> Result<&'a ActorState, &'s
         return Err("foreign actor");
     }
     let actor = s.actors.get(&h.id).ok_or("stale actor")?;
-    if actor.epoch != h.epoch || !Arc::ptr_eq(&actor.authority, &h.authority) {
+    if actor.epoch != h.epoch || !Arc::ptr_eq(&actor.settled, &h.settled) {
         return Err("stale actor incarnation");
     }
     Ok(actor)
 }
+impl Tenant {
+    fn check_pin(
+        &mut self,
+        actor: &ActorTicket,
+        pin: &ResourcePin,
+    ) -> Result<&mut PinState, &'static str> {
+        check_actor(self, actor)?;
+        if !Arc::ptr_eq(&pin.isolate.authority, &self.authority)
+            || !Arc::ptr_eq(&pin.actor.settled, &actor.settled)
+        {
+            return Err("foreign pin");
+        }
+        let state = self.pins.get_mut(&pin.id).ok_or("stale pin")?;
+        if state.actor_id != actor.id
+            || state.actor_epoch != actor.epoch
+            || !Arc::ptr_eq(&state.authority, &pin.authority)
+        {
+            return Err("foreign pin");
+        }
+        Ok(state)
+    }
+
+    fn release_pin(
+        &mut self,
+        actor: &ActorTicket,
+        pin: &ResourcePin,
+        claimed: bool,
+    ) -> Result<(), &'static str> {
+        let state = self.check_pin(actor, pin)?;
+        if matches!(state.phase, PinPhase::Claimed) != claimed {
+            return Err("pin belongs to a different physical owner");
+        }
+        self.pins.remove(&pin.id);
+        let entry = self.actors.get_mut(&actor.id).expect("validated actor");
+        entry.pins -= 1;
+        if entry.stopping && entry.pins == 0 {
+            self.finish_actor(actor.id);
+        }
+        Ok(())
+    }
+
+    fn finish_actor(&mut self, id: u64) {
+        let actor = self.actors.remove(&id).expect("validated actor");
+        actor.settled.store(true, Ordering::Release);
+    }
+}
+
 pub struct OresVM {
     inner: Mutex<Inner>,
 }
@@ -208,20 +274,21 @@ impl OresVM {
             .next_actor_epoch
             .checked_add(1)
             .ok_or("actor epochs exhausted")?;
-        let authority = Arc::new(());
+        let settled = Arc::new(AtomicBool::new(false));
         s.actors.insert(
             id,
             ActorState {
                 epoch,
-                authority: authority.clone(),
+                settled: Arc::clone(&settled),
                 pins: 0,
+                stopping: false,
             },
         );
         Ok(ActorTicket {
             isolate: h.clone(),
             id,
             epoch,
-            authority,
+            settled,
         })
     }
     pub fn pin_operation(
@@ -231,8 +298,8 @@ impl OresVM {
     ) -> Result<ResourcePin, &'static str> {
         let mut g = self.inner.lock().map_err(|_| "poisoned host")?;
         let s = g.check_mut(h)?;
-        check_actor(s, actor)?;
-        if s.phase != Phase::Running || s.pins.len() >= s.max_pins {
+        let entry = check_actor(s, actor)?;
+        if s.phase != Phase::Running || entry.stopping || s.pins.len() >= s.max_pins {
             return Err("pin denied");
         }
         let id = s.next_pin;
@@ -244,6 +311,7 @@ impl OresVM {
                 actor_id: actor.id,
                 actor_epoch: actor.epoch,
                 authority: authority.clone(),
+                phase: PinPhase::Pending,
             },
         );
         s.actors.get_mut(&actor.id).expect("validated actor").pins += 1;
@@ -263,22 +331,78 @@ impl OresVM {
     ) -> Result<(), &'static str> {
         let mut g = self.inner.lock().map_err(|_| "poisoned host")?;
         let s = g.check_mut(h)?;
-        check_actor(s, actor)?;
-        if !Arc::ptr_eq(&pin.isolate.authority, &h.authority)
-            || !Arc::ptr_eq(&pin.actor.authority, &actor.authority)
-        {
-            return Err("foreign pin");
+        s.release_pin(actor, pin, false)
+    }
+
+    /// Publish one scalar wait outcome after the operation can hand off the
+    /// pin. A physical owner that still needs access retains its own pin.
+    /// If STOP revokes delivery, the host explicitly settles the unused
+    /// pin. Publication grants no turn.
+    pub fn publish_actor_completion(
+        &self,
+        h: &IsolateHandle,
+        actor: &ActorTicket,
+        pin: &ResourcePin,
+        value: i64,
+    ) -> Result<(), &'static str> {
+        let mut g = self.inner.lock().map_err(|_| "poisoned host")?;
+        let s = g.check_mut(h)?;
+        if s.phase != Phase::Running || check_actor(s, actor)?.stopping {
+            return Err("actor completion admission closed");
         }
-        let v = s.pins.get(&pin.id).ok_or("stale pin")?;
-        if v.actor_id != actor.id
-            || v.actor_epoch != actor.epoch
-            || !Arc::ptr_eq(&v.authority, &pin.authority)
-        {
-            return Err("foreign pin");
+        let state = s.check_pin(actor, pin)?;
+        if !matches!(state.phase, PinPhase::Pending) {
+            return Err("operation already published");
         }
-        s.pins.remove(&pin.id);
-        s.actors.get_mut(&actor.id).expect("validated actor").pins -= 1;
+        state.phase = PinPhase::Ready(value);
         Ok(())
+    }
+
+    /// Called by the trusted owner carrier. Claim races STOP under the VM
+    /// gate. A claimed callback owns the pin until it returns or unwinds.
+    pub fn invoke_actor_completion<T>(
+        &self,
+        h: &IsolateHandle,
+        actor: &ActorTicket,
+        pin: &ResourcePin,
+        run: impl FnOnce(i64) -> T,
+    ) -> Result<T, &'static str> {
+        struct Claim<'a> {
+            vm: &'a OresVM,
+            tenant: &'a IsolateHandle,
+            actor: &'a ActorTicket,
+            pin: &'a ResourcePin,
+        }
+        impl Drop for Claim<'_> {
+            fn drop(&mut self) {
+                if let Ok(mut g) = self.vm.inner.lock()
+                    && let Ok(s) = g.check_mut(self.tenant)
+                {
+                    let _ = s.release_pin(self.actor, self.pin, true);
+                }
+            }
+        }
+
+        let value = {
+            let mut g = self.inner.lock().map_err(|_| "poisoned host")?;
+            let s = g.check_mut(h)?;
+            if s.phase != Phase::Running || check_actor(s, actor)?.stopping {
+                return Err("actor completion admission closed");
+            }
+            let state = s.check_pin(actor, pin)?;
+            let PinPhase::Ready(value) = state.phase else {
+                return Err("operation is not ready");
+            };
+            state.phase = PinPhase::Claimed;
+            value
+        };
+        let _claim = Claim {
+            vm: self,
+            tenant: h,
+            actor,
+            pin,
+        };
+        Ok(run(value))
     }
     // Trusted scalar bridge into REAL compiled Cranelift code. The host
     // loads/stores tenant scalar state; generated native code receives only
@@ -376,8 +500,25 @@ impl OresVM {
         if check_actor(s, actor)?.pins != 0 {
             return Err("actor has native pins");
         }
-        s.actors.remove(&actor.id);
+        s.finish_actor(actor.id);
         Ok(())
+    }
+    /// Seal this actor's completion admission. Its identity and credits
+    /// remain registered until all claimed and external owners settle.
+    pub fn stop_actor(
+        &self,
+        h: &IsolateHandle,
+        actor: &ActorTicket,
+    ) -> Result<ActorStopReceipt, &'static str> {
+        let mut g = self.inner.lock().map_err(|_| "poisoned host")?;
+        let s = g.check_mut(h)?;
+        check_actor(s, actor)?;
+        let entry = s.actors.get_mut(&actor.id).expect("validated actor");
+        entry.stopping = true;
+        if entry.pins == 0 {
+            s.finish_actor(actor.id);
+        }
+        Ok(ActorStopReceipt(Arc::clone(&actor.settled)))
     }
     pub fn begin_shutdown(&self, h: &IsolateHandle) -> Result<(), &'static str> {
         let mut g = self.inner.lock().map_err(|_| "poisoned host")?;
@@ -526,6 +667,59 @@ mod tests {
         vm.begin_shutdown(&b).unwrap();
         vm.complete_shutdown(&b).unwrap();
         vm.destroy(&b).unwrap();
+    }
+
+    #[test]
+    fn claimed_actor_completion_stays_pinned_during_stop_and_unwind() {
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+        use std::sync::mpsc::channel;
+        use std::thread;
+        use std::time::Duration;
+
+        let vm = OresVM::new(1).unwrap();
+        let tenant = vm.create_isolate("claimed", 1, 1).unwrap();
+        vm.start(&tenant).unwrap();
+        let actor = vm.register_actor(&tenant, 1).unwrap();
+        let pin = vm.pin_operation(&tenant, &actor).unwrap();
+        assert!(
+            vm.invoke_actor_completion(&tenant, &actor, &pin, |_| ())
+                .is_err()
+        );
+        vm.publish_actor_completion(&tenant, &actor, &pin, 41)
+            .unwrap();
+        assert!(
+            vm.publish_actor_completion(&tenant, &actor, &pin, 7)
+                .is_err()
+        );
+        let (entered, claimed) = channel();
+        let (release, resume) = channel();
+        let timeout = Duration::from_secs(5);
+        thread::scope(|scope| {
+            let (vm, tenant, actor, pin) = (&vm, &tenant, &actor, &pin);
+            let worker = scope.spawn(move || {
+                catch_unwind(AssertUnwindSafe(|| {
+                    let _ = vm.invoke_actor_completion(tenant, actor, pin, |v| {
+                        entered.send(v).unwrap();
+                        resume.recv_timeout(timeout).unwrap();
+                        panic!("callback unwinds");
+                    });
+                }))
+                .is_err()
+            });
+            assert_eq!(claimed.recv_timeout(timeout).unwrap(), 41);
+            let receipt = vm.stop_actor(tenant, actor).unwrap();
+            assert!(!receipt.is_settled());
+            assert!(vm.retire_operation(tenant, actor, pin).is_err());
+            assert!(
+                vm.invoke_actor_completion(tenant, actor, pin, |_| ())
+                    .is_err()
+            );
+            assert_eq!(vm.snapshot(tenant).unwrap().active_pins, 1);
+            release.send(()).unwrap();
+            assert!(worker.join().unwrap());
+            assert!(receipt.is_settled());
+            assert_eq!(vm.snapshot(tenant).unwrap().active_pins, 0);
+        });
     }
 }
 
