@@ -24,13 +24,19 @@ const COUNT:usize=10000;
 fn route(id:usize,producers:usize,shards:usize,skew:bool)->usize{
     if skew&&id<producers*3/4{0}else{id%shards.max(1)}
 }
-fn bench(producers:usize,shards:usize,skew:bool,weighted:bool){
+fn bench(producers:usize,shards:usize,skew:bool,mode:&str){
     let capacity=64;
     let mut weights=vec![0u32;shards];
     for id in 0..producers{weights[route(id,producers,shards,skew)]+=1;}
-    let caps=if weighted{sharded::weighted_capacities(capacity,&weights).unwrap()}else{vec![capacity/shards;shards]};
+    let caps=sharded::weighted_capacities(capacity,&weights).unwrap();
     let hot_cap=caps[0];
     let p=ShardedOwnerCompletion::new(&caps).unwrap();
+    let mut limits:Vec<usize>=caps.iter().map(|&c|if mode=="full"{c}else{c.min(4)}).collect();
+    for (k,&limit) in limits.iter().enumerate(){assert!(p.set_admission_limit(k,limit).unwrap());}
+    let mut sample_count=vec![0usize;shards];
+    let mut sample_sum=vec![0u128;shards];
+    let mut changes=0usize;let mut max_sampled_live=0usize;
+    let mut selected=0usize;
     let barrier=Barrier::new(producers+1);
     let epoch=Instant::now();
     let ticks=||u64::try_from(epoch.elapsed().as_nanos()).unwrap();
@@ -80,8 +86,21 @@ fn bench(producers:usize,shards:usize,skew:bool,weighted:bool){
                 let id=(v>>32) as usize;let seq=(v as u32) as usize;
                 assert_eq!(seen[id],seq);seen[id]+=1;
                 let t=stamps[id*COUNT+seq].load(Ordering::Acquire);
-                assert!(t>0);latency[i]=ticks().checked_sub(t).unwrap();
+                assert!(t>0);latency[i]=ticks().checked_sub(t).unwrap();selected=route(id,producers,shards,skew);
             }).unwrap(),Outcome::Ran);
+            let k=selected;
+            sample_count[k]+=1;sample_sum[k]+=u128::from(latency[i]);
+            if sample_count[k]==256{
+                let (physical,old,live,_)=p.admission_snapshot(k).unwrap();
+                assert_eq!(old,limits[k]);assert_eq!(physical,caps[k]);
+                max_sampled_live=max_sampled_live.max(live);
+                let mean=sample_sum[k]/256;
+                if mode=="adaptive"{
+                    let next=if mean>20_000{(old/2).max(1)}else if mean<10_000{(old+1).min(physical)}else{old};
+                    if next!=old{assert!(p.set_admission_limit(k,next).unwrap());limits[k]=next;changes+=1;}
+                }
+                sample_count[k]=0;sample_sum[k]=0;
+            }
         }
         barrier.wait();
         elapsed=start.elapsed().as_nanos();
@@ -94,13 +113,14 @@ fn bench(producers:usize,shards:usize,skew:bool,weighted:bool){
     latency.sort_unstable();
     let pctl=|q:usize|latency[(latency.len()*q).div_ceil(100)-1];
     let rejected:u64=retries.iter().map(|r|r.load(Ordering::Relaxed)).sum();
-    println!("WEIGHTED_BENCH weighted={weighted} skew={skew} shards={shards} hot_cap={hot_cap} producers={producers} capacity={capacity} completions={} elapsed_ns={elapsed} retry_attempts={rejected} p50_ns={} p95_ns={} p99_ns={} allocator_calls={allocations}",producers*COUNT,pctl(50),pctl(95),pctl(99));
+    println!("LIMIT_BENCH mode={mode} skew={skew} shards={shards} hot_cap={hot_cap} hot_final={} changes={changes} max_sampled_live={max_sampled_live} producers={producers} capacity={capacity} completions={} elapsed_ns={elapsed} retry_attempts={rejected} p50_ns={} p95_ns={} p99_ns={} allocator_calls={allocations}",limits[0],producers*COUNT,pctl(50),pctl(95),pctl(99));
     assert_eq!(allocations,0,"warmed global allocator entry calls");
 }
 fn main(){
     let before=CALLS.load(Ordering::Relaxed);
     let control=black_box(Box::new(black_box(123u64)));
     assert_eq!(*control,123);assert!(CALLS.load(Ordering::Relaxed)>before);drop(control);
-    for skew in [false,true]{for shards in [4,8,16,32,64]{for weighted in [false,true]{bench(16,shards,skew,weighted);}}}
-    println!("WEIGHTED_BENCH_PASS cases=20 completions=3200000 allocator_control=1");
+    let modes=if std::env::var("ATTO_REVERSE").as_deref()==Ok("1"){["adaptive","fixed","full"]}else{["full","fixed","adaptive"]};
+    for skew in [false,true]{for shards in [8,16,32]{for mode in modes{bench(16,shards,skew,mode);}}}
+    println!("LIMIT_BENCH_PASS cases=18 completions=2880000 allocator_control=1");
 }

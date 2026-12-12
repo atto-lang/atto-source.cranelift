@@ -26,6 +26,7 @@ struct State {
     tail: usize,
     queued: usize,
     live: usize,
+    admission_limit: usize,
     active: bool,
     sealed: bool,
     generation_limit: u64,
@@ -77,12 +78,12 @@ impl OwnerCompletionPump {
         let slots = (0..capacity).map(|_| Slot { generation: initial_generation, value: 0, phase: Phase::Free }).collect();
         Ok(Self { owner: thread::current().id(), identity: Arc::new(()),
             state: Mutex::new(State { slots, free, ready: vec![0; capacity],
-                head: 0, tail: 0, queued: 0, live: 0, active: false,
+                head: 0, tail: 0, queued: 0, live: 0, admission_limit: capacity, active: false,
                 sealed: false, generation_limit }), changed: Condvar::new() })
     }
     pub fn reserve(&self) -> Result<Option<Ticket>, Error> {
         let mut s = self.state.lock().map_err(|_| Error::Poisoned)?;
-        if s.sealed { return Ok(None); }
+        if s.sealed || s.live >= s.admission_limit { return Ok(None); }
         let Some(i) = s.free.pop() else { return Ok(None); };
         let slot = &mut s.slots[i];
         slot.generation += 1;
@@ -90,6 +91,19 @@ impl OwnerCompletionPump {
         let generation = slot.generation;
         s.live += 1;
         Ok(Some(Ticket { identity: self.identity.clone(), slot: i, generation }))
+    }
+    // Owner-only logical limit. Shrinking below current debt is legal:
+    // existing tickets survive; new reservations wait for debt to fall.
+    pub(crate) fn set_admission_limit(&self,limit:usize)->Result<bool,Error>{
+        if thread::current().id()!=self.owner{return Ok(false);}
+        let mut s=self.state.lock().map_err(|_|Error::Poisoned)?;
+        if limit==0||limit>s.slots.len(){return Err(Error::InvalidCapacity);}
+        if s.sealed{return Ok(false);}
+        s.admission_limit=limit;Ok(true)
+    }
+    pub(crate) fn admission_snapshot(&self)->Result<(usize,usize,usize,usize),Error>{
+        let s=self.state.lock().map_err(|_|Error::Poisoned)?;
+        Ok((s.slots.len(),s.admission_limit,s.live,s.queued))
     }
     pub fn complete(&self, ticket: &Ticket, value: u64) -> Result<bool, Error> {
         self.complete_with_hint(ticket,value,None).map(|(accepted,_)|accepted)

@@ -28,13 +28,14 @@ jobs:
           for opt in 0 3; do
             rustc --edition=2021 --test -D warnings -C opt-level="$opt" src/sharded_owner_completion.rs -o "$RUNNER_TEMP/tests-$opt"
             timeout 90 "$RUNNER_TEMP/tests-$opt" --nocapture | tee "$RUNNER_TEMP/result"
-            grep -F '14 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/result"
+            grep -F '15 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/result"
+            grep -Fx 'LOGICAL_ADMISSION_PASS' "$RUNNER_TEMP/result"
             grep -Fx 'SHARDED_OWNER_PASS completions=8000 producers=8 shards=4' "$RUNNER_TEMP/result"
             grep -Fx 'ATTO_OWNER_TRACE_V1_PASS decisions=65536 digest=58e4eb32c7fc0937' "$RUNNER_TEMP/result"
           done
           rustc --edition=2021 -D warnings -C opt-level=3 verification/sharded-owner-completion-benchmark.rs -o "$RUNNER_TEMP/bench"
           for run in 1 2 3; do
-            timeout 180 "$RUNNER_TEMP/bench" | tee "$RUNNER_TEMP/result"
-            grep -Fx 'WEIGHTED_BENCH_PASS cases=20 completions=3200000 allocator_control=1' "$RUNNER_TEMP/result"
+            ATTO_REVERSE="$((run % 2))" timeout 180 "$RUNNER_TEMP/bench" | tee "$RUNNER_TEMP/result"
+            grep -Fx 'LIMIT_BENCH_PASS cases=18 completions=2880000 allocator_control=1' "$RUNNER_TEMP/result"
           done
           git diff --exit-code HEAD --
