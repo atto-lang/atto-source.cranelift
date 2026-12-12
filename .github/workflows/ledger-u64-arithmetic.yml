@@ -1,0 +1,57 @@
+name: Ledger uint64 arithmetic proof
+on:
+  pull_request:
+    paths: ['formal/ledger-u64-arithmetic.smt2','.github/workflows/ledger-u64-arithmetic.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact head and fixed-width arithmetic
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/ledger-u64-arithmetic.smt2)" = 138c86541d92168e44c61f8d389ed60d27a37f9c
+          git init -q "$RUNNER_TEMP/provider"
+          GIT_TERMINAL_PROMPT=0 git -C "$RUNNER_TEMP/provider" -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.llvm.git 79405d71bbc004951b8c7444d5b81aad8df67924
+          git -C "$RUNNER_TEMP/provider" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/provider" rev-parse HEAD)" = 79405d71bbc004951b8c7444d5b81aad8df67924
+          git -C "$RUNNER_TEMP/provider" log -1 --format='PROVIDER_HEAD_TREE %H %T'
+          test "$(git hash-object --no-filters "$RUNNER_TEMP/provider/src/main/cpp/oreslang/runtime/MultiPoolReservationLedgerV1.hpp")" = 88677b213ef1f0fde8b7924d93df7208a49593d5
+          sudo apt-get update
+          sudo apt-get install -y z3
+          z3 --version
+          python3 - <<'PY'
+          import subprocess
+          from pathlib import Path
+          s=Path('formal/ledger-u64-arithmetic.smt2').read_text()
+          def solve(t):
+              p=subprocess.run(['z3','-in'],input=t,text=True,capture_output=True,check=True,timeout=30)
+              assert not p.stderr,p.stderr
+              out=p.stdout.split()
+              assert len(out)==13 and all(x in ('sat','unsat') for x in out),out
+              return out
+          assert solve(s)==['unsat']*9+['sat']*4
+          mutants=[
+              ('missing-capacity','(bvule amount (bvsub cap used))','true',1),
+              ('refund-wrong-charge','(bvsub used charge) used)))','(bvsub used request) used)))',2),
+              ('missing-refund-zero','(ite refund z charge)','charge',3),
+              ('retired-reuse','(not live) (bvult gen max)','(not live)',4),
+              ('charge-on-absent','(ite present request z)','request',7),
+              ('reject-mutates','(ite refund (bvadd gen one) gen)','(bvadd gen one)',8)]
+          for name,old,new,i in mutants:
+              assert s.count(old)==1,name
+              assert solve(s.replace(old,new))[i]=='sat',name
+              print('LEDGER_BV64_MUTANT_DETECTED',name)
+          print('LEDGER_BV64_PASS unsat=9 sat=4 mutants=6')
+          PY
