@@ -42,4 +42,9 @@ negative overlapping_writers E0499 'fn main() { let (mut a,r)=owner(); let l=a.w
 negative owner_drop_while_read E0505 'fn main() { let (a,r)=owner(); let l=a.read_lease(r,0).unwrap(); drop(a); let _=l.read(); }'
 negative escaping_local_lease E0515 "fn escape() -> owner_proof::owner_storage_v1::ReadLease<'static> { let (a,r)=owner(); a.read_lease(r,0).unwrap() } fn main() {}"
 negative cross_thread_lease E0277 'fn main() { let (a,r)=owner(); let l=a.read_lease(r,0).unwrap(); std::thread::scope(|s| { s.spawn(move || l.read()); }); }'
-echo OWNER_STORAGE_BORROW_CHECK_PASS positive=1 negative=6
+negative zeroed_append_while_read E0502 'fn main() { let (mut a,r)=owner(); let l=a.read_lease(r,0).unwrap(); let _=a.append_zeroed_row(2,1); let _=l.read(); }'
+negative finish_scope_while_read E0505 'fn main() { let (mut a,r)=owner(); let (scope,c)=a.open_scope(); let l=scope.read_lease(r,0).unwrap(); c.cancel(); scope.finish(); let _=l.read(); }'
+negative cross_thread_scope E0277 'fn main() { let (mut a,_)=owner(); let (scope,_)=a.open_scope(); std::thread::scope(|s| { s.spawn(move || scope.finish()); }); }'
+negative finish_parent_while_child E0505 'fn main() { let (mut a,r)=owner(); let (mut parent,_)=a.open_scope(); let (child,_)=parent.open_child().unwrap(); parent.finish(); let _=child.read_lease(r,0); }'
+negative parent_access_while_child E0502 'fn main() { let (mut a,r)=owner(); let (mut parent,_)=a.open_scope(); let (child,_)=parent.open_child().unwrap(); let _=parent.read_lease(r,0); child.finish(); }'
+echo OWNER_STORAGE_BORROW_CHECK_PASS positive=1 negative=11

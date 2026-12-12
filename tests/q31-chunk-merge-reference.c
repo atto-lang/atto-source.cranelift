@@ -47,10 +47,28 @@ static void check_merge(struct acc a, struct acc b) {
     }
     ++checks;
 }
+static void check_pair_matrix(const struct acc *rows, size_t len) {
+    unsigned long long pairs=0, rejected=0, aliases=0;
+    const struct acc sentinel={INT64_MIN,INT64_MAX,-1};
+    for(size_t i=0;i<len;++i) for(size_t j=0;j<len;++j) {
+        const struct acc a=rows[i], b=rows[j];
+        const int ok=oracle_valid(a)&&oracle_valid(b)&&a.n+b.n<=MAX_COUNT;
+        struct acc expected=sentinel, out=sentinel, left=a, right=b;
+        if(ok) expected=from(exact(a)+exact(b),a.n+b.n);
+        require(merge(a,b,&out)==ok && eq(out,expected));
+        require(merge(left,b,&left)==ok && eq(left,ok?expected:a));
+        require(merge(a,right,&right)==ok && eq(right,ok?expected:b));
+        ++pairs;
+        if(!ok) ++rejected;
+        aliases+=2;
+    }
+    printf("PASS pair_matrix=%llu pair_denials=%llu alias_checks=%llu\n",pairs,rejected,aliases);
+}
 static void check_admission(void) {
     const int64_t ns[] = {INT64_MIN,-1,0,1,2,32768,65535,65536,65537,INT64_MAX};
     const int64_t rs[] = {INT64_MIN,-1,0,1,B/2,B-1,B,INT64_MAX};
     const struct acc anchors[] = {{0,0,0},{0,0,1},{-B+1,0,1},{B,0,1},{0,B-1,1},{0,0,65536}};
+    struct acc rows[880];
     unsigned long long inputs=0;
     for (size_t i=0;i<sizeof(ns)/sizeof(*ns);++i) {
         int64_t n=ns[i], k=n>=0 && n<=MAX_COUNT ? n : 0;
@@ -60,7 +78,8 @@ static void check_admission(void) {
             for(size_t t=0;t<sizeof(rs)/sizeof(*rs);++t) {
                 struct acc a={hs[j],rs[t],n};
                 require(valid(a)==oracle_valid(a));
-                ++inputs;
+                require(inputs<sizeof(rows)/sizeof(*rows));
+                rows[inputs++]=a;
                 for(size_t p=0;p<sizeof(anchors)/sizeof(*anchors);++p) {
                     check_merge(a,anchors[p]);
                     check_merge(anchors[p],a);
@@ -69,6 +88,8 @@ static void check_admission(void) {
             }
     }
     printf("PASS inputs=%llu merge_checks=%llu denials=%llu\n",inputs,checks,denials);
+    require(inputs==sizeof(rows)/sizeof(*rows));
+    check_pair_matrix(rows,(size_t)inputs);
 }
 
 int main(void){uint64_t triples=0,denials=0;struct acc v[180];size_t len=0;const int64_t ns[]={0,1,2,32768,65535,65536};const int64_t low[]={0,1,B/2,B-2,B-1};

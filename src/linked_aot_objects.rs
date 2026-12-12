@@ -701,7 +701,6 @@ mod tests {
             "fnc f(int x): int { if false then return 1; fi val x = 42; return x; } pub fnc main(): int { return f(1); }",
             "pub fnc main(): int { if false then return 1; fi val x = x + 1; return x; }",
             "pub fnc main(): int { if false then return 1; fi val x = true; return 42; }",
-            "pub fnc main(): int { val a = 1; val b = 2; val c = 3; val d = 4; if false then return 1; fi val e = 42; return e; }",
             "pub fnc main(): int { if true then val x = 42; return x; fi return 1; }",
             "pub fnc main(): int { if false then return 1; fi val x = 1; set x = 42; return x; }",
         ] {
@@ -710,7 +709,25 @@ mod tests {
                 "unexpected admission: {source}"
             );
         }
-        println!("ORDERED_INT_BINDINGS_CHECKED_PASS native_executions=4 rejections=7");
+        // The linked function budget was intentionally expanded to 16 by #955.
+        // Exercise the old five-local rejection as a real native positive.
+        let formerly_rejected = "pub fnc main(): int { val a = 1; val b = 2; val c = 3; val d = 4; if false then return 1; fi val e = 42; return e; }";
+        run(&session.build(formerly_rejected, true).unwrap(), 42, 0);
+        // Pin the new boundary across a conditional return, not merely parsing.
+        for count in [16usize, 17] {
+            let mut source = String::from("pub fnc main(): int { ");
+            for i in 0..count - 1 {
+                source.push_str(&format!("val v{i} = 1; "));
+            }
+            source.push_str("if false then return 1; fi val last = 42; return last; }");
+            if count == 16 {
+                run(&session.build(&source, true).unwrap(), 42, 0);
+            } else {
+                let error = session.build(&source, true).err().expect("17 locals must be rejected");
+                assert!(error.contains("E_PIPE_LOCAL_LIMIT"), "{source}: {error}");
+            }
+        }
+        println!("ORDERED_INT_BINDINGS_CHECKED_PASS native_executions=6 rejections=7");
     }
 
     #[test]
@@ -862,7 +879,10 @@ mod tests {
             a.replace("flag ? 39 : 40", "flag ? 39 : missing()"),
         ] {
             assert!(session.build(&bad, false).is_err(), "{bad}");
-            assert_eq!(session.build(&b, false).unwrap().reused, 3);
+            let recovered = session.build(&b, false).unwrap();
+            assert_eq!((recovered.compiled, recovered.reused), (0, 3));
+            assert_eq!(recovered.objects, edit.objects);
+            run(&recovered, 43, 0);
         }
         for (body, expected, status) in [
             ("true ? 42 : 1/0", 42, 0),
@@ -873,14 +893,20 @@ mod tests {
             ("true ? false ? 1 : 42 : 2", 42, 0),
             ("1+2 eq 3 ? 40+2 : 1", 42, 0),
             ("(true ? 40 : 1) + 2", 42, 0),
+            ("false ? 1/0 : 42", 42, 0),
+            ("true ? 1/0 : 42", -99, 2),
+            ("false ? 9223372036854775807 + 1 : 42", 42, 0),
+            ("true ? 9223372036854775807 + 1 : 42", -99, 1),
         ] {
             let source = format!("pub fnc main():int{{return {body};}}");
             let result = session
                 .build(&source, true)
                 .unwrap_or_else(|e| panic!("{body}: {e}"));
+            // Checked native failures preserve the caller output sentinel.
+            println!("TERNARY_CASE {body} expected={expected} status={status}");
             run(&result, expected, status);
         }
-        println!("CLIF_TERNARY_INCREMENTAL_PASS guests=42/43 lazy=8 negatives=6");
+        println!("CLIF_TERNARY_INCREMENTAL_PASS guests=42/43 lazy=12 negatives=6");
     }
 
     #[test]

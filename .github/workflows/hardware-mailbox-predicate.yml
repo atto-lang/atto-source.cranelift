@@ -1,0 +1,31 @@
+name: Hardware mailbox scalar predicates (Cranelift native JIT)
+on:
+  push:
+    branches: [parity/hardware-mailbox-cranelift-20261210]
+  pull_request:
+    paths:
+      - tests/fixtures/hardware-mailbox-predicate-v1.json
+      - tests/hardware-mailbox-predicate-jit.mjs
+      - .github/workflows/hardware-mailbox-predicate.yml
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exact source and native JIT matrix
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          rustc --version
+          cargo build --locked --bin orescranelift
+          ATTO_CRANELIFT=target/debug/orescranelift node tests/hardware-mailbox-predicate-jit.mjs
+          git diff --exit-code HEAD --
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'
