@@ -42,6 +42,13 @@ impl State {
         self.live -= 1;
     }
 }
+/// Coherent diagnostic credits, not admission or physical I/O authority.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResourceSnapshot {
+    pub capacity: usize, pub free: usize, pub reserved: usize,
+    pub ready: usize, pub running: usize, pub retired: usize,
+    pub sealed: bool, pub drained: bool,
+}
 pub struct OwnerCompletionPump {
     owner: ThreadId,
     identity: Arc<()>,
@@ -126,6 +133,16 @@ impl OwnerCompletionPump {
     pub fn sealed_and_drained(&self) -> Result<bool, Error> {
         let s = self.state.lock().map_err(|_| Error::Poisoned)?;
         Ok(s.sealed && s.live == 0 && !s.active)
+    }
+    pub fn resource_snapshot(&self) -> Result<ResourceSnapshot, Error> {
+        let s = self.state.lock().map_err(|_| Error::Poisoned)?;
+        let running = usize::from(s.active);
+        Ok(ResourceSnapshot {
+            capacity: s.slots.len(), free: s.free.len(),
+            reserved: s.live - s.queued - running, ready: s.queued, running,
+            retired: s.slots.len() - s.free.len() - s.live,
+            sealed: s.sealed, drained: s.sealed && s.live == 0 && !s.active,
+        })
     }
     // Advisory owner-only availability, not an execution lease.
     pub fn can_dispatch_here(&self) -> Result<bool, Error> {
@@ -453,5 +470,61 @@ mod seal_parity_tests {
             p.seal().unwrap();
             assert!(p.sealed_and_drained().unwrap());
         }
+    }
+}
+
+#[cfg(test)]
+mod coherent_snapshot_tests {
+    use super::*;
+    use std::sync::Barrier;
+    fn inv(s: ResourceSnapshot) {
+        assert!(s.running <= 1);
+        assert_eq!(s.capacity, s.free+s.reserved+s.ready+s.running+s.retired);
+        assert_eq!(s.drained,s.sealed && s.reserved+s.ready+s.running==0);
+    }
+    fn expect(p: &OwnerCompletionPump, credits: [usize;5], sealed: bool, drained: bool) {
+        let s=p.resource_snapshot().unwrap(); inv(s);
+        assert_eq!([s.free,s.reserved,s.ready,s.running,s.retired],credits);
+        assert_eq!((s.sealed,s.drained),(sealed,drained));
+    }
+    #[test]
+    fn coherent_snapshot_exhaustion_and_concurrent_samples() {
+        let p=OwnerCompletionPump::with_seed(2,u64::MAX,u64::MAX-1).unwrap();
+        expect(&p,[2,0,0,0,0],false,false);
+        let a=p.reserve().unwrap().unwrap();let b=p.reserve().unwrap().unwrap();
+        expect(&p,[0,2,0,0,0],false,false);
+        assert!(p.cancel(&a).unwrap());expect(&p,[0,1,0,0,1],false,false);
+        assert!(p.complete(&b,7).unwrap());expect(&p,[0,0,1,0,1],false,false);
+        p.seal().unwrap();expect(&p,[0,0,1,0,1],true,false);
+        assert_eq!(p.run_one(Duration::ZERO,|v|{assert_eq!(v,7);expect(&p,[0,0,0,1,1],true,false);}).unwrap(),Outcome::Ran);
+        expect(&p,[0,0,0,0,2],true,true);
+        let exhausted=OwnerCompletionPump::with_seed(2,u64::MAX,u64::MAX).unwrap();
+        expect(&exhausted,[0,0,0,0,2],false,false);
+        for _ in 0..32 {
+            let q=OwnerCompletionPump::new(8).unwrap();let anchor=q.reserve().unwrap().unwrap();
+            let start=Barrier::new(3);
+            thread::scope(|s|{
+                for _ in 0..2 {
+                    s.spawn(||{
+                        start.wait();
+                        for _ in 0..1024 {
+                            if let Some(t)=q.reserve().unwrap(){assert!(q.cancel(&t).unwrap());}
+                            inv(q.resource_snapshot().unwrap());
+                        }
+                    });
+                }
+                start.wait();
+                for i in 0..1024 {
+                    if i==512 {q.seal().unwrap();}
+                    let sample=q.resource_snapshot().unwrap();inv(sample);
+                    assert!(!sample.drained && sample.reserved>=1);
+                }
+            });
+            expect(&q,[7,1,0,0,0],true,false);
+            assert!(q.complete(&anchor,1).unwrap());
+            assert_eq!(q.run_one(Duration::ZERO,|_|expect(&q,[7,0,0,1,0],true,false)).unwrap(),Outcome::Ran);
+            expect(&q,[8,0,0,0,0],true,true);
+        }
+        println!("RUST_SNAPSHOT_PASS samples=98304 rounds=32");
     }
 }
