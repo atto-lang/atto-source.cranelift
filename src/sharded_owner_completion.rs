@@ -37,7 +37,35 @@ struct Admission<'a>(&'a AtomicU64);
 impl Drop for Admission<'_>{fn drop(&mut self){self.0.fetch_sub(1,Ordering::AcqRel);}}
 struct Active<'a>(&'a AtomicBool);
 impl Drop for Active<'_>{fn drop(&mut self){self.0.store(false,Ordering::Release);}}
+/// Initialization-only capacity plan: one slot per shard, then distribute
+/// remaining credits by largest remainder. Ties prefer lower shard index.
+/// Zero total weight uses equal weights. No live migration or route changes.
+pub fn weighted_capacities(total:usize,weights:&[u32])->Result<Vec<usize>,Error>{
+    let n=weights.len();
+    if n==0||n>64||total<n||total>65536{return Err(Error::InvalidCapacity);}
+    let sum:u64=weights.iter().map(|&w|u64::from(w)).sum();
+    let denom=if sum==0{n as u64}else{sum};
+    let extra=(total-n) as u64;
+    let mut caps=vec![1usize;n];
+    let mut rank=Vec::with_capacity(n);
+    let mut assigned=0usize;
+    for (i,&weight) in weights.iter().enumerate(){
+        let weight=if sum==0{1}else{u64::from(weight)};
+        let product=extra*weight;
+        let q=(product/denom) as usize;
+        caps[i]+=q;assigned+=q;
+        rank.push((product%denom,i));
+    }
+    rank.sort_unstable_by(|a,b|b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    let remaining=total-n-assigned;
+    assert!(remaining<n);
+    for &(_,i) in rank.iter().take(remaining){caps[i]+=1;}
+    Ok(caps)
+}
 impl ShardedOwnerCompletion {
+    pub fn new_weighted(total:usize,weights:&[u32])->Result<Self,Error>{
+        Self::new(&weighted_capacities(total,weights)?)
+    }
     pub fn new(capacities:&[usize])->Result<Self,Error>{
         if capacities.is_empty()||capacities.len()>64
             ||capacities.iter().any(|&n|n==0||n>65536)
@@ -307,6 +335,48 @@ mod tests{
     assert_eq!(p.ready.load(Ordering::Acquire),0);
     p.seal().unwrap();assert_eq!(p.run_one(Duration::ZERO,|_|panic!("extra")).unwrap(),Outcome::Drained);
     println!("READY_EDGES_PASS");
+ }
+
+ #[test] fn weighted_capacity_exhaustive_and_admission(){
+    let mut digest=2166136261u32;let mut cases=0;
+    for n in 1..=4usize{
+        for code in 0..4usize.pow(n as u32){
+            let weights:Vec<u32>=(0..n).map(|i|((code>>(2*i))&3) as u32).collect();
+            for total in n..=n+12{
+                let c=weighted_capacities(total,&weights).unwrap();
+                assert_eq!(c.iter().sum::<usize>(),total);assert!(c.iter().all(|&x|x>=1));
+                let sum:u64=weights.iter().map(|&w|u64::from(w)).sum();
+                let den=if sum==0{n as u64}else{sum};
+                let numer:Vec<u64>=weights.iter().map(|&w|(total-n) as u64*if sum==0{1}else{u64::from(w)}).collect();
+                for i in 0..n{
+                    let floor=(numer[i]/den) as usize;
+                    assert!(c[i]==1+floor||c[i]==2+floor);
+                    if c[i]==2+floor{
+                        for j in 0..n{
+                            if c[j]==1+(numer[j]/den) as usize{
+                                assert!(numer[i]%den>numer[j]%den||(numer[i]%den==numer[j]%den&&i<j));
+                            }
+                        }
+                    }
+                    digest=(digest^(c[i] as u32)).wrapping_mul(16777619);
+                }
+                cases+=1;
+            }
+        }
+    }
+    assert_eq!(weighted_capacities(64,&[12,0,0,0,1,1,1,1]).unwrap(),vec![43,1,1,1,5,5,4,4]);
+    assert_eq!(weighted_capacities(65536,&[u32::MAX,u32::MAX]).unwrap(),vec![32768,32768]);
+    assert_eq!(weighted_capacities(64,&[0;64]).unwrap(),vec![1;64]);
+    for (total,weights) in [(0,&[][..]),(1,&[1,1][..]),(65537,&[1][..]),(65,&[1;65][..])]{assert!(weighted_capacities(total,weights).is_err());}
+    let p=ShardedOwnerCompletion::new_weighted(9,&[3,1]).unwrap();
+    let mut tickets=Vec::new();
+    for (route,cap) in weighted_capacities(9,&[3,1]).unwrap().into_iter().enumerate(){
+        for _ in 0..cap{tickets.push(p.reserve(route).unwrap().unwrap());}
+        assert!(p.reserve(route).unwrap().is_none());
+    }
+    p.seal().unwrap();for t in tickets{assert!(p.cancel(&t).unwrap());}
+    assert_eq!(p.run_one(Duration::ZERO,|_|panic!("extra")).unwrap(),Outcome::Drained);
+    println!("WEIGHTED_CAPACITY_PASS cases={cases} digest={digest:08x}");
  }
 
 }

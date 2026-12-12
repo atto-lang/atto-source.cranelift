@@ -4,17 +4,7 @@
 #[allow(dead_code)]
 #[path="../src/sharded_owner_completion.rs"]
 mod sharded;
-use sharded::{ShardedOwnerCompletion,ShardedTicket,Outcome,Error,pump::{OwnerCompletionPump,Ticket}};
-enum Candidate{Single(OwnerCompletionPump),Sharded(ShardedOwnerCompletion)}
-enum Handle{Single(Ticket),Sharded(ShardedTicket)}
-impl Candidate{
- fn reserve(&self,route:usize)->Result<Option<Handle>,Error>{match self{
- Self::Single(p)=>Ok(p.reserve()?.map(Handle::Single)),Self::Sharded(p)=>Ok(p.reserve(route)?.map(Handle::Sharded))}}
- fn complete(&self,t:&Handle,v:u64)->Result<bool,Error>{match(self,t){
- (Self::Single(p),Handle::Single(t))=>p.complete(t,v),(Self::Sharded(p),Handle::Sharded(t))=>p.complete(t,v),_=>Ok(false)}}
- fn run_one(&self,d:Duration,f:impl FnOnce(u64))->Result<Outcome,Error>{match self{Self::Single(p)=>p.run_one(d,f),Self::Sharded(p)=>p.run_one(d,f)}}
- fn seal(&self)->Result<(),Error>{match self{Self::Single(p)=>p.seal(),Self::Sharded(p)=>p.seal()}}
-}
+use sharded::{ShardedOwnerCompletion,Outcome};
 use std::alloc::{GlobalAlloc,Layout,System};
 use std::sync::{Barrier,atomic::{AtomicUsize,AtomicU64,Ordering}};
 use std::thread;
@@ -31,9 +21,16 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator] static ALLOC:Counting=Counting;
 const WARM:usize=1024;
 const COUNT:usize=10000;
-fn bench(producers:usize,shards:usize,skew:bool){
+fn route(id:usize,producers:usize,shards:usize,skew:bool)->usize{
+    if skew&&id<producers*3/4{0}else{id%shards.max(1)}
+}
+fn bench(producers:usize,shards:usize,skew:bool,weighted:bool){
     let capacity=64;
-    let p=if shards==0{Candidate::Single(OwnerCompletionPump::new(capacity).unwrap())}else{Candidate::Sharded(ShardedOwnerCompletion::new(&vec![capacity/shards;shards]).unwrap())};
+    let mut weights=vec![0u32;shards];
+    for id in 0..producers{weights[route(id,producers,shards,skew)]+=1;}
+    let caps=if weighted{sharded::weighted_capacities(capacity,&weights).unwrap()}else{vec![capacity/shards;shards]};
+    let hot_cap=caps[0];
+    let p=ShardedOwnerCompletion::new(&caps).unwrap();
     let barrier=Barrier::new(producers+1);
     let epoch=Instant::now();
     let ticks=||u64::try_from(epoch.elapsed().as_nanos()).unwrap();
@@ -52,7 +49,7 @@ fn bench(producers:usize,shards:usize,skew:bool){
                     let count=if measured{COUNT}else{WARM};
                     for seq in 0..count{
                         let t=loop{
-                            let route=if skew&&id<producers*3/4{0}else{id%shards.max(1)};
+                            let route=route(id,producers,shards,skew);
                             if let Some(t)=p.reserve(route).unwrap(){break t}
                             rejected+=1;thread::yield_now();
                         };
@@ -97,13 +94,13 @@ fn bench(producers:usize,shards:usize,skew:bool){
     latency.sort_unstable();
     let pctl=|q:usize|latency[(latency.len()*q).div_ceil(100)-1];
     let rejected:u64=retries.iter().map(|r|r.load(Ordering::Relaxed)).sum();
-    println!("SHARDED_BENCH skew={skew} shards={shards} producers={producers} capacity={capacity} completions={} elapsed_ns={elapsed} retry_attempts={rejected} p50_ns={} p95_ns={} p99_ns={} allocator_calls={allocations}",producers*COUNT,pctl(50),pctl(95),pctl(99));
+    println!("WEIGHTED_BENCH weighted={weighted} skew={skew} shards={shards} hot_cap={hot_cap} producers={producers} capacity={capacity} completions={} elapsed_ns={elapsed} retry_attempts={rejected} p50_ns={} p95_ns={} p99_ns={} allocator_calls={allocations}",producers*COUNT,pctl(50),pctl(95),pctl(99));
     assert_eq!(allocations,0,"warmed global allocator entry calls");
 }
 fn main(){
     let before=CALLS.load(Ordering::Relaxed);
     let control=black_box(Box::new(black_box(123u64)));
     assert_eq!(*control,123);assert!(CALLS.load(Ordering::Relaxed)>before);drop(control);
-    for skew in [false,true]{for shards in [0,1,2,4,8,16,32,64]{bench(16,shards,skew);}}
-    println!("SHARDED_BENCH_PASS cases=16 completions=2560000 allocator_control=1");
+    for skew in [false,true]{for shards in [4,8,16,32,64]{for weighted in [false,true]{bench(16,shards,skew,weighted);}}}
+    println!("WEIGHTED_BENCH_PASS cases=20 completions=3200000 allocator_control=1");
 }
