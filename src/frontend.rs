@@ -382,6 +382,7 @@ pub(crate) struct Parser<'a> {
     attached_struct_target: bool,
     attached_scalar_values: bool,
     conditional_ternary: bool,
+    ordinary_bool_profile: bool,
     finite_matcher_profile: bool,
     portable_unresolved: Option<(&'a str, usize)>,
 }
@@ -476,6 +477,7 @@ impl<'a> Parser<'a> {
             attached_struct_target: false,
             attached_scalar_values: false,
             conditional_ternary: false,
+            ordinary_bool_profile: false,
             finite_matcher_profile: false,
             portable_unresolved: None,
         };
@@ -984,11 +986,10 @@ impl<'a> Parser<'a> {
                 "E_REFINEMENT_CAST: optional checked casts are not admitted in this profile".into(),
             );
         } else if first == b'!'
-            && self.strict_fixed_arrays
-            && matches!(
-                self.current,
-                Token::Word("if") | Token::Punct(b'(' | b'&' | b'|') | Token::UnicodeNot
-            )
+            && ((self.strict_fixed_arrays
+                && matches!(self.current, Token::Word("if") | Token::Punct(b'(' | b'&' | b'|') | Token::UnicodeNot))
+                || (self.ordinary_bool_profile
+                    && matches!(self.current, Token::Word("if" | "return") | Token::Punct(b'(' | b'&' | b'|' | b'=') | Token::UnicodeNot)))
             && b.get(self.pos) != Some(&b'=')
             && !self.input[self.pos..].starts_with("eq")
         {
@@ -1000,7 +1001,8 @@ impl<'a> Parser<'a> {
             return Err("CRANELIFT_MACRO_EXPANDER_REQUIRED: bang invocation requires compile-time macro expansion before AOT/CLIF; no runtime/JIT fallback".into());
         } else if ((self.closed_option_profile
             || self.attached_struct_target
-            || self.conditional_ternary)
+            || self.conditional_ternary
+            || self.ordinary_bool_profile)
             && first == b'?')
             || b"()+-*/{}[];:,><=.!&|".contains(&first)
         {
@@ -2191,6 +2193,9 @@ impl<'a> Parser<'a> {
             Token::Word(s) => {
                 let token_end = self.pos;
                 self.next()?;
+                if self.current == Token::UnicodeNot {
+                    return Err(format!("unexpected token at byte {}", self.pos - '¬'.len_utf8()));
+                }
                 if self.named_aggregate_locals.contains_key(s) {
                     return self.named_aggregate_projection(s);
                 }
@@ -2774,6 +2779,165 @@ impl<'a> Parser<'a> {
         })
     }
 
+    // The ordinary native i64 entry admits this explicitly typed Boolean
+    // subgrammar without exposing its canonical bits through scalar bindings.
+    // Existing strict quantity verification and integer grammar are unchanged.
+    fn ordinary_bool_body_ahead(&self) -> bool {
+        if self.current == Token::Word("if") {
+            return true;
+        }
+        if matches!(self.current, Token::Word("val" | "const"))
+            && self.next_significant_word_is("bool")
+        {
+            return true;
+        }
+        // Only parenthesized Boolean returns select the new ternary grammar.
+        // The existing literal conditional-return profile remains authoritative.
+        if self.current != Token::Word("return") || !self.next_significant_is(b'(') {
+            return false;
+        }
+        let Ok(mut scan) = Parser::new(&self.input[self.pos..]) else {
+            return false;
+        };
+        scan.ordinary_bool_profile = true;
+        for _ in 0..MAX_DEPTH {
+            if scan.current != Token::Punct(b'(') {
+                return matches!(scan.current, Token::Word("true" | "false") | Token::UnicodeNot);
+            }
+            if scan.next().is_err() {
+                return false;
+            }
+        }
+        false
+    }
+
+    fn ordinary_bool_pair(&mut self, ch: u8) -> Result<bool, String> {
+        if self.current != Token::Punct(ch) || self.input.as_bytes().get(self.pos) != Some(&ch) {
+            return Ok(false);
+        }
+        self.next()?;
+        self.expect(Token::Punct(ch))?;
+        Ok(true)
+    }
+
+    fn ordinary_bool_expr(
+        &mut self,
+        locals: &std::collections::BTreeMap<String, usize>,
+        depth: usize,
+    ) -> Result<Expr, String> {
+        if depth > MAX_DEPTH {
+            return Err("Boolean expression depth budget exceeded".into());
+        }
+        let mut lhs = self.ordinary_bool_and(locals, depth + 1)?;
+        while self.ordinary_bool_pair(b'|')? {
+            let rhs = self.ordinary_bool_and(locals, depth + 1)?;
+            let one = self.node(Expr::Literal(1))?;
+            lhs = self.node(Expr::Choose(Box::new(lhs), Box::new(one), Box::new(rhs)))?;
+        }
+        if self.current == Token::UnicodeNot {
+            return Err(format!("unexpected token at byte {}", self.pos - '¬'.len_utf8()));
+        }
+        Ok(lhs)
+    }
+
+    fn ordinary_bool_and(
+        &mut self,
+        locals: &std::collections::BTreeMap<String, usize>,
+        depth: usize,
+    ) -> Result<Expr, String> {
+        let mut lhs = self.ordinary_bool_unary(locals, depth + 1)?;
+        while self.ordinary_bool_pair(b'&')? {
+            let rhs = self.ordinary_bool_unary(locals, depth + 1)?;
+            let zero = self.node(Expr::Literal(0))?;
+            lhs = self.node(Expr::Choose(Box::new(lhs), Box::new(rhs), Box::new(zero)))?;
+        }
+        Ok(lhs)
+    }
+
+    fn ordinary_bool_unary(
+        &mut self,
+        locals: &std::collections::BTreeMap<String, usize>,
+        depth: usize,
+    ) -> Result<Expr, String> {
+        if depth > MAX_DEPTH {
+            return Err("Boolean expression depth budget exceeded".into());
+        }
+        if self.take(Token::UnicodeNot)? {
+            let value = self.ordinary_bool_unary(locals, depth + 1)?;
+            let zero = self.node(Expr::Literal(0))?;
+            let one = self.node(Expr::Literal(1))?;
+            return self.node(Expr::Choose(Box::new(value), Box::new(zero), Box::new(one)));
+        }
+        if self.take(Token::Punct(b'('))? {
+            let value = self.ordinary_bool_expr(locals, depth + 1)?;
+            self.expect(Token::Punct(b')'))?;
+            return Ok(value);
+        }
+        if matches!(self.current, Token::Word("true" | "false")) {
+            let value = i64::from(self.current == Token::Word("true"));
+            self.next()?;
+            return self.node(Expr::Literal(value));
+        }
+        let slot = match self.current {
+            Token::Word(name) => locals.get(name).copied(),
+            _ => None,
+        };
+        if let Some(slot) = slot {
+            self.next()?;
+            return self.node(Expr::Local(slot));
+        }
+        Err(format!("expected typed bool expression at byte {}", self.pos))
+    }
+
+    fn ordinary_bool_body(&mut self) -> Result<Expr, String> {
+        self.ordinary_bool_profile = true;
+        let mut locals = std::collections::BTreeMap::new();
+        while matches!(self.current, Token::Word("val" | "const")) {
+            self.next()?;
+            self.expect(Token::Word("bool"))?;
+            let name = self.name()?;
+            if is_java_v1_reserved_parameter_name(&name)
+                || matches!(name.as_str(), "true" | "false" | "bool" | "int" | "main")
+                || self.parameters.contains(&name)
+                || locals.contains_key(&name)
+                || locals.len() >= MAX_LOCALS
+            {
+                return Err("invalid or duplicate Boolean local".into());
+            }
+            self.expect(Token::Punct(b'='))?;
+            let value = self.ordinary_bool_expr(&locals, 0)?;
+            self.expect(Token::Punct(b';'))?;
+            validate_ast_depth(&value)?;
+            let slot = self.local_initializers.len();
+            self.local_initializers.push(value);
+            locals.insert(name, slot);
+        }
+        let result = if self.take(Token::Word("if"))? {
+            let condition = self.ordinary_bool_expr(&locals, 0)?;
+            self.expect(Token::Word("then"))?;
+            self.expect(Token::Word("return"))?;
+            let yes = self.expr(0, 0)?;
+            self.expect(Token::Punct(b';'))?;
+            self.expect(Token::Word("else"))?;
+            self.expect(Token::Word("return"))?;
+            let no = self.expr(0, 0)?;
+            self.expect(Token::Punct(b';'))?;
+            self.expect(Token::Word("fi"))?;
+            self.node(Expr::Choose(Box::new(condition), Box::new(yes), Box::new(no)))?
+        } else {
+            self.expect(Token::Word("return"))?;
+            let condition = self.ordinary_bool_expr(&locals, 0)?;
+            self.expect(Token::Punct(b'?'))?;
+            let yes = self.expr(0, 0)?;
+            self.expect(Token::Punct(b':'))?;
+            let no = self.expr(0, 0)?;
+            self.expect(Token::Punct(b';'))?;
+            self.node(Expr::Choose(Box::new(condition), Box::new(yes), Box::new(no)))?
+        };
+        self.ordinary_bool_profile = false;
+        Ok(result)
+    }
+
     fn program(mut self) -> Result<Program, String> {
         if self.current == Token::Word("type")
             || (self.current == Token::Word("define")
@@ -3066,7 +3230,11 @@ impl<'a> Parser<'a> {
         }
         // Ordinary fixed scalar locals admit eager runtime initialization.
         // The file/module define-const environment exception is not local.
+        let ordinary_bool = self.ordinary_bool_body_ahead();
         loop {
+            if ordinary_bool {
+                break;
+            }
             if self.missing_primitive_initializer() {
                 return Err("E_MISSING_INITIALIZER: explicit initializer required".into());
             }
@@ -3323,7 +3491,11 @@ impl<'a> Parser<'a> {
             return Err("E_IMMUTABLE_REBIND: local const/val is not rebindable".into());
         }
         let mut trace_steps = Vec::new();
-        let result = if self.current == Token::Word("using") {
+        let result = if ordinary_bool {
+            let value = self.ordinary_bool_body()?;
+            self.expect(Token::Punct(b'}'))?;
+            value
+        } else if self.current == Token::Word("using") {
             if !self.local_initializers.is_empty() {
                 return Err("E_TELEMETRY_SCOPE: scoped telemetry with runtime local initializers is not lowered".into());
             }
