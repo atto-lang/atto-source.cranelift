@@ -1,0 +1,71 @@
+name: Reservation cleanup version headroom
+on:
+  pull_request:
+    paths: ['formal/reservation-cleanup-headroom.smt2','.github/workflows/reservation-cleanup-headroom.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact head and run proof
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/reservation-cleanup-headroom.smt2)" = "$(git rev-parse HEAD:formal/reservation-cleanup-headroom.smt2)"
+          sudo apt-get update
+          sudo apt-get install -y z3
+          z3 --version
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess
+          s=Path('formal/reservation-cleanup-headroom.smt2').read_text()
+          def solve(t):
+              p=subprocess.run(['z3','-in'],input=t,text=True,capture_output=True,check=True,timeout=30)
+              assert not p.stderr,p.stderr
+              out=p.stdout.split()
+              assert len(out)==10 and all(x in ('sat','unsat') for x in out),out
+              return out
+          assert solve(s)==['unsat']*7+['sat']*3
+          for name,old,new,i in [
+              ('omit-cleanup-headroom','(+ v debt 2)','(+ v debt 1)',0),
+              ('cleanup-at-zero','(> debt 0) (< v limit)','(>= debt 0) (< v limit)',1),
+              ('block-final-cleanup','(< v limit)))','(< (+ v 1) limit)))',2),
+              ('omit-fresh','(and (= op 1) fresh (<=','(and (= op 1) true (<= ',4),
+              ('rejected-write','(ite (or admit cleanup) (+ v 1) v)','(+ v 1)',5),
+              ('retain-debt','(ite cleanup (- 1) 0)','0',6)]:
+              assert s.count(old)==1,name
+              assert solve(s.replace(old,new))[i]=='sat',name
+              print('HEADROOM_MUTANT_DETECTED',name)
+          states=trans=0
+          for limit in range(1,65):
+              seen={(0,0)}
+              stack=[(0,0)]
+              while stack:
+                  v,d=stack.pop()
+                  assert 0<=d and v+d<=limit
+                  if d: assert v<limit
+                  for op in range(3):
+                      for fresh in (False,True):
+                          a=op==1 and fresh and v+d+2<=limit
+                          c=op==2 and d>0 and v<limit
+                          q=(v+int(a or c),d+int(a)-int(c))
+                          trans+=1
+                          assert q[0]+q[1]<=limit and q[1]>=0
+                          if op==2 and d: assert c
+                          if q not in seen:
+                              seen.add(q)
+                              stack.append(q)
+              states+=len(seen)
+          assert (states,trans)==(12528,75168)
+          print('HEADROOM_PASS unsat=7 sat=3 mutants=6 states=12528 transitions=75168')
+          PY
