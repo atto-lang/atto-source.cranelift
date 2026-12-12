@@ -15,7 +15,6 @@ mod sequence_native;
 mod functional_pipelines;
 mod index_declarations_v1;
 mod index_scalar_cfg;
-mod isolate;
 pub mod layout;
 mod linked_native;
 mod module_link;
@@ -37,6 +36,7 @@ mod supervisor_stop;
 pub mod proxy_mailbox_ticket_v1;
 pub mod proxy_receipt_gate_v1;
 pub mod uhl1;
+use orescranelift::isolate;
 use std::io::{Read, Write};
 
 // Resolve source paths through openat directory descriptors with O_NOFOLLOW at
@@ -932,6 +932,17 @@ fn main() {
         .is_some_and(|a| a == "--diagnostic-format=jsonl")
     {
         std::process::exit(portable_jsonl(&args));
+    }
+    // The launcher requests a check-only operation with the default runtime
+    // policy. Reuse the existing bounded portable checker, not JIT execution.
+    if args.first().is_some_and(|a| a == "--permission-check=runtime") {
+        if args.len() != 3 || args[1] != "--check" || args[2].to_string_lossy().starts_with('-') {
+            eprintln!("E_ARGS: check transport requires exactly one .atto source");
+            std::process::exit(2);
+        }
+        let mut portable_args = args;
+        portable_args[0] = "--diagnostic-format=jsonl".into();
+        std::process::exit(portable_jsonl(&portable_args));
     }
     if let Err(e) = run() {
         eprintln!("orescranelift: {e}");

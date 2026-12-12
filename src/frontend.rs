@@ -3028,6 +3028,11 @@ impl<'a> Parser<'a> {
             _ => None,
         };
         if let Some(kind) = unsupported_kind {
+            // Preserve the generic declaration-denial category for existing
+            // clients, but make the unsupported protocol runtime explicit.
+            if kind == "protocol" {
+                return Err("DECL_KIND_UNSUPPORTED: E_PROTOCOL_RUNTIME_UNSUPPORTED: typed protocol graph, affine authority and reply lowering are not verified in scalar Cranelift".into());
+            }
             if kind == "singleton" {
                 return Err("DECL_KIND_UNSUPPORTED: ORES-SINGLETON-UNSUPPORTED: singleton requires compiler-resolved application-domain identity, once-only immutable publication and guarded unique-owner RW lowering; scalar Cranelift cannot provide it".into());
             }
