@@ -1,0 +1,48 @@
+name: Shared declaration identity census
+on:
+  push:
+    branches: ['test/cranelift-decl-id-census-20261207','formal/decl-id-wire-framing-20261208','integration/scalar-order-normalization-lease-identity-20261207','integration/declaration-census-current-20261210']
+  pull_request:
+    paths: ['src/incremental_declaration_id.rs','src/lib.rs','tests/identity_census.rs','tests/identity_census.sh','tests/identity_negative_census.rs','tests/run_identity_negative_census.sh','verification/formal/identity-sequence-framing.smt2','verification/formal/identity-wire-framing.smt2','verification/formal/run-identity-wire-framing.sh','.github/workflows/identity-census.yml']
+permissions:
+  contents: read
+jobs:
+  census:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact checkout
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git write-tree)" = "$(git rev-parse HEAD^{tree})"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - name: Execute real encoder census and negative controls
+        run: rustc --version && bash tests/identity_census.sh && bash tests/run_identity_negative_census.sh && cargo check --locked --lib
+      - name: Install pinned Ubuntu solver and check wire proof
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3=4.8.12-3.1build1
+          test "$(git hash-object verification/formal/run-identity-wire-framing.sh)" = 0ecbb79c4c2e03d619acfb99cde91e0080dc617a
+          bash verification/formal/run-identity-wire-framing.sh
+          timeout 60s z3 -smt2 verification/formal/identity-sequence-framing.smt2 > "$RUNNER_TEMP/sequence.out" 2> "$RUNNER_TEMP/sequence.err"
+          test ! -s "$RUNNER_TEMP/sequence.err"
+          printf '%s\n' unsat unsat unsat sat sat | diff - "$RUNNER_TEMP/sequence.out"
+          cat "$RUNNER_TEMP/sequence.out"
+      - name: Verify immutable source
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git write-tree)" = "$(git rev-parse HEAD^{tree})"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'

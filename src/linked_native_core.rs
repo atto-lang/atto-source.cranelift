@@ -180,6 +180,22 @@ fn inspect_expression(
             Ok(y)
         }
         Raw::Call(target, args) => {
+            // Match the reserved integer intrinsic lowering exactly. Check
+            // operands in source order and keep ordinary expression budgets.
+            if matches!(target.as_str(), "Integer.rem" | "Integer.mod") {
+                if scope.contains_key(target) || functions.contains_key(target) {
+                    return Err("E_INTEGER_INTRINSIC_SHADOW".into());
+                }
+                if args.len() != 2 {
+                    return Err("E_INTEGER_INTRINSIC_ARITY".into());
+                }
+                for arg in args {
+                    if child(arg)? != Int {
+                        return Err("E_LINK_INTEGER_OPERANDS".into());
+                    }
+                }
+                return Ok(Int);
+            }
             // Non-callable lexical names must not fall through to an ordinary
             // declaration or the intrinsic solely because the spelling matches.
             if matches!(target.as_str(), "And" | "Or" | "Xor") && scope.contains_key(target) {
@@ -555,6 +571,52 @@ fn emit_expr(
             Ok(value)
         }
         Raw::Call(name, arguments) => {
+            if matches!(name.as_str(), "Integer.rem" | "Integer.mod") {
+                if arguments.len() != 2 {
+                    return Err("E_INTEGER_INTRINSIC_ARITY".into());
+                }
+                let lhs =
+                    emit_expr(&arguments[0], builder, scope, refs, failure, depth + 1)?;
+                let rhs =
+                    emit_expr(&arguments[1], builder, scope, refs, failure, depth + 1)?;
+                let zero_divisor = builder.ins().icmp_imm_s(IntCC::Equal, rhs, 0);
+                let status = builder.ins().iconst(types::I32, 2);
+                let nonzero = builder.create_block();
+                builder
+                    .ins()
+                    .brif(zero_divisor, failure, &[BlockArg::Value(status)], nonzero, &[]);
+                builder.switch_to_block(nonzero);
+                builder.seal_block(nonzero);
+                let minimum = builder.ins().icmp_imm_s(IntCC::Equal, lhs, i64::MIN);
+                let minus_one = builder.ins().icmp_imm_s(IntCC::Equal, rhs, -1);
+                let overflow = builder.ins().band(minimum, minus_one);
+                let zero_value = builder.ins().iconst(types::I64, 0);
+                let safe = builder.create_block();
+                let merge = builder.create_block();
+                builder.append_block_param(merge, types::I64);
+                builder
+                    .ins()
+                    .brif(overflow, merge, &[BlockArg::Value(zero_value)], safe, &[]);
+                builder.switch_to_block(safe);
+                builder.seal_block(safe);
+                let remainder = builder.ins().srem(lhs, rhs);
+                let value = if name == "Integer.rem" {
+                    remainder
+                } else {
+                    let negative =
+                        builder.ins().icmp_imm_s(IntCC::SignedLessThan, remainder, 0);
+                    let rhs_positive =
+                        builder.ins().icmp_imm_s(IntCC::SignedGreaterThan, rhs, 0);
+                    let add_rhs = builder.ins().iadd(remainder, rhs);
+                    let sub_rhs = builder.ins().isub(remainder, rhs);
+                    let adjusted = builder.ins().select(rhs_positive, add_rhs, sub_rhs);
+                    builder.ins().select(negative, adjusted, remainder)
+                };
+                builder.ins().jump(merge, &[BlockArg::Value(value)]);
+                builder.switch_to_block(merge);
+                builder.seal_block(merge);
+                return Ok(builder.block_params(merge)[0]);
+            }
             if matches!(name.as_str(), "And" | "Or" | "Xor") && scope.contains_key(name) {
                 return Err("E_LINK_BOOLEAN_SHADOW".into());
             }
