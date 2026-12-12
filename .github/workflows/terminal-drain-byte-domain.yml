@@ -1,0 +1,28 @@
+name: Terminal drain byte-domain refinement
+on:
+  pull_request:
+    paths:
+      - 'tests/actor_terminal_drain_byte_domain.rs'
+      - '.github/workflows/terminal-drain-byte-domain.yml'
+      - 'src/actor_terminal_drain.rs'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  refinement:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute complete finite relation
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          rustc --edition=2021 --test -D warnings tests/actor_terminal_drain_byte_domain.rs -o /tmp/atto-drain-proof
+          /tmp/atto-drain-proof --nocapture
