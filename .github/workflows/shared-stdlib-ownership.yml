@@ -1,0 +1,21 @@
+name: Shared standard-library ownership
+on:
+  pull_request:
+    paths:
+      - 'stdlib/**'
+      - 'library/**'
+      - 'core/**'
+      - 'alloc/**'
+      - 'vendor/atto-stdlib/**'
+      - 'docs/SHARED_STDLIB_ADOPTION.md'
+      - '.github/workflows/shared-stdlib-ownership.yml'
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    uses: atto-lang/atto-common-source/.github/workflows/shared-stdlib-admission.yml@8e8b77f53b81b9bf45cd339c8822b196af4a34c1
+    with:
+      tool_revision: '8e8b77f53b81b9bf45cd339c8822b196af4a34c1'
