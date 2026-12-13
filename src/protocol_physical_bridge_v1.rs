@@ -139,3 +139,77 @@ impl Bridge {
         self.physical.snapshot()
     }
 }
+
+/// Host thread adapter; not a production scheduler. Trusted tasks must not
+/// delegate physical access to detached children or external devices.
+#[cfg(not(feature = "loom"))]
+pub enum WorkerBegin {
+    Started { request: Arc<Request>, worker: WorkerJoinHandle },
+    PhysicalDenied,
+    Rejected { reason: Refusal, nonstart_acknowledged: bool },
+    SpawnFailed { error: std::io::Error, logical: AwaitSettlement, nonstart_acknowledged: bool },
+}
+#[cfg(not(feature = "loom"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkerExit { Returned, Panicked }
+#[cfg(not(feature = "loom"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorkerJoin { pub exit: WorkerExit, pub acknowledged: bool }
+#[cfg(not(feature = "loom"))]
+#[must_use]
+pub struct WorkerJoinHandle {
+    bridge: Arc<Bridge>,
+    thread: Option<std::thread::JoinHandle<()>>,
+    receipt: Option<WorkerReceipt>,
+}
+#[cfg(not(feature = "loom"))]
+impl Bridge {
+    /// Exact physical receipt stays private. Both the join owner and the
+    /// running thread pin the bridge; abandonment cannot refund a receipt.
+    pub fn spawn_worker(self: &Arc<Self>, h: &Arc<Handle>, name: &str,
+        task: impl FnOnce(Arc<Request>) + Send + 'static) -> Result<WorkerBegin, Error> {
+        let (request, receipt) = match self.prepare(h, name)? {
+            Begin::PhysicalDenied => return Ok(WorkerBegin::PhysicalDenied),
+            Begin::Rejected { reason, nonstart_acknowledged } =>
+                return Ok(WorkerBegin::Rejected { reason, nonstart_acknowledged }),
+            Begin::Started { request, receipt } => (Arc::new(request), receipt),
+        };
+        let worker_request = request.clone();
+        let worker_bridge = self.clone();
+        match std::thread::Builder::new().spawn(move || {
+            let _pin = worker_bridge;
+            task(worker_request);
+        }) {
+            Ok(thread) => Ok(WorkerBegin::Started { request, worker: WorkerJoinHandle {
+                bridge: self.clone(), thread: Some(thread), receipt: Some(receipt),
+            }}),
+            Err(error) => {
+                // No thread started and no request was published.
+                let logical = self.settle_await(&request).logical;
+                let nonstart_acknowledged = self.acknowledge_join(&receipt).unwrap_or(false);
+                if !nonstart_acknowledged { let _ = self.quarantine(&receipt); }
+                Ok(WorkerBegin::SpawnFailed { error, logical, nonstart_acknowledged })
+            }
+        }
+    }
+}
+#[cfg(not(feature = "loom"))]
+impl WorkerJoinHandle {
+    /// Consumes the actual join handle. Drop a panic payload before refund,
+    /// because its destructor may retain resources. Unwind retains debt.
+    pub fn join(mut self) -> Result<WorkerJoin, ReceiptError> {
+        let exit = match self.thread.take().expect("owned join handle").join() {
+            Ok(()) => WorkerExit::Returned,
+            Err(payload) => { drop(payload); WorkerExit::Panicked }
+        };
+        let acknowledged = self.bridge.acknowledge_join(self.receipt.as_ref().expect("owned receipt"))?;
+        if acknowledged { self.receipt.take(); }
+        Ok(WorkerJoin { exit, acknowledged })
+    }
+}
+#[cfg(not(feature = "loom"))]
+impl Drop for WorkerJoinHandle {
+    fn drop(&mut self) {
+        if let Some(receipt) = self.receipt.take() { let _ = self.bridge.quarantine(&receipt); }
+    }
+}
