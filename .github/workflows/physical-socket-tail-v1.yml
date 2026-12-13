@@ -24,6 +24,6 @@ jobs:
             rustc --edition=2024 --test -D warnings -C opt-level="$opt" -C overflow-checks=yes verification/physical-socket-tail-v1.rs -o "$RUNNER_TEMP/receipt"
             timeout 180 "$RUNNER_TEMP/receipt" --nocapture --test-threads=1 > "$RUNNER_TEMP/receipt.log" 2>&1
             cat "$RUNNER_TEMP/receipt.log"
-            grep -Fx 'PHYSICAL_SOCKET_TAIL_PASS cases=128 reads=256 joins=256 guest=no' "$RUNNER_TEMP/receipt.log"
-            grep -Fx 'PHYSICAL_RECEIPT_SEAL_RACES_PASS cases=256' "$RUNNER_TEMP/receipt.log"
+            grep -Fx 'test two_workers_keep_physical_debt_after_logical_drain ... PHYSICAL_SOCKET_TAIL_PASS cases=128 reads=256 joins=256 guest=no' "$RUNNER_TEMP/receipt.log"
+            grep -Fx 'test physical_receipt_registry_v1::tests::admission_seal_races ... PHYSICAL_RECEIPT_SEAL_RACES_PASS cases=256' "$RUNNER_TEMP/receipt.log"
           done
