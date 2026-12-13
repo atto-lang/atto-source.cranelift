@@ -53,6 +53,12 @@ fn tcp_actor_completions_use_aot_and_hold_stop_until_settlement() {
         String::from_utf8_lossy(&executed.stderr),
     );
     let receipt = String::from_utf8(executed.stdout).unwrap();
-    assert_eq!(receipt.trim(), "ATTO_CRANELIFT_AOT_TCP_COMPLETION_PASS");
+    assert_eq!(
+        receipt.lines().collect::<Vec<_>>(),
+        [
+            "ATTO_CRANELIFT_AOT_TCP_COMPLETION_PASS",
+            "ATTO_CRANELIFT_SUPERVISOR_TERMINAL_PASS",
+        ]
+    );
     print!("{receipt}");
 }

@@ -40,6 +40,17 @@ impl ActorStopReceipt {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SupervisorTerminalNotice {
+    pub child_id: u64,
+    pub child_epoch: u64,
+}
+
+struct SupervisorTerminalReservation {
+    parent: (u64, u64),
+    settled: Arc<AtomicBool>,
+}
+
 pub struct ResourcePin {
     isolate: IsolateHandle,
     actor: ActorTicket,
@@ -81,6 +92,7 @@ struct Tenant {
     next_actor_epoch: u64,
     next_pin: u64,
     actors: HashMap<u64, ActorState>,
+    supervisor_terminals: HashMap<(u64, u64), SupervisorTerminalReservation>,
     pins: HashMap<u64, PinState>,
     scalar_state: i64,
     active_guest_calls: usize,
@@ -154,6 +166,18 @@ impl Tenant {
         entry.pins -= 1;
         if entry.stopping && entry.pins == 0 {
             self.finish_actor(actor.id);
+        }
+        Ok(())
+    }
+
+    fn check_supervisor_drained(&self, actor: &ActorTicket) -> Result<(), &'static str> {
+        let owner = (actor.id, actor.epoch);
+        if self
+            .supervisor_terminals
+            .values()
+            .any(|entry| entry.parent == owner)
+        {
+            return Err("supervisor has outstanding child terminals");
         }
         Ok(())
     }
@@ -238,6 +262,7 @@ impl OresVM {
                 next_actor_epoch: 1,
                 next_pin: 1,
                 actors: HashMap::new(),
+                supervisor_terminals: HashMap::new(),
                 pins: HashMap::new(),
                 scalar_state: 0,
                 active_guest_calls: 0,
@@ -261,7 +286,64 @@ impl OresVM {
     }
     pub fn register_actor(&self, h: &IsolateHandle, id: u64) -> Result<ActorTicket, &'static str> {
         let mut g = self.inner.lock().map_err(|_| "poisoned host")?;
+        Self::register_in_tenant(g.check_mut(h)?, h, id)
+    }
+
+    /// Reserve terminal capacity at child admission. The reservation remains
+    /// charged across physical retirement and numeric ID reuse until redeemed.
+    pub fn register_supervised_actor(
+        &self,
+        h: &IsolateHandle,
+        parent: &ActorTicket,
+        id: u64,
+    ) -> Result<ActorTicket, &'static str> {
+        let mut g = self.inner.lock().map_err(|_| "poisoned host")?;
         let s = g.check_mut(h)?;
+        if check_actor(s, parent)?.stopping || s.supervisor_terminals.len() >= s.max_actors {
+            return Err("supervisor terminal admission denied");
+        }
+        s.supervisor_terminals
+            .try_reserve(1)
+            .map_err(|_| "supervisor terminal allocation failed")?;
+        let child = Self::register_in_tenant(s, h, id)?;
+        s.supervisor_terminals.insert(
+            (child.id, child.epoch),
+            SupervisorTerminalReservation {
+                parent: (parent.id, parent.epoch),
+                settled: Arc::clone(&child.settled),
+            },
+        );
+        Ok(child)
+    }
+
+    /// Trusted CONTROL redemption. Physical retirement makes the reserved
+    /// record ready under the VM gate. The exact live parent takes it once.
+    pub fn take_supervisor_terminal(
+        &self,
+        h: &IsolateHandle,
+        parent: &ActorTicket,
+    ) -> Result<Option<SupervisorTerminalNotice>, &'static str> {
+        let mut g = self.inner.lock().map_err(|_| "poisoned host")?;
+        let s = g.check_mut(h)?;
+        check_actor(s, parent)?;
+        let owner = (parent.id, parent.epoch);
+        let ready = s.supervisor_terminals.iter().find_map(|(&child, entry)| {
+            (entry.parent == owner && entry.settled.load(Ordering::Acquire)).then_some(child)
+        });
+        Ok(ready.map(|(child_id, child_epoch)| {
+            s.supervisor_terminals.remove(&(child_id, child_epoch));
+            SupervisorTerminalNotice {
+                child_id,
+                child_epoch,
+            }
+        }))
+    }
+
+    fn register_in_tenant(
+        s: &mut Tenant,
+        h: &IsolateHandle,
+        id: u64,
+    ) -> Result<ActorTicket, &'static str> {
         if s.phase != Phase::Running
             || id == 0
             || s.actors.contains_key(&id)
@@ -500,6 +582,7 @@ impl OresVM {
         if check_actor(s, actor)?.pins != 0 {
             return Err("actor has native pins");
         }
+        s.check_supervisor_drained(actor)?;
         s.finish_actor(actor.id);
         Ok(())
     }
@@ -513,6 +596,7 @@ impl OresVM {
         let mut g = self.inner.lock().map_err(|_| "poisoned host")?;
         let s = g.check_mut(h)?;
         check_actor(s, actor)?;
+        s.check_supervisor_drained(actor)?;
         let entry = s.actors.get_mut(&actor.id).expect("validated actor");
         entry.stopping = true;
         if entry.pins == 0 {
@@ -567,6 +651,43 @@ impl OresVM {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn supervisor_reservations_are_bounded_across_actor_id_reuse() {
+        let vm = OresVM::new(2).unwrap();
+        let tenant = vm.create_isolate("terminal-accounting", 2, 1).unwrap();
+        let foreign_tenant = vm.create_isolate("terminal-foreign", 1, 1).unwrap();
+        vm.start(&tenant).unwrap();
+        vm.start(&foreign_tenant).unwrap();
+        let parent = vm.register_actor(&tenant, 1).unwrap();
+        let foreign = vm.register_actor(&foreign_tenant, 1).unwrap();
+        assert!(vm.register_supervised_actor(&tenant, &foreign, 2).is_err());
+        assert!(vm.register_supervised_actor(&tenant, &parent, 1).is_err());
+        for _ in 0..2 {
+            let child = vm.register_supervised_actor(&tenant, &parent, 2).unwrap();
+            vm.retire_actor(&tenant, &child).unwrap();
+        }
+        assert!(vm.register_supervised_actor(&tenant, &parent, 2).is_err());
+        assert!(vm.take_supervisor_terminal(&tenant, &foreign).is_err());
+        assert!(
+            vm.take_supervisor_terminal(&tenant, &parent)
+                .unwrap()
+                .is_some()
+        );
+        let child = vm.register_supervised_actor(&tenant, &parent, 2).unwrap();
+        vm.retire_actor(&tenant, &child).unwrap();
+        let first = vm
+            .take_supervisor_terminal(&tenant, &parent)
+            .unwrap()
+            .unwrap();
+        let second = vm
+            .take_supervisor_terminal(&tenant, &parent)
+            .unwrap()
+            .unwrap();
+        assert_ne!(first, second);
+        assert_eq!(vm.take_supervisor_terminal(&tenant, &parent).unwrap(), None);
+        vm.retire_actor(&tenant, &parent).unwrap();
+    }
 
     #[test]
     fn tenant_id_admission_matches_other_vm_isolate_backends() {
