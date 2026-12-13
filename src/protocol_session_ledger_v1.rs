@@ -244,4 +244,55 @@ mod machine_width_boundary_tests {
             assert_eq!(i.generation, limit);
         }
     }
+
+    #[test]
+    fn concurrent_machine_width_authority_boundaries() {
+        for limit in [u64::MAX - 1, u64::MAX] {
+            for _ in 0..100 {
+                let l = ledger(limit);
+                l.inner.lock().unwrap().last_session = limit - 1;
+                let gate = std::sync::Barrier::new(2);
+                let (a,b) = std::thread::scope(|scope| {
+                    let a = scope.spawn(|| { gate.wait(); l.open() });
+                    let b = scope.spawn(|| { gate.wait(); l.open() });
+                    (a.join().unwrap(), b.join().unwrap())
+                });
+                assert_ne!(a.is_some(),b.is_some());
+                let h = a.or(b).unwrap();
+                assert_eq!(h.session,limit);
+                assert!(l.abort(&h) && l.open().is_none());
+
+                let m = ledger(limit);
+                let h = m.open().unwrap();
+                m.inner.lock().unwrap().slots.get_mut(&h.session).unwrap().ordinal = limit - 1;
+                let gate = std::sync::Barrier::new(2);
+                let (a,b) = std::thread::scope(|scope| {
+                    let a = scope.spawn(|| { gate.wait(); m.prepare(&h,"Read") });
+                    let b = scope.spawn(|| { gate.wait(); m.prepare(&h,"Read") });
+                    (a.join().unwrap(), b.join().unwrap())
+                });
+                assert_ne!(a.is_some(),b.is_some());
+                let p = a.or(b).unwrap();
+                assert_eq!(p.ordinal,limit);
+                assert!(m.admit(&p) && m.commit(&p));
+                let h = m.reply(&p,"Read").unwrap();
+                assert!(m.prepare(&h,"Read").is_none() && !m.abort(&h));
+                assert!(!m.cancel(&p) && m.abort(&m.open().unwrap()));
+
+                let n = ledger(limit);
+                n.inner.lock().unwrap().generation = limit - 1;
+                let p = n.prepare(&n.open().unwrap(),"Read").unwrap();
+                let gate = std::sync::Barrier::new(2);
+                let (a,b) = std::thread::scope(|scope| {
+                    let a = scope.spawn(|| { gate.wait(); n.restart() });
+                    let b = scope.spawn(|| { gate.wait(); n.restart() });
+                    (a.join().unwrap(), b.join().unwrap())
+                });
+                assert_ne!(a,b);
+                assert!(n.open().is_none() && !n.restart() && !n.admit(&p) && !n.cancel(&p));
+                assert_eq!(n.inner.lock().unwrap().generation,limit);
+            }
+        }
+        println!("PASS machine-width concurrent boundaries=600 HOST_ONLY");
+    }
 }
