@@ -1,6 +1,10 @@
 //! Host-only session authority ledger. Not connected to compiler or mailbox.
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+#[cfg(not(feature = "loom"))]
+use std::sync::Mutex;
+#[cfg(feature = "loom")]
+use loom::sync::Mutex;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rule {
@@ -169,7 +173,7 @@ impl Ledger {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "loom")))]
 mod machine_width_boundary_tests {
     use super::*;
 
