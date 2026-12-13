@@ -252,6 +252,12 @@ impl Ledger {
         if h.state != self.terminal { return false; }
         self.abort(h)
     }
+    /// Counts live logical session slots (owned or pending, including staged
+    /// replies). None means accounting unavailable, never an empty ledger.
+    /// This is only a snapshot; stable drain requires external admission sealing.
+    pub fn outstanding(&self) -> Option<usize> {
+        Some(self.inner.lock().ok()?.slots.len())
+    }
     pub fn restart(&self) -> bool {
         let Ok(mut i) = self.inner.lock() else { return false; };
         i.slots.clear();
