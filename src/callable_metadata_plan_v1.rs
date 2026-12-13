@@ -4,7 +4,11 @@ pub const CAP: usize = 16;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Type {
     I64,
+    // The shared shape planner retains non-i64 types for its model tests;
+    // the closed executable metadata profile constructs only I64.
+    #[allow(dead_code)]
     Boolean,
+    #[allow(dead_code)]
     String,
 }
 

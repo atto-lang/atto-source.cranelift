@@ -1,0 +1,30 @@
+name: Theatre candidate Rust shard projection
+on:
+  pull_request:
+    paths:
+      - 'verification/theatre_shard_index_v1.rs'
+      - '.github/workflows/theatre-shard-index-v1-rust.yml'
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Compile and execute exact Rust reference
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object verification/theatre_shard_index_v1.rs)" = ee1bf5dcb2aa8c9146542b73e5b3c208eb19c9e5
+          rustc --version
+          for opt in 0 3; do
+            rustc --edition=2021 --test -D warnings -C overflow-checks=yes -C opt-level="$opt" verification/theatre_shard_index_v1.rs -o "$RUNNER_TEMP/shard"
+            "$RUNNER_TEMP/shard"
+          done
+          echo 'HOST_REFERENCE_ONLY; guest NOT_EXECUTED'

@@ -3,6 +3,8 @@
 pub(crate) mod attached_scalar_values;
 #[path = "closed_option.rs"]
 mod closed_option;
+#[path = "ordered_scalar_helpers.rs"]
+mod ordered_scalar_helpers;
 #[path = "quantity_scalar.rs"]
 mod quantity_scalar;
 #[path = "quoted_source.rs"]
@@ -380,7 +382,9 @@ pub(crate) struct Parser<'a> {
     attached_struct_target: bool,
     attached_scalar_values: bool,
     conditional_ternary: bool,
+    ordinary_bool_profile: bool,
     finite_matcher_profile: bool,
+    portable_unresolved: Option<(&'a str, usize)>,
 }
 
 fn identifier_start_width(text: &str, at: usize) -> usize {
@@ -473,7 +477,9 @@ impl<'a> Parser<'a> {
             attached_struct_target: false,
             attached_scalar_values: false,
             conditional_ternary: false,
+            ordinary_bool_profile: false,
             finite_matcher_profile: false,
+            portable_unresolved: None,
         };
         p.next()?;
         Ok(p)
@@ -980,11 +986,10 @@ impl<'a> Parser<'a> {
                 "E_REFINEMENT_CAST: optional checked casts are not admitted in this profile".into(),
             );
         } else if first == b'!'
-            && self.strict_fixed_arrays
-            && matches!(
-                self.current,
-                Token::Word("if") | Token::Punct(b'(' | b'&' | b'|') | Token::UnicodeNot
-            )
+            && ((self.strict_fixed_arrays
+                && matches!(self.current, Token::Word("if") | Token::Punct(b'(' | b'&' | b'|') | Token::UnicodeNot))
+                || (self.ordinary_bool_profile
+                    && matches!(self.current, Token::Word("if" | "return") | Token::Punct(b'(' | b'&' | b'|' | b'=') | Token::UnicodeNot)))
             && b.get(self.pos) != Some(&b'=')
             && !self.input[self.pos..].starts_with("eq")
         {
@@ -996,7 +1001,8 @@ impl<'a> Parser<'a> {
             return Err("CRANELIFT_MACRO_EXPANDER_REQUIRED: bang invocation requires compile-time macro expansion before AOT/CLIF; no runtime/JIT fallback".into());
         } else if ((self.closed_option_profile
             || self.attached_struct_target
-            || self.conditional_ternary)
+            || self.conditional_ternary
+            || self.ordinary_bool_profile)
             && first == b'?')
             || b"()+-*/{}[];:,><=.!&|".contains(&first)
         {
@@ -2185,7 +2191,11 @@ impl<'a> Parser<'a> {
                 Err("process print is outside the Cranelift stage-0 scalar profile; no implicit console fallback is permitted".into())
             }
             Token::Word(s) => {
+                let token_end = self.pos;
                 self.next()?;
+                if self.current == Token::UnicodeNot {
+                    return Err(format!("unexpected token at byte {}", self.pos - '¬'.len_utf8()));
+                }
                 if self.named_aggregate_locals.contains_key(s) {
                     return self.named_aggregate_projection(s);
                 }
@@ -2201,6 +2211,12 @@ impl<'a> Parser<'a> {
                 } else if let Some(index) = self.parameters.iter().position(|p| p == s) {
                     Expr::Param(index)
                 } else {
+                    // Capture only the original token of the unresolved lookup.
+                    if let Some(start) = token_end.checked_sub(s.len())
+                        && self.input.get(start..token_end) == Some(s)
+                    {
+                        self.portable_unresolved = Some((s, start));
+                    }
                     // Lexically valid non-ASCII names are not unsupported ASCII keywords.
                     if !s.is_ascii() {
                         return Err(format!("E_UNBOUND_LOCAL: unbound identifier: {s}"));
@@ -2224,23 +2240,38 @@ impl<'a> Parser<'a> {
             // continue to reject before executable code is generated.
             // Bind more tightly than multiplication, without changing the
             // underlying i64 value or using an unchecked reinterpretation.
-            if !self.unsigned_scalar && self.current == Token::Word("as") && min_bp <= 5 {
+            if !self.unsigned_scalar && self.current == Token::Word("as") && min_bp <= 7 {
                 self.next()?;
                 self.checked_i64_cast_target()?;
                 continue;
             }
             let (l_bp, r_bp, op) = match self.current {
-                Token::Punct(b'+') => (2, 3, b'+'),
-                Token::Punct(b'-') => (2, 3, b'-'),
-                Token::Punct(b'*') => (4, 5, b'*'),
-                Token::Punct(b'/') => (4, 5, b'/'),
-                Token::Word("ashr") if !self.unsigned_scalar => (1, 2, b'>'),
+                Token::Punct(b'+') => (4, 5, b'+'),
+                Token::Punct(b'-') => (4, 5, b'-'),
+                Token::Punct(b'*') => (6, 7, b'*'),
+                Token::Punct(b'/') => (6, 7, b'/'),
+                Token::Word("ashr") if !self.unsigned_scalar => (3, 4, b'>'),
                 Token::IntegerXor
                     if !self.unsigned_scalar
                         && !self.strict_fixed_arrays
                         && !self.attached_scalar_values =>
                 {
-                    (0, 1, b'^')
+                    (1, 2, b'^')
+                }
+                // Ordinary signed scalar expressions only. Do not widen
+                // specialized array, ownership, matcher or attached profiles.
+                Token::Punct(op @ (b'&' | b'|'))
+                    if !self.unsigned_scalar
+                        && !self.strict_fixed_arrays
+                        && !self.attached_scalar_values
+                        && !self.attached_struct_target
+                        && !self.closed_growing_array_profile
+                        && !self.closed_option_profile
+                        && !self.reusable_slot_profile
+                        && !self.point_placement_profile
+                        && !self.finite_matcher_profile =>
+                {
+                    if op == b'&' { (2, 3, op) } else { (0, 1, op) }
                 }
                 Token::Punct(b'^') => {
                     return Err(format!("invalid character at byte {}", self.pos - 1));
@@ -2258,6 +2289,8 @@ impl<'a> Parser<'a> {
                 b'*' => Expr::Mul(Box::new(lhs), Box::new(rhs)),
                 b'/' => Expr::Div(Box::new(lhs), Box::new(rhs)),
                 b'^' => Expr::BitXor(Box::new(lhs), Box::new(rhs)),
+                b'&' => Expr::BitAnd(Box::new(lhs), Box::new(rhs)),
+                b'|' => Expr::BitOr(Box::new(lhs), Box::new(rhs)),
                 b'>' => {
                     if rhs != Expr::Literal(8) {
                         return Err("stage-0 only supports signed ashr 8 with literal count".into());
@@ -2763,6 +2796,165 @@ impl<'a> Parser<'a> {
         })
     }
 
+    // The ordinary native i64 entry admits this explicitly typed Boolean
+    // subgrammar without exposing its canonical bits through scalar bindings.
+    // Existing strict quantity verification and integer grammar are unchanged.
+    fn ordinary_bool_body_ahead(&self) -> bool {
+        if self.current == Token::Word("if") {
+            return true;
+        }
+        if matches!(self.current, Token::Word("val" | "const"))
+            && self.next_significant_word_is("bool")
+        {
+            return true;
+        }
+        // Only parenthesized Boolean returns select the new ternary grammar.
+        // The existing literal conditional-return profile remains authoritative.
+        if self.current != Token::Word("return") || !self.next_significant_is(b'(') {
+            return false;
+        }
+        let Ok(mut scan) = Parser::new(&self.input[self.pos..]) else {
+            return false;
+        };
+        scan.ordinary_bool_profile = true;
+        for _ in 0..MAX_DEPTH {
+            if scan.current != Token::Punct(b'(') {
+                return matches!(scan.current, Token::Word("true" | "false") | Token::UnicodeNot);
+            }
+            if scan.next().is_err() {
+                return false;
+            }
+        }
+        false
+    }
+
+    fn ordinary_bool_pair(&mut self, ch: u8) -> Result<bool, String> {
+        if self.current != Token::Punct(ch) || self.input.as_bytes().get(self.pos) != Some(&ch) {
+            return Ok(false);
+        }
+        self.next()?;
+        self.expect(Token::Punct(ch))?;
+        Ok(true)
+    }
+
+    fn ordinary_bool_expr(
+        &mut self,
+        locals: &std::collections::BTreeMap<String, usize>,
+        depth: usize,
+    ) -> Result<Expr, String> {
+        if depth > MAX_DEPTH {
+            return Err("Boolean expression depth budget exceeded".into());
+        }
+        let mut lhs = self.ordinary_bool_and(locals, depth + 1)?;
+        while self.ordinary_bool_pair(b'|')? {
+            let rhs = self.ordinary_bool_and(locals, depth + 1)?;
+            let one = self.node(Expr::Literal(1))?;
+            lhs = self.node(Expr::Choose(Box::new(lhs), Box::new(one), Box::new(rhs)))?;
+        }
+        if self.current == Token::UnicodeNot {
+            return Err(format!("unexpected token at byte {}", self.pos - '¬'.len_utf8()));
+        }
+        Ok(lhs)
+    }
+
+    fn ordinary_bool_and(
+        &mut self,
+        locals: &std::collections::BTreeMap<String, usize>,
+        depth: usize,
+    ) -> Result<Expr, String> {
+        let mut lhs = self.ordinary_bool_unary(locals, depth + 1)?;
+        while self.ordinary_bool_pair(b'&')? {
+            let rhs = self.ordinary_bool_unary(locals, depth + 1)?;
+            let zero = self.node(Expr::Literal(0))?;
+            lhs = self.node(Expr::Choose(Box::new(lhs), Box::new(rhs), Box::new(zero)))?;
+        }
+        Ok(lhs)
+    }
+
+    fn ordinary_bool_unary(
+        &mut self,
+        locals: &std::collections::BTreeMap<String, usize>,
+        depth: usize,
+    ) -> Result<Expr, String> {
+        if depth > MAX_DEPTH {
+            return Err("Boolean expression depth budget exceeded".into());
+        }
+        if self.take(Token::UnicodeNot)? {
+            let value = self.ordinary_bool_unary(locals, depth + 1)?;
+            let zero = self.node(Expr::Literal(0))?;
+            let one = self.node(Expr::Literal(1))?;
+            return self.node(Expr::Choose(Box::new(value), Box::new(zero), Box::new(one)));
+        }
+        if self.take(Token::Punct(b'('))? {
+            let value = self.ordinary_bool_expr(locals, depth + 1)?;
+            self.expect(Token::Punct(b')'))?;
+            return Ok(value);
+        }
+        if matches!(self.current, Token::Word("true" | "false")) {
+            let value = i64::from(self.current == Token::Word("true"));
+            self.next()?;
+            return self.node(Expr::Literal(value));
+        }
+        let slot = match self.current {
+            Token::Word(name) => locals.get(name).copied(),
+            _ => None,
+        };
+        if let Some(slot) = slot {
+            self.next()?;
+            return self.node(Expr::Local(slot));
+        }
+        Err(format!("expected typed bool expression at byte {}", self.pos))
+    }
+
+    fn ordinary_bool_body(&mut self) -> Result<Expr, String> {
+        self.ordinary_bool_profile = true;
+        let mut locals = std::collections::BTreeMap::new();
+        while matches!(self.current, Token::Word("val" | "const")) {
+            self.next()?;
+            self.expect(Token::Word("bool"))?;
+            let name = self.name()?;
+            if is_java_v1_reserved_parameter_name(&name)
+                || matches!(name.as_str(), "true" | "false" | "bool" | "int" | "main")
+                || self.parameters.contains(&name)
+                || locals.contains_key(&name)
+                || locals.len() >= MAX_LOCALS
+            {
+                return Err("invalid or duplicate Boolean local".into());
+            }
+            self.expect(Token::Punct(b'='))?;
+            let value = self.ordinary_bool_expr(&locals, 0)?;
+            self.expect(Token::Punct(b';'))?;
+            validate_ast_depth(&value)?;
+            let slot = self.local_initializers.len();
+            self.local_initializers.push(value);
+            locals.insert(name, slot);
+        }
+        let result = if self.take(Token::Word("if"))? {
+            let condition = self.ordinary_bool_expr(&locals, 0)?;
+            self.expect(Token::Word("then"))?;
+            self.expect(Token::Word("return"))?;
+            let yes = self.expr(0, 0)?;
+            self.expect(Token::Punct(b';'))?;
+            self.expect(Token::Word("else"))?;
+            self.expect(Token::Word("return"))?;
+            let no = self.expr(0, 0)?;
+            self.expect(Token::Punct(b';'))?;
+            self.expect(Token::Word("fi"))?;
+            self.node(Expr::Choose(Box::new(condition), Box::new(yes), Box::new(no)))?
+        } else {
+            self.expect(Token::Word("return"))?;
+            let condition = self.ordinary_bool_expr(&locals, 0)?;
+            self.expect(Token::Punct(b'?'))?;
+            let yes = self.expr(0, 0)?;
+            self.expect(Token::Punct(b':'))?;
+            let no = self.expr(0, 0)?;
+            self.expect(Token::Punct(b';'))?;
+            self.node(Expr::Choose(Box::new(condition), Box::new(yes), Box::new(no)))?
+        };
+        self.ordinary_bool_profile = false;
+        Ok(result)
+    }
+
     fn program(mut self) -> Result<Program, String> {
         if self.current == Token::Word("type")
             || (self.current == Token::Word("define")
@@ -2817,6 +3009,15 @@ impl<'a> Parser<'a> {
         // Stage-0 has no nominal type descriptors, sealed-state loans,
         // actor identity or supervisor CONTROL lane. A declaration must never
         // be reinterpreted as a scalar main() function.
+        // Complete aliases require a real type graph and checked binding
+        // resolution. Never present an unsupported alias as scalar lowering.
+        // Bare quantity type syntax has its own earlier authenticated path.
+        if (seen_define && self.current == Token::Word("type"))
+            || (matches!(self.current, Token::Word("declare" | "denote"))
+                && self.next_significant_word_is("type"))
+        {
+            return Err("E_SCALAR_ALIAS_UNSUPPORTED: complete scalar aliases require checked type graph resolution".into());
+        }
         let unsupported_kind = match self.current {
             Token::Word("state") => Some("state container"),
             Token::Word(
@@ -3046,7 +3247,11 @@ impl<'a> Parser<'a> {
         }
         // Ordinary fixed scalar locals admit eager runtime initialization.
         // The file/module define-const environment exception is not local.
+        let ordinary_bool = self.ordinary_bool_body_ahead();
         loop {
+            if ordinary_bool {
+                break;
+            }
             if self.missing_primitive_initializer() {
                 return Err("E_MISSING_INITIALIZER: explicit initializer required".into());
             }
@@ -3303,7 +3508,11 @@ impl<'a> Parser<'a> {
             return Err("E_IMMUTABLE_REBIND: local const/val is not rebindable".into());
         }
         let mut trace_steps = Vec::new();
-        let result = if self.current == Token::Word("using") {
+        let result = if ordinary_bool {
+            let value = self.ordinary_bool_body()?;
+            self.expect(Token::Punct(b'}'))?;
+            value
+        } else if self.current == Token::Word("using") {
             if !self.local_initializers.is_empty() {
                 return Err("E_TELEMETRY_SCOPE: scoped telemetry with runtime local initializers is not lowered".into());
             }
@@ -5434,9 +5643,18 @@ fn preflight_execution_domains(text: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[path = "frontend/scalar_denotation.rs"]
+mod scalar_denotation;
+
 pub fn parse(text: &str) -> Result<Program, String> {
     validate_source_envelope(text)?;
     preflight_execution_domains(text)?;
+    if let Ok(parser) = Parser::new(text)
+        && parser.current == Token::Word("denote")
+        && parser.next_significant_word_is("type")
+    {
+        return scalar_denotation::parse(parser);
+    }
     if let Some(result) = value_recur::admit(text) {
         return result;
     }
@@ -5482,6 +5700,9 @@ pub fn parse(text: &str) -> Result<Program, String> {
             }
             Err(_) => {}
         }
+    }
+    if let Some(result) = ordered_scalar_helpers::admit(text) {
+        return result;
     }
     let parser = Parser::new(text)?;
     // A private function before main selects the existing bounded typed
@@ -6255,9 +6476,31 @@ end"#;
             "Integer.bitand(1,2)",
             "Integer.bitOr(1)",
             "Integer.bitAnd(1,2,3)",
-            "Integer.bitOr(1 | 2,3)",
+            "Integer.bitOr(1 || 2,3)",
         ] {
             let source = format!("fnc main():int{{return {invalid};}}");
+            assert!(parse(&source).is_err(), "{source}");
+        }
+    }
+
+    #[test]
+    fn canonical_signed_bitwise_precedence_and_fail_closed_tokens() {
+        for (expr, expected) in [
+            ("1 | 2 ^^ 3 & 4", 3_i64),
+            ("7 ^^ 3 & 1", 6),
+            ("1 | 2+4", 7),
+            ("6 & 1+2", 2),
+            ("8 ^^ 256 ashr 8", 9),
+            ("Integer.bitOr(1 | 2, 4)", 7),
+            ("-9223372036854775808 | 1", i64::MIN + 1),
+            ("-1 & -9223372036854775808", i64::MIN),
+        ] {
+            let source = format!("fnc main():int{{return {expr};}}");
+            let program = parse(&source).unwrap();
+            assert_eq!(eval(&program.result, &[]), Ok(expected), "{source}");
+        }
+        for expr in ["1 || 2", "1 && 2", "1 ^ 2", "&1", "1 |", "1 & true", "true | 1", "1 |= 2", "1 & = 2"] {
+            let source = format!("fnc main():int{{return {expr};}}");
             assert!(parse(&source).is_err(), "{source}");
         }
     }
@@ -6799,10 +7042,16 @@ end"#;
 
     #[test]
     fn unicode_line_boundaries_align_scalar_lexer_and_actor_preflight() {
-        for separator in ["\r", "\n"] {
+        for separator in ["\r", "\n", "\r\n"] {
             let scalar = format!("// inert{separator}fnc main():int{{return 42;}}");
             let p = parse(&scalar).expect("line comment must end at separator");
             assert_eq!(eval(&p.result, &[]), Ok(42), "{separator:?}");
+            let shielded = format!("// fake /*{separator}fnc main():int{{return 42;}}");
+            let shielded_program = parse(&shielded).expect("inert block opener in line comment");
+            assert_eq!(eval(&shielded_program.result, &[]), Ok(42), "{separator:?}");
+            let nested = format!("/* outer{separator}/* inner */ */ fnc main():int{{return 42;}}");
+            let nested_program = parse(&nested).expect("nested block comment remains inert");
+            assert_eq!(eval(&nested_program.result, &[]), Ok(42), "{separator:?}");
             let inline = format!("fnc{separator}main():int{{return 42;}}");
             assert!(parse(&inline).is_ok(), "whitespace {separator:?}");
 
@@ -7482,4 +7731,122 @@ pub(crate) fn hosted_stdio_plan(source: &str) -> Result<(Vec<Vec<u8>>, i64), Str
         return Err(deny());
     }
     Ok((records, result))
+}
+
+// Closed scalar diagnostic pilot: authenticate the entire original token
+// sequence, then invoke the same expression lookup and full scalar parser.
+// Unsupported reserved/contextual tokens never qualify as unresolved names.
+// Shared with the binary's diagnostic command; the host library does not publish it.
+#[allow(dead_code)]
+pub(crate) enum PortableCheck<'a> {
+    Accepted(Program),
+    Unresolved { subject: &'a str, start: usize },
+    Unsupported,
+}
+#[allow(dead_code)] // Used by the binary frontend, not the host library.
+pub(crate) fn portable_check(text: &str) -> PortableCheck<'_> {
+    use PortableCheck::*;
+    if validate_source_envelope(text).is_err() || preflight_execution_domains(text).is_err() {
+        return Unsupported;
+    }
+    let Ok(mut p) = Parser::new(text) else {
+        return Unsupported;
+    };
+    for token in [
+        Token::Word("pub"),
+        Token::Word("fnc"),
+        Token::Word("main"),
+        Token::Punct(b'('),
+        Token::Punct(b')'),
+        Token::Punct(b':'),
+        Token::Word("int"),
+        Token::Punct(b'{'),
+        Token::Word("return"),
+    ] {
+        if p.expect(token).is_err() {
+            return Unsupported;
+        }
+    }
+    let candidate = p.current;
+    let end = p.pos;
+    if !matches!(candidate, Token::Word(_) | Token::Number(_)) {
+        return Unsupported;
+    }
+    // Verify the remaining source with an independent lexer cursor, not substring matching.
+    let Ok(mut scan) = Parser::new(text) else {
+        return Unsupported;
+    };
+    for _ in 0..9 {
+        if scan.next().is_err() {
+            return Unsupported;
+        }
+    }
+    if scan.next().is_err()
+        || scan.expect(Token::Punct(b';')).is_err()
+        || scan.expect(Token::Punct(b'}')).is_err()
+        || scan.current != Token::End
+    {
+        return Unsupported;
+    }
+    match parse(text) {
+        Ok(program) => Accepted(program),
+        Err(_) => {
+            let Token::Word(name) = candidate else {
+                return Unsupported;
+            };
+            let mut bytes = name.bytes();
+            if name.len() > 128
+                || !bytes
+                    .next()
+                    .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+                || !bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                || is_java_v1_reserved_parameter_name(name)
+                || matches!(
+                    name,
+                    "sync"
+                        | "task"
+                        | "critical"
+                        | "suspends"
+                        | "Integer"
+                        | "Pair"
+                        | "Entry"
+                        | "io"
+                        | "stdio"
+                        | "print"
+                        | "rt"
+                        | "int"
+                        | "bool"
+                        | "i32"
+                        | "i64"
+                        | "u64"
+                        | "uint"
+                        | "pipe"
+                        | "rpipe"
+                        | "Option"
+                        | "Result"
+                        | "None"
+                        | "Some"
+                        | "Ok"
+                        | "Err"
+                )
+            {
+                return Unsupported;
+            }
+            // Stage-0's legacy fallback conflates unknown/unsupported names.
+            // Only this bounded grammar and typed lookup witness may map it.
+            if p.atom(0).is_ok() {
+                return Unsupported;
+            }
+            let Some((subject, start)) = p.portable_unresolved else {
+                return Unsupported;
+            };
+            if subject != name
+                || start.checked_add(name.len()) != Some(end)
+                || text.get(start..end) != Some(name)
+            {
+                return Unsupported;
+            }
+            Unresolved { subject, start }
+        }
+    }
 }

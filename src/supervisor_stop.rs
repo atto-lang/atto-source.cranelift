@@ -13,6 +13,20 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // If this counter exhausts, never silently reuse a domain in this process.
 static NEXT_LEDGER_DOMAIN: AtomicU64 = AtomicU64::new(1);
 
+// Same checked domain transition as formal/DomainIdentityCas.smt2.
+// Zero and MAX are permanently invalid, even if an invalid state is injected.
+fn reserve_domain(counter: &AtomicU64) -> Result<u64, &'static str> {
+    counter
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+            if next == 0 {
+                None
+            } else {
+                next.checked_add(1)
+            }
+        })
+        .map_err(|_| "supervisor ledger domain exhausted")
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ActorKey {
     id: u64,
@@ -84,11 +98,7 @@ impl SupervisorStopLedger {
         if supervisor == 0 || group == 0 || capacity == 0 || capacity > 65_536 {
             return Err("invalid supervisor/group or capacity");
         }
-        let domain = NEXT_LEDGER_DOMAIN
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
-                next.checked_add(1)
-            })
-            .map_err(|_| "supervisor ledger domain exhausted")?;
+        let domain = reserve_domain(&NEXT_LEDGER_DOMAIN)?;
         Ok(Self {
             domain,
             supervisor,
@@ -104,7 +114,7 @@ impl SupervisorStopLedger {
         if self.children.len() >= self.capacity {
             return Err("bounded supervisor child slots exhausted");
         }
-        if self.next_child == u64::MAX {
+        if self.next_child == 0 || self.next_child == u64::MAX {
             return Err("logical child identity exhausted");
         }
         if self.children.values().any(|e| e.child.actor == actor) {
@@ -179,7 +189,7 @@ impl SupervisorStopLedger {
         if self.entry(child)?.phase != Phase::Finalized {
             return Err("STOP requires finalized physical actor");
         }
-        if self.next_turn == u64::MAX {
+        if self.next_turn == 0 || self.next_turn == u64::MAX {
             return Err("CONTROL turn identity exhausted");
         }
         let ticket = StopTicket {
@@ -266,6 +276,74 @@ mod tests {
 
     fn actor(id: u64, generation: u64) -> ActorKey {
         ActorKey::new(id, generation).unwrap()
+    }
+
+    #[test]
+    fn domain_counter_zero_and_exhaustion_are_sticky() {
+        for invalid in [0, u64::MAX] {
+            let counter = AtomicU64::new(invalid);
+            for _ in 0..100 {
+                assert!(reserve_domain(&counter).is_err());
+                assert_eq!(counter.load(Ordering::Relaxed), invalid);
+            }
+        }
+        let counter = AtomicU64::new(u64::MAX - 127);
+        let issued = std::sync::Mutex::new(Vec::new());
+        let denied = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    for _ in 0..128 {
+                        match reserve_domain(&counter) {
+                            Ok(id) => issued.lock().unwrap().push(id),
+                            Err(_) => {
+                                denied.fetch_add(1, Ordering::Relaxed);
+                            }
+                        }
+                    }
+                });
+            }
+        });
+        let mut ids = issued.into_inner().unwrap();
+        ids.sort_unstable();
+        assert_eq!(ids, (u64::MAX - 127..u64::MAX).collect::<Vec<_>>());
+        assert_eq!(denied.load(Ordering::Relaxed), 897);
+        assert_eq!(counter.load(Ordering::Relaxed), u64::MAX);
+        assert!(reserve_domain(&counter).is_err());
+    }
+
+    #[test]
+    fn child_and_stop_turn_exhaustion_preserve_ledger_and_existing_authority() {
+        let mut ledger = SupervisorStopLedger::new(8, 9, 3).unwrap();
+        for invalid in [0, u64::MAX] {
+            ledger.next_child = invalid;
+            assert!(ledger.register(actor(2, 1)).is_err());
+            assert!(ledger.children.is_empty());
+            assert_eq!(ledger.next_child, invalid);
+        }
+        ledger.next_child = u64::MAX - 1;
+        let child = ledger.register(actor(2, 1)).unwrap();
+        assert_eq!(child.logical_id, u64::MAX - 1);
+        assert!(ledger.register(actor(3, 1)).is_err());
+        assert_eq!(ledger.children.len(), 1);
+        assert_eq!(ledger.next_child, u64::MAX);
+        ledger.assert_physically_finalized(child).unwrap();
+        for invalid in [0, u64::MAX] {
+            ledger.next_turn = invalid;
+            assert!(ledger.reserve_stop(child).is_err());
+            assert_eq!(ledger.snapshot(child).unwrap(), Phase::Finalized);
+            assert!(ledger.entry(child).unwrap().ticket.is_none());
+            assert_eq!(ledger.next_turn, invalid);
+        }
+        ledger.next_turn = u64::MAX - 1;
+        let ticket = ledger.reserve_stop(child).unwrap();
+        assert_eq!(ticket.turn, u64::MAX - 1);
+        assert_eq!(ledger.next_turn, u64::MAX);
+        ledger.claim_host_invocation(ticket).unwrap();
+        ledger.mark_applied(ticket).unwrap();
+        ledger.acknowledge_applied(ticket).unwrap();
+        assert_eq!(ledger.snapshot(child).unwrap(), Phase::Stopped);
+        assert!(ledger.acknowledge_applied(ticket).is_err());
     }
 
     #[test]

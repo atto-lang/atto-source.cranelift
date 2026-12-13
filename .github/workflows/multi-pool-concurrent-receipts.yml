@@ -1,0 +1,65 @@
+name: Concurrent multi-pool receipt qualification
+on:
+  pull_request:
+    paths: ['verification/multi_pool_concurrent_receipt_test.cpp','.github/workflows/multi-pool-concurrent-receipts.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exact source, native concurrency and negative controls
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          git init -q "$RUNNER_TEMP/provider"
+          GIT_TERMINAL_PROMPT=0 git -C "$RUNNER_TEMP/provider" -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.llvm.git 79405d71bbc004951b8c7444d5b81aad8df67924
+          git -C "$RUNNER_TEMP/provider" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/provider" rev-parse HEAD)" = 79405d71bbc004951b8c7444d5b81aad8df67924
+          git -C "$RUNNER_TEMP/provider" log -1 --format='PROVIDER_HEAD_TREE %H %T'
+          h="$RUNNER_TEMP/provider/src/main/cpp/oreslang/runtime"
+          t=verification/multi_pool_concurrent_receipt_test.cpp
+          test "$(git hash-object --no-filters "$h/MultiPoolReservationLedgerV1.hpp")" = 88677b213ef1f0fde8b7924d93df7208a49593d5
+          test "$(git hash-object --no-filters "$t")" = 0e21539a8f5ad8cbc446dc03896bc1c2c5a219bf
+          for opt in 0 2; do
+            g++ -std=c++20 -O"$opt" -Wall -Wextra -Werror -pthread -I"$h" "$t" -o "$RUNNER_TEMP/ledger-$opt"
+            timeout 30 "$RUNNER_TEMP/ledger-$opt" | tee "$RUNNER_TEMP/ledger-$opt.log"
+            grep -Fx 'MULTI_POOL_CONCURRENT_PASS rounds=256 reserve_attempts=2048 admissions=768 refund_attempts=1536 refunds=768' "$RUNNER_TEMP/ledger-$opt.log"
+          done
+          g++ -std=c++20 -O1 -g -Wall -Wextra -Werror -pthread -fsanitize=address,undefined -fno-sanitize-recover=all -I"$h" "$t" -o "$RUNNER_TEMP/ledger-san"
+          timeout 30 "$RUNNER_TEMP/ledger-san" | tee "$RUNNER_TEMP/ledger-san.log"
+          grep -Fx 'MULTI_POOL_CONCURRENT_PASS rounds=256 reserve_attempts=2048 admissions=768 refund_attempts=1536 refunds=768' "$RUNNER_TEMP/ledger-san.log"
+          ulimit -c 0
+          python3 - "$h" "$t" <<'PY'
+          from pathlib import Path
+          import subprocess,sys,tempfile,shutil,signal
+          p=Path(sys.argv[1])/'MultiPoolReservationLedgerV1.hpp'
+          test=Path(sys.argv[2])
+          s=p.read_text()
+          mutants=[
+              ('stale-generation','if (!e.active || e.generation != r.generation_) return false;','if (!e.active) return false;'),
+              ('wrong-owner','if (r.owner_ != this || r.slot_ >= Slots) return false;','if (r.slot_ >= Slots) return false;'),
+              ('omit-second-capacity','if (*request[i] > cap_[i] - used_[i]) return std::nullopt;','if (i == 0 && *request[i] > cap_[i] - used_[i]) return std::nullopt;'),
+              ('missing-generation-advance','++e.generation;','(void)e.generation;')]
+          for name,old,new in mutants:
+              assert s.count(old)==1,name
+              with tempfile.TemporaryDirectory() as tmp:
+                  d=Path(tmp)
+                  (d/p.name).write_text(s.replace(old,new))
+                  shutil.copy(test,d)
+                  subprocess.run(['g++','-std=c++20','-O2','-Wall','-Wextra','-Werror','-pthread',test.name,'-o','test'],cwd=d,check=True,timeout=30)
+                  r=subprocess.run([str(d/'test')],cwd=d,capture_output=True,timeout=15)
+                  assert r.returncode==-signal.SIGABRT,(name,r.returncode)
+                  print('CONCURRENT_LEDGER_MUTANT_DETECTED',name)
+          print('CONCURRENT_LEDGER_MUTATION_PASS mutants=4')
+          PY
+          git diff --exit-code HEAD --
