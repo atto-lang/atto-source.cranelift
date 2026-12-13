@@ -26,7 +26,7 @@ jobs:
           rustc --version
           for opt in 0 3; do
             rustc --edition=2024 --test -D warnings -C opt-level="$opt" verification/owner-two-socket-v1.rs -o "$RUNNER_TEMP/owner"
-            timeout 180 "$RUNNER_TEMP/owner" --nocapture > "$RUNNER_TEMP/result" 2>&1
+            timeout 180 "$RUNNER_TEMP/owner" --nocapture --test-threads=1 > "$RUNNER_TEMP/result" 2>&1
             cat "$RUNNER_TEMP/result"
             grep -Fx 'OWNER_TWO_SOCKET_PASS cases=128 reads=256 guest=no' "$RUNNER_TEMP/result"
           done
