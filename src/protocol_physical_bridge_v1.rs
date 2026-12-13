@@ -176,19 +176,26 @@ impl Bridge {
         };
         let worker_request = request.clone();
         let worker_bridge = self.clone();
-        match std::thread::Builder::new().spawn(move || {
+        let spawned = std::thread::Builder::new().spawn(move || {
             let _pin = worker_bridge;
             task(worker_request);
-        }) {
-            Ok(thread) => Ok(WorkerBegin::Started { request, worker: WorkerJoinHandle {
+        });
+        Ok(self.finish_worker_spawn(request, receipt, spawned))
+    }
+    // Private post-spawn boundary: only Builder::spawn or deterministic
+    // unit-test nonstart injection supplies this result.
+    fn finish_worker_spawn(self: &Arc<Self>, request: Arc<Request>, receipt: WorkerReceipt,
+        spawned: std::io::Result<std::thread::JoinHandle<()>>) -> WorkerBegin {
+        match spawned {
+            Ok(thread) => WorkerBegin::Started { request, worker: WorkerJoinHandle {
                 bridge: self.clone(), thread: Some(thread), receipt: Some(receipt),
-            }}),
+            }},
             Err(error) => {
                 // No thread started and no request was published.
                 let logical = self.settle_await(&request).logical;
                 let nonstart_acknowledged = self.acknowledge_join(&receipt).unwrap_or(false);
                 if !nonstart_acknowledged { let _ = self.quarantine(&receipt); }
-                Ok(WorkerBegin::SpawnFailed { error, logical, nonstart_acknowledged })
+                WorkerBegin::SpawnFailed { error, logical, nonstart_acknowledged }
             }
         }
     }
@@ -211,5 +218,54 @@ impl WorkerJoinHandle {
 impl Drop for WorkerJoinHandle {
     fn drop(&mut self) {
         if let Some(receipt) = self.receipt.take() { let _ = self.bridge.quarantine(&receipt); }
+    }
+}
+
+#[cfg(all(test, not(feature = "loom")))]
+mod spawn_failure_tests {
+    use super::*;
+
+    fn bridge(capacity: usize) -> Arc<Bridge> {
+        Arc::new(Bridge::new("Start", "End", 2, 8, vec![
+            Rule { from: "Start".into(), request: "Read".into(), to: "Start".into(), reply: "Ack".into() },
+        ], capacity).unwrap())
+    }
+
+    #[test]
+    fn constructor_errors_retain_typed_details() {
+        assert!(matches!(Bridge::new("Start", "End", 0, 8, vec![], 1),
+            Err(Error::Logical("invalid bounds"))));
+        assert!(matches!(Bridge::new("Start", "End", 1, 8, vec![], 0),
+            Err(Error::Physical(ReceiptError::Capacity))));
+    }
+
+    #[test]
+    fn injected_nonstart_returns_exact_receipt_or_quarantines() {
+        for peer_failed in [false, true] {
+            let b = bridge(2);
+            let Begin::Started { request, receipt } = b.prepare(&b.open().unwrap(), "Read").unwrap()
+                else { panic!("prepare"); };
+            if peer_failed {
+                let Begin::Started { request: peer, receipt: other } =
+                    b.prepare(&b.open().unwrap(), "Read").unwrap() else { panic!("peer"); };
+                assert_eq!(b.settle_await(&peer).logical, AwaitSettlement::NotAdmitted);
+                assert!(b.quarantine(&other).unwrap());
+            }
+            b.seal().unwrap();
+            // No OS thread is started. Inject failure at the exact production
+            // post-spawn boundary rather than exhaust host thread resources.
+            let error = std::io::Error::new(std::io::ErrorKind::WouldBlock, "injected nonstart");
+            let outcome = b.finish_worker_spawn(Arc::new(request), receipt, Err(error));
+            let WorkerBegin::SpawnFailed { error, logical, nonstart_acknowledged } = outcome
+                else { panic!("expected spawn failure"); };
+            assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
+            assert_eq!(error.to_string(), "injected nonstart");
+            assert_eq!(logical, AwaitSettlement::NotAdmitted);
+            assert_eq!(nonstart_acknowledged, !peer_failed);
+            let s = b.physical_snapshot().unwrap();
+            assert_eq!((s.live, s.cancelled, s.quarantine), (0, 0, if peer_failed {2} else {0}));
+            assert_eq!(b.try_drain().unwrap(), if peer_failed {Drain::PhysicalOutstanding} else {Drain::Drained});
+        }
+        println!("OWNED_WORKER_NONSTART_PASS cases=2 injected=yes");
     }
 }
