@@ -1,0 +1,29 @@
+name: Protocol physical receipt bridge
+on:
+  pull_request:
+    paths:
+      - 'src/protocol_physical_bridge_v1.rs'
+      - 'src/protocol_session_ledger_v1.rs'
+      - 'src/physical_receipt_registry_v1.rs'
+      - 'tests/protocol_physical_bridge_v1.rs'
+      - '.github/workflows/protocol-physical-bridge-v1.yml'
+      - 'src/lib.rs'
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Actual bridge tests
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          rustc --edition 2021 --test tests/protocol_physical_bridge_v1.rs -o /tmp/bridge
+          /tmp/bridge --nocapture

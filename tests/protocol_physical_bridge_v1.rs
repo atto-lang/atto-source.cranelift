@@ -1,0 +1,158 @@
+//! Direct actual-module host tests, not a substitute protocol/receipt model.
+#[path = "../src/protocol_session_ledger_v1.rs"]
+mod protocol_session_ledger_v1;
+#[path = "../src/physical_receipt_registry_v1.rs"]
+mod physical_receipt_registry_v1;
+#[path = "../src/protocol_physical_bridge_v1.rs"]
+mod protocol_physical_bridge_v1;
+use protocol_session_ledger_v1::{AwaitSettlement, ClaimReply, Rule, StageReply};
+use protocol_physical_bridge_v1::{Begin, Bridge, CancelIntent, Refusal, Request, WorkerReceipt};
+use std::sync::Barrier;
+fn make(cap: usize, limit: u64) -> Bridge {
+    Bridge::new("Start", "End", 2, limit, vec![
+        Rule { from: "Start".into(), request: "Read".into(), to: "Start".into(), reply: "Ack".into() },
+        Rule { from: "Start".into(), request: "Close".into(), to: "End".into(), reply: "Closed".into() },
+    ], cap).unwrap()
+}
+fn begin(b: &Bridge, h: &std::sync::Arc<protocol_session_ledger_v1::Handle>, name: &str) -> (Request, WorkerReceipt) {
+    let Begin::Started { request, receipt } = b.prepare(h, name).unwrap() else { panic!("start"); };
+    (request, receipt)
+}
+#[test]
+fn logical_settlement_never_refunds_physical_obligation() {
+    for phase in 0..4 {
+        let b = make(1, 8);
+        let (r, receipt) = begin(&b, &b.open().unwrap(), "Close");
+        if phase >= 1 { assert!(b.admit(&r)); }
+        if phase >= 2 { assert!(b.commit(&r)); }
+        if phase == 3 { assert_eq!(b.stage_reply(&r, "Closed"), StageReply::Staged); }
+        let s = b.settle_await(&r);
+        assert_eq!(s.logical, [AwaitSettlement::NotAdmitted, AwaitSettlement::OutcomeUnknown,
+            AwaitSettlement::Committed, AwaitSettlement::DiscardedReply][phase]);
+        assert_eq!(s.physical_intent, CancelIntent::Marked);
+        let h = b.open().unwrap();
+        assert!(matches!(b.prepare(&h, "Close").unwrap(), Begin::PhysicalDenied));
+        assert!(b.abort(&h));
+        assert_eq!(b.physical_snapshot().unwrap().cancelled, 1);
+        b.seal().unwrap();
+        assert!(b.open().is_none() && !b.try_retire_physical().unwrap());
+        assert!(b.acknowledge_join(&receipt).unwrap());
+        assert!(!b.acknowledge_join(&receipt).unwrap());
+        assert!(b.try_retire_physical().unwrap());
+        assert_eq!(b.settle_await(&r).physical_intent, CancelIntent::NotAttempted);
+    }
+}
+#[test]
+fn claim_and_physical_join_are_independent_and_foreign_receipts_denied() {
+    let b = make(1, 8); let peer = make(1, 8);
+    let (r, receipt) = begin(&b, &b.open().unwrap(), "Close");
+    let (q, other) = begin(&peer, &peer.open().unwrap(), "Close");
+    assert!(!b.acknowledge_join(&other).unwrap());
+    assert_eq!(b.settle_await(&q).logical, AwaitSettlement::InvalidAuthority);
+    assert_eq!(peer.physical_snapshot().unwrap().live, 1);
+    assert!(b.admit(&r) && b.commit(&r));
+    assert_eq!(b.stage_reply(&r, "Closed"), StageReply::Staged);
+    let ClaimReply::Claimed(h) = b.claim_reply(&r) else { panic!("claim"); };
+    assert!(b.complete(&h));
+    assert_eq!(b.physical_snapshot().unwrap().live, 1);
+    assert!(b.acknowledge_join(&receipt).unwrap());
+    let (next, next_receipt) = begin(&b, &b.open().unwrap(), "Read");
+    assert!(!b.acknowledge_join(&receipt).unwrap());
+    assert_eq!(b.physical_snapshot().unwrap().live, 1);
+    assert_eq!(b.settle_await(&next).physical_intent, CancelIntent::Marked);
+    assert!(b.acknowledge_join(&next_receipt).unwrap());
+    assert_eq!(peer.settle_await(&q).physical_intent, CancelIntent::Marked);
+    assert!(peer.acknowledge_join(&other).unwrap());
+}
+#[test]
+fn nonstart_refusal_and_retirement_do_not_leak_physical_slots() {
+    let b = make(1, 1); let h = b.open().unwrap();
+    assert!(matches!(b.prepare(&h, "Wrong").unwrap(), Begin::Rejected {
+        reason: Refusal::InvalidTransition, nonstart_acknowledged: true }));
+    assert_eq!(b.physical_snapshot().unwrap().available, 1);
+    let (r, receipt) = begin(&b, &h, "Read");
+    assert!(b.admit(&r) && b.commit(&r));
+    assert_eq!(b.stage_reply(&r, "Ack"), StageReply::Staged);
+    let ClaimReply::Claimed(h) = b.claim_reply(&r) else { panic!("claim"); };
+    assert!(b.acknowledge_join(&receipt).unwrap());
+    assert!(matches!(b.prepare(&h, "Read").unwrap(), Begin::Rejected {
+        reason: Refusal::RetiredOrdinal, nonstart_acknowledged: true }));
+    assert!(!b.abort(&h));
+    assert!(matches!(b.prepare(&h, "Read").unwrap(), Begin::Rejected {
+        reason: Refusal::InvalidAuthority, nonstart_acknowledged: true }));
+    assert_eq!(b.physical_snapshot().unwrap().available, 1);
+}
+#[test]
+fn worker_join_and_cancel_races_preserve_new_generation() {
+    for _ in 0..128 {
+        let b = make(1, 8);
+        let (r, receipt) = begin(&b, &b.open().unwrap(), "Read");
+        assert!(b.admit(&r) && b.commit(&r));
+        let gate = Barrier::new(2);
+        std::thread::scope(|s| {
+            let worker = s.spawn(|| { gate.wait(); let mut data = vec![0u8; 8]; data[0] = 42; data });
+            gate.wait();
+            // Actual worker join precedes physical acknowledgment; cancel
+            // races the trusted observer, never the physical release itself.
+            let (settled, joined) = std::thread::scope(|t| {
+                let x = t.spawn(|| b.settle_await(&r));
+                let bridge = &b;
+                let y = t.spawn(move || { let data = worker.join().unwrap(); assert_eq!(data[0], 42); drop(data); bridge.acknowledge_join(&receipt).unwrap() });
+                (x.join().unwrap(), y.join().unwrap())
+            });
+            assert!(joined);
+            assert_eq!(settled.logical, AwaitSettlement::Committed);
+            assert!(matches!(settled.physical_intent, CancelIntent::Marked | CancelIntent::NotMarked));
+        });
+        assert_eq!(b.physical_snapshot().unwrap().available, 1);
+        let (q, next) = begin(&b, &b.open().unwrap(), "Read");
+        assert_eq!(b.settle_await(&r).physical_intent, CancelIntent::NotAttempted);
+        assert_eq!(b.physical_snapshot().unwrap().live, 1);
+        assert_eq!(b.settle_await(&q).physical_intent, CancelIntent::Marked);
+        assert!(b.acknowledge_join(&next).unwrap());
+    }
+    println!("PASS protocol physical join/cancel races=128 HOST_ONLY");
+}
+#[test]
+fn quarantine_and_abandonment_block_physical_retirement() {
+    for quarantine in [false, true] {
+        let b = make(1, 8);
+        let (r, receipt) = begin(&b, &b.open().unwrap(), "Read");
+        assert_eq!(b.settle_await(&r).physical_intent, CancelIntent::Marked);
+        if quarantine {
+            assert!(b.quarantine(&receipt).unwrap());
+            assert!(!b.acknowledge_join(&receipt).unwrap());
+        }
+        drop(receipt);
+        b.seal().unwrap();
+        assert!(!b.try_retire_physical().unwrap());
+        let s = b.physical_snapshot().unwrap();
+        assert_eq!(s.available, 0);
+        assert_eq!(s.quarantine, usize::from(quarantine));
+        assert_eq!(s.cancelled, usize::from(!quarantine));
+    }
+}
+#[test]
+fn seal_and_prepare_are_serialized() {
+    for _ in 0..128 {
+        let b = make(1, 8);
+        let h = b.open().unwrap();
+        let gate = Barrier::new(2);
+        let start = std::thread::scope(|s| {
+            let a = s.spawn(|| { gate.wait(); b.prepare(&h, "Read").unwrap() });
+            gate.wait(); b.seal().unwrap(); a.join().unwrap()
+        });
+        match start {
+            Begin::Started { request, receipt } => {
+                assert!(!b.try_retire_physical().unwrap());
+                assert_eq!(b.settle_await(&request).logical, AwaitSettlement::NotAdmitted);
+                assert!(b.acknowledge_join(&receipt).unwrap());
+            }
+            Begin::PhysicalDenied => assert!(b.abort(&h)),
+            _ => panic!("unexpected refusal"),
+        }
+        assert!(b.try_retire_physical().unwrap());
+        assert!(b.open().is_none());
+    }
+    println!("PASS protocol physical admission/seal races=128 HOST_ONLY");
+}
