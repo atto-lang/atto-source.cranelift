@@ -101,3 +101,66 @@ fn final_restart_and_stale_pending() {
         assert!(l.open().is_none() && !l.restart() && !l.admit(&p) && !l.cancel(&p));
     });
 }
+
+#[test]
+fn reply_vs_cleanup_with_live_peer() {
+    // Bounded actual-ledger schedules: three target phases, owned/pending
+    // peer, and either order of peer cleanup relative to target cancellation.
+    // The test coordinator joins both operations before consuming a returned
+    // successor; this is not an implementation of runtime outcome arbitration.
+    for phase in 0..3 {
+        for peer_pending in [false, true] {
+            for peer_first in [false, true] {
+                loom::model(move || {
+                    let l = make(8, 3);
+                    let sentinel = l.open().unwrap();
+                    let peer = l.open().unwrap();
+                    let peer_ticket = if peer_pending {
+                        Some(l.prepare(&peer, "Read").unwrap())
+                    } else { None };
+                    let target = l.prepare(&l.open().unwrap(), "Close").unwrap();
+                    if phase >= 1 { assert!(l.admit(&target)); }
+                    if phase == 2 { assert!(l.commit(&target)); }
+                    assert!(l.open().is_none());
+                    let a = l.clone(); let x = target.clone();
+                    let b = l.clone(); let y = target.clone();
+                    let reply = thread::spawn(move || a.reply(&x, "Closed"));
+                    let cleanup = thread::spawn(move || {
+                        let settle_peer = || {
+                            if let Some(p) = &peer_ticket {
+                                assert_eq!(b.cancel_outcome(p), Cancellation::NotAdmitted);
+                                assert_eq!(b.cancel_outcome(p), Cancellation::Rejected);
+                            } else {
+                                assert!(b.abort(&peer) && !b.abort(&peer));
+                            }
+                        };
+                        if peer_first { settle_peer(); }
+                        let outcome = b.cancel_outcome(&y);
+                        if !peer_first { settle_peer(); }
+                        outcome
+                    });
+                    let h = reply.join().unwrap();
+                    let outcome = cleanup.join().unwrap();
+                    if let Some(h) = h {
+                        assert_eq!(phase, 2);
+                        assert_eq!(outcome, Cancellation::Rejected);
+                        assert_eq!(h.state(), "End");
+                        assert!(l.abort(&h) && !l.abort(&h));
+                    } else {
+                        assert_eq!(outcome, [Cancellation::NotAdmitted,
+                            Cancellation::OutcomeUnknown, Cancellation::Committed][phase]);
+                    }
+                    assert_eq!(l.cancel_outcome(&target), Cancellation::Rejected);
+                    assert!(l.reply(&target, "Closed").is_none());
+                    let x = l.open().unwrap(); let y = l.open().unwrap();
+                    assert!(l.open().is_none());
+                    assert!(l.abort(&sentinel) && !l.abort(&sentinel));
+                    let z = l.open().unwrap();
+                    assert!(l.open().is_none());
+                    assert!(l.abort(&x) && l.abort(&y) && l.abort(&z));
+                });
+            }
+        }
+    }
+    println!("PASS modeled reply cleanup peer scenarios=12 HOST_ONLY");
+}
