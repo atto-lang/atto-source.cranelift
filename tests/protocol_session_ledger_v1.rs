@@ -432,3 +432,157 @@ fn concurrent_prepare_abort_admit_and_final_restart() {
     }
     println!("PASS authority races=400 HOST_ONLY");
 }
+
+mod lifecycle_history {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Clone, Copy, Debug)]
+    enum LifeOp { Admit, Commit, Reply, Wrong, Cancel, Complete, Restart }
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Outcome { No, Yes, End, InvalidReply, NotAdmitted, Unknown, Committed, Rejected }
+    #[derive(Clone, Copy, Debug)]
+    struct Observed { op: LifeOp, site: usize, start: usize, finish: usize, out: Outcome }
+    type Phases = [u8; 2];
+
+    // One terminal edge per session; restart budget exceeds the three racing calls.
+    // Independent oracle, not an implementation or a weak-memory proof.
+    fn step(mut state: Phases, event: Observed) -> (Phases, Outcome) {
+        use LifeOp::*;
+        use Outcome::*;
+        if matches!(event.op, Restart) { return ([5, 5], Yes); }
+        let p = &mut state[event.site];
+        let out = match event.op {
+            Admit if *p == 1 => { *p = 2; Yes }
+            Commit if *p == 2 => { *p = 3; Yes }
+            Reply if *p == 3 => { *p = 4; End }
+            Cancel => {
+                let result = match *p { 1 => NotAdmitted, 2 => Unknown, 3 => Committed, _ => Rejected };
+                if result != Rejected { *p = 5; }
+                result
+            }
+            Complete if *p == 4 => { *p = 5; Yes }
+            _ => No,
+        };
+        (state, out)
+    }
+    fn accepts(history: &[Observed], state: Phases) -> bool {
+        assert!(history.len() <= 20);
+        fn search(h: &[Observed], state: Phases, used: u32) -> bool {
+            if used == (1u32 << h.len()) - 1 { return true; }
+            for (i, e) in h.iter().enumerate() {
+                let bit = 1u32 << i;
+                if used & bit != 0 { continue; }
+                if h.iter().enumerate().any(|(j, other)| used & (1u32 << j) == 0 && other.finish < e.start) { continue; }
+                let (next, expected) = step(state, *e);
+                if expected == e.out && search(h, next, used | bit) { return true; }
+            }
+            false
+        }
+        search(history, state, 0)
+    }
+    fn controls() {
+        use LifeOp::*;
+        use Outcome::*;
+        let e = |op, site, start, finish, out| Observed { op, site, start, finish, out };
+        assert!(!accepts(&[e(Commit,0,0,1,Yes)], [1,1]));
+        assert!(!accepts(&[e(Reply,0,0,1,End),e(Reply,0,2,3,End)], [3,3]));
+        assert!(!accepts(&[e(Cancel,0,0,1,NotAdmitted)], [3,3]));
+        assert!(!accepts(&[e(Wrong,0,0,1,End)], [3,3]));
+        assert!(!accepts(&[e(Cancel,0,0,1,Committed),e(Commit,1,2,3,No)], [3,2]));
+        assert!(!accepts(&[e(Restart,0,0,1,Yes),e(Reply,1,2,3,End)], [3,3]));
+        assert!(accepts(&[e(Commit,0,0,3,Yes),e(Cancel,0,1,2,Committed)], [2,1]));
+        assert!(accepts(&[e(Commit,0,0,3,No),e(Cancel,0,1,2,Unknown)], [2,1]));
+    }
+    fn sample(initial: Phases, choices: [usize; 3]) {
+        use LifeOp::*;
+        use Outcome::*;
+        let l = Ledger::new("Start", "End", 2, 8, vec![
+            Rule {from:"Start".into(),request:"go".into(),to:"End".into(),reply:"End".into()},
+        ]).unwrap();
+        let pending: [Arc<Pending>;2] = std::array::from_fn(|i| {
+            let p = l.prepare(&l.open().unwrap(), "go").unwrap();
+            if initial[i] >= 2 { assert!(l.admit(&p)); }
+            if initial[i] >= 3 { assert!(l.commit(&p)); }
+            p
+        });
+        let clock = AtomicUsize::new(0);
+        let gate = Barrier::new(3);
+        // No mutable authority is published during the race: each worker receives only fixed pending tickets.
+        let call = |op: LifeOp, site: usize, terminal: Option<&Arc<Handle>>| {
+            let start = clock.fetch_add(1, Ordering::SeqCst);
+            let mut returned = None;
+            let p = &pending[site];
+            let yes = |b| if b { Yes } else { No };
+            let out = match op {
+                Admit => yes(l.admit(p)),
+                Commit => yes(l.commit(p)),
+                Reply | Wrong => {
+                    returned = l.reply(p, if matches!(op, Reply) {"End"} else {"Wrong"});
+                    match returned.as_ref() {
+                        None => No,
+                        Some(h) if h.state() == "End" => End,
+                        Some(_) => InvalidReply,
+                    }
+                }
+                Cancel => match l.cancel_outcome(p) {
+                    Cancellation::Rejected => Rejected,
+                    Cancellation::NotAdmitted => NotAdmitted,
+                    Cancellation::OutcomeUnknown => Unknown,
+                    Cancellation::Committed => Committed,
+                },
+                Complete => yes(terminal.is_some_and(|h| l.complete(h))),
+                Restart => yes(l.restart()),
+            };
+            (Observed {op,site,start,finish:clock.fetch_add(1,Ordering::SeqCst),out}, returned)
+        };
+        let run = |choice| {
+            gate.wait();
+            let ops = [Admit,Commit,Reply,Wrong,Cancel];
+            if choice == 10 { call(Restart,0,None) }
+            else { call(ops[choice % 5],choice / 5,None) }
+        };
+        let observed = std::thread::scope(|scope| {
+            let a = scope.spawn(|| run(choices[0]));
+            let b = scope.spawn(|| run(choices[1]));
+            let c = scope.spawn(|| run(choices[2]));
+            [a.join().unwrap(),b.join().unwrap(),c.join().unwrap()]
+        });
+        let mut history = Vec::new();
+        let mut terminal: [Option<Arc<Handle>>;2] = [None,None];
+        for (event, returned) in observed {
+            if returned.is_some() {
+                assert!(terminal[event.site].is_none());
+                terminal[event.site] = returned;
+            }
+            history.push(event);
+        }
+        // Ordered residual probes check actual returned terminal authority and all stale pending operations.
+        for i in 0..2 {
+            for op in [Admit,Commit,Wrong,Reply,Cancel,Complete,Complete] {
+                let (event, returned) = call(op,i,terminal[i].as_ref());
+                if returned.is_some() {
+                    assert!(terminal[i].is_none());
+                    terminal[i] = returned;
+                }
+                history.push(event);
+            }
+        }
+        assert!(accepts(&history,initial), "no legal lifecycle serialization: {history:?}");
+        let a = l.open().unwrap();
+        let b = l.open().unwrap();
+        assert!(l.open().is_none() && l.abort(&a) && l.abort(&b));
+    }
+    #[test]
+    fn two_session_concurrent_lifecycle_histories() {
+        controls();
+        let mut cases = 0;
+        for a in 1..=3 { for b in 1..=3 {
+            for x in 0..11 { for y in 0..11 { for z in 0..11 {
+                sample([a,b],[x,y,z]); cases += 1;
+            }}}
+        }}
+        assert_eq!(cases,11979);
+        println!("PASS two-session histories=11979 negative=6 positive=2 HOST_ONLY");
+    }
+}
