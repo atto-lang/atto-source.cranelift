@@ -65,6 +65,27 @@ pub struct Snapshot {
     pub active_guest_calls: usize,
     pub scalar_state: i64,
 }
+/// Coherent trusted-host accounting, not a physical-retirement receipt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShutdownDebt {
+    pub phase: Phase,
+    pub generation: u64,
+    pub actors: usize,
+    pub stopping_actors: usize,
+    pub pending_pins: usize,
+    pub ready_pins: usize,
+    pub claimed_pins: usize,
+    pub active_guest_calls: usize,
+    pub pending_terminals: usize,
+    pub ready_terminals: usize,
+}
+impl ShutdownDebt {
+    pub fn can_complete(&self) -> bool {
+        self.phase == Phase::Quiescing && self.actors == 0 &&
+            self.pending_pins == 0 && self.ready_pins == 0 && self.claimed_pins == 0 &&
+            self.active_guest_calls == 0 && self.pending_terminals == 0 && self.ready_terminals == 0
+    }
+}
 struct ActorState {
     epoch: u64,
     settled: Arc<AtomicBool>,
@@ -130,6 +151,29 @@ fn check_actor<'a>(s: &'a Tenant, h: &ActorTicket) -> Result<&'a ActorState, &'s
     Ok(actor)
 }
 impl Tenant {
+    fn shutdown_debt(&self) -> ShutdownDebt {
+        let mut debt = ShutdownDebt {
+            phase: self.phase, generation: self.generation,
+            actors: self.actors.len(),
+            stopping_actors: self.actors.values().filter(|a| a.stopping).count(),
+            pending_pins: 0, ready_pins: 0, claimed_pins: 0,
+            active_guest_calls: self.active_guest_calls,
+            pending_terminals: 0, ready_terminals: 0,
+        };
+        for pin in self.pins.values() {
+            match pin.phase {
+                PinPhase::Pending => debt.pending_pins += 1,
+                PinPhase::Ready(_) => debt.ready_pins += 1,
+                PinPhase::Claimed => debt.claimed_pins += 1,
+            }
+        }
+        for terminal in self.supervisor_terminals.values() {
+            if terminal.settled.load(Ordering::Acquire) { debt.ready_terminals += 1; }
+            else { debt.pending_terminals += 1; }
+        }
+        debt
+    }
+
     fn check_pin(
         &mut self,
         actor: &ActorTicket,
@@ -616,11 +660,7 @@ impl OresVM {
     pub fn complete_shutdown(&self, h: &IsolateHandle) -> Result<(), &'static str> {
         let mut g = self.inner.lock().map_err(|_| "poisoned host")?;
         let s = g.check_mut(h)?;
-        if s.phase != Phase::Quiescing
-            || !s.actors.is_empty()
-            || !s.pins.is_empty()
-            || s.active_guest_calls != 0
-        {
+        if !s.shutdown_debt().can_complete() {
             return Err("isolate still has active work");
         }
         s.phase = Phase::Stopped;
@@ -633,6 +673,10 @@ impl OresVM {
         }
         g.tenants.remove(&h.tenant);
         Ok(())
+    }
+    pub fn snapshot_shutdown_debt(&self, h: &IsolateHandle) -> Result<ShutdownDebt, &'static str> {
+        let g = self.inner.lock().map_err(|_| "poisoned host")?;
+        Ok(g.check(h)?.shutdown_debt())
     }
     pub fn snapshot(&self, h: &IsolateHandle) -> Result<Snapshot, &'static str> {
         let g = self.inner.lock().map_err(|_| "poisoned host")?;
@@ -651,6 +695,38 @@ impl OresVM {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shutdown_debt_retains_claim_and_terminal_until_settlement() {
+        let vm=OresVM::new(1).unwrap();
+        let h=vm.create_isolate("debt",2,2).unwrap();vm.start(&h).unwrap();
+        let parent=vm.register_actor(&h,1).unwrap();
+        let child=vm.register_supervised_actor(&h,&parent,2).unwrap();
+        let pin=vm.pin_operation(&h,&child).unwrap();
+        assert_eq!(vm.snapshot_shutdown_debt(&h).unwrap().pending_pins,1);
+        vm.publish_actor_completion(&h,&child,&pin,41).unwrap();
+        assert_eq!(vm.snapshot_shutdown_debt(&h).unwrap().ready_pins,1);
+        let result=vm.invoke_actor_completion(&h,&child,&pin,|v|{
+            let receipt=vm.stop_actor(&h,&child).unwrap();
+            assert!(!receipt.is_settled());
+            vm.begin_shutdown(&h).unwrap();
+            let debt=vm.snapshot_shutdown_debt(&h).unwrap();
+            assert_eq!((debt.actors,debt.stopping_actors,debt.claimed_pins,debt.pending_terminals),(2,1,1,1));
+            assert!(!debt.can_complete());
+            assert!(vm.complete_shutdown(&h).is_err());
+            assert!(vm.retire_actor(&h,&parent).is_err());
+            assert_eq!(vm.snapshot_shutdown_debt(&h).unwrap(),debt);
+            v+1
+        }).unwrap();
+        assert_eq!(result,42);
+        let debt=vm.snapshot_shutdown_debt(&h).unwrap();
+        assert_eq!((debt.actors,debt.claimed_pins,debt.pending_terminals,debt.ready_terminals),(1,0,0,1));
+        assert!(!debt.can_complete());
+        assert!(vm.take_supervisor_terminal(&h,&parent).unwrap().is_some());
+        vm.retire_actor(&h,&parent).unwrap();
+        assert!(vm.snapshot_shutdown_debt(&h).unwrap().can_complete());
+        vm.complete_shutdown(&h).unwrap();vm.destroy(&h).unwrap();
+    }
 
     #[test]
     fn supervisor_reservations_are_bounded_across_actor_id_reuse() {
