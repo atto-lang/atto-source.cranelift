@@ -2,7 +2,11 @@
 //! Owned work keeps the state alive; abandoned work quarantines the slot and
 //! retains logical debt. No callback executes under the registry mutex.
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::Arc;
+#[cfg(not(feature = "loom"))]
+use std::sync::{Mutex, MutexGuard};
+#[cfg(feature = "loom")]
+use loom::sync::{Mutex, MutexGuard};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error { Bounds, Closed, Full, Foreign, Obligation, Stage, Poisoned, Allocation, Exhausted }
@@ -209,7 +213,7 @@ impl Drop for Work {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "loom")))]
 mod tests {
     use super::*;
     use std::sync::{mpsc,Barrier};
