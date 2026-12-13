@@ -126,6 +126,9 @@ fn main() {
         vm.retire_operation(tenant, reader, revoked).unwrap();
         assert_eq!(vm.snapshot(tenant).unwrap().active_pins, 1);
         assert!(!receipt.is_settled());
+        let debt=vm.snapshot_shutdown_debt(tenant).unwrap();
+        assert_eq!((debt.pending_pins,debt.ready_pins,debt.claimed_pins,debt.pending_terminals,debt.ready_terminals),(1,0,0,1,0));
+        assert!(!debt.can_complete());
         assert_eq!(vm.take_supervisor_terminal(tenant, &peer).unwrap(), None);
         assert!(vm.stop_actor(tenant, &peer).is_err());
         assert!(vm.register_actor(tenant, 1).is_err());
@@ -135,6 +138,8 @@ fn main() {
     });
     assert!(receipt.is_settled());
     assert_eq!(vm.snapshot(&tenant).unwrap().active_pins, 0);
+    let debt=vm.snapshot_shutdown_debt(&tenant).unwrap();
+    assert_eq!((debt.pending_terminals,debt.ready_terminals),(0,1));
 
     let successor = vm.register_supervised_actor(&tenant, &peer, 1).unwrap();
     assert_eq!(
@@ -181,8 +186,10 @@ fn main() {
     assert!(next_terminal.child_epoch > terminal.child_epoch);
     assert_eq!(vm.take_supervisor_terminal(&tenant, &peer).unwrap(), None);
     assert!(vm.stop_actor(&tenant, &peer).unwrap().is_settled());
+    assert!(vm.snapshot_shutdown_debt(&tenant).unwrap().can_complete());
     vm.complete_shutdown(&tenant).unwrap();
     vm.destroy(&tenant).unwrap();
     println!("ATTO_CRANELIFT_AOT_TCP_COMPLETION_PASS");
     println!("ATTO_CRANELIFT_SUPERVISOR_TERMINAL_PASS");
+    println!("ATTO_CRANELIFT_SHUTDOWN_DEBT_PASS");
 }
