@@ -1,0 +1,48 @@
+name: Abstract versioned reservation admission
+on:
+  pull_request:
+    paths: ['formal/versioned-reservation-admission.smt2','.github/workflows/versioned-reservation-admission.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Replay exact-head proof and negative controls
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/versioned-reservation-admission.smt2)" = "$(git rev-parse HEAD:formal/versioned-reservation-admission.smt2)"
+          sudo apt-get update
+          sudo apt-get install -y z3
+          z3 --version
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess
+          s=Path('formal/versioned-reservation-admission.smt2').read_text()
+          def run(t):
+              p=subprocess.run(['z3','-in'],input=t,text=True,capture_output=True,check=True,timeout=30)
+              assert not p.stderr,p.stderr
+              out=p.stdout.split()
+              assert len(out)==10 and all(x in ('sat','unsat') for x in out),out
+              return out
+          assert run(s)==['unsat']*6+['sat']*4
+          for name,old,new,i in [
+              ('stale-version','(ite peer (+ v 1) v)','v',2),
+              ('omit-second-capacity','(<= (+ sb rb) cb)','true',1),
+              ('partial-rejected-write','(ite admit (+ pa ra) pa)','(+ pa ra)',3),
+              ('lost-version-increment','(ite admit (+ pv 1) pv)','pv',4)]:
+              assert s.count(old)==1
+              assert run(s.replace(old,new))[i]=='sat'
+              print('VERSIONED_RESERVATION_MUTANT_DETECTED',name)
+          print('VERSIONED_RESERVATION_PASS unsat=6 sat=4 mutants=4')
+          PY

@@ -169,6 +169,26 @@ impl Fence {
         })
     }
 
+    /// Trusted host: retain before starting physical I/O. Keep this non-cloneable
+    /// lease until the operation itself is terminal, not observer cancellation.
+    pub fn retain_external(&self, generation: u64) -> Result<Execution, AdmissionError> {
+        let mut state = self.state.lock().expect("continuation fence poisoned");
+        if state.closed {
+            return Err(AdmissionError::Closed);
+        }
+        if state.generation != generation {
+            return Err(AdmissionError::StaleGeneration);
+        }
+        if state.executing >= state.free.len() {
+            return Err(AdmissionError::Capacity);
+        }
+        state.executing += 1;
+        Ok(Execution {
+            owner: Arc::clone(&self.state),
+            generation,
+        })
+    }
+
     pub fn advance(&self, expected: u64) -> Result<bool, AdmissionError> {
         let mut state = self.state.lock().expect("continuation fence poisoned");
         if state.closed || state.generation != expected || state.executing != 0 {
@@ -208,10 +228,10 @@ mod tests {
 
     #[test]
     fn exhaustive_small_fence_refinement() {
-        // 8^5 action traces, two retained ticket identities and one foreign
+        // 10^5 action traces, retained ticket identities and one foreign
         // owner. Oracle tracks abstract ticket state, not slot/free-list layout.
         const DEPTH: usize = 5;
-        const TRACES: usize = 32768;
+        const TRACES: usize = 100000;
         let mut transitions = 0;
         for trace in 0..TRACES {
             let fence = Fence::new(1, 2).unwrap();
@@ -223,8 +243,8 @@ mod tests {
             let mut tickets: Vec<(Ticket, bool)> = Vec::new();
             let mut leases: Vec<Execution> = Vec::new();
             for _ in 0..DEPTH {
-                let action = code % 8;
-                code /= 8;
+                let action = code % 10;
+                code /= 10;
                 let pending = tickets.iter().filter(|(_, live)| *live).count();
                 match action {
                     0 => {
@@ -288,6 +308,25 @@ mod tests {
                             Err(AdmissionError::Closed | AdmissionError::StaleGeneration)
                         ));
                     }
+                    8 => {
+                        let result = fence.retain_external(generation);
+                        if closed {
+                            assert!(matches!(result, Err(AdmissionError::Closed)));
+                        } else if pending + leases.len() == 2 {
+                            assert!(matches!(result, Err(AdmissionError::Capacity)));
+                        } else {
+                            let lease = result.unwrap();
+                            assert_eq!(lease.generation(), generation);
+                            leases.push(lease);
+                        }
+                    }
+                    9 => {
+                        let result = fence.retain_external(generation + 1);
+                        assert!(matches!(
+                            result,
+                            Err(AdmissionError::Closed | AdmissionError::StaleGeneration)
+                        ));
+                    }
                     _ => unreachable!(),
                 }
                 let pending = tickets.iter().filter(|(_, live)| *live).count();
@@ -300,7 +339,7 @@ mod tests {
                 transitions += 1;
             }
         }
-        assert_eq!(transitions, 163840);
+        assert_eq!(transitions, 500000);
         println!("CONTINUATION_FENCE_REFINEMENT traces={TRACES} transitions={transitions}");
     }
 
@@ -600,3 +639,7 @@ mod tests {
         assert!(fence.retirement_ready());
     }
 }
+
+#[cfg(test)]
+#[path = "select_continuation_identity_tests.rs"]
+mod receipt_identity_tests;

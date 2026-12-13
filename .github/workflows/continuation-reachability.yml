@@ -1,0 +1,33 @@
+name: Formal continuation exact reachability
+on:
+  pull_request:
+    paths:
+      - 'formal/ContinuationPinProtocol.smt2'
+      - 'formal/verify_continuation_reachability.rs'
+      - '.github/workflows/continuation-reachability.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'formal/ContinuationPinProtocol.smt2'
+      - 'formal/verify_continuation_reachability.rs'
+      - '.github/workflows/continuation-reachability.yml'
+permissions:
+  contents: read
+jobs:
+  reachability:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify exact state and transition graph
+        run: |
+          set -euo pipefail
+          test "$(git hash-object formal/verify_continuation_reachability.rs)" = a1895edc786b29b7402b24ef92d1c34fedcdf09a
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          rustc --edition=2021 -D warnings --test formal/verify_continuation_reachability.rs -o "$RUNNER_TEMP/continuation-tests"
+          "$RUNNER_TEMP/continuation-tests"
+          rustc --edition=2021 -D warnings formal/verify_continuation_reachability.rs -o "$RUNNER_TEMP/continuation-verify"
+          timeout 240s "$RUNNER_TEMP/continuation-verify"

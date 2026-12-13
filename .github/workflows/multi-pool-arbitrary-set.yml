@@ -1,0 +1,43 @@
+name: Multi-pool arbitrary-set conservation
+on:
+  pull_request:
+    paths:
+      - 'formal/MultiPoolArbitrarySet.smt2'
+      - 'formal/verify_multi_pool_arbitrary_set.rs'
+      - '.github/workflows/multi-pool-arbitrary-set.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install solver
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3 libz3-4
+          z3 --version
+      - name: Exact-head quantified proof and mutation controls
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/MultiPoolArbitrarySet.smt2)" = ba3f00b6da2c32a07af89ec0ffe446e5dd4afd78
+          test "$(git hash-object formal/verify_multi_pool_arbitrary_set.rs)" = 510541a82807e0a62111091334076ccd222074f1
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          timeout 90s z3 -smt2 formal/MultiPoolArbitrarySet.smt2 2> "$RUNNER_TEMP/z3.err" | tee "$RUNNER_TEMP/z3.out"
+          test ! -s "$RUNNER_TEMP/z3.err"
+          { for i in {1..11}; do echo unsat; done; for i in {1..4}; do echo sat; done; } | diff - "$RUNNER_TEMP/z3.out"
+          rustc --edition=2021 -D warnings --test formal/verify_multi_pool_arbitrary_set.rs -o "$RUNNER_TEMP/arbitrary-tests"
+          "$RUNNER_TEMP/arbitrary-tests"
+          rustc --edition=2021 -D warnings formal/verify_multi_pool_arbitrary_set.rs -o "$RUNNER_TEMP/arbitrary-verify"
+          timeout 180s "$RUNNER_TEMP/arbitrary-verify"
+          test -z "$(git status --porcelain --untracked-files=all)"

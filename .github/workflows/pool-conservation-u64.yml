@@ -1,0 +1,57 @@
+name: Fixed-width pool conservation
+on:
+  pull_request:
+    paths: ['formal/pool-conservation-u64.smt2','.github/workflows/pool-conservation-u64.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Replay exact-head model
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object --no-filters formal/pool-conservation-u64.smt2)" = 879293ebeb9a243975460776c02bc656f0e2fd6c
+          git init -q "$RUNNER_TEMP/provider"
+          GIT_TERMINAL_PROMPT=0 git -C "$RUNNER_TEMP/provider" -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.llvm.git 79405d71bbc004951b8c7444d5b81aad8df67924
+          git -C "$RUNNER_TEMP/provider" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/provider" rev-parse HEAD)" = 79405d71bbc004951b8c7444d5b81aad8df67924
+          git -C "$RUNNER_TEMP/provider" log -1 --format='PROVIDER_HEAD_TREE %H %T'
+          test "$(git hash-object --no-filters "$RUNNER_TEMP/provider/src/main/cpp/oreslang/runtime/MultiPoolReservationLedgerV1.hpp")" = 88677b213ef1f0fde8b7924d93df7208a49593d5
+          test "$(git hash-object --no-filters "$RUNNER_TEMP/provider/src/main/cpp/oreslang/runtime/MultiPoolScopedAllocationV1.hpp")" = ef24c41f1b1bae1f0f8bae1050bd70ff4cd3257e
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess
+          s=Path('formal/pool-conservation-u64.smt2').read_text()
+          def solve(t):
+              p=subprocess.run(['z3','-in'],input=t,text=True,capture_output=True,check=True,timeout=60)
+              assert not p.stderr,p.stderr
+              return p.stdout.split()
+          assert solve(s)==['unsat']*8+['sat']*4
+          for name,old,new,i in [
+              ('omit-headroom','eligible (bvule req (bvsub cap used))','eligible true',1),
+              ('wrong-refund','(ite refund (bvsub used charge) used)','(ite refund used used)',2),
+              ('early-refund','active authentic (= live zero)))','active authentic true))',4),
+              ('foreign-refund','active authentic (= live zero)))','active true (= live zero)))',4),
+              ('omit-charge','(ite admit req (ite refund zero charge))','(ite admit zero (ite refund zero charge))',7),
+              ('callback-debit','(ite refund (bvsub used charge) used)','(ite (or refund release) (bvsub used charge) used)',5)]:
+              assert s.count(old)==1,name
+              r=solve(s.replace(old,new))
+              assert len(r)==12 and r[i]=='sat',(name,r)
+              print('MUTANT_DETECTED',name)
+          print('POOL_CONSERVATION_PASS unsat=8 sat=4 mutants=6')
+          PY
+          test -z "$(git status --porcelain --untracked-files=all)"

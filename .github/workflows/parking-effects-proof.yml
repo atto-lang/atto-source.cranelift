@@ -1,0 +1,35 @@
+name: Parking effect closure and worklist proofs (reference only)
+on:
+  pull_request:
+    paths: ['formal/ParkingClosureThreeCallable.smt2', 'formal/ParkingWorklistInvariants.smt2', 'formal/replay_parking_effects.sh', '.github/workflows/parking-effects-proof.yml']
+  push:
+    branches: [main]
+    paths: ['formal/ParkingClosureThreeCallable.smt2', 'formal/ParkingWorklistInvariants.smt2', 'formal/replay_parking_effects.sh', '.github/workflows/parking-effects-proof.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute exact-source formal models and mutations
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          for src in formal/ParkingClosureThreeCallable.smt2 formal/ParkingWorklistInvariants.smt2 formal/replay_parking_effects.sh; do
+            test "$(git hash-object "$src")" = "$(git rev-parse "HEAD:$src")"
+          done
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          bash -n formal/replay_parking_effects.sh
+          bash formal/replay_parking_effects.sh
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='QUALIFIED_SOURCE_HEAD_TREE %H %T'

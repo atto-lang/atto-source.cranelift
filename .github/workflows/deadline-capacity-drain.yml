@@ -1,0 +1,53 @@
+name: Aggregate deadline capacity and drain induction
+on:
+  push:
+    paths: ['formal/DeadlineCapacityDrain.smt2', '.github/workflows/deadline-capacity-drain.yml']
+  pull_request:
+    paths: ['formal/DeadlineCapacityDrain.smt2', '.github/workflows/deadline-capacity-drain.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install solver
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends z3
+      - name: Induction and four actual guard mutations
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git hash-object formal/DeadlineCapacityDrain.smt2)" = 3d619222dc7fb6e3270e16a32a59c39e535d228a
+          z3 --version
+          python3 -I - <<'PY'
+          from pathlib import Path
+          import subprocess
+          data = Path("formal/DeadlineCapacityDrain.smt2").read_bytes()
+          def verify(name, source, expected):
+              p = subprocess.run(["z3", "-in", "-smt2"], input=source, capture_output=True, timeout=60, check=True)
+              if p.stderr or p.stdout.decode().splitlines() != expected.split():
+                  raise SystemExit(name + ": unexpected transcript " + repr(p.stdout) + repr(p.stderr))
+              print(name, p.stdout.decode().strip().replace("\n", " "))
+          verify("baseline", data, "unsat "*10+"sat "*5)
+          mutations = [
+              ("ignore_debt", b"(not retired) (= debt 0)", b"(not retired) (= other 0)", "unsat sat unsat sat unsat unsat unsat unsat unsat unsat sat sat sat sat sat"),
+              ("late_reserve", b"(= k 0) (not terminal)", b"(= k 0) true", "unsat sat unsat unsat sat unsat unsat sat unsat sat sat sat sat sat sat"),
+              ("double_settle", b"(= k 2) terminal (> r 0)", b"(= k 2) terminal (>= r 0)", "unsat sat unsat unsat unsat sat unsat unsat unsat sat sat sat sat sat sat"),
+              ("block_drain", b"(= k 3) (> other 0)", b"(= k 3) (> other 0) (not terminal)", "unsat unsat unsat unsat unsat unsat unsat unsat sat unsat sat sat unsat sat sat"),
+          ]
+          for name, before, after, expected in mutations:
+              if data.count(before) != 1:
+                  raise SystemExit(name + ": missing or ambiguous mutation")
+              verify(name, data.replace(before, after, 1), expected)
+          print("DEADLINE_CAPACITY_DRAIN_PASS obligations=10 controls=5 mutations=4 transcripts=75")
+          PY
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'

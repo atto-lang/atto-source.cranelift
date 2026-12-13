@@ -1,0 +1,45 @@
+name: AoSoA scalar tile geometry proof
+on:
+  pull_request:
+    paths:
+      - 'formal/AoSoAScalarTileGeometry.smt2'
+      - 'formal/aosoa_tile_geometry.rs'
+      - '.github/workflows/aosoa-scalar-tile-geometry.yml'
+  push:
+    branches:
+      - formal/aosoa-scalar-tile-geometry-v1-20261206
+    paths:
+      - 'formal/AoSoAScalarTileGeometry.smt2'
+      - '.github/workflows/aosoa-scalar-tile-geometry.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install bounded SMT solver
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+      - name: Execute exact AoSoA proof transcript and mutation control
+        shell: bash
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          z3 --version | grep -E '^Z3 version '
+          test "$(git hash-object formal/AoSoAScalarTileGeometry.smt2)" = 3ecd6e50822dc3a0501e59c6ead01822f39a4b8a
+          test "$(git hash-object formal/aosoa_tile_geometry.rs)" = 354e843b8cba8d8c785f7d2676459124dbf178e6
+          rustc --edition=2021 -D warnings formal/aosoa_tile_geometry.rs -o "$RUNNER_TEMP/aosoa-tile-geometry"
+          "$RUNNER_TEMP/aosoa-tile-geometry" formal/AoSoAScalarTileGeometry.smt2
+          test -z "$(git status --porcelain --untracked-files=all)"

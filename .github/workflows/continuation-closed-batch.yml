@@ -28,22 +28,35 @@ jobs:
       - name: Check ranked closed-batch composition and mutations
         run: |
           set -euo pipefail
-          test "$(git hash-object formal/ContinuationPinProtocol.smt2)" = 7c4cdeb10a66250d2069385902d08f4fbc72e8e5
+          test "$(git hash-object formal/ContinuationPinProtocol.smt2)" = 567d88f5d98b281f0cf823bd70ea28a573fdc62d
           test "$(git hash-object formal/ContinuationClosedBatch.smt2)" = 67ea2eb928d22bf9ad57b4eeb67c0a92871a1a3b
           model="$RUNNER_TEMP/closed-batch.smt2"
+          base="$RUNNER_TEMP/base.expected"
+          suffix="$RUNNER_TEMP/batch.expected"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat sat unsat unsat unsat unsat unsat sat sat sat sat sat sat sat sat sat sat sat sat sat sat sat sat unsat unsat unsat unsat sat sat unsat > "$base"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat > "$suffix"
+          base_count=$(wc -l < "$base")
+          total_count=$((base_count + $(wc -l < "$suffix")))
           cat formal/ContinuationPinProtocol.smt2 formal/ContinuationClosedBatch.smt2 > "$model"
           timeout 60s z3 "$model" | tee "$RUNNER_TEMP/closed-batch.log"
-          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat sat unsat unsat unsat unsat unsat sat sat sat sat sat sat sat sat sat sat sat sat sat sat sat sat unsat unsat unsat unsat sat sat unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat | diff - "$RUNNER_TEMP/closed-batch.log"
+          cat "$base" "$suffix" | diff - "$RUNNER_TEMP/closed-batch.log"
           check_mutant() {
-            local name="$1" expr="$2" query="$3"
-            sed "$expr" "$model" > "$RUNNER_TEMP/$name.smt2"
-            if cmp -s "$model" "$RUNNER_TEMP/$name.smt2"; then echo "unchanged mutant: $name" >&2; return 1; fi
+            local name="$1" expr="$2" relative_query="$3"
+            local query=$((base_count + relative_query))
+            # Mutate the overlay only, preserving all base obligations.
+            sed "$expr" formal/ContinuationClosedBatch.smt2 > "$RUNNER_TEMP/$name.overlay"
+            if cmp -s formal/ContinuationClosedBatch.smt2 "$RUNNER_TEMP/$name.overlay"; then echo "unchanged mutant: $name" >&2; return 1; fi
+            cat formal/ContinuationPinProtocol.smt2 "$RUNNER_TEMP/$name.overlay" > "$RUNNER_TEMP/$name.smt2"
             timeout 60s z3 "$RUNNER_TEMP/$name.smt2" > "$RUNNER_TEMP/$name.log"
+            test "$(wc -l < "$RUNNER_TEMP/$name.log")" -eq "$total_count"
+            if grep -qvE '^(sat|unsat)$' "$RUNNER_TEMP/$name.log"; then return 1; fi
+            head -n "$base_count" "$RUNNER_TEMP/$name.log" | diff "$base" -
+            test "$(sed -n "${relative_query}p" "$suffix")" = unsat
             test "$(sed -n "${query}p" "$RUNNER_TEMP/$name.log")" = sat
             echo "CLOSED_BATCH_MUTANT_DETECTED $name"
           }
-          check_mutant reopen 's/(and allowed (distinct op 0))/allowed/' 44
-          check_mutant idle_rank 's/(ite (= s 0) 0 (rank s))/(rank s)/' 43
-          check_mutant sibling_rank_growth '/^(define-fun after-rank /s/(+ restRank (drain-rank cs))/(+ 1 restRank (drain-rank cs))/' 48
-          check_mutant pins_only_drain '/^(define-fun after-rank /s/(+ restRank (drain-rank cs))/(ite (and (not cp) (= restPins 0)) 0 (+ restRank (drain-rank cs)))/' 49
-          echo 'CLOSED_BATCH_PASS obligations=9 controls=4 mutations=4 total_queries=55'
+          check_mutant reopen 's/(and allowed (distinct op 0))/allowed/' 2
+          check_mutant idle_rank 's/(ite (= s 0) 0 (rank s))/(rank s)/' 1
+          check_mutant sibling_rank_growth '/^(define-fun after-rank /s/(+ restRank (drain-rank cs))/(+ 1 restRank (drain-rank cs))/' 6
+          check_mutant pins_only_drain '/^(define-fun after-rank /s/(+ restRank (drain-rank cs))/(ite (and (not cp) (= restPins 0)) 0 (+ restRank (drain-rank cs)))/' 7
+          echo "CLOSED_BATCH_PASS obligations=9 controls=4 mutations=4 total_queries=$total_count"

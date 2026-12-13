@@ -1,0 +1,25 @@
+name: Scalar MIR eager local symbolic proof
+on:
+  pull_request:
+    paths: ['formal/ScalarMirEagerLocalOrder.smt2', '.github/workflows/scalar-mir-eager-local-proof.yml']
+  push:
+    branches: [main]
+    paths: ['formal/ScalarMirEagerLocalOrder.smt2', '.github/workflows/scalar-mir-eager-local-proof.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends z3
+      - name: Verify exact model and complete solver transcript
+        run: |
+          set -euo pipefail
+          test "$(git hash-object formal/ScalarMirEagerLocalOrder.smt2)" = 5875d81d04b5f3d641e39ced799f660538bc877a
+          timeout 60s z3 formal/ScalarMirEagerLocalOrder.smt2 | tee "$RUNNER_TEMP/eager-local.log"
+          printf '%s\n' unsat unsat unsat unsat sat sat sat sat sat sat sat | diff - "$RUNNER_TEMP/eager-local.log"
+          git diff --exit-code HEAD --

@@ -1,0 +1,75 @@
+name: Finite lease epoch exhaustion
+on:
+  push:
+    paths: ['formal/LeaseEpochExhaustion.smt2', '.github/workflows/lease-epoch-exhaustion.yml']
+  pull_request:
+    paths: ['formal/LeaseEpochExhaustion.smt2', '.github/workflows/lease-epoch-exhaustion.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install solver
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y z3
+          z3 --version
+      - name: Exact finite-width proof transcript
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git hash-object formal/LeaseEpochExhaustion.smt2)" = 2acdc82ab00e1cd58501bedc12f816f87056d72f
+          timeout 60s z3 -smt2 formal/LeaseEpochExhaustion.smt2 2> "$RUNNER_TEMP/epoch.stderr" | tee "$RUNNER_TEMP/epoch.out"
+          test ! -s "$RUNNER_TEMP/epoch.stderr"
+          diff -u - "$RUNNER_TEMP/epoch.out" <<'EXPECTED'
+          acquire strictly advances UNSAT
+          unsat
+          exhaustion denies acquisition UNSAT
+          unsat
+          zero never issued UNSAT
+          unsat
+          old epoch denied UNSAT
+          unsat
+          foreign owner denied UNSAT
+          unsat
+          running owner denied UNSAT
+          unsat
+          last epoch issued SAT
+          sat
+          last epoch can retire SAT
+          sat
+          mutant wrapping increment SAT
+          sat
+          mutant owner only authentication SAT
+          sat
+          empty state valid UNSAT
+          unsat
+          reachable owner has issued epoch UNSAT
+          unsat
+          denied transition stutters UNSAT
+          unsat
+          release preserves last epoch UNSAT
+          unsat
+          issued epoch never decreases UNSAT
+          unsat
+          zero receipt cannot release reachable lease UNSAT
+          unsat
+          same owner stale receipt after reacquire UNSAT
+          unsat
+          new receipt after same owner reacquire SAT
+          sat
+          exhausted owner can settle exactly once SAT
+          sat
+          EXPECTED
+          sed 's/(= receipt e)/true/' formal/LeaseEpochExhaustion.smt2 > "$RUNNER_TEMP/stale.smt2"
+          timeout 60s z3 "$RUNNER_TEMP/stale.smt2" > "$RUNNER_TEMP/stale.out"
+          grep -Fx -A1 'same owner stale receipt after reacquire UNSAT' "$RUNNER_TEMP/stale.out" | tail -n1 | grep -Fx sat
+          git diff --exit-code HEAD --

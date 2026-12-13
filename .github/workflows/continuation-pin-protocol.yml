@@ -22,11 +22,11 @@ jobs:
       - name: Verify abstract protocol and mutation witnesses
         run: |
           set -euo pipefail
-          test "$(git hash-object formal/ContinuationPinProtocol.smt2)" = 7c4cdeb10a66250d2069385902d08f4fbc72e8e5
+          test "$(git hash-object formal/ContinuationPinProtocol.smt2)" = 567d88f5d98b281f0cf823bd70ea28a573fdc62d
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends z3
           timeout 60s z3 formal/ContinuationPinProtocol.smt2 | tee "$RUNNER_TEMP/pin.log"
-          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat sat unsat unsat unsat unsat unsat sat sat sat sat sat sat sat sat sat sat sat sat sat sat sat sat unsat unsat unsat unsat sat sat | diff - "$RUNNER_TEMP/pin.log"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat sat unsat unsat unsat unsat unsat sat sat sat sat sat sat sat sat sat sat sat sat sat sat sat sat unsat unsat unsat unsat sat sat unsat | diff - "$RUNNER_TEMP/pin.log"
           model=formal/ContinuationPinProtocol.smt2
           check_mutant() {
             local name="$1" expr="$2" query="$3"
@@ -43,4 +43,5 @@ jobs:
           check_mutant duplicate_claim 's/(= phase 5) receipt pin/(or (= phase 5) (= phase 6)) receipt pin/' 8
           check_mutant admitted_stutter 's/(ite (fire 3) 4/(ite (fire 3) 3/' 38
           check_mutant retirement_deadlock 's/(= op 9) (= phase 12) receipt (not frame)/(= op 9) (= phase 12) (not receipt) (not frame)/' 39
-          echo 'CONTINUATION_PIN_PASS obligations=19 controls=23 mutations=7'
+          check_mutant premature_release_state '/(=> (or (= s 8) (= s 9)) (= d 0))/d' 43
+          echo 'CONTINUATION_PIN_PASS obligations=20 controls=23 mutations=8'

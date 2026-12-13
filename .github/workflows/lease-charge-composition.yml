@@ -1,0 +1,52 @@
+name: Finite lease and charge composition
+on:
+  pull_request:
+    paths: ['formal/LeaseChargeComposition.smt2', '.github/workflows/lease-charge-composition.yml']
+  push:
+    branches: [main]
+    paths: ['formal/LeaseChargeComposition.smt2', '.github/workflows/lease-charge-composition.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exact composition model and ordered transcript
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git hash-object formal/LeaseChargeComposition.smt2)" = 5f4dd19d8d3dd43b7ffc44b58f60f64149c69b9a
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          timeout 60s z3 -smt2 formal/LeaseChargeComposition.smt2 > "$RUNNER_TEMP/proof.out" 2> "$RUNNER_TEMP/proof.err"
+          test ! -s "$RUNNER_TEMP/proof.err"
+          cat "$RUNNER_TEMP/proof.out"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat sat sat | diff - "$RUNNER_TEMP/proof.out"
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess
+          model = Path('formal/LeaseChargeComposition.smt2').read_text()
+          mutants = [
+              ('wrap', '(distinct epoch MAX)', 'true', 6),
+              ('early-charge', '(and acquiring admit-acquire (not fault))', '(and acquiring admit-acquire)', 3),
+              ('stale-release', 'retired (= presented epoch)', 'retired true', 9),
+              ('missing-charge', '(ite acquire amount (ite release 0 charge))', '(ite acquire 0 (ite release 0 charge))', 2),
+          ]
+          for name, old, new, index in mutants:
+              assert model.count(old) == 1, name
+              result = subprocess.run(['z3', '-in', '-smt2'], input=model.replace(old, new), text=True, capture_output=True, timeout=60, check=True)
+              assert not result.stderr, (name, result.stderr)
+              lines = result.stdout.splitlines()
+              assert len(lines) == 15 and all(x in ('sat','unsat') for x in lines) and lines[index-1] == 'sat', (name, lines)
+              print('LEASE_CHARGE_MUTANT_DETECTED', name)
+          PY
+          git diff --exit-code HEAD --

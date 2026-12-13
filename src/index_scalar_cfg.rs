@@ -17,6 +17,18 @@ fn ty(t: ScalarType) -> &'static str {
         ScalarType::Bool => "bool",
     }
 }
+const RECEIPT_BYTE_LIMIT: usize = 1_048_576;
+
+// Necessary transport bound, not a change to the logical-unit grammar.
+// Canonical valid keys contain neither controls nor backslashes; the
+// compact JSON serializer adds one byte per double quote and two delimiters.
+fn fits_quoted_unit(unit: &str) -> bool {
+    if unit.len() > RECEIPT_BYTE_LIMIT - 2 {
+        return false;
+    }
+    let quotes = unit.bytes().filter(|&b| b == b'"').count();
+    quotes <= RECEIPT_BYTE_LIMIT - 2 - unit.len()
+}
 fn q(s: &str) -> String {
     // All callers supply validated identifiers, fixed tokens, decimal values,
     // digests, or a canonical logical unit (no controls/backslash).
@@ -243,6 +255,9 @@ impl Builder<'_> {
     }
 }
 pub(crate) fn emit(source: &str, unit: &str) -> Result<String, String> {
+    if !fits_quoted_unit(unit) {
+        return Err("SSA text budget".into());
+    }
     if !crate::index_declarations_v1::logical_unit(unit)
         || source.len() > 1024 * 1024
         || source.starts_with('\u{feff}')
@@ -331,7 +346,7 @@ pub(crate) fn emit(source: &str, unit: &str) -> Result<String, String> {
         q(&digest),
         rows.join(",")
     ) + "\n";
-    if out.len() > 1048576 {
+    if out.len() > RECEIPT_BYTE_LIMIT {
         return Err("SSA text budget".into());
     }
     Ok(out)
@@ -368,9 +383,38 @@ mod tests {
         assert!(out.contains(r#""id":"b3","params":[{"id":3,"type":"int"}]"#));
     }
     #[test]
+    fn canonical_prefix_conditional_has_typed_lazy_join() {
+        for flag in ["true", "false"] {
+            let src = format!(
+                "fnc pick(bool enabled,int a,int b): int {{ return if enabled then a else b fi; }} fnc main(): int {{ return pick({flag},42,7); }}"
+            );
+            let out = emit(&src, "src/branch.atto").unwrap();
+            assert_eq!(out, emit(&src, "src/branch.atto").unwrap());
+            assert_eq!(out.matches(r#""op":"branch""#).count(), 1);
+            assert!(out.contains(r#""params":["bool","int","int"]"#));
+            assert!(out.contains(r#""op":"Call","target":"pick""#));
+        }
+        for bad in [
+            "fnc main():int{return if true then 42 else 7;}",
+            "fnc main():int{return if true then 42 fi;}",
+            "fnc main():int{return if 1 then 42 else 7 fi;}",
+            "fnc main():int{return if true then 42 else false fi;}",
+            "fnc main():int{return if true then 42 else missing fi;}",
+        ] {
+            assert!(emit(bad, "src/invalid.atto").is_err(), "{bad}");
+        }
+    }
+    #[test]
     fn cfg_and_declarations_share_lossless_unit_identity() {
-        for unit in ["logical".to_string(), "main.ores".to_string(), "src/日本😀".to_string(),
-                     "src/é".to_string(), "src/e\u{301}".to_string(), "x".repeat(4096), "é".repeat(600)] {
+        for unit in [
+            "logical".to_string(),
+            "main.ores".to_string(),
+            "src/日本😀".to_string(),
+            "src/é".to_string(),
+            "src/e\u{301}".to_string(),
+            "x".repeat(4096),
+            "é".repeat(600),
+        ] {
             let cfg = emit(CHAIN, &unit).unwrap();
             let facts = crate::index_declarations_v1::emit(CHAIN, &unit).unwrap();
             let field = format!(r#""unit":{}"#, q(&unit));
@@ -378,11 +422,37 @@ mod tests {
             assert!(facts.contains(&field), "{unit}");
             assert_eq!(cfg, emit(CHAIN, &unit).unwrap());
         }
-        for bad in ["", "/a", "a/", "a//b", "a/./b", "a/../b", "a:b", "a\\\\b", "a\u{85}b"] {
+        for bad in [
+            "", "/a", "a/", "a//b", "a/./b", "a/../b", "a:b", "a\\\\b", "a\u{85}b",
+        ] {
             assert!(emit(CHAIN, bad).is_err());
             assert!(crate::index_declarations_v1::emit(CHAIN, bad).is_err());
         }
         assert!(emit(CHAIN, &"x".repeat(1048576)).is_err());
+    }
+    #[test]
+    fn exact_cfg_receipt_budget_keeps_identity_lossless() {
+        let fixed = emit(CHAIN, "x").unwrap().len() - 1;
+        assert!(fixed > 0 && fixed < RECEIPT_BYTE_LIMIT);
+        let payload = RECEIPT_BYTE_LIMIT - fixed;
+        let ascii = "x".repeat(payload);
+        let escaped = "\"".repeat(payload / 2) + &"x".repeat(payload % 2);
+        for key in [ascii, escaped] {
+            assert!(crate::index_declarations_v1::logical_unit(&key));
+            let receipt = emit(CHAIN, &key).unwrap();
+            assert_eq!(receipt.len(), RECEIPT_BYTE_LIMIT);
+            assert!(receipt.contains(&format!("\"unit\":{}", q(&key))));
+            assert_eq!(receipt, emit(CHAIN, &key).unwrap());
+            assert_eq!(emit(CHAIN, &(key + "x")).unwrap_err(), "SSA text budget");
+        }
+        for key in ["x".repeat(RECEIPT_BYTE_LIMIT + 1),
+                    "é".repeat(RECEIPT_BYTE_LIMIT / 2 + 1),
+                    "\"".repeat(RECEIPT_BYTE_LIMIT / 2)] {
+            assert!(crate::index_declarations_v1::logical_unit(&key));
+            assert!(!fits_quoted_unit(&key));
+            assert_eq!(emit(CHAIN, &key).unwrap_err(), "SSA text budget");
+        }
+        println!("CRANELIFT_CFG_RECEIPT_BOUNDARY_PASS exact=2 one_over=2 preflight=3");
     }
     #[test]
     fn invalid_and_unsupported_sources_reject() {
@@ -393,11 +463,7 @@ mod tests {
         ] {
             assert!(emit(bad, "main.atto").is_err(), "{bad}");
         }
-        for bad in [
-            "../main.atto",
-            "src//main.atto",
-            "src/a:b.atto",
-        ] {
+        for bad in ["../main.atto", "src//main.atto", "src/a:b.atto"] {
             assert!(emit(CHAIN, bad).is_err(), "{bad}");
         }
     }

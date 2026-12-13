@@ -1,0 +1,30 @@
+name: Concurrent Cranelift continuation pool phases
+on:
+  pull_request:
+    paths: ['verification/continuation_pool_phase_race.rs', '.github/workflows/continuation-pool-phase-race.yml', 'src/select_continuation_fence.rs', 'src/multi_pool_reservation_ledger_v1.rs']
+  push:
+    branches: [main]
+    paths: ['verification/continuation_pool_phase_race.rs', '.github/workflows/continuation-pool-phase-race.yml', 'src/select_continuation_fence.rs', 'src/multi_pool_reservation_ledger_v1.rs']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute actual concurrent phases
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          for opt in 0 3; do
+            rustc --edition=2021 -D warnings -C opt-level="$opt" -C overflow-checks=yes verification/continuation_pool_phase_race.rs -o "$RUNNER_TEMP/race"
+            timeout 120 "$RUNNER_TEMP/race" | tee "$RUNNER_TEMP/opt-$opt"
+            grep -Fx 'RUST_HOST_POOL_PHASE_RACE_PASS histories=256 successful=128 quarantined=128 actors=512 peer_only_observations=256' "$RUNNER_TEMP/opt-$opt"
+          done
+          git diff --exit-code HEAD --

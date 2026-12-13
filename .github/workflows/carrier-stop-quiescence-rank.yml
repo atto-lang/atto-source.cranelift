@@ -1,0 +1,55 @@
+name: Carrier STOP quiescence ranking
+on:
+  pull_request:
+    paths: ['formal/CarrierStopQuiescenceRank.smt2', 'formal/CarrierStopExactLength.smt2', 'verification/carrier_stop_rank_mutations.rs', 'verification/bounded_stop.rs', 'verification/carrier_stop_exact_length_mutations.rs', '.github/workflows/carrier-stop-quiescence-rank.yml']
+  push:
+    branches: [main]
+    paths: ['formal/CarrierStopQuiescenceRank.smt2', 'formal/CarrierStopExactLength.smt2', 'verification/carrier_stop_rank_mutations.rs', 'verification/bounded_stop.rs', 'verification/carrier_stop_exact_length_mutations.rs', '.github/workflows/carrier-stop-quiescence-rank.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install solver
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends z3
+      - name: Verify conservation, ranking, and negative controls
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/CarrierStopQuiescenceRank.smt2)" = 780a90fbeaf71d6d138df4c206ff361797d2989d
+          z3 -version
+          timeout 60s z3 -smt2 formal/CarrierStopQuiescenceRank.smt2 > "$RUNNER_TEMP/stop-rank.log" 2> "$RUNNER_TEMP/stop-rank.err"
+          test ! -s "$RUNNER_TEMP/stop-rank.err"
+          cat "$RUNNER_TEMP/stop-rank.log"
+          { for i in {1..10}; do echo unsat; done; for i in {1..7}; do echo sat; done; } | diff - "$RUNNER_TEMP/stop-rank.log"
+          test "$(git hash-object verification/carrier_stop_rank_mutations.rs)" = 69da05cec2e504e50a4eeebd56a4ae1fae83c5a6
+          rustc --edition=2021 -D warnings -C opt-level=0 verification/carrier_stop_rank_mutations.rs -o "$RUNNER_TEMP/stop-rank-debug"
+          "$RUNNER_TEMP/stop-rank-debug"
+          rustc --edition=2021 -D warnings -C opt-level=3 verification/carrier_stop_rank_mutations.rs -o "$RUNNER_TEMP/stop-rank-release"
+          "$RUNNER_TEMP/stop-rank-release"
+          test "$(git hash-object verification/bounded_stop.rs)" = c27a9d45beb40020c22b80b7311589d2b597b4d4
+          rustc --edition=2021 -D warnings -C opt-level=0 verification/bounded_stop.rs -o "$RUNNER_TEMP/stop-bounded-debug"
+          "$RUNNER_TEMP/stop-bounded-debug"
+          rustc --edition=2021 -D warnings -C opt-level=3 verification/bounded_stop.rs -o "$RUNNER_TEMP/stop-bounded-release"
+          "$RUNNER_TEMP/stop-bounded-release"
+          test "$(git hash-object formal/CarrierStopExactLength.smt2)" = 02084952b8f2c4ab2fb78623ccaa054f929b5147
+          timeout 60s z3 -smt2 formal/CarrierStopExactLength.smt2 > "$RUNNER_TEMP/stop-length.log" 2> "$RUNNER_TEMP/stop-length.err"
+          test ! -s "$RUNNER_TEMP/stop-length.err"
+          cat "$RUNNER_TEMP/stop-length.log"
+          { for i in {1..6}; do echo unsat; done; for i in {1..2}; do echo sat; done; } | diff - "$RUNNER_TEMP/stop-length.log"
+          test "$(git hash-object verification/carrier_stop_exact_length_mutations.rs)" = ebc50b801ff18ecf73611c58f7e1b5507480253a
+          rustc --edition=2021 -D warnings -C opt-level=0 verification/carrier_stop_exact_length_mutations.rs -o "$RUNNER_TEMP/stop-length-debug"
+          "$RUNNER_TEMP/stop-length-debug"
+          rustc --edition=2021 -D warnings -C opt-level=3 verification/carrier_stop_exact_length_mutations.rs -o "$RUNNER_TEMP/stop-length-release"
+          "$RUNNER_TEMP/stop-length-release"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'

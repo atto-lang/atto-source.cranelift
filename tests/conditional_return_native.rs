@@ -148,7 +148,6 @@ fn captured_scalar_frames_use_latest_slots_and_lazy_suffix() {
     }
 }
 
-
 // The original full guest remains outside the bounded parser profile.
 // This is an admission control, NOT a full-guest conformance success.
 #[test]
@@ -167,12 +166,14 @@ fn scoped_settlement_full_guest_fails_closed_at_current_budget() {
 fn scoped_settlement_shards_execute_all_shared_cases_and_mutations() {
     let source = include_str!("fixtures/scoped-settlement-truth-table.atto");
     let (helper, main) = source.split_once("pub fnc main(): int {\n").unwrap();
-    let cases = main.strip_suffix("  return 42;\n}\n").unwrap_or_else(|| {
-        main.strip_suffix("  return 42;\n}").unwrap()
-    });
+    let cases = main
+        .strip_suffix("  return 42;\n}\n")
+        .unwrap_or_else(|| main.strip_suffix("  return 42;\n}").unwrap());
     let lines: Vec<_> = cases.lines().collect();
     assert_eq!(lines.len(), 32 * 3);
-    let cases: Vec<_> = lines.chunks_exact(3).collect();
+    let (triples, remainder) = lines.as_chunks::<3>();
+    assert!(remainder.is_empty());
+    let cases: Vec<&[&str]> = triples.iter().map(|case| case.as_slice()).collect();
     for (i, case) in cases.iter().enumerate() {
         assert!(case[0].starts_with("  if (settlement("));
         assert_eq!(case[1], format!("    return {};", i + 1));
@@ -187,7 +188,10 @@ fn scoped_settlement_shards_execute_all_shared_cases_and_mutations() {
                 assert!(suffix.is_empty());
                 let expected: u8 = expected.parse().unwrap();
                 assert!(expected <= 2);
-                guest.push_str(&format!("{prefix}) eq {}) eq false then\n", (expected + 1) % 3));
+                guest.push_str(&format!(
+                    "{prefix}) eq {}) eq false then\n",
+                    (expected + 1) % 3
+                ));
             } else {
                 guest.push_str(case[0]);
                 guest.push('\n');
@@ -199,12 +203,27 @@ fn scoped_settlement_shards_execute_all_shared_cases_and_mutations() {
         }
         guest.push_str("  return 42;\n}\n");
         let result = invoke_source("run", &guest, &[]);
-        assert!(result.status.success(), "{guest}: {}", String::from_utf8_lossy(&result.stderr));
+        assert!(
+            result.status.success(),
+            "{guest}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
         assert!(result.stderr.is_empty());
         let expected = mutant.map_or(42, |i| {
-            shard[i][1].trim().strip_prefix("return ").unwrap().strip_suffix(';').unwrap().parse::<usize>().unwrap()
+            shard[i][1]
+                .trim()
+                .strip_prefix("return ")
+                .unwrap()
+                .strip_suffix(';')
+                .unwrap()
+                .parse::<usize>()
+                .unwrap()
         });
-        assert_eq!(result.stdout, format!("{expected}\n").into_bytes(), "{guest}");
+        assert_eq!(
+            result.stdout,
+            format!("{expected}\n").into_bytes(),
+            "{guest}"
+        );
     };
     for shard in cases.chunks(8) {
         run(shard, None);

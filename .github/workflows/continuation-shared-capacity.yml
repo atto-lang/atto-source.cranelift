@@ -1,0 +1,62 @@
+name: Formal shared continuation capacity
+on:
+  pull_request:
+    paths:
+      - 'formal/ContinuationPinProtocol.smt2'
+      - 'formal/ContinuationSharedCapacity.smt2'
+      - '.github/workflows/continuation-shared-capacity.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'formal/ContinuationPinProtocol.smt2'
+      - 'formal/ContinuationSharedCapacity.smt2'
+      - '.github/workflows/continuation-shared-capacity.yml'
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install solver
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+      - name: Verify shared capacity and mutation controls
+        run: |
+          set -euo pipefail
+          base=formal/ContinuationPinProtocol.smt2
+          overlay=formal/ContinuationSharedCapacity.smt2
+          test "$(git hash-object "$base")" = 567d88f5d98b281f0cf823bd70ea28a573fdc62d
+          test "$(git hash-object "$overlay")" = 57d7104f737eee23cd1a8b8703f937cb03c75b21
+          expected="$RUNNER_TEMP/base.expected"
+          suffix="$RUNNER_TEMP/capacity.expected"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat sat unsat unsat unsat unsat unsat sat sat sat sat sat sat sat sat sat sat sat sat sat sat sat sat unsat unsat unsat unsat sat sat unsat > "$expected"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat sat > "$suffix"
+          base_count=$(wc -l < "$expected")
+          total_count=$((base_count + $(wc -l < "$suffix")))
+          cat "$base" "$overlay" > "$RUNNER_TEMP/capacity.smt2"
+          timeout 60s z3 "$RUNNER_TEMP/capacity.smt2" | tee "$RUNNER_TEMP/capacity.log"
+          cat "$expected" "$suffix" | diff - "$RUNNER_TEMP/capacity.log"
+          check_mutant() {
+            local name="$1" expr="$2" relative="$3"
+            sed "$expr" "$overlay" > "$RUNNER_TEMP/$name.overlay"
+            if cmp -s "$overlay" "$RUNNER_TEMP/$name.overlay"; then echo "unchanged mutant: $name" >&2; return 1; fi
+            cat "$base" "$RUNNER_TEMP/$name.overlay" > "$RUNNER_TEMP/$name.smt2"
+            timeout 60s z3 "$RUNNER_TEMP/$name.smt2" > "$RUNNER_TEMP/$name.log"
+            test "$(wc -l < "$RUNNER_TEMP/$name.log")" -eq "$total_count"
+            if grep -qvE '^(sat|unsat)$' "$RUNNER_TEMP/$name.log"; then return 1; fi
+            head -n "$base_count" "$RUNNER_TEMP/$name.log" | diff "$expected" -
+            test "$(sed -n "${relative}p" "$suffix")" = unsat
+            test "$(sed -n "$((base_count + relative))p" "$RUNNER_TEMP/$name.log")" = sat
+            echo "SHARED_CAPACITY_MUTANT_DETECTED $name"
+          }
+          check_mutant bypass_capacity 's/(and admissionOpen (< beforeBusy capacity))/admissionOpen/' 7
+          check_mutant bypass_close 's/(and admissionOpen (< beforeBusy capacity))/(< beforeBusy capacity)/' 8
+          check_mutant premature_refund 's/(= s 13) (= s 14)/(= s 12) (= s 13) (= s 14)/' 11
+          check_mutant block_existing 's/(and allowed (or/(and allowed admissionOpen (or/' 10
+          check_mutant denied_advance 's/(ite capacityAllowed ns phase)/ns/' 9
+          echo "SHARED_CAPACITY_PASS obligations=12 controls=5 mutations=5 total_queries=$total_count"

@@ -1,0 +1,110 @@
+name: Abstract cleanup ticket lifecycle proof
+on:
+  pull_request:
+    paths:
+      - 'verification/formal/cleanup-ticket-lifecycle-v1.smt2'
+      - 'verification/formal/cleanup-receipt-drain-composition-v1.smt2'
+      - '.github/workflows/cleanup-ticket-lifecycle-v1.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'verification/formal/cleanup-ticket-lifecycle-v1.smt2'
+      - 'verification/formal/cleanup-receipt-drain-composition-v1.smt2'
+      - '.github/workflows/cleanup-ticket-lifecycle-v1.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install solver
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+      - name: Verify lifecycle, receipt composition and real mutations
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          lifecycle=verification/formal/cleanup-ticket-lifecycle-v1.smt2
+          composition=verification/formal/cleanup-receipt-drain-composition-v1.smt2
+          check_blob() {
+            test "$(git hash-object "$1")" = "$2"
+            test "$(git rev-parse "HEAD:$1")" = "$2"
+          }
+          check_blob "$lifecycle" 99da860d2dfb0889ec1d74d320aab68949e42841
+          check_blob "$composition" 813981e269a03351ad90f0dda439e600ac24f922
+          z3 --version
+          scratch=$(mktemp -d "$RUNNER_TEMP/cleanup-proof.XXXXXX")
+          trap 'rm -rf -- "$scratch"' EXIT
+          solve() {
+            timeout 60s z3 -smt2 "$1" > "$2" 2> "$2.stderr"
+            test ! -s "$2.stderr"
+          }
+          shape() {
+            awk -v n="$2" '$0 !~ /^(sat|unsat)$/ { bad=1 } END { exit (bad || NR != n) }' "$1"
+          }
+          baseline() {
+            local file="$1" u="$2" s="$3" name="$4"
+            solve "$file" "$scratch/$name.out"
+            { for ((i=0;i<u;i++)); do echo unsat; done; for ((i=0;i<s;i++)); do echo sat; done; } > "$scratch/$name.expected"
+            diff -u "$scratch/$name.expected" "$scratch/$name.out"
+            echo "BASELINE_PASS $name UNSAT=$u SAT=$s"
+          }
+          mutation() {
+            local file="$1" count="$2" name="$3" old="$4" new="$5" query="$6"
+            node --input-type=commonjs - "$file" "$scratch/$name.smt2" "$old" "$new" <<'JS'
+          const fs = require('node:fs');
+          const [source, dest, old, replacement] = process.argv.slice(2);
+          const model = fs.readFileSync(source, 'utf8');
+          if (old === replacement || model.split(old).length !== 2) throw Error('invalid mutation target');
+          fs.writeFileSync(dest, model.replace(old, () => replacement));
+          JS
+            solve "$scratch/$name.smt2" "$scratch/$name.out"
+            shape "$scratch/$name.out" "$count"
+            test "$(sed -n "${query}p" "$scratch/$name.out")" = sat
+            echo "MUTANT_DETECTED $name QUERY=$query"
+          }
+          baseline "$lifecycle" 12 6 lifecycle
+          baseline "$composition" 10 3 composition
+          mutation "$lifecycle" 18 ticket_wrap '(< issued bound)' '(<= issued bound)' 3
+          mutation "$lifecycle" 18 generation_wrap '(< generation bound)' '(<= generation bound)' 4
+          mutation "$lifecycle" 18 wrong_generation '(and (= op 1) (= phase 1) (= presented_generation generation) (= presented_ticket ticket))' '(and (= op 1) (= phase 1) true (= presented_ticket ticket))' 6
+          mutation "$lifecycle" 18 wrong_ticket '(and (= op 1) (= phase 1) (= presented_generation generation) (= presented_ticket ticket))' '(and (= op 1) (= phase 1) (= presented_generation generation) true)' 7
+          mutation "$lifecycle" 18 wake_not_consumed '(or wake_ok cancel_ok restart_ok)' '(or cancel_ok restart_ok)' 5
+          mutation "$lifecycle" 18 cancel_not_revoked '(or wake_ok cancel_ok restart_ok)' '(or wake_ok restart_ok)' 9
+          mutation "$lifecycle" 18 generation_reused '(+ generation 1)' 'generation' 10
+          mutation "$lifecycle" 18 drain_wake '(and (= op 1) (= phase 1)' '(and (= op 1) true' 11
+          ack='(and (= op 1) (not published) (> active 0) (= presented_generation generation) (= presented_ticket active))'
+          pub='(and (= op 2) (not published) (= remaining 0) (= active 0))'
+          mutation "$composition" 13 stale_receipt "$ack" '(and (= op 1) (not published) (> active 0) (= presented_generation generation) true)' 3
+          mutation "$composition" 13 foreign_generation "$ack" '(and (= op 1) (not published) (> active 0) true (= presented_ticket active))' 4
+          mutation "$composition" 13 duplicate_receipt "$ack" '(and (= op 1) (not published) (>= active 0) (= presented_generation generation) (= presented_ticket active))' 5
+          mutation "$composition" 13 premature_publication "$pub" '(and (= op 2) (not published))' 6
+          mutation "$composition" 13 duplicate_publication "$pub" '(and (= op 2) true (= remaining 0) (= active 0))' 7
+          mutation "$composition" 13 receipt_wrap '(< issued bound)' '(<= issued bound)' 8
+          mutation "$composition" 13 drop_obligations '(ite ack (- remaining 1) remaining)' '(ite ack 0 remaining)' 9
+          mutation "$composition" 13 overwrite_first_error '(and ack (> incoming kind))' '(and ack (>= incoming kind))' 10
+          # The actual shape predicate must reject incomplete or non-verdict output.
+          shape "$scratch/lifecycle.out" 18
+          head -n 17 "$scratch/lifecycle.out" > "$scratch/short"
+          { cat "$scratch/lifecycle.out"; echo sat; } > "$scratch/extra"
+          sed '1s/unsat/unknown/' "$scratch/lifecycle.out" > "$scratch/unknown"
+          sed '1s/unsat/sat sat/' "$scratch/lifecycle.out" > "$scratch/malformed"
+          for bad in short extra unknown malformed; do
+            if shape "$scratch/$bad" 18; then exit 1; fi
+            echo "TRANSCRIPT_REJECTED $bad"
+          done
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
+          echo 'CLEANUP_LIFECYCLE_COMPOSITION_PASS ABSTRACT_ONLY'

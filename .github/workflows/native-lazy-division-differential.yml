@@ -1,0 +1,29 @@
+name: Native lazy checked division differential
+on:
+  pull_request:
+    paths: ['src/**', 'tests/research-lazy-division-guest.mjs', 'tests/fixtures/research-lazy-division-corpus-v1.json', '.github/workflows/native-lazy-division-differential.yml']
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Run checked division differential on actual emitted objects
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git write-tree)" = "$(git rev-parse HEAD^{tree})"
+          test "$(git hash-object tests/research-lazy-division-guest.mjs)" = b034095281934bb91866141b22b1e3b4c065b400
+          test "$(git hash-object tests/fixtures/research-lazy-division-corpus-v1.json)" = 327ce5e87e0dfee41702c7595cf422ecccd1ba40
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          cargo build --locked --bin orescranelift
+          node tests/research-lazy-division-guest.mjs target/debug/orescranelift | tee "$RUNNER_TEMP/lazy-division.log"
+          grep -Fx 'ADAPTED_GUEST objects=72 values=130 faults=14; original helper and nullary linked entries' "$RUNNER_TEMP/lazy-division.log"
+          git diff --exit-code HEAD --

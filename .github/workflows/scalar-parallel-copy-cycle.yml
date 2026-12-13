@@ -1,0 +1,61 @@
+name: Single temporary parallel-copy cycle induction
+on:
+  push:
+    paths: ['formal/ScalarParallelCopyCycle.smt2', '.github/workflows/scalar-parallel-copy-cycle.yml']
+  pull_request:
+    paths: ['formal/ScalarParallelCopyCycle.smt2', '.github/workflows/scalar-parallel-copy-cycle.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install solver
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends z3
+      - name: Verify induction and actual mutations
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git hash-object formal/ScalarParallelCopyCycle.smt2)" = fee973b995ac1627adddb96480acb41a60ae874d
+          z3 --version
+          python3 -I - <<'PY'
+          from pathlib import Path
+          import subprocess
+          data = Path("formal/ScalarParallelCopyCycle.smt2").read_bytes()
+          def solve(source):
+              p = subprocess.run(["z3", "-in", "-smt2"], input=source, capture_output=True, check=True, timeout=60)
+              out = p.stdout.decode().splitlines()
+              if p.stderr or len(out) != 14 or any(x not in ("sat", "unsat") for x in out):
+                  raise SystemExit("invalid transcript " + repr(out) + repr(p.stderr))
+              return out
+          baseline = solve(data)
+          if baseline != ["unsat"] * 10 + ["sat"] * 4:
+              raise SystemExit("baseline mismatch " + repr(baseline))
+          print("baseline", " ".join(baseline))
+          mutations = [
+              ("lost_temporary", b"(ite (= k (- n 1)) temp (select live (+ k 1)))", b"(ite (= k (- n 1)) (select live 0) (select live (+ k 1)))", 4),
+              ("wrong_source", b"(ite (= k (- n 1)) temp (select live (+ k 1)))", b"(ite (= k (- n 1)) temp (select live k))", 4),
+              ("wrong_destination", b"(store live k operand)", b"(store live (+ k 1) operand)", 6),
+              ("skip_write", b"(ite enabled (store live k operand) live)", b"live", 5),
+              ("overrun", b"(define-fun enabled () Bool (< k n))", b"(define-fun enabled () Bool (<= k n))", 2),
+          ]
+          for name, before, after, query in mutations:
+              if data.count(before) != 1:
+                  raise SystemExit(name + ": missing or ambiguous mutation")
+              result = solve(data.replace(before, after, 1))
+              if baseline[query - 1] != "unsat" or result[query - 1] != "sat":
+                  raise SystemExit(name + ": mutation not detected " + repr(result))
+              print(name, " ".join(result))
+          print("SCALAR_PARALLEL_COPY_CYCLE_PASS obligations=10 controls=4 mutations=5 queries=84")
+          PY
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'

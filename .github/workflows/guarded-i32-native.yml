@@ -1,0 +1,69 @@
+name: Guarded i32 actual native object profile
+on:
+  pull_request:
+    paths:
+      - 'src/guarded_i32.rs'
+      - 'src/guarded_i32/**'
+      - 'src/main.rs'
+      - 'tests/checked_i32_guarded_native.mjs'
+      - 'tests/checked_i32_scale_native.mjs'
+      - 'formal/checked-i32-scale-add-composition.smt2'
+      - 'formal/checked-i32-strength-reduction-exact-guard.smt2'
+      - 'formal/checked-i32-signed-scale-exact-guard.smt2'
+      - 'formal/checked-i64-signed-scale-exact-guard.smt2'
+      - 'tests/fixtures/checked-i32-guarded-guest-v1.json'
+      - '.github/workflows/guarded-i32-native.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Build and execute independent native guests
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          ulimit -c 0
+          cargo build --locked --bin orescranelift
+          node tests/checked_i32_guarded_native.mjs target/debug/orescranelift
+          cargo test --locked --test checked_i64_shared_corpus --test checked_u64_aot
+          cargo test --locked --bin orescranelift guarded_i32::admission::tests::concrete_guard_paths_are_contained
+          cargo test --locked --bin orescranelift guarded_i32::signed_scale_tests::exact_negative_scale_guard
+          test "$(git hash-object src/guarded_i32.rs)" = e6a9759c5a66efec5b9a46e4314e42ad07ccc249
+          test "$(git hash-object src/main.rs)" = a8479ca2daeb483451ffe1dc4cfed1a461d468d8
+          test "$(git hash-object tests/checked_i32_scale_native.mjs)" = 4e27e554af70558e5892e853c6dc7b73a91e4e75
+          test "$(git hash-object formal/checked-i32-scale-add-composition.smt2)" = ed6d75ec8dca94dd691f7323904c68f466e5c4e8
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 -version
+          timeout 120s z3 formal/checked-i32-scale-add-composition.smt2 > "$RUNNER_TEMP/scale-add.log" 2> "$RUNNER_TEMP/scale-add.err"
+          test ! -s "$RUNNER_TEMP/scale-add.err"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat | diff - "$RUNNER_TEMP/scale-add.log"
+          test "$(git hash-object formal/checked-i32-strength-reduction-exact-guard.smt2)" = 78f6556f15ac23bf7f1f64b62483b678bd3dacaf
+          timeout 60s z3 formal/checked-i32-strength-reduction-exact-guard.smt2 > "$RUNNER_TEMP/exact-guard.log" 2> "$RUNNER_TEMP/exact-guard.err"
+          test ! -s "$RUNNER_TEMP/exact-guard.err"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat | diff - "$RUNNER_TEMP/exact-guard.log"
+          echo 'ABSTRACT_I32_EXACT_GUARD_ONLY 34 outcomes; NOT_BACKEND_CERTIFIED'
+          test "$(git hash-object formal/checked-i32-signed-scale-exact-guard.smt2)" = 91495a20fe567b08449c166bb984aa22b32c8ab4
+          timeout 60s z3 formal/checked-i32-signed-scale-exact-guard.smt2 > "$RUNNER_TEMP/signed-scale-32.log" 2> "$RUNNER_TEMP/signed-scale-32.err"
+          test ! -s "$RUNNER_TEMP/signed-scale-32.err"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat | diff - "$RUNNER_TEMP/signed-scale-32.log"
+          echo 'ABSTRACT_I32_SIGNED_SCALE_ONLY 66 outcomes; NOT_BACKEND_CERTIFIED'
+          test "$(git hash-object formal/checked-i64-signed-scale-exact-guard.smt2)" = fea14ed651c9805cb8c54a0dc0e3ed3ec0fba53f
+          timeout 60s z3 formal/checked-i64-signed-scale-exact-guard.smt2 > "$RUNNER_TEMP/signed-scale-64.log" 2> "$RUNNER_TEMP/signed-scale-64.err"
+          test ! -s "$RUNNER_TEMP/signed-scale-64.err"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat | diff - "$RUNNER_TEMP/signed-scale-64.log"
+          echo 'ABSTRACT_I64_SIGNED_SCALE_ONLY 130 outcomes; NOT_BACKEND_CERTIFIED'
+          node tests/checked_i32_scale_native.mjs target/debug/orescranelift | tee "$RUNNER_TEMP/scale-native.log"
+          grep -Fx 'CLIF_SCALE_NATIVE_PASS objects=134 values=779 static_denials=122' "$RUNNER_TEMP/scale-native.log"
+          grep -Fx 'CLIF_NEGATIVE_SCALE_NATIVE_PASS objects=128 values=682 static_denials=126' "$RUNNER_TEMP/scale-native.log"
+          cargo fmt --all -- --check
+          git diff --exit-code HEAD --

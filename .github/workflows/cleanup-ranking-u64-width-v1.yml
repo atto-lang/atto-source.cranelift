@@ -1,0 +1,37 @@
+name: Cleanup rank unsigned-width reference proof
+on:
+  pull_request:
+    paths:
+      - 'verification/formal/cleanup-ranking-u64-width-v1.smt2'
+      - '.github/workflows/cleanup-ranking-u64-width-v1.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'verification/formal/cleanup-ranking-u64-width-v1.smt2'
+      - '.github/workflows/cleanup-ranking-u64-width-v1.yml'
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Run exact unsigned width obligations and counterexamples
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          model=verification/formal/cleanup-ranking-u64-width-v1.smt2
+          test "$(git hash-object "$model")" = c05dcf9d5d5f18c4f519d51b7769767c8f7d745e
+          sudo apt-get update -qq
+          sudo apt-get install -y z3
+          z3 --version
+          timeout 30s z3 -smt2 "$model" > "$RUNNER_TEMP/cleanup-width"
+          printf '%s\n' unsat unsat unsat unsat unsat sat sat sat | diff - "$RUNNER_TEMP/cleanup-width"
+          echo ABSTRACT_CLEANUP_WIDTH_5_UNSAT_3_SAT

@@ -100,9 +100,9 @@ int main(int argc, char **argv) {
   assert(allocations==4 && frees==3);
   allocations = frees = 0;
   counting = 1;
-  for (unsigned i=0; i<100; ++i) {
+  for (unsigned i=0; i<1024; ++i) {
     int64_t out = INT64_MIN;
-    int64_t input = (int64_t)i - 50;
+    int64_t input = ((int64_t)((i*73u)%1024u)) - 512;
     assert(oreslang_scalar_entry(input,0,0,0,&out)==0);
     assert(out == expected + (input_dependent ? input : 0));
   }
@@ -183,6 +183,7 @@ int32_t oreslang_scalar_entry(int64_t a,int64_t b,int64_t c,int64_t d,int64_t *o
     }
     // Constant-only projection plus parameter-dependent controls, all
     // compiled to native object code and executed without a JIT.
+    let mut guests = 0;
     for (body, expected, input_dependent) in [
         ("const r={:};return 42;", "42", false),
         ("const Record r={:};return 42;", "42", false),
@@ -357,7 +358,13 @@ int32_t oreslang_scalar_entry(int64_t a,int64_t b,int64_t c,int64_t d,int64_t *o
                 .unwrap()
                 .success()
         );
+        guests += 1;
     }
+    assert_eq!(guests, 25);
+    println!(
+        "CRANELIFT_AGGREGATE_REENTRY_PASS guests={guests} invocations={} allocation_controls=12",
+        guests * 1024
+    );
     for (source, diagnostic) in [
         (
             "pub fnc main():int { const r={:,}; return 0; }",

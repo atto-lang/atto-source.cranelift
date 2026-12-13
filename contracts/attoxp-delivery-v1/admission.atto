@@ -1,0 +1,72 @@
+// Synthetic scalar admission oracle, not a native permission implementation.
+// 32 binary cases + 10 non-binary fail-closed cases. Success result: 42.
+pub fnc flag(int value): int {
+  if value eq 1 { return 1; }
+  return 0;
+}
+pub fnc admit(int live, int permitted, int actor_matches, int generation_matches, int revision_matches): int {
+  return flag(live) * flag(permitted) * flag(actor_matches) * flag(generation_matches) * flag(revision_matches);
+}
+pub fnc mismatch(int actual, int expected): int {
+  return (actual - expected) * (actual - expected);
+}
+pub fnc cases_0(): int {
+  return mismatch(admit(0, 0, 0, 0, 0), 0) +
+    mismatch(admit(1, 0, 0, 0, 0), 0) +
+    mismatch(admit(0, 1, 0, 0, 0), 0) +
+    mismatch(admit(1, 1, 0, 0, 0), 0) +
+    mismatch(admit(0, 0, 1, 0, 0), 0) +
+    mismatch(admit(1, 0, 1, 0, 0), 0);
+}
+pub fnc cases_1(): int {
+  return mismatch(admit(0, 1, 1, 0, 0), 0) +
+    mismatch(admit(1, 1, 1, 0, 0), 0) +
+    mismatch(admit(0, 0, 0, 1, 0), 0) +
+    mismatch(admit(1, 0, 0, 1, 0), 0) +
+    mismatch(admit(0, 1, 0, 1, 0), 0) +
+    mismatch(admit(1, 1, 0, 1, 0), 0);
+}
+pub fnc cases_2(): int {
+  return mismatch(admit(0, 0, 1, 1, 0), 0) +
+    mismatch(admit(1, 0, 1, 1, 0), 0) +
+    mismatch(admit(0, 1, 1, 1, 0), 0) +
+    mismatch(admit(1, 1, 1, 1, 0), 0) +
+    mismatch(admit(0, 0, 0, 0, 1), 0) +
+    mismatch(admit(1, 0, 0, 0, 1), 0);
+}
+pub fnc cases_3(): int {
+  return mismatch(admit(0, 1, 0, 0, 1), 0) +
+    mismatch(admit(1, 1, 0, 0, 1), 0) +
+    mismatch(admit(0, 0, 1, 0, 1), 0) +
+    mismatch(admit(1, 0, 1, 0, 1), 0) +
+    mismatch(admit(0, 1, 1, 0, 1), 0) +
+    mismatch(admit(1, 1, 1, 0, 1), 0);
+}
+pub fnc cases_4(): int {
+  return mismatch(admit(0, 0, 0, 1, 1), 0) +
+    mismatch(admit(1, 0, 0, 1, 1), 0) +
+    mismatch(admit(0, 1, 0, 1, 1), 0) +
+    mismatch(admit(1, 1, 0, 1, 1), 0) +
+    mismatch(admit(0, 0, 1, 1, 1), 0) +
+    mismatch(admit(1, 0, 1, 1, 1), 0);
+}
+pub fnc cases_5(): int {
+  return mismatch(admit(0, 1, 1, 1, 1), 0) +
+    mismatch(admit(1, 1, 1, 1, 1), 1) +
+    mismatch(admit(0 - 1, 1, 1, 1, 1), 0) +
+    mismatch(admit(2, 1, 1, 1, 1), 0) +
+    mismatch(admit(1, 0 - 1, 1, 1, 1), 0) +
+    mismatch(admit(1, 2, 1, 1, 1), 0);
+}
+pub fnc cases_6(): int {
+  return mismatch(admit(1, 1, 0 - 1, 1, 1), 0) +
+    mismatch(admit(1, 1, 2, 1, 1), 0) +
+    mismatch(admit(1, 1, 1, 0 - 1, 1), 0) +
+    mismatch(admit(1, 1, 1, 2, 1), 0) +
+    mismatch(admit(1, 1, 1, 1, 0 - 1), 0) +
+    mismatch(admit(1, 1, 1, 1, 2), 0);
+}
+pub fnc main(): int {
+  if (cases_0() + cases_1() + cases_2() + cases_3() + cases_4() + cases_5() + cases_6()) eq 0 { return 42; }
+  return 1;
+}

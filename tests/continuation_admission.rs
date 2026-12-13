@@ -110,6 +110,21 @@ fn awaited_words_inside_comments_do_not_block_scalar_guest_execution() {
 }
 
 #[test]
+fn mutex_waits_require_a_scheduler_in_every_compiler_mode() {
+    let source = "pub suspends fnc main(): int {
+        val lock = new Mutex<Buffer<Envelope<int>>>(0);
+        using await lock.lock_async() as lease { return 42; }
+    }";
+    for mode in MODES {
+        let out = run(mode, source);
+        assert_eq!(out.status.code(), Some(1), "{mode}: unsupported mutex wait");
+        assert!(out.stdout.is_empty(), "{mode}: emitted an artifact");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("E_LOCK_UNSUPPORTED"), "{mode}: {err}");
+    }
+}
+
+#[test]
 fn exact_mixed_counted_sources_and_contextual_headers_fail_closed() {
     let sources = [
         include_str!("fixtures/select-source-v2/counted-distinct-alias-projection.atto"),
@@ -151,4 +166,29 @@ fn exact_mixed_counted_sources_and_contextual_headers_fail_closed() {
         }
     }
     assert_eq!(run("run", "fnc main():int{return 42;}").stdout, b"42\n");
+}
+
+#[test]
+fn unsupported_suspension_in_helpers_cannot_be_erased_before_admission() {
+    let sources = [
+        "suspends fnc helper():int{return 42;} fnc main():int{return helper();}",
+        "fnc helper():int{return await 42;} fnc main():int{return helper();}",
+        "fnc leaf():int{return await 42;} fnc middle():int{return leaf();} fnc main():int{return middle();}",
+        "fnc unused():int{return await 42;} fnc main():int{return 42;}",
+    ];
+    for source in sources {
+        for mode in MODES {
+            let out = run(mode, source);
+            assert_eq!(out.status.code(), Some(1), "{mode}: {source}");
+            assert!(out.stdout.is_empty(), "{mode}: emitted artifact");
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                err.contains("orescranelift:") && !err.contains("panicked at"),
+                "{err}"
+            );
+        }
+    }
+    let plain = run("run", "fnc main():int{return 42;} // await");
+    assert!(plain.status.success());
+    assert_eq!(plain.stdout, b"42\n");
 }

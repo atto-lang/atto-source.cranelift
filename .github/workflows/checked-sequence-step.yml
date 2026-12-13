@@ -1,0 +1,25 @@
+name: Checked arithmetic sequence step proof
+on:
+  pull_request:
+    paths: ['formal/ScalarCheckedSequenceStep.smt2', '.github/workflows/checked-sequence-step.yml']
+  push:
+    branches: [main]
+    paths: ['formal/ScalarCheckedSequenceStep.smt2', '.github/workflows/checked-sequence-step.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends z3
+      - name: Verify exact proof and complete transcript
+        run: |
+          set -euo pipefail
+          test "$(git hash-object formal/ScalarCheckedSequenceStep.smt2)" = f24f5ae88b5e82243d7bb76b7f18ff148e08cb89
+          timeout 60s z3 formal/ScalarCheckedSequenceStep.smt2 | tee "$RUNNER_TEMP/proof.log"
+          printf '%s\n' unsat unsat unsat unsat sat sat sat sat sat sat | diff - "$RUNNER_TEMP/proof.log"
+          git diff --exit-code HEAD --

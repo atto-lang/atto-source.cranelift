@@ -1,0 +1,31 @@
+name: Concurrent STOP callers reference v1
+on:
+  pull_request:
+    paths: ['formal/concurrent-stop-callers-v1.mjs', '.github/workflows/concurrent-stop-callers-v1.yml']
+  push:
+    branches: [main]
+    paths: ['formal/concurrent-stop-callers-v1.mjs', '.github/workflows/concurrent-stop-callers-v1.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exact model and seven negative controls
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/concurrent-stop-callers-v1.mjs)" = 1bd8db4c9c3a0cb8ae549ab341d5933eb9ad02ca
+          node --version
+          node formal/concurrent-stop-callers-v1.mjs | tee "$RUNNER_TEMP/concurrent-stop-callers-v1.log"
+          node -e 'const s=require("node:fs").readFileSync(process.argv[1],"utf8").trim();const prefix="CONCURRENT_STOP_CALLERS_MODEL_PASS ";if(!s.startsWith(prefix))throw Error("missing receipt");const r=JSON.parse(s.slice(prefix.length));if(r.baseline.states!==1756||r.baseline.checks!==42144||r.baseline.edges!==4821||Object.keys(r.baseline.covers).length!==7||!Object.values(r.baseline.covers).every(Boolean)||Object.keys(r.mutants).length!==7)throw Error("coverage drift")' "$RUNNER_TEMP/concurrent-stop-callers-v1.log"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'

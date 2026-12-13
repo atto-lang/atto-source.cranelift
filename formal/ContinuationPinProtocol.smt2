@@ -25,6 +25,7 @@
        (= r (or (<= 5 s 7) (= s 11) (= s 12)))
        (=> (or (= s 0) (= s 1)) (= a 0))
        (=> (or (<= 2 s 7) (<= 11 s 13)) (= a 1))
+       (=> (or (= s 8) (= s 9)) (= d 0))
        (=> w p) (=> p f)))
 ; op 0 alloc, 1 retain, 2 reserve, 3 queue, 4 publish+park,
 ; 5 claim WAKE, 6 claim STOP, 7 release claimed pin, 8 scrub,
@@ -131,3 +132,5 @@
 ; 41,42: The maximum initial rank and a live parked state are nonvacuous.
 (push) (assert (= (rank phase) 9)) (assert (fire 0)) (check-sat) (pop)
 (push) (assert (= phase 5)) (assert (= (rank phase) 4)) (assert can-step) (check-sat) (pop)
+; 43: Rollback cannot carry a previously released pin before release stage.
+(push) (assert (or (= phase 8) (= phase 9))) (assert (> released 0)) (check-sat) (pop)

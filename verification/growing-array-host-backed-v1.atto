@@ -1,0 +1,1 @@
+fnc index():int{return 0;} pub fnc main():void{let mut Array<int> v = new Array<int>(); val int chosen=index(); v.add(5); v.add(7); v.set(0,-9223372036854775808); v.add(9); stdio.println(v.get(chosen)); stdio.println(v.get(1)); return;}

@@ -1,0 +1,23 @@
+name: Owner-backed Cranelift native AOT kernel
+on:
+  pull_request:
+    paths: ['src/owner_storage*.rs','tests/owner_storage_aot_v1.rs','.github/workflows/owner-storage-aot-v1.yml','Cargo.lock','Cargo.toml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Compile and execute actual AOT object linked to owner host
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          cargo test --locked --test owner_storage_aot_v1 -- --nocapture

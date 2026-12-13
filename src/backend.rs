@@ -773,6 +773,25 @@ fn prepare_ir_inner(
     placement: Option<&crate::frontend::point_placement::Plan>,
     tagged_numeric: bool,
 ) -> Result<(cranelift_codegen::Context, cranelift_module::FuncId), String> {
+    prepare_ir_named(
+        source,
+        module,
+        linkage,
+        unsigned,
+        placement,
+        tagged_numeric,
+        None,
+    )
+}
+fn prepare_ir_named(
+    source: &Program,
+    module: &mut impl Module,
+    linkage: Linkage,
+    unsigned: bool,
+    placement: Option<&crate::frontend::point_placement::Plan>,
+    tagged_numeric: bool,
+    export: Option<&str>,
+) -> Result<(cranelift_codegen::Context, cranelift_module::FuncId), String> {
     // Separate candidate ABI; scalar, unsigned and placement callers cannot
     // enter this lane. No source admission or public host API is added here.
     if tagged_numeric
@@ -805,7 +824,7 @@ fn prepare_ir_inner(
             } else if unsigned {
                 "atto_u64_scalar_entry"
             } else {
-                "oreslang_scalar_entry"
+                export.unwrap_or("oreslang_scalar_entry")
             },
             linkage,
             &sig,
@@ -1161,6 +1180,18 @@ pub(crate) fn emit_unsigned_object(
 }
 
 fn emit_scalar_object(source: &Program, unsigned: bool) -> Result<Vec<u8>, String> {
+    emit_scalar_object_named(source, unsigned, None)
+}
+
+/// Only the trusted namespace provider adapter supplies a qualified export.
+pub(crate) fn emit_qualified_provider(source: &Program, export: &str) -> Result<Vec<u8>, String> {
+    emit_scalar_object_named(source, false, Some(export))
+}
+fn emit_scalar_object_named(
+    source: &Program,
+    unsigned: bool,
+    export: Option<&str>,
+) -> Result<Vec<u8>, String> {
     let mut flags = settings::builder();
     flags.set("is_pic", "true").map_err(|e| e.to_string())?;
     let isa = cranelift_native::builder()
@@ -1170,7 +1201,15 @@ fn emit_scalar_object(source: &Program, unsigned: bool) -> Result<Vec<u8>, Strin
     let builder = ObjectBuilder::new(isa, "atto_scalar", default_libcall_names())
         .map_err(|e| e.to_string())?;
     let mut module = ObjectModule::new(builder);
-    let (mut ctx, id) = prepare_ir(source, &mut module, Linkage::Export, unsigned)?;
+    let (mut ctx, id) = prepare_ir_named(
+        source,
+        &mut module,
+        Linkage::Export,
+        unsigned,
+        None,
+        false,
+        export,
+    )?;
     module
         .define_function(id, &mut ctx)
         .map_err(|e| e.to_string())?;
@@ -1232,6 +1271,8 @@ impl Compiled {
             Err("E_REFINEMENT_VIOLATION".into())
         } else if status == 8 {
             Err("E_I32_OVERFLOW".into())
+        } else if status == 9 {
+            Err("E_SHIFT_DISTANCE".into())
         } else {
             Err("invalid generated native status".into())
         }
@@ -1318,8 +1359,7 @@ mod verification_tests {
             let program = crate::frontend::parse(&source).unwrap();
             let mut module = jit_module().unwrap();
             let (mut ctx, id) =
-                prepare_ir_inner(&program, &mut module, Linkage::Local, false, None, true)
-                    .unwrap();
+                prepare_ir_inner(&program, &mut module, Linkage::Local, false, None, true).unwrap();
             module.define_function(id, &mut ctx).unwrap();
             module.clear_context(&mut ctx);
             module.finalize_definitions().unwrap();
@@ -1962,7 +2002,6 @@ mod scoped_helper_frame_tests {
         assert_eq!(checks, 125397);
         println!("SCOPED_FRAME_VISIBLE_SLOT_ORACLE_PASS checks={checks}");
     }
-
 }
 
 // Native object only. No JIT allocation or guest storage capability.
@@ -2564,7 +2603,6 @@ mod bounded_literal_mask_tests {
     }
 }
 
-
 #[cfg(test)]
 mod scoped_call_optimizer_contract {
     use super::*;
@@ -2575,8 +2613,10 @@ mod scoped_call_optimizer_contract {
         let mut flags = settings::builder();
         flags.set("opt_level", level).unwrap();
         flags.set("is_pic", "true").unwrap();
-        let isa = cranelift_native::builder().unwrap()
-            .finish(settings::Flags::new(flags)).unwrap();
+        let isa = cranelift_native::builder()
+            .unwrap()
+            .finish(settings::Flags::new(flags))
+            .unwrap();
         let mut builder = JITBuilder::with_isa(isa, default_libcall_names());
         builder.symbol(telemetry::BEGIN, telemetry::begin as *const u8);
         builder.symbol(telemetry::END, telemetry::end as *const u8);
@@ -2586,150 +2626,247 @@ mod scoped_call_optimizer_contract {
         module.define_function(id, &mut ctx).unwrap();
         module.clear_context(&mut ctx);
         module.finalize_definitions().unwrap();
-        Compiled { module, id, arity: source.parameters.len(), clif }
+        Compiled {
+            module,
+            id,
+            arity: source.parameters.len(),
+            clif,
+        }
     }
 
     fn observe(guest: &Compiled, args: [i64; 4], expected: Result<i64, i32>) {
         type Entry = unsafe extern "C" fn(i64, i64, i64, i64, *mut i64) -> i32;
         // Trusted, verifier-admitted code only. The module outlives this call;
         // the middle word is the aligned output and the neighbors are canaries.
-        let entry: Entry = unsafe { std::mem::transmute(guest.module.get_finalized_function(guest.id)) };
+        let entry: Entry =
+            unsafe { std::mem::transmute(guest.module.get_finalized_function(guest.id)) };
         let mut out = [0x1234, -731, 0x5678];
         let status = unsafe { entry(args[0], args[1], args[2], args[3], out[1..2].as_mut_ptr()) };
         let (want_status, want_value) = match expected {
-            Ok(v) => (0, v), Err(code) => (code, -731),
+            Ok(v) => (0, v),
+            Err(code) => (code, -731),
         };
-        assert_eq!((status,out), (want_status,[0x1234,want_value,0x5678]), "args={args:?}");
+        assert_eq!(
+            (status, out),
+            (want_status, [0x1234, want_value, 0x5678]),
+            "args={args:?}"
+        );
     }
-    const LEVELS: [&str; 3] = ["none","speed","speed_and_size"];
+    const LEVELS: [&str; 3] = ["none", "speed", "speed_and_size"];
     fn program(result: Expr) -> Program {
-        Program { parameters: vec!["a".into(),"b".into()], locals: vec![], result, trace_steps: vec![] }
+        Program {
+            parameters: vec!["a".into(), "b".into()],
+            locals: vec![],
+            result,
+            trace_steps: vec![],
+        }
     }
     fn bin(op: usize, a: Expr, b: Expr) -> Expr {
-        let (a,b)=(Box::new(a),Box::new(b));
-        match op { 0=>Expr::Add(a,b),1=>Expr::Sub(a,b),2=>Expr::Mul(a,b),_=>unreachable!() }
+        let (a, b) = (Box::new(a), Box::new(b));
+        match op {
+            0 => Expr::Add(a, b),
+            1 => Expr::Sub(a, b),
+            2 => Expr::Mul(a, b),
+            _ => unreachable!(),
+        }
     }
     fn call(args: Vec<Expr>, body: Expr) -> Expr {
-        Expr::ScopedCall(args,vec![],Box::new(body))
+        Expr::ScopedCall(args, vec![], Box::new(body))
     }
-    fn oracle(op: usize,a:i64,b:i64) -> Result<i64,i32> {
-        let (a,b)=(i128::from(a),i128::from(b));
-        i64::try_from(match op {0=>a+b,1=>a-b,2=>a*b,_=>unreachable!()}).map_err(|_|1)
+    fn oracle(op: usize, a: i64, b: i64) -> Result<i64, i32> {
+        let (a, b) = (i128::from(a), i128::from(b));
+        i64::try_from(match op {
+            0 => a + b,
+            1 => a - b,
+            2 => a * b,
+            _ => unreachable!(),
+        })
+        .map_err(|_| 1)
     }
 
     #[test]
     fn actual_optimizer_scoped_arithmetic_against_wide_oracle() {
-        let edges=[i64::MIN,i64::MIN+1,-3037000500,-2,-1,0,1,2,3037000500,i64::MAX-1,i64::MAX];
-        let mut comparisons=0usize;
+        let edges = [
+            i64::MIN,
+            i64::MIN + 1,
+            -3037000500,
+            -2,
+            -1,
+            0,
+            1,
+            2,
+            3037000500,
+            i64::MAX - 1,
+            i64::MAX,
+        ];
+        let mut comparisons = 0usize;
         for level in LEVELS {
             for op in 0..3 {
-                let p=program(call(vec![Expr::Param(0),Expr::Param(1)],bin(op,Expr::Local(0),Expr::Local(1))));
-                let guest=optimized(&p,level);
-                assert!(guest.clif.contains(["sadd_overflow","ssub_overflow","smul_overflow"][op]));
-                for a in -128i64..=127 { for b in -128i64..=127 {
-                    observe(&guest,[a,b,0,0],oracle(op,a,b)); comparisons+=1;
-                }}
-                for a in edges { for b in edges {
-                    observe(&guest,[a,b,0,0],oracle(op,a,b)); comparisons+=1;
-                }}
-                let mut state=0x8ef0_d572_1a67_c931u64;
-                let mut next=|| {
-                    state ^= state << 13; state ^= state >> 7; state ^= state << 17; state as i64
+                let p = program(call(
+                    vec![Expr::Param(0), Expr::Param(1)],
+                    bin(op, Expr::Local(0), Expr::Local(1)),
+                ));
+                let guest = optimized(&p, level);
+                assert!(
+                    guest
+                        .clif
+                        .contains(["sadd_overflow", "ssub_overflow", "smul_overflow"][op])
+                );
+                for a in -128i64..=127 {
+                    for b in -128i64..=127 {
+                        observe(&guest, [a, b, 0, 0], oracle(op, a, b));
+                        comparisons += 1;
+                    }
+                }
+                for a in edges {
+                    for b in edges {
+                        observe(&guest, [a, b, 0, 0], oracle(op, a, b));
+                        comparisons += 1;
+                    }
+                }
+                let mut state = 0x8ef0_d572_1a67_c931u64;
+                let mut next = || {
+                    state ^= state << 13;
+                    state ^= state >> 7;
+                    state ^= state << 17;
+                    state as i64
                 };
                 for _ in 0..4096 {
-                    let a=next();let b=next();
-                    observe(&guest,[a,b,0,0],oracle(op,a,b));comparisons+=1;
+                    let a = next();
+                    let b = next();
+                    observe(&guest, [a, b, 0, 0], oracle(op, a, b));
+                    comparisons += 1;
                 }
             }
         }
-        assert_eq!(comparisons,627_777);
+        assert_eq!(comparisons, 627_777);
         println!("SCOPED_NATIVE_OPT_ARITHMETIC_PASS levels=3 comparisons={comparisons}");
     }
 
     #[test]
     fn actual_optimizer_preserves_capture_frame_and_ordered_failure() {
-        let add=|| bin(0,Expr::Param(0),Expr::Literal(1));
-        let div=|| Expr::Div(Box::new(Expr::Literal(1)),Box::new(Expr::Param(1)));
-        let mut checks=0usize;
+        let add = || bin(0, Expr::Param(0), Expr::Literal(1));
+        let div = || Expr::Div(Box::new(Expr::Literal(1)), Box::new(Expr::Param(1)));
+        let mut checks = 0usize;
         for level in LEVELS {
             // Distinct fault statuses expose reordering or deletion even when
             // both arguments are discarded by the body.
-            let a=optimized(&program(call(vec![add(),div()],Expr::Literal(42))),level);
-            let b=optimized(&program(call(vec![div(),add()],Expr::Literal(42))),level);
-            for (args,x,y) in [
-                ([i64::MAX,0,0,0],Err(1),Err(2)),
-                ([i64::MAX,1,0,0],Err(1),Err(1)),
-                ([0,0,0,0],Err(2),Err(2)),
-                ([0,1,0,0],Ok(42),Ok(42)),
-            ]{observe(&a,args,x);observe(&b,args,y);checks+=2;}
-            let frame=program(Expr::ScopedCall(
-                vec![Expr::Param(1),Expr::Param(0)],
-                vec![bin(1,Expr::Local(0),Expr::Local(1))],
+            let a = optimized(&program(call(vec![add(), div()], Expr::Literal(42))), level);
+            let b = optimized(&program(call(vec![div(), add()], Expr::Literal(42))), level);
+            for (args, x, y) in [
+                ([i64::MAX, 0, 0, 0], Err(1), Err(2)),
+                ([i64::MAX, 1, 0, 0], Err(1), Err(1)),
+                ([0, 0, 0, 0], Err(2), Err(2)),
+                ([0, 1, 0, 0], Ok(42), Ok(42)),
+            ] {
+                observe(&a, args, x);
+                observe(&b, args, y);
+                checks += 2;
+            }
+            let frame = program(Expr::ScopedCall(
+                vec![Expr::Param(1), Expr::Param(0)],
+                vec![bin(1, Expr::Local(0), Expr::Local(1))],
                 Box::new(Expr::Local(2)),
             ));
-            let guest=optimized(&frame,level);
-            observe(&guest,[4,21,0,0],Ok(17));checks+=1;
-            observe(&guest,[-1,i64::MAX,0,0],Err(1));checks+=1;
-            let reassoc=program(bin(1,
-                bin(0,call(vec![Expr::Param(0)],Expr::Local(0)),call(vec![Expr::Param(1)],Expr::Local(0))),
-                call(vec![Expr::Param(1)],Expr::Local(0))));
-            let guest=optimized(&reassoc,level);
-            observe(&guest,[i64::MAX,1,0,0],Err(1));checks+=1;
-            observe(&guest,[41,1,0,0],Ok(41));checks+=1;
+            let guest = optimized(&frame, level);
+            observe(&guest, [4, 21, 0, 0], Ok(17));
+            checks += 1;
+            observe(&guest, [-1, i64::MAX, 0, 0], Err(1));
+            checks += 1;
+            let reassoc = program(bin(
+                1,
+                bin(
+                    0,
+                    call(vec![Expr::Param(0)], Expr::Local(0)),
+                    call(vec![Expr::Param(1)], Expr::Local(0)),
+                ),
+                call(vec![Expr::Param(1)], Expr::Local(0)),
+            ));
+            let guest = optimized(&reassoc, level);
+            observe(&guest, [i64::MAX, 1, 0, 0], Err(1));
+            checks += 1;
+            observe(&guest, [41, 1, 0, 0], Ok(41));
+            checks += 1;
             // Actual frontend-produced capture, shadow and repeated-call frames.
             for source in [
                 "pub fnc main(): int { const x = 99; const f = <int> |int x| -> x+2; return f(40); }",
                 "pub fnc main(): int { const offset = 2; const f = int • |int x| -> x+offset; return f(17)+f(21); }",
-            ]{
-                let p=crate::frontend::parse(source).unwrap();
-                observe(&optimized(&p,level),[0;4],Ok(42));checks+=1;
+            ] {
+                let p = crate::frontend::parse(source).unwrap();
+                observe(&optimized(&p, level), [0; 4], Ok(42));
+                checks += 1;
             }
         }
-        assert_eq!(checks,42);
+        assert_eq!(checks, 42);
         println!("SCOPED_NATIVE_OPT_FRAME_PASS levels=3 checks={checks}");
     }
 }
 
 /// Native object, explicit linked host provider; never JIT fallback.
-pub fn emit_hosted_stdio_object(source: &str) -> Result<Vec<u8>,String> {
-    let (records,result)=crate::frontend::hosted_stdio_plan(source)?;
-    let mut flags=settings::builder();
-    flags.set("is_pic","true").map_err(|e|e.to_string())?;
-    let isa=cranelift_native::builder().map_err(|e|e.to_string())?
-        .finish(settings::Flags::new(flags)).map_err(|e|e.to_string())?;
-    let builder=ObjectBuilder::new(isa,"atto_hosted_stdio",default_libcall_names()).map_err(|e|e.to_string())?;
-    let mut module=ObjectModule::new(builder);
-    let ptr=module.target_config().pointer_type();
-    let mut sink_sig=module.make_signature();
-    sink_sig.params.extend([AbiParam::new(ptr),AbiParam::new(ptr)]);
+pub fn emit_hosted_stdio_object(source: &str) -> Result<Vec<u8>, String> {
+    let (records, result) = crate::frontend::hosted_stdio_plan(source)?;
+    let mut flags = settings::builder();
+    flags.set("is_pic", "true").map_err(|e| e.to_string())?;
+    let isa = cranelift_native::builder()
+        .map_err(|e| e.to_string())?
+        .finish(settings::Flags::new(flags))
+        .map_err(|e| e.to_string())?;
+    let builder = ObjectBuilder::new(isa, "atto_hosted_stdio", default_libcall_names())
+        .map_err(|e| e.to_string())?;
+    let mut module = ObjectModule::new(builder);
+    let ptr = module.target_config().pointer_type();
+    let mut sink_sig = module.make_signature();
+    sink_sig
+        .params
+        .extend([AbiParam::new(ptr), AbiParam::new(ptr)]);
     sink_sig.returns.push(AbiParam::new(types::I32));
-    let sink=module.declare_function("atto_host_stdout_record",Linkage::Import,&sink_sig).map_err(|e|e.to_string())?;
-    let mut sig=module.make_signature();sig.returns.push(AbiParam::new(types::I64));
-    let id=module.declare_function("atto_guest_main",Linkage::Export,&sig).map_err(|e|e.to_string())?;
-    let mut ctx=module.make_context();ctx.func.signature=sig;
-    let sink=module.declare_func_in_func(sink,&mut ctx.func);
-    let mut data_refs=Vec::new();
+    let sink = module
+        .declare_function("atto_host_stdout_record", Linkage::Import, &sink_sig)
+        .map_err(|e| e.to_string())?;
+    let mut sig = module.make_signature();
+    sig.returns.push(AbiParam::new(types::I64));
+    let id = module
+        .declare_function("atto_guest_main", Linkage::Export, &sig)
+        .map_err(|e| e.to_string())?;
+    let mut ctx = module.make_context();
+    ctx.func.signature = sig;
+    let sink = module.declare_func_in_func(sink, &mut ctx.func);
+    let mut data_refs = Vec::new();
     for bytes in records {
-        let len=bytes.len();
-        let id=module.declare_anonymous_data(false,false).map_err(|e|e.to_string())?;
-        let mut data=DataDescription::new();data.define(bytes.into_boxed_slice());
-        module.define_data(id,&data).map_err(|e|e.to_string())?;
-        data_refs.push((module.declare_data_in_func(id,&mut ctx.func),len));
+        let len = bytes.len();
+        let id = module
+            .declare_anonymous_data(false, false)
+            .map_err(|e| e.to_string())?;
+        let mut data = DataDescription::new();
+        data.define(bytes.into_boxed_slice());
+        module.define_data(id, &data).map_err(|e| e.to_string())?;
+        data_refs.push((module.declare_data_in_func(id, &mut ctx.func), len));
     }
-    let mut fb=FunctionBuilderContext::new();let mut b=FunctionBuilder::new(&mut ctx.func,&mut fb);
-    let entry=b.create_block();b.switch_to_block(entry);
-    for (data,len) in data_refs {
-        let address=b.ins().symbol_value(ptr,data);let n=b.ins().iconst(ptr,len as i64);
-        let call=b.ins().call(sink,&[address,n]);let status=b.inst_results(call)[0];
-        let failed=b.ins().icmp_imm_s(IntCC::NotEqual,status,0);
-        let reject=b.create_block();let next=b.create_block();
-        b.ins().brif(failed,reject,&[],next,&[]);
-        b.switch_to_block(reject);let error=b.ins().iconst(types::I64,74);b.ins().return_(&[error]);
+    let mut fb = FunctionBuilderContext::new();
+    let mut b = FunctionBuilder::new(&mut ctx.func, &mut fb);
+    let entry = b.create_block();
+    b.switch_to_block(entry);
+    for (data, len) in data_refs {
+        let address = b.ins().symbol_value(ptr, data);
+        let n = b.ins().iconst(ptr, len as i64);
+        let call = b.ins().call(sink, &[address, n]);
+        let status = b.inst_results(call)[0];
+        let failed = b.ins().icmp_imm_s(IntCC::NotEqual, status, 0);
+        let reject = b.create_block();
+        let next = b.create_block();
+        b.ins().brif(failed, reject, &[], next, &[]);
+        b.switch_to_block(reject);
+        let error = b.ins().iconst(types::I64, 74);
+        b.ins().return_(&[error]);
         b.switch_to_block(next);
     }
-    let value=b.ins().iconst(types::I64,result);b.ins().return_(&[value]);
-    b.seal_all_blocks();b.finalize(module.target_config());
-    validate_ir(&ctx.func,module.isa())?;
-    module.define_function(id,&mut ctx).map_err(|e|e.to_string())?;
-    module.finish().emit().map_err(|e|e.to_string())
+    let value = b.ins().iconst(types::I64, result);
+    b.ins().return_(&[value]);
+    b.seal_all_blocks();
+    b.finalize(module.target_config());
+    validate_ir(&ctx.func, module.isa())?;
+    module
+        .define_function(id, &mut ctx)
+        .map_err(|e| e.to_string())?;
+    module.finish().emit().map_err(|e| e.to_string())
 }

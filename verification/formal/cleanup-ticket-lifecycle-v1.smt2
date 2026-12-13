@@ -1,0 +1,48 @@
+; Abstract sequential lifecycle, finite non-wrapping ticket IDs.
+; phase: 0 running, 1 suspended, 2 draining, 3 terminal.
+; op: 0 suspend, 1 wake, 2 cancel, 3 finish, 4 restart.
+(set-logic QF_LIA)
+(declare-const bound Int)
+(declare-const phase Int)
+(declare-const generation Int)
+(declare-const issued Int)
+(declare-const ticket Int)
+(declare-const op Int)
+(declare-const presented_generation Int)
+(declare-const presented_ticket Int)
+(define-fun inv ((p Int) (g Int) (i Int) (t Int)) Bool
+  (and (> bound 0) (<= 0 p) (<= p 3) (<= 1 g) (<= g bound)
+       (<= 0 i) (<= i bound) (ite (= p 1) (and (> i 0) (= t i)) (= t 0))))
+(define-fun suspend_ok () Bool (and (= op 0) (= phase 0) (< issued bound)))
+(define-fun wake_ok () Bool (and (= op 1) (= phase 1) (= presented_generation generation) (= presented_ticket ticket)))
+(define-fun cancel_ok () Bool (and (= op 2) (or (= phase 0) (= phase 1))))
+(define-fun finish_ok () Bool (and (= op 3) (= phase 2)))
+(define-fun restart_ok () Bool (and (= op 4) (= phase 3) (< generation bound)))
+(define-fun accepted () Bool (or suspend_ok wake_ok cancel_ok finish_ok restart_ok))
+(define-fun p2 () Int (ite suspend_ok 1 (ite wake_ok 0 (ite cancel_ok 2 (ite finish_ok 3 (ite restart_ok 0 phase))))))
+(define-fun g2 () Int (ite restart_ok (+ generation 1) generation))
+(define-fun i2 () Int (ite restart_ok 0 (ite suspend_ok (+ issued 1) issued)))
+(define-fun t2 () Int (ite suspend_ok i2 (ite (or wake_ok cancel_ok restart_ok) 0 ticket)))
+(assert (inv phase generation issued ticket))
+; Invariant preservation, denial stutter, no counter wrap.
+(push) (assert (not (inv p2 g2 i2 t2))) (check-sat) (pop)
+(push) (assert (not accepted)) (assert (or (distinct p2 phase) (distinct g2 generation) (distinct i2 issued) (distinct t2 ticket))) (check-sat) (pop)
+(push) (assert (= issued bound)) (assert suspend_ok) (check-sat) (pop)
+(push) (assert (= generation bound)) (assert restart_ok) (check-sat) (pop)
+; Ticket identity and consumption.
+(push) (assert wake_ok) (assert (or (distinct presented_generation generation) (distinct presented_ticket ticket) (distinct t2 0) (distinct p2 0))) (check-sat) (pop)
+(push) (assert (= op 1)) (assert (distinct presented_generation generation)) (assert accepted) (check-sat) (pop)
+(push) (assert (= op 1)) (assert (< presented_ticket issued)) (assert accepted) (check-sat) (pop)
+(push) (assert suspend_ok) (assert (<= t2 issued)) (check-sat) (pop)
+; Cancellation and restart revoke active ticket.
+(push) (assert cancel_ok) (assert (or (distinct p2 2) (distinct t2 0))) (check-sat) (pop)
+(push) (assert restart_ok) (assert (or (<= g2 generation) (distinct i2 0) (distinct t2 0))) (check-sat) (pop)
+(push) (assert (= phase 2)) (assert (= op 1)) (assert accepted) (check-sat) (pop)
+(push) (assert (= phase 3)) (assert (= op 1)) (assert accepted) (check-sat) (pop)
+; Non-vacuity: legitimate actions and stale-ticket cases are reachable abstract states.
+(push) (assert suspend_ok) (check-sat) (pop)
+(push) (assert wake_ok) (check-sat) (pop)
+(push) (assert cancel_ok) (check-sat) (pop)
+(push) (assert restart_ok) (check-sat) (pop)
+(push) (assert (= phase 1)) (assert (= op 1)) (assert (= presented_generation generation)) (assert (< presented_ticket issued)) (assert (not accepted)) (check-sat) (pop)
+(push) (assert (= phase 1)) (assert (= op 1)) (assert (< presented_generation generation)) (assert (= presented_ticket ticket)) (assert (not accepted)) (check-sat) (pop)

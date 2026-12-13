@@ -385,3 +385,226 @@ fn mailbox_result_and_verified_receipt_stages_remain_distinct() {
     assert!(unknown.apply_verified(id, Ev::Indeterminate));
     assert_eq!(unknown.outcome(), Outcome::Indeterminate);
 }
+
+#[test]
+fn concurrent_mailbox_admission_dispatch_close_histories() {
+    use std::collections::VecDeque;
+    use std::sync::{
+        Barrier,
+        atomic::{AtomicUsize, Ordering},
+    };
+    #[derive(Clone, Copy, Debug)]
+    enum Op {
+        Admit,
+        Dispatch,
+        Close,
+        AdmitSecond,
+    }
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Reply {
+        Admitted,
+        Full,
+        Closed,
+        Delivery(i64),
+        Empty,
+        Close,
+    }
+    #[derive(Clone, Copy, Debug)]
+    struct Event {
+        begin: usize,
+        end: usize,
+        reply: Reply,
+    }
+    let alphabet = [Op::Admit, Op::Dispatch, Op::Close, Op::AdmitSecond];
+    let orders = [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ];
+    let mut histories = 0;
+    for cap in 1..=3 {
+        for seed in 0..4 {
+            for a in alphabet {
+                for b in alphabet {
+                    for c in alphabet {
+                        for rep in 0..4 {
+                            let m = Mailbox::new(11, 13, 14, cap).unwrap();
+                            let count = if seed == 0 {
+                                0
+                            } else if seed == 1 {
+                                1
+                            } else {
+                                cap
+                            };
+                            let mut tickets = Vec::new();
+                            let initial = (0..count).map(|k| 10 + k as i64).collect::<Vec<_>>();
+                            for (k, &value) in initial.iter().enumerate() {
+                                tickets.push((value, ticket(&m, route(100 + k as u64, 14), value)));
+                            }
+                            if seed == 3 {
+                                m.close();
+                            }
+                            let ops = [a, b, c];
+                            let barrier = Barrier::new(3);
+                            let clock = AtomicUsize::new(0);
+                            let results = std::thread::scope(|scope| {
+                                let mut threads = Vec::new();
+                                for (i, &op) in ops.iter().enumerate() {
+                                    let (m, barrier, clock) = (&m, &barrier, &clock);
+                                    threads.push(scope.spawn(move || {
+                                        let begin = clock.fetch_add(1, Ordering::SeqCst);
+                                        barrier.wait();
+                                        if (i + rep) % 3 == 0 {
+                                            std::thread::yield_now();
+                                        }
+                                        let mut accepted = None;
+                                        let mut delivery = None;
+                                        let reply = match op {
+                                            Op::Admit | Op::AdmitSecond => {
+                                                let value = 1000 + i as i64;
+                                                match m.admit(route(200 + i as u64, 14), value) {
+                                                    Admission::Admitted(t) => {
+                                                        accepted = Some((value, t));
+                                                        Reply::Admitted
+                                                    }
+                                                    Admission::Full => Reply::Full,
+                                                    Admission::Closed => Reply::Closed,
+                                                    other => {
+                                                        panic!("unexpected admission {other:?}")
+                                                    }
+                                                }
+                                            }
+                                            Op::Dispatch => match m.dispatch() {
+                                                Some(d) => {
+                                                    let v = d.value();
+                                                    delivery = Some(d);
+                                                    Reply::Delivery(v)
+                                                }
+                                                None => Reply::Empty,
+                                            },
+                                            Op::Close => {
+                                                m.close();
+                                                Reply::Close
+                                            }
+                                        };
+                                        let end = clock.fetch_add(1, Ordering::SeqCst);
+                                        (Event { begin, end, reply }, accepted, delivery)
+                                    }));
+                                }
+                                threads
+                                    .into_iter()
+                                    .map(|t| t.join().unwrap())
+                                    .collect::<Vec<_>>()
+                            });
+                            let events = results.iter().map(|r| r.0).collect::<Vec<_>>();
+                            let mut active = None;
+                            for (_, accepted, delivery) in results {
+                                if let Some(t) = accepted {
+                                    tickets.push(t);
+                                }
+                                if let Some(d) = delivery {
+                                    assert!(active.is_none());
+                                    active = Some(d);
+                                }
+                            }
+                            let active_value = active.as_ref().map(|d| d.value());
+                            assert!(m.conservation());
+                            // Probe the closed state with a unique attempt. If open but full,
+                            // Full is sufficient to distinguish it from Closed.
+                            let probe = m.admit(route(900, 14), 9000);
+                            let closed = matches!(probe, Admission::Closed);
+                            let probe_admitted = matches!(probe, Admission::Admitted(_));
+                            match probe {
+                                Admission::Admitted(t) => tickets.push((9000, t)),
+                                Admission::Full | Admission::Closed => {}
+                                other => panic!("unexpected probe {other:?}"),
+                            }
+                            m.close();
+                            if let Some(d) = active {
+                                assert!(m.commit(&d, d.value()));
+                            }
+                            let mut drained = Vec::new();
+                            while let Some(d) = m.dispatch() {
+                                drained.push(d.value());
+                                assert!(m.commit(&d, d.value()));
+                            }
+                            assert!(m.conservation());
+                            for (value, t) in tickets {
+                                let s = m.snapshot(&t).unwrap();
+                                assert_eq!(s.state, TicketState::Processed);
+                                assert_eq!(s.result, Some(value));
+                            }
+                            let accepts = |observed: &[Event]| {
+                                orders.iter().any(|order| {
+                                    for i in 0..3 {
+                                        for j in i + 1..3 {
+                                            if observed[order[j]].end < observed[order[i]].begin {
+                                                return false;
+                                            }
+                                        }
+                                    }
+                                    let mut q = VecDeque::from(initial.clone());
+                                    let mut current = None;
+                                    let mut shut = seed == 3;
+                                    for &k in order {
+                                        let expected = match ops[k] {
+                                            Op::Admit | Op::AdmitSecond => {
+                                                if shut {
+                                                    Reply::Closed
+                                                } else if q.len() == cap {
+                                                    Reply::Full
+                                                } else {
+                                                    q.push_back(1000 + k as i64);
+                                                    Reply::Admitted
+                                                }
+                                            }
+                                            Op::Dispatch => {
+                                                if current.is_some() {
+                                                    Reply::Empty
+                                                } else if let Some(v) = q.pop_front() {
+                                                    current = Some(v);
+                                                    Reply::Delivery(v)
+                                                } else {
+                                                    Reply::Empty
+                                                }
+                                            }
+                                            Op::Close => {
+                                                shut = true;
+                                                Reply::Close
+                                            }
+                                        };
+                                        if expected != observed[k].reply {
+                                            return false;
+                                        }
+                                    }
+                                    if shut != closed || current != active_value {
+                                        return false;
+                                    }
+                                    if probe_admitted != (!shut && q.len() < cap) {
+                                        return false;
+                                    }
+                                    if probe_admitted {
+                                        q.push_back(9000);
+                                    }
+                                    q.into_iter().eq(drained.iter().copied())
+                                })
+                            };
+                            assert!(accepts(&events), "nonlinearizable {ops:?} {events:?}");
+                            let mut bad = events.clone();
+                            // Impossible synthetic result: every valid reply domain excludes
+                            // a dispatch delivery of this value.
+                            bad[0].reply = Reply::Delivery(-999);
+                            assert!(!accepts(&bad));
+                            histories += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(histories, 3072);
+    println!("CRANELIFT_MAILBOX_HISTORY_PASS histories={histories} negative_controls={histories}");
+}

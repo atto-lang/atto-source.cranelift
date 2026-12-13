@@ -1,0 +1,40 @@
+name: Cranelift actual continuation identity receipts
+on:
+  pull_request:
+    paths: ['src/select_continuation_fence.rs', 'src/select_continuation_identity_tests.rs', 'verification/CompletionIdentityHistoryReceipt.mjs', '.github/workflows/continuation-identity-receipts.yml']
+  push:
+    branches: [main]
+    paths: ['src/select_continuation_fence.rs', 'src/select_continuation_identity_tests.rs', 'verification/CompletionIdentityHistoryReceipt.mjs', '.github/workflows/continuation-identity-receipts.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  history:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Execute real fence and independent boolean receipt checker
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object verification/CompletionIdentityHistoryReceipt.mjs)" = 27d63a57e762f8adbe907d55b0c90a871aa843eb
+          rustfmt --edition 2021 --check src/select_continuation_identity_tests.rs
+          for opt in 0 3; do
+            rustc --edition=2021 --test -D warnings -C opt-level="$opt" -C overflow-checks=yes src/select_continuation_fence.rs -o "$RUNNER_TEMP/history"
+            export ATTO_COMPLETION_RECEIPTS="$RUNNER_TEMP/receipts-$opt.ndjson"
+            timeout 120 "$RUNNER_TEMP/history" actual_identity_receipts --ignored --nocapture | tee "$RUNNER_TEMP/history-$opt.log"
+            grep -Fx 'CRANELIFT_IDENTITY_RECEIPTS_PASS histories=3930 operations=11790 forced_overlap=768 ordered=90' "$RUNNER_TEMP/history-$opt.log"
+            test "$(wc -l < "$ATTO_COMPLETION_RECEIPTS")" = 3930
+            node verification/CompletionIdentityHistoryReceipt.mjs --batch managed "$ATTO_COMPLETION_RECEIPTS"
+          done
+          git diff --exit-code HEAD --

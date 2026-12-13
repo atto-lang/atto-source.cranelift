@@ -1,6 +1,8 @@
 //! Host-side facts-v1 projection of the checked closed native scalar graph.
 //! No source scanning for declaration metadata, no guest execution or codegen.
-use crate::functional_pipelines::{Fn as ScalarFn, IndexBindingKind, Raw, ScalarType, parse_index_native, parse_linked_native};
+use crate::functional_pipelines::{
+    Fn as ScalarFn, IndexBindingKind, Raw, ScalarType, parse_index_native, parse_linked_native,
+};
 use crate::linked_native;
 use std::collections::BTreeSet;
 use std::fmt::Write;
@@ -81,29 +83,42 @@ fn scalar_body(
     let mut result = &f.result;
     let mut mutable_names = BTreeSet::new();
     for (name, kind) in index_bindings.unwrap_or(&[]) {
-        let Raw::TuplePattern(values, bindings, body) = result else { return None; };
-        if !identifier(name) || values.len() != 1
-            || bindings.as_slice() != [Some(name.clone())] {
+        let Raw::TuplePattern(values, bindings, body) = result else {
+            return None;
+        };
+        if !identifier(name) || values.len() != 1 || bindings.as_slice() != [Some(name.clone())] {
             return None;
         }
         let key = format!("{id}#{name}@0");
         match kind {
             IndexBindingKind::Set => {
-                if !mutable_names.contains(name) || !scope.contains(name) { return None; }
+                if !mutable_names.contains(name) || !scope.contains(name) {
+                    return None;
+                }
             }
             IndexBindingKind::Immutable | IndexBindingKind::Mutable => {
                 // Shadowing is outside this source identity profile.
-                if scope.contains(name) { return None; }
+                if scope.contains(name) {
+                    return None;
+                }
                 let mutable = *kind == IndexBindingKind::Mutable;
                 writeln!(out, r#"{{"kind":"binding","id":"{key}","fn":"{id}","name":"{name}","type":"int","mutable":{mutable},"role":"local","param_index":null,"line":0,"col":0}}"#).ok()?;
             }
         }
         let keys = reads(&values[0], &scope, id, &mut out, &mut nodes, 0)?;
-        let rel = if matches!(&values[0], Raw::Name(_)) { "COPIED_FROM" } else { "DERIVED_FROM" };
-        for src in keys { flow(&mut out, id, &key, &src, rel)?; }
+        let rel = if matches!(&values[0], Raw::Name(_)) {
+            "COPIED_FROM"
+        } else {
+            "DERIVED_FROM"
+        };
+        for src in keys {
+            flow(&mut out, id, &key, &src, rel)?;
+        }
         writeln!(out, r#"{{"kind":"ref","fn":"{id}","binding":"{key}","access":"write","line":0,"col":0,"guard":null}}"#).ok()?;
         scope.insert(name.clone());
-        if *kind == IndexBindingKind::Mutable { mutable_names.insert(name.clone()); }
+        if *kind == IndexBindingKind::Mutable {
+            mutable_names.insert(name.clone());
+        }
         result = body;
     }
     let dst = format!("{id}#return");
@@ -364,7 +379,12 @@ mod tests {
         let src = "fnc main(): int { val int x = 10; val int y = x + x; return y; }";
         let text = emit(src, "logical").unwrap();
         assert_eq!(text.lines().count(), 11);
-        assert_eq!(text.lines().filter(|r| r.contains(r#""binding":"main/0#x@0","access":"read""#)).count(), 2);
+        assert_eq!(
+            text.lines()
+                .filter(|r| r.contains(r#""binding":"main/0#x@0","access":"read""#))
+                .count(),
+            2
+        );
         assert!(text.contains(r#""dst":"main/0#y@0","src":"main/0#x@0","rel":"DERIVED_FROM""#));
         assert!(text.contains(r#""dst":"main/0#return","src":"main/0#y@0","rel":"COPIED_FROM""#));
         // Unsupported source shadowing must not merge separate identities.
@@ -379,14 +399,33 @@ mod tests {
         let src = "fnc main(): int { let int x = 10; set x = x + x; return x; }";
         let text = emit(src, "logical").unwrap();
         assert_eq!(text.lines().count(), 10);
-        assert_eq!(text.lines().filter(|r| r.contains(r#""kind":"binding""#)).count(), 1);
+        assert_eq!(
+            text.lines()
+                .filter(|r| r.contains(r#""kind":"binding""#))
+                .count(),
+            1
+        );
         assert!(text.contains(r#""name":"x","type":"int","mutable":true"#));
-        assert_eq!(text.lines().filter(|r| r.contains(r#""binding":"main/0#x@0","access":"read""#)).count(), 3);
-        assert_eq!(text.lines().filter(|r| r.contains(r#""binding":"main/0#x@0","access":"write""#)).count(), 2);
+        assert_eq!(
+            text.lines()
+                .filter(|r| r.contains(r#""binding":"main/0#x@0","access":"read""#))
+                .count(),
+            3
+        );
+        assert_eq!(
+            text.lines()
+                .filter(|r| r.contains(r#""binding":"main/0#x@0","access":"write""#))
+                .count(),
+            2
+        );
         assert!(text.contains(r#""dst":"main/0#x@0","src":"main/0#x@0","rel":"DERIVED_FROM""#));
         assert!(text.contains(r#""dst":"main/0#return","src":"main/0#x@0","rel":"COPIED_FROM""#));
         assert_eq!(text, emit(src, "logical").unwrap());
-        let copy = emit("fnc main(): int { let int x = 10; val int y = x; set x = y; return x; }", "logical").unwrap();
+        let copy = emit(
+            "fnc main(): int { let int x = 10; val int y = x; set x = y; return x; }",
+            "logical",
+        )
+        .unwrap();
         assert_eq!(copy.lines().count(), 13);
         assert!(copy.contains(r#""name":"y","type":"int","mutable":false"#));
         assert!(copy.contains(r#""dst":"main/0#x@0","src":"main/0#y@0","rel":"COPIED_FROM""#));

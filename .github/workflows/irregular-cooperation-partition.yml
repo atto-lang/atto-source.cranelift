@@ -1,0 +1,33 @@
+name: Source-local irregular cooperation partitions
+on:
+  pull_request:
+    paths:
+      - 'src/host_cooperation_gate.rs'
+      - 'verification/irregular-cooperation-partition.rs'
+      - '.github/workflows/irregular-cooperation-partition.yml'
+permissions:
+  contents: read
+jobs:
+  host-primitive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require local repository head
+        env:
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: test "$HEAD_REPO" = "$GITHUB_REPOSITORY"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Compile and execute actual host primitive
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          rustc --edition=2021 --crate-name cooperation_gate --crate-type rlib -D warnings -O src/host_cooperation_gate.rs -o /tmp/libcooperation_gate.rlib
+          rustc --edition=2021 -D warnings -O verification/irregular-cooperation-partition.rs --extern cooperation_gate=/tmp/libcooperation_gate.rlib -o /tmp/irregular
+          /tmp/irregular
+          rustc --edition=2021 --test -D warnings -O src/host_cooperation_gate.rs -o /tmp/original-tests
+          /tmp/original-tests --nocapture

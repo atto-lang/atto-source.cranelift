@@ -1,0 +1,31 @@
+name: Quarantine debt induction
+on:
+  pull_request:
+    paths: ['formal/QuarantineDebtInduction.smt2', '.github/workflows/quarantine-debt-induction.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install solver
+        run: sudo apt-get update && sudo apt-get install -y z3
+      - name: Exact induction and witnesses
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/QuarantineDebtInduction.smt2)" = 81f77b3b1feadc224c338aedb93cbb8930e8fe17
+          z3 -version
+          z3 -smt2 formal/QuarantineDebtInduction.smt2 | tee "$RUNNER_TEMP/results"
+          { for i in {1..8}; do echo unsat; done; for i in {1..7}; do echo sat; done; } > "$RUNNER_TEMP/expected"
+          diff -u "$RUNNER_TEMP/expected" "$RUNNER_TEMP/results"
+          git diff --exit-code HEAD
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'

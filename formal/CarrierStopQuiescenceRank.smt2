@@ -1,0 +1,68 @@
+; STOP-only aggregate model: no new admission, transfer or precheck after STOP.
+; Atomic operations, finite accepted tasks and live carriers; one selected STOP
+; caller plus aggregate sibling receipt debt. This is not implementation refinement.
+(set-logic ALL)
+(declare-datatypes () ((S (st (q Int) (r Int) (d Int) (o Int) (done Int) (retired Int) (w Int) (p Int) (returned Bool)))))
+(declare-const accepted Int)
+(declare-const cap Int)
+(declare-const carriers Int)
+(declare-const x S)
+(declare-const y S)
+(assert (and (>= accepted 0) (> cap 0) (> carriers 0)))
+(define-fun inv ((s S)) Bool
+ (and (<= 0 (q s)) (<= (q s) cap) (>= (r s) 0) (>= (d s) 0) (>= (o s) 0)
+      (>= (done s) 0) (>= (retired s) 0) (<= 0 (w s)) (<= (w s) carriers) (>= (p s) 0)
+      (<= (+ (r s) (p s)) (w s))
+      (= accepted (+ (q s) (r s) (d s) (o s) (done s) (retired s)))
+      (=> (returned s) (and (= (q s) 0) (= (d s) 0)))))
+(define-fun claim ((s S)) S (st (- (q s) 1) (+ (r s) 1) (d s) (o s) (done s) (retired s) (w s) (- (p s) 1) (returned s)))
+(define-fun remove-own ((s S)) S (st (- (q s) 1) (r s) (+ (d s) 1) (o s) (done s) (retired s) (w s) (p s) (returned s)))
+(define-fun remove-other ((s S)) S (st (- (q s) 1) (r s) (d s) (+ (o s) 1) (done s) (retired s) (w s) (p s) (returned s)))
+(define-fun settle-own ((s S)) S (st (q s) (r s) (- (d s) 1) (o s) (done s) (+ (retired s) 1) (w s) (p s) (returned s)))
+(define-fun settle-other ((s S)) S (st (q s) (r s) (d s) (- (o s) 1) (done s) (+ (retired s) 1) (w s) (p s) (returned s)))
+(define-fun finish ((s S)) S (st (q s) (- (r s) 1) (d s) (o s) (+ (done s) 1) (retired s) (w s) (p s) (returned s)))
+(define-fun abandon ((s S)) S (st (q s) (r s) (d s) (o s) (done s) (retired s) (w s) (- (p s) 1) (returned s)))
+(define-fun exit ((s S)) S (st (q s) (r s) (d s) (o s) (done s) (retired s) (- (w s) 1) (p s) (returned s)))
+(define-fun return-own ((s S)) S (st (q s) (r s) (d s) (o s) (done s) (retired s) (w s) (p s) true))
+(define-fun step ((s S) (t S)) Bool
+ (or (and (> (q s) 0) (> (p s) 0) (= t (claim s)))
+     (and (> (q s) 0) (not (returned s)) (= t (remove-own s)))
+     (and (> (q s) 0) (= t (remove-other s)))
+     (and (> (d s) 0) (= t (settle-own s)))
+     (and (> (o s) 0) (= t (settle-other s)))
+     (and (> (r s) 0) (= t (finish s)))
+     (and (> (p s) 0) (= t (abandon s)))
+     (and (> (w s) (+ (r s) (p s))) (= t (exit s)))
+     (and (not (returned s)) (= (q s) 0) (= (d s) 0) (= t (return-own s)))))
+(define-fun physical ((s S)) Bool (= (+ (q s) (r s) (d s) (o s) (w s) (p s)) 0))
+(define-fun rank ((s S)) Int (+ (* 2 (q s)) (r s) (d s) (o s) (w s) (p s) (ite (returned s) 0 1)))
+; Constructive enabled-step witness; assumes drainers and physical completion
+; actions are available, not that an arbitrary scheduler will choose them.
+(define-fun choose ((s S)) S
+ (ite (> (q s) 0) (remove-own s)
+ (ite (> (d s) 0) (settle-own s)
+ (ite (> (o s) 0) (settle-other s)
+ (ite (> (r s) 0) (finish s)
+ (ite (> (p s) 0) (abandon s)
+ (ite (> (w s) 0) (exit s) (return-own s))))))))
+; 10 UNSAT obligations: conservation, terminal safety and conditional ranking.
+(push) (assert (inv x)) (assert (step x y)) (assert (not (inv y))) (check-sat) (pop)
+(push) (assert (inv x)) (assert (< (rank x) 0)) (check-sat) (pop)
+(push) (assert (inv x)) (assert (step x y)) (assert (>= (rank y) (rank x))) (check-sat) (pop)
+(push) (assert (inv x)) (assert (physical x)) (assert (not (= accepted (+ (done x) (retired x))))) (check-sat) (pop)
+(push) (assert (inv x)) (assert (physical x)) (assert (step x y)) (assert (not (physical y))) (check-sat) (pop)
+(push) (assert (inv x)) (assert (returned x)) (assert (step x y)) (assert (not (returned y))) (check-sat) (pop)
+(push) (assert (inv x)) (assert (= (rank x) 0)) (assert (not (and (physical x) (returned x)))) (check-sat) (pop)
+(push) (assert (inv x)) (assert (> (rank x) 0)) (assert (not (step x (choose x)))) (check-sat) (pop)
+(push) (assert (inv x)) (assert (= (rank x) 0)) (assert (step x y)) (check-sat) (pop)
+(push) (assert (inv x)) (assert (step x y)) (assert (> (q y) (q x))) (check-sat) (pop)
+; 3 SAT positive/negative distinction witnesses (not reachability assertions).
+(push) (assert (inv x)) (assert (> (q x) 0)) (assert (> (p x) 0)) (assert (= y (claim x))) (assert (step x y)) (assert (inv y)) (check-sat) (pop)
+(push) (assert (inv x)) (assert (= (w x) 0)) (assert (> (d x) 0)) (assert (not (physical x))) (check-sat) (pop)
+(push) (assert (inv x)) (assert (returned x)) (assert (> (o x) 0)) (assert (not (physical x))) (check-sat) (pop)
+; 4 SAT mutations: premature return, double settlement, idle worker exit while
+; claimed/prechecked, and late queue publication without an accepted identity.
+(push) (assert (inv x)) (assert (> (d x) 0)) (assert (not (inv (return-own x)))) (check-sat) (pop)
+(push) (assert (inv x)) (assert (= (d x) 0)) (assert (not (inv (settle-own x)))) (check-sat) (pop)
+(push) (assert (inv x)) (assert (> (w x) 0)) (assert (= (w x) (+ (r x) (p x)))) (assert (not (inv (exit x)))) (check-sat) (pop)
+(push) (assert (inv x)) (assert (not (inv (st (+ (q x) 1) (r x) (d x) (o x) (done x) (retired x) (w x) (p x) (returned x))))) (check-sat) (pop)
