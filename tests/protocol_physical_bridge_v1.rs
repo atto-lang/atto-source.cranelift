@@ -261,3 +261,73 @@ fn drain_races_seal_and_admission_then_settlement() {
     }
     println!("PASS combined drain admission/settlement races=128 HOST_ONLY");
 }
+
+#[test]
+fn owned_worker_blocks_drain_until_real_join() {
+    use protocol_physical_bridge_v1::{WorkerBegin, WorkerExit};
+    use std::sync::{Arc, mpsc};
+    use std::time::Duration;
+    for panic_worker in [false, true] {
+        let b = Arc::new(make(1, 8));
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let WorkerBegin::Started { request, worker } = b.spawn_worker(&b.open().unwrap(), "Read", move |_| {
+            let data = vec![42u8; 8];
+            entered_tx.send(()).unwrap();
+            release_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_eq!(data[0], 42);
+            if panic_worker { panic!("worker fault"); }
+        }).unwrap() else { panic!("worker start"); };
+        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(b.admit(&request) && b.commit(&request));
+        assert_eq!(b.settle_await(&request).logical, AwaitSettlement::Committed);
+        b.seal().unwrap();
+        assert_eq!(b.try_drain().unwrap(), Drain::PhysicalOutstanding);
+        release_tx.send(()).unwrap();
+        let joined = worker.join().unwrap();
+        assert!(joined.acknowledged);
+        assert_eq!(joined.exit, if panic_worker { WorkerExit::Panicked } else { WorkerExit::Returned });
+        assert_eq!(b.try_drain().unwrap(), Drain::Drained);
+    }
+    println!("PASS owned worker joins=2 HOST_ONLY");
+}
+#[test]
+fn dropping_owned_worker_quarantines_and_thread_pins_bridge() {
+    use protocol_physical_bridge_v1::WorkerBegin;
+    use std::sync::{Arc, mpsc};
+    use std::time::Duration;
+    let b = Arc::new(make(1, 8));
+    let weak = Arc::downgrade(&b);
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let (done_tx, done_rx) = mpsc::channel();
+    let WorkerBegin::Started { request, worker } = b.spawn_worker(&b.open().unwrap(), "Read", move |_| {
+        entered_tx.send(()).unwrap();
+        release_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        done_tx.send(()).unwrap();
+    }).unwrap() else { panic!("worker start"); };
+    entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(b.settle_await(&request).logical, AwaitSettlement::NotAdmitted);
+    drop(worker);
+    b.seal().unwrap();
+    assert_eq!(b.try_drain().unwrap(), Drain::PhysicalOutstanding);
+    assert_eq!(b.physical_snapshot().unwrap().quarantine, 1);
+    drop(b);
+    let retained = weak.upgrade().expect("running thread pins bridge");
+    release_tx.send(()).unwrap();
+    done_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(retained.try_drain().unwrap(), Drain::PhysicalOutstanding);
+}
+#[test]
+fn denied_worker_never_calls_task() {
+    use protocol_physical_bridge_v1::WorkerBegin;
+    use std::sync::Arc;
+    let b = Arc::new(make(1, 8));
+    let h = b.open().unwrap();
+    assert!(matches!(b.spawn_worker(&h, "Wrong", |_| panic!("not started")).unwrap(),
+        WorkerBegin::Rejected { reason: Refusal::InvalidTransition, nonstart_acknowledged: true }));
+    b.seal().unwrap();
+    assert!(matches!(b.spawn_worker(&h, "Read", |_| panic!("not started")).unwrap(), WorkerBegin::PhysicalDenied));
+    assert!(b.abort(&h));
+    assert_eq!(b.try_drain().unwrap(), Drain::Drained);
+}
