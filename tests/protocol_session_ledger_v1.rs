@@ -385,3 +385,50 @@ fn concurrent_capacity_and_issuance_admission() {
         }
     }
 }
+
+#[test]
+fn concurrent_prepare_abort_admit_and_final_restart() {
+    for _ in 0..100 {
+        let l = looping_ledger(3, 1);
+        let h = l.open().unwrap();
+        let gate = Barrier::new(2);
+        let (a,b) = std::thread::scope(|scope| {
+            let a = scope.spawn(|| { gate.wait(); l.prepare(&h,"Read") });
+            let b = scope.spawn(|| { gate.wait(); l.prepare(&h,"Read") });
+            (a.join().unwrap(), b.join().unwrap())
+        });
+        assert_ne!(a.is_some(),b.is_some());
+        let p = a.or(b).unwrap();
+        assert!(!l.abort(&h) && l.open().is_none());
+        let gate = Barrier::new(2);
+        let (admitted,outcome) = std::thread::scope(|scope| {
+            let a = scope.spawn(|| { gate.wait(); l.admit(&p) });
+            let b = scope.spawn(|| { gate.wait(); l.cancel_outcome(&p) });
+            (a.join().unwrap(), b.join().unwrap())
+        });
+        assert_eq!(outcome, if admitted { Cancellation::OutcomeUnknown } else { Cancellation::NotAdmitted });
+        assert!(!l.admit(&p) && !l.commit(&p) && !l.cancel(&p));
+        let h = l.open().unwrap();
+        let gate = Barrier::new(2);
+        let (p,aborted) = std::thread::scope(|scope| {
+            let a = scope.spawn(|| { gate.wait(); l.prepare(&h,"Read") });
+            let b = scope.spawn(|| { gate.wait(); l.abort(&h) });
+            (a.join().unwrap(), b.join().unwrap())
+        });
+        assert_ne!(p.is_some(),aborted);
+        if let Some(p) = p { assert!(l.cancel(&p)); }
+        assert!(l.abort(&l.open().unwrap()) && l.open().is_none());
+        let m = looping_ledger(2, 1);
+        let h = m.open().unwrap();
+        let p = m.prepare(&h,"Read").unwrap();
+        let gate = Barrier::new(2);
+        let (a,b) = std::thread::scope(|scope| {
+            let a = scope.spawn(|| { gate.wait(); m.restart() });
+            let b = scope.spawn(|| { gate.wait(); m.restart() });
+            (a.join().unwrap(), b.join().unwrap())
+        });
+        assert_ne!(a,b);
+        assert!(m.open().is_none() && !m.restart() && !m.admit(&p) && !m.cancel(&p));
+    }
+    println!("PASS authority races=400 HOST_ONLY");
+}
