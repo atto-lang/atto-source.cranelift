@@ -1,4 +1,25 @@
 {
+  "borrow-range-signed-i64-v1.smt2": {
+    "blob": "f480834a34612068cb2bc04e457e47b79f42d27a",
+    "unsat": 10,
+    "sat": 4,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
   "checked-parameter-update-v1.smt2": {
     "blob": "81233b1f2f86546e96ad13b24858faf8253dd721",
     "unsat": 6,
@@ -32,6 +53,128 @@
       "sat",
       "sat",
       "unsat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
+  "cleanup-cancel-quiescence-v1.smt2": {
+    "blob": "5d2efdd2cf2b17e31817597ceab12443619f7001",
+    "unsat": 8,
+    "sat": 5,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
+  "cleanup-progress-rank-v1.smt2": {
+    "blob": "605805a7a4fd8aeaf12745df7eb4b7a6a19c8ca2",
+    "unsat": 10,
+    "sat": 4,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
+  "cleanup-ranking-u64-width-v1.smt2": {
+    "blob": "c05dcf9d5d5f18c4f519d51b7769767c8f7d745e",
+    "unsat": 5,
+    "sat": 3,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
+  "cleanup-receipt-drain-composition-v1.smt2": {
+    "blob": "813981e269a03351ad90f0dda439e600ac24f922",
+    "unsat": 10,
+    "sat": 3,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
+  "cleanup-ticket-epoch-v1.smt2": {
+    "blob": "94e0ece24ecc0cd94b77084a8bd94f460e263785",
+    "unsat": 7,
+    "sat": 7,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat",
+      "sat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
+  "cleanup-ticket-lifecycle-v1.smt2": {
+    "blob": "99da860d2dfb0889ec1d74d320aab68949e42841",
+    "unsat": 12,
+    "sat": 6,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat",
       "sat",
       "sat",
       "sat"
@@ -236,6 +379,34 @@
       "sat"
     ]
   },
+  "identity-sequence-framing.smt2": {
+    "blob": "9b38823fcbf135ce72b8dd92145fd85461791382",
+    "unsat": 3,
+    "sat": 2,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat"
+    ]
+  },
+  "identity-wire-framing.smt2": {
+    "blob": "5321f44443b367dfa56d440a6dabef41515cf4dc",
+    "unsat": 5,
+    "sat": 4,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
   "incremental-object-session.smt2": {
     "blob": "2abd9ba58ad70316ae927a1ad25ea85e65684e91",
     "unsat": 4,
@@ -407,6 +578,60 @@
     "unsat": 8,
     "sat": 8
   },
+  "ordered-and-neutral-prefix.smt2": {
+    "blob": "55c57fa91b66cf586cd733e618643e87ef92402a",
+    "unsat": 5,
+    "sat": 2,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat"
+    ]
+  },
+  "packed-close-pin-v1.smt2": {
+    "blob": "927729c07ae43d681fe6401fb81760accd40df00",
+    "unsat": 10,
+    "sat": 5,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
+  "persistent-fuel-runtime-v1.smt2": {
+    "blob": "f9f14c831e06fb5b3d68e40132cb6291bba825c4",
+    "unsat": 6,
+    "sat": 5,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
   "persistent-linked-aot-generation.smt2": {
     "blob": "c9c0e5bec8fb5af00281816074c08d0f0bc64b27",
     "unsat": 7,
@@ -449,6 +674,188 @@
     "blob": "fe0b7ba828d5857f3afb8e88c701a4a12b6219e3",
     "unsat": 8,
     "sat": 5
+  },
+  "revocation-debt-v1.smt2": {
+    "blob": "09ceeff8630e4f5cd405bb8088bede14cca87565",
+    "unsat": 10,
+    "sat": 5,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
+  "revocation-debt-v2.smt2": {
+    "blob": "f13591d596c9a847221575d36bac295eef61bd82",
+    "unsat": 14,
+    "sat": 7,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat",
+      "sat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
+  "revocation-debt-v3-counts.smt2": {
+    "blob": "329f57325d824ee1cd948ad722610f0cfec3a2a2",
+    "unsat": 12,
+    "sat": 5,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
+  "revocation-ticket-map-v4.smt2": {
+    "blob": "8d982ce0f08beccc911dc10f3cd25581b4faf751",
+    "unsat": 15,
+    "sat": 6,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
+  "revocation-ticket-map-v5.smt2": {
+    "blob": "3e84465761fe5632a715e9c64ad7a2ddd2d74806",
+    "unsat": 20,
+    "sat": 9,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat",
+      "sat",
+      "sat",
+      "sat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
+  "revocation-ticket-prefix-v5.smt2": {
+    "blob": "19222488a729ce33e3f55950a052f23ac96e507e",
+    "unsat": 11,
+    "sat": 7,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat",
+      "sat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
+  "scalar-actor-mailbox-conservation-v1.smt2": {
+    "blob": "9ec08afc69eb883f389bf2a372c4f36f3694896f",
+    "unsat": 7,
+    "sat": 5,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat",
+      "sat",
+      "sat"
+    ]
   },
   "scalar-switch-mask-union.smt2": {
     "blob": "afc85fa5a5ca5d0a3499b457e3259ec9c2192a4a",
@@ -527,6 +934,37 @@
       "unsat",
       "unsat",
       "sat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
+  "signed-i64-division-reference.smt2": {
+    "blob": "c0e275fed35bb220093a4654c447f854260c7384",
+    "unsat": 5,
+    "sat": 3,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "sat",
+      "sat",
+      "sat"
+    ]
+  },
+  "signed-i64-shift-reference.smt2": {
+    "blob": "107cea9662be4cdf023cd6298c7b6d6688ab307c",
+    "unsat": 6,
+    "sat": 3,
+    "outcomes": [
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
+      "unsat",
       "sat",
       "sat",
       "sat"

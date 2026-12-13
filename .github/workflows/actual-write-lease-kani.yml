@@ -1,0 +1,61 @@
+name: Actual typed write lease Kani proof
+on:
+  pull_request:
+    paths: ['src/owner_storage_v1.rs','src/layout.rs','formal/write-lease-kani/**','.github/workflows/actual-write-lease-kani.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify actual source and native regressions
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object src/owner_storage_v1.rs)" = 29805995c46b8894818f4ab0e48d86fd5a30ed46
+          test "$(git hash-object formal/write-lease-kani/lib.rs)" = 0b6e7994e9a033e7e847e7045cc7a561f8fa808b
+          test "$(git hash-object formal/write-lease-kani/Cargo.toml)" = 6ef01ab85d51d39f76757db5ab953ccccbbc7f45
+          test "$(git hash-object src/layout.rs)" = 115afe60240d1019bfc382cb3bd656e72f5f4d91
+          rustc --edition=2024 --test -D warnings tests/owner_storage_v1_standalone.rs -o "$RUNNER_TEMP/owner"
+          "$RUNNER_TEMP/owner"
+          bash tests/owner_storage_v1_compile_fail.sh
+      - name: Install Kani
+        run: |
+          set -euo pipefail
+          cargo install --locked kani-verifier --version 0.67.0
+          cargo kani setup
+          kani --version
+      - name: Check actual lease methods with arbitrary full-width payloads
+        run: |
+          set -euo pipefail
+          for kind in i64 bool f64_bits; do
+            cargo kani --manifest-path formal/write-lease-kani/Cargo.toml --harness "actual_write_lease_$kind" | tee "$RUNNER_TEMP/kani-$kind.log"
+            grep -F 'VERIFICATION:- SUCCESSFUL' "$RUNNER_TEMP/kani-$kind.log"
+            echo "ACTUAL_WRITE_LEASE_PROOF_PASS $kind"
+          done
+          for name in actual_append_admission_full_width actual_row_admission_full_width; do
+            cargo kani --manifest-path formal/write-lease-kani/Cargo.toml --harness "$name" | tee "$RUNNER_TEMP/$name.log"
+            grep -F 'VERIFICATION:- SUCCESSFUL' "$RUNNER_TEMP/$name.log"
+            echo "ACTUAL_OWNER_ADMISSION_PASS $name"
+          done
+          for name in actual_layout_aos_cells actual_layout_soa_cells actual_layout_aosoa_cells; do
+            cargo kani --manifest-path formal/write-lease-kani/Cargo.toml --harness "$name" | tee "$RUNNER_TEMP/$name.log"
+            grep -F 'VERIFICATION:- SUCCESSFUL' "$RUNNER_TEMP/$name.log"
+            echo "ACTUAL_LAYOUT_CELLS_PASS $name"
+          done
+          for name in actual_append_bytes_commit actual_append_bytes_reject; do
+            cargo kani --manifest-path formal/write-lease-kani/Cargo.toml --harness "$name" | tee "$RUNNER_TEMP/$name.log"
+            grep -F 'VERIFICATION:- SUCCESSFUL' "$RUNNER_TEMP/$name.log"
+            echo "ACTUAL_APPEND_BYTES_PASS $name"
+          done
+          git diff --exit-code HEAD --
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'

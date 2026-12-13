@@ -13,3 +13,14 @@ include!("linked_native_jit.rs");
 #[path = "linked_native_object.rs"]
 mod closed_object;
 pub(crate) use closed_object::emit_closed_object;
+
+// Only the generated metadata graph may request the wider helper cap.
+pub(crate) fn emit_metadata_closed_object(program: &[ScalarFn]) -> Result<Vec<u8>, String> {
+    if program.iter().any(|f| {
+        (f.name == "main" && !f.params.is_empty())
+            || (f.name != "main" && !f.name.starts_with("__atto_metadata_wrapper_v1_"))
+    }) {
+        return Err("E_METADATA_CLOSED".into());
+    }
+    closed_object::emit_closed_object_with_arity(program, 16)
+}

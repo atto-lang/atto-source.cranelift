@@ -1,0 +1,38 @@
+name: Portable checked scalar native qualification
+on:
+  pull_request:
+    paths:
+      - 'src/namespace_provider.rs'
+      - 'src/**'
+      - 'verification/foreign-source/portable-checked-scalar-v1.tsv'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/portable-checked-native.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute exact-head production compiler and native observer
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          fixture=verification/foreign-source/portable-checked-scalar-v1.tsv
+          test "$(git hash-object "$fixture")" = cd60ed4370d096056fc44a1dd85a972782dc9caf
+          printf 'CANONICAL_FIXTURE_BLOB %s\n' "$(git hash-object "$fixture")"
+          rustc --version --verbose
+          clang --version
+          cargo test --locked --lib portable_provider_native_status -- --ignored --nocapture | tee "$RUNNER_TEMP/portable-status.log"
+          grep -F 'CLIF_PORTABLE_PROVIDER_NATIVE_STATUS_PASS cases=16 observer_configurations=2 checks=96' "$RUNNER_TEMP/portable-status.log"
+          grep -E '^test result: ok\. 1 passed;' "$RUNNER_TEMP/portable-status.log"

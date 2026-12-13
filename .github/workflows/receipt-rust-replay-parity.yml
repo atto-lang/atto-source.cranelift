@@ -1,0 +1,33 @@
+name: Shared Rust receipt replay parity (HOST_ONLY)
+on:
+  pull_request:
+    paths: ['src/multi_pool_reservation_ledger_v1.rs', 'verification/receipt-host-product/adapter.rs', 'verification/receipt-host-product/replay.rs', '.github/workflows/receipt-rust-replay-parity.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute shared replay and exact accounting mutation witnesses
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object verification/receipt-host-product/replay.rs)" = d7b0c33451e79d1ee4b58c796d9b47148d489944
+          rustc --edition=2021 -D warnings -O --test verification/receipt-host-product/replay.rs -o "$RUNNER_TEMP/replay-tests"
+          timeout 60 "$RUNNER_TEMP/replay-tests"
+          rustc --edition=2021 -D warnings -O verification/receipt-host-product/replay.rs -o "$RUNNER_TEMP/replay"
+          rustc --edition=2021 -D warnings -C opt-level=3 -C overflow-checks=yes verification/receipt-host-product/adapter.rs -o "$RUNNER_TEMP/receipt"
+          timeout 150 "$RUNNER_TEMP/replay" product "$RUNNER_TEMP/receipt" | tee "$RUNNER_TEMP/product"
+          grep -Fx 'RECEIPT_HOST_PRODUCT_PASS traces=4096 transitions=147456 two_live_ledgers two_slots HOST_ONLY' "$RUNNER_TEMP/product"
+          timeout 240 "$RUNNER_TEMP/replay" mutations cranelift | tee "$RUNNER_TEMP/mutations"
+          grep -Fx 'RECEIPT_ACCOUNTING_MUTATIONS_PASS baselines=2 traces=8192 transitions=294912 witnesses=3 mutants=3 HOST_ONLY' "$RUNNER_TEMP/mutations"
+          git diff --exit-code HEAD --
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'

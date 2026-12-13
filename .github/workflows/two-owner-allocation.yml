@@ -1,0 +1,52 @@
+name: Abstract two-owner allocation interleaving
+on:
+  pull_request:
+    paths: ['formal/two-owner-scoped-allocation.smt2','.github/workflows/two-owner-allocation.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Replay exact-head abstract proof and negative controls
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/two-owner-scoped-allocation.smt2)" = 2b1e2a03661dd530e82fa7fea6793dd665438c48
+          sudo apt-get update
+          sudo apt-get install -y z3
+          z3 --version
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess
+          s=Path('formal/two-owner-scoped-allocation.smt2').read_text()
+          def run(t):
+              p=subprocess.run(['z3','-in'],input=t,text=True,capture_output=True,check=True,timeout=30)
+              assert not p.stderr,p.stderr
+              out=p.stdout.split()
+              assert len(out)==14 and all(x in ('sat','unsat') for x in out),out
+              return out
+          assert run(s)==['unsat']*5+['sat']*3+['unsat']*4+['sat']*2
+          for old,new,i in [
+              ('(<= (+ (total p0 p1 b0 b1) b) cb)','true',0),
+              ('(and (= p 4) (= q 5))','(and (= p 4) (or (= q 5) (= q 7)))',1),
+              ('      (and (= p 5) (= q 6))))','      (and (or (= p 4) (= p 5)) (= q 6))))',2),
+              ('(and (= p0 q0) (move p1 q1 a1 b1))','(move p1 q1 a1 b1)',3),
+              ('(<= 1 p) (<= p 5)','(<= 2 p) (<= p 5)',8),
+              ('(ite (charged q) y 0)','(ite (charged q) (+ y 1) 0)',9),
+              ('      (and (= p 5) (= q 6))))','      (or (and (= p 5) (= q 6)) (and (= p 6) (= q 0)))))',10),
+              ('(and (= p 4) (= q 5))','(and (= p 4) (or (= q 5) (= q 4)))',11)]:
+              assert s.count(old)==1
+              assert run(s.replace(old,new))[i]=='sat'
+              print('TWO_OWNER_MUTANT_DETECTED',i+1)
+          print('TWO_OWNER_ABSTRACT_PASS unsat=9 sat=5 mutants=8')
+          PY
