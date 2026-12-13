@@ -1,0 +1,41 @@
+name: Rust scalar interface codec parity (HOST_ONLY)
+on:
+  pull_request:
+    paths:
+      - 'tests/scalar_interface_codec_v1_host.rs'
+      - '.github/workflows/scalar-interface-rust-codec.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  codec:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify head and execute independent Rust codec
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object tests/scalar_interface_codec_v1_host.rs)" = d55212769a944adb96d623b5064a73cbef891270
+          rustc --version
+          for opt in 0 3; do
+            rustc --edition=2021 -D warnings -C opt-level="$opt" -C overflow-checks=yes tests/scalar_interface_codec_v1_host.rs -o "$RUNNER_TEMP/codec"
+            out=$(mktemp -d)
+            "$RUNNER_TEMP/codec" "$out"
+            for r in "$out"/record-*.bin; do
+              cat "$r"
+              d="$out/domain-${r##*record-}"
+              openssl dgst -sha256 -binary "$d"
+            done > "$out/vectors.bin"
+            test "$(sha256sum "$out/vectors.bin" | cut -d ' ' -f1)" = 629d1fb38f24e71a760a6960b7b91362772616e68c6fee257b168e8b6e980329
+            test "$(sha256sum "$out/outcomes.bin" | cut -d ' ' -f1)" = 01428de1dd0491bd8dee5c1a63187c8d0a58ac1ef9917077139bebf2e603796a
+            echo "RUST_SCALAR_CODEC_PARITY_PASS opt=$opt"
+            rm -rf "$out"
+          done
