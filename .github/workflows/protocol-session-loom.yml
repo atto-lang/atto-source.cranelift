@@ -1,0 +1,28 @@
+name: Protocol session ledger Loom
+on:
+  pull_request:
+    paths:
+      - src/protocol_session_ledger_v1.rs
+      - verification/loom-ledger/**
+      - .github/workflows/protocol-session-loom.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  loom:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute actual ledger with modeled mutex
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          cargo test --locked --manifest-path verification/loom-ledger/Cargo.toml --test protocol_session -- --test-threads=1
+          rustc --edition 2021 --test -D warnings tests/protocol_session_ledger_v1.rs -o /tmp/ledger
+          /tmp/ledger --nocapture
