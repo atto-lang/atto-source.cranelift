@@ -54,8 +54,8 @@ fn main() {
     let vm = OresVM::new(1).unwrap();
     let tenant = vm.create_isolate("tcp-completion", 2, 3).unwrap();
     vm.start(&tenant).unwrap();
-    let reader = vm.register_actor(&tenant, 1).unwrap();
     let peer = vm.register_actor(&tenant, 2).unwrap();
+    let reader = vm.register_supervised_actor(&tenant, &peer, 1).unwrap();
     let (mut socket, mut client) = tcp_pair();
 
     // Real data, read timeout, and EOF each pass through the same AOT entry.
@@ -126,6 +126,8 @@ fn main() {
         vm.retire_operation(tenant, reader, revoked).unwrap();
         assert_eq!(vm.snapshot(tenant).unwrap().active_pins, 1);
         assert!(!receipt.is_settled());
+        assert_eq!(vm.take_supervisor_terminal(tenant, &peer).unwrap(), None);
+        assert!(vm.stop_actor(tenant, &peer).is_err());
         assert!(vm.register_actor(tenant, 1).is_err());
         allow_settlement.send(()).unwrap();
         io.join().unwrap();
@@ -134,7 +136,17 @@ fn main() {
     assert!(receipt.is_settled());
     assert_eq!(vm.snapshot(&tenant).unwrap().active_pins, 0);
 
-    let successor = vm.register_actor(&tenant, 1).unwrap();
+    let successor = vm.register_supervised_actor(&tenant, &peer, 1).unwrap();
+    assert_eq!(
+        vm.take_supervisor_terminal(&tenant, &successor).unwrap(),
+        None
+    );
+    let terminal = vm
+        .take_supervisor_terminal(&tenant, &peer)
+        .unwrap()
+        .unwrap();
+    assert_eq!(terminal.child_id, 1);
+    assert_eq!(vm.take_supervisor_terminal(&tenant, &peer).unwrap(), None);
     let next = vm.pin_operation(&tenant, &successor).unwrap();
     for stale in [&revoked, &external] {
         assert!(
@@ -158,10 +170,19 @@ fn main() {
         vm.invoke_actor_completion(&tenant, &successor, &next, resume),
         Ok(42)
     );
-    assert!(vm.stop_actor(&tenant, &successor).unwrap().is_settled());
-    assert!(vm.stop_actor(&tenant, &peer).unwrap().is_settled());
     vm.begin_shutdown(&tenant).unwrap();
+    assert!(vm.stop_actor(&tenant, &successor).unwrap().is_settled());
+    assert!(vm.retire_actor(&tenant, &peer).is_err());
+    let next_terminal = vm
+        .take_supervisor_terminal(&tenant, &peer)
+        .unwrap()
+        .unwrap();
+    assert_eq!(next_terminal.child_id, terminal.child_id);
+    assert!(next_terminal.child_epoch > terminal.child_epoch);
+    assert_eq!(vm.take_supervisor_terminal(&tenant, &peer).unwrap(), None);
+    assert!(vm.stop_actor(&tenant, &peer).unwrap().is_settled());
     vm.complete_shutdown(&tenant).unwrap();
     vm.destroy(&tenant).unwrap();
     println!("ATTO_CRANELIFT_AOT_TCP_COMPLETION_PASS");
+    println!("ATTO_CRANELIFT_SUPERVISOR_TERMINAL_PASS");
 }
