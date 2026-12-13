@@ -29,6 +29,17 @@ pub struct Pending {
     ordinal: u64,
     rule: Rule,
 }
+/// Classification at the prepare linearization point, not a guarantee that
+/// authority remains live after concurrent operations. Unavailable is
+/// fail-closed; neither it nor InvalidAuthority authorizes cleanup/refund.
+#[derive(Debug)]
+pub enum Preparation {
+    Prepared(Arc<Pending>),
+    InvalidAuthority,
+    InvalidTransition,
+    RetiredOrdinal,
+    Unavailable,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase { Prepared, Admitted, Committed }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,18 +117,31 @@ impl Ledger {
             _ => None,
         }
     }
+    /// Compatibility projection. Callers needing ownership disposition must
+    /// use prepare_outcome rather than interpreting None as retained ownership.
     pub fn prepare(&self, h: &Arc<Handle>, request: &str) -> Option<Arc<Pending>> {
-        let mut i = self.inner.lock().ok()?;
-        if !Self::owns(&i, h) { return None; }
-        let rule = self.rules.get(&(h.state.clone(), request.to_owned()))?.clone();
-        let ordinal = i.slots.get(&h.session)?.ordinal;
-        if ordinal >= self.limit { i.slots.remove(&h.session); return None; }
-        let ordinal = ordinal.checked_add(1)?;
+        match self.prepare_outcome(h, request) {
+            Preparation::Prepared(p) => Some(p),
+            _ => None,
+        }
+    }
+    pub fn prepare_outcome(&self, h: &Arc<Handle>, request: &str) -> Preparation {
+        let Ok(mut i) = self.inner.lock() else { return Preparation::Unavailable; };
+        if !Self::owns(&i, h) { return Preparation::InvalidAuthority; }
+        let Some(rule) = self.rules.get(&(h.state.clone(), request.to_owned())).cloned()
+            else { return Preparation::InvalidTransition; };
+        let Some(ordinal) = i.slots.get(&h.session).map(|s| s.ordinal)
+            else { return Preparation::Unavailable; };
+        if ordinal >= self.limit {
+            i.slots.remove(&h.session);
+            return Preparation::RetiredOrdinal;
+        }
+        let Some(ordinal) = ordinal.checked_add(1) else { return Preparation::Unavailable; };
         let p = Arc::new(Pending {session: h.session, generation: i.generation, ordinal, rule});
-        let s = i.slots.get_mut(&h.session)?;
+        let Some(s) = i.slots.get_mut(&h.session) else { return Preparation::Unavailable; };
         s.ordinal = ordinal;
         s.authority = Authority::Pending(p.clone(), Phase::Prepared);
-        Some(p)
+        Preparation::Prepared(p)
     }
     fn advance(&self, p: &Arc<Pending>, from: Phase, to: Phase) -> bool {
         let Ok(mut i) = self.inner.lock() else { return false; };
@@ -182,6 +206,45 @@ mod machine_width_boundary_tests {
             from: "Start".into(), request: "Read".into(),
             to: "Start".into(), reply: "Read".into(),
         }]).unwrap()
+    }
+
+    #[test]
+    fn typed_prepare_preserves_distinctions_and_rule_precedence() {
+        for limit in [1, 2, u64::MAX] {
+            let l = ledger(limit);
+            let foreign = ledger(limit);
+            let h = l.open().unwrap();
+            let other = foreign.open().unwrap();
+            assert!(matches!(l.prepare_outcome(&other, "Read"), Preparation::InvalidAuthority));
+            l.inner.lock().unwrap().slots.get_mut(&h.session).unwrap().ordinal = limit - 1;
+            let Preparation::Prepared(p) = l.prepare_outcome(&h, "Read") else { panic!("last ordinal"); };
+            assert_eq!(p.ordinal, limit);
+            assert!(matches!(l.prepare_outcome(&h, "Wrong"), Preparation::InvalidAuthority));
+            assert!(l.admit(&p) && l.commit(&p));
+            let next = l.reply(&p, "Read").unwrap();
+            assert!(matches!(l.prepare_outcome(&next, "Wrong"), Preparation::InvalidTransition));
+            assert!(l.open().is_none());
+            assert!(matches!(l.prepare_outcome(&next, "Read"), Preparation::RetiredOrdinal));
+            assert!(matches!(l.prepare_outcome(&next, "Read"), Preparation::InvalidAuthority));
+            assert!(!l.abort(&next) && !l.cancel(&p));
+            assert!(foreign.abort(&other));
+            assert!(l.inner.lock().unwrap().slots.is_empty());
+        }
+    }
+
+    #[test]
+    fn typed_prepare_poison_is_unavailable_not_retirement() {
+        let l = ledger(2);
+        let h = l.open().unwrap();
+        let result = std::panic::catch_unwind(|| {
+            let _guard = l.inner.lock().unwrap();
+            panic!("test poison");
+        });
+        assert!(result.is_err());
+        assert!(matches!(l.prepare_outcome(&h, "Read"), Preparation::Unavailable));
+        assert!(l.prepare(&h, "Read").is_none());
+        assert!(!l.abort(&h));
+        assert!(l.open().is_none());
     }
 
     // Seed reachable counter projections under the ordinary lock. No production

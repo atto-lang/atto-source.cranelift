@@ -3,7 +3,7 @@
 //! not part of the modeled synchronization. No scheduler/guest proof.
 #[path = "../../../src/protocol_session_ledger_v1.rs"]
 mod ledger;
-use ledger::{Cancellation, Ledger, Rule};
+use ledger::{Cancellation, Ledger, Preparation, Rule};
 use loom::{sync::Arc, thread};
 
 fn make(limit: u64, capacity: usize) -> Arc<Ledger> {
@@ -163,4 +163,36 @@ fn reply_vs_cleanup_with_live_peer() {
         }
     }
     println!("PASS modeled reply cleanup peer scenarios=12 HOST_ONLY");
+}
+
+#[test]
+fn typed_prepare_last_ordinal_and_retirement_races() {
+    for exhausted in [false, true] {
+        loom::model(move || {
+            let l = make(2, 1);
+            let mut h = l.open().unwrap();
+            for _ in 0..if exhausted { 2 } else { 1 } {
+                let Preparation::Prepared(p) = l.prepare_outcome(&h, "Read") else { panic!("prepare"); };
+                assert!(l.admit(&p) && l.commit(&p));
+                h = l.reply(&p, "Ack").unwrap();
+            }
+            let a = l.clone(); let x = h.clone();
+            let b = l.clone(); let y = h.clone();
+            let a = thread::spawn(move || a.prepare_outcome(&x, "Read"));
+            let b = thread::spawn(move || b.prepare_outcome(&y, "Read"));
+            let a = a.join().unwrap(); let b = b.join().unwrap();
+            let winner = match (a, b) {
+                (Preparation::InvalidAuthority, winner) | (winner, Preparation::InvalidAuthority) => winner,
+                _ => panic!("expected exactly one authority winner"),
+            };
+            match (exhausted, winner) {
+                (false, Preparation::Prepared(p)) => assert_eq!(l.cancel_outcome(&p), Cancellation::NotAdmitted),
+                (true, Preparation::RetiredOrdinal) => {}
+                _ => panic!("wrong winning disposition"),
+            }
+            assert!(!l.abort(&h));
+            assert!(l.abort(&l.open().unwrap()));
+        });
+    }
+    println!("PASS modeled typed prepare scenarios=2 HOST_ONLY");
 }
