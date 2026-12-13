@@ -69,7 +69,7 @@ fn exhaustive_four_lease_orders_and_faults() {
 #[test]
 fn abandoned_slot_never_refunded_or_reused() {
     for mode in 0..64 {
-        let r=Registry::new(2,24,5,24).unwrap();
+        let r=Registry::new(2,24,5,32).unwrap();
         let p=r.register(2,8).unwrap();
         let q=r.register(1,8).unwrap();
         let h=r.begin_handler().unwrap();
@@ -78,6 +78,7 @@ fn abandoned_slot_never_refunded_or_reused() {
         let mut peer=r.launch(&q,&h).unwrap();
         if mode&1!=0 { a.run(|buf|buf[0]=23).unwrap(); }
         drop(a);
+        // Byte and obligation headroom remains; only pool capacity denies reuse.
         // Capacity remains at one quarantined plus one live; neither is reusable.
         assert!(matches!(r.launch(&p,&h),Err(Error::Full)));
         let s=r.snapshot().unwrap();
