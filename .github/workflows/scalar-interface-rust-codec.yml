@@ -23,7 +23,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
-          test "$(git hash-object tests/scalar_interface_codec_v1_host.rs)" = d55212769a944adb96d623b5064a73cbef891270
+          test "$(git hash-object tests/scalar_interface_codec_v1_host.rs)" = 585863508ebabcc903bc57b41430b4b80115d459
           rustc --version
           for opt in 0 3; do
             rustc --edition=2021 -D warnings -C opt-level="$opt" -C overflow-checks=yes tests/scalar_interface_codec_v1_host.rs -o "$RUNNER_TEMP/codec"
