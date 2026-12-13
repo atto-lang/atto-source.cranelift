@@ -109,3 +109,7 @@ pub mod incremental_declaration_id;
 /// Opt-in closed scalar native object compiler with identity wrapper elision.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub use linked_native::compile_identity_wrappers;
+
+// Trusted host-only protocol/physical receipt bridge; not guest lowering.
+pub mod physical_receipt_registry_v1;
+pub mod protocol_physical_bridge_v1;
