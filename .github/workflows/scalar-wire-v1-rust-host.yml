@@ -1,0 +1,31 @@
+name: Rust scalar wire candidate (HOST_ONLY)
+on:
+  pull_request:
+    paths: ['tests/scalar_wire_v1_host.rs', '.github/workflows/scalar-wire-v1-rust-host.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute independent scalar reference
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object tests/scalar_wire_v1_host.rs)" = f7f838d438e143538bd92ea34656cd56b841efc6
+          for opt in 0 3; do
+            rustc --edition=2021 -D warnings -C opt-level="$opt" -C overflow-checks=yes tests/scalar_wire_v1_host.rs -o "$RUNNER_TEMP/wire"
+            "$RUNNER_TEMP/wire" "$RUNNER_TEMP/records" "$RUNNER_TEMP/outcomes"
+            test "$(sha256sum "$RUNNER_TEMP/records" | cut -d ' ' -f1)" = c2b2bed4a2e63ec3104d692b0d70c2748f1e214b93ee9185f2410ec192d3e620
+            test "$(sha256sum "$RUNNER_TEMP/outcomes" | cut -d ' ' -f1)" = 4355f5af26932c61650c3a4cfb5efa0a1b6d2980f99463c566b4bfa95b46259f
+          done
+          git diff --exit-code HEAD --

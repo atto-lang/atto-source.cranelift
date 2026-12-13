@@ -1,0 +1,32 @@
+name: Protocol physical receipt bridge
+on:
+  pull_request:
+    paths:
+      - 'src/protocol_physical_bridge_v1.rs'
+      - 'src/protocol_session_ledger_v1.rs'
+      - 'src/physical_receipt_registry_v1.rs'
+      - 'tests/protocol_physical_bridge_v1.rs'
+      - '.github/workflows/protocol-physical-bridge-v1.yml'
+      - 'src/lib.rs'
+      - 'verification/loom-ledger/**'
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Actual bridge tests
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          rustc --edition 2021 --test -D warnings -C overflow-checks=yes tests/protocol_physical_bridge_v1.rs -o "$RUNNER_TEMP/bridge"
+          timeout 120 "$RUNNER_TEMP/bridge" --nocapture --test-threads=1 | tee "$RUNNER_TEMP/bridge.log"
+          grep -F 'OWNED_WORKER_NONSTART_PASS cases=2 injected=yes' "$RUNNER_TEMP/bridge.log"
+          cargo test --locked --manifest-path verification/loom-ledger/Cargo.toml --test protocol_physical_bridge -- --test-threads=1 --nocapture

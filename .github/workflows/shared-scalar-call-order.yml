@@ -24,3 +24,5 @@ jobs:
           PY
           cargo test --locked --lib shared_scalar_call_order_native_incremental -- --nocapture | tee "$RUNNER_TEMP/corpus.log"
           grep -Fx 'CRANELIFT_SHARED_SCALAR_PASS cases=48 invocations=144 rollback=48' "$RUNNER_TEMP/corpus.log"
+          cargo test --locked --lib shared_variable_inventory_native_incremental -- --nocapture | tee "$RUNNER_TEMP/inventory.log"
+          grep -Fx 'CRANELIFT_INVENTORY_PASS transitions=384 executions=1152 rollback=384' "$RUNNER_TEMP/inventory.log"

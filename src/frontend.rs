@@ -2240,23 +2240,38 @@ impl<'a> Parser<'a> {
             // continue to reject before executable code is generated.
             // Bind more tightly than multiplication, without changing the
             // underlying i64 value or using an unchecked reinterpretation.
-            if !self.unsigned_scalar && self.current == Token::Word("as") && min_bp <= 5 {
+            if !self.unsigned_scalar && self.current == Token::Word("as") && min_bp <= 7 {
                 self.next()?;
                 self.checked_i64_cast_target()?;
                 continue;
             }
             let (l_bp, r_bp, op) = match self.current {
-                Token::Punct(b'+') => (2, 3, b'+'),
-                Token::Punct(b'-') => (2, 3, b'-'),
-                Token::Punct(b'*') => (4, 5, b'*'),
-                Token::Punct(b'/') => (4, 5, b'/'),
-                Token::Word("ashr") if !self.unsigned_scalar => (1, 2, b'>'),
+                Token::Punct(b'+') => (4, 5, b'+'),
+                Token::Punct(b'-') => (4, 5, b'-'),
+                Token::Punct(b'*') => (6, 7, b'*'),
+                Token::Punct(b'/') => (6, 7, b'/'),
+                Token::Word("ashr") if !self.unsigned_scalar => (3, 4, b'>'),
                 Token::IntegerXor
                     if !self.unsigned_scalar
                         && !self.strict_fixed_arrays
                         && !self.attached_scalar_values =>
                 {
-                    (0, 1, b'^')
+                    (1, 2, b'^')
+                }
+                // Ordinary signed scalar expressions only. Do not widen
+                // specialized array, ownership, matcher or attached profiles.
+                Token::Punct(op @ (b'&' | b'|'))
+                    if !self.unsigned_scalar
+                        && !self.strict_fixed_arrays
+                        && !self.attached_scalar_values
+                        && !self.attached_struct_target
+                        && !self.closed_growing_array_profile
+                        && !self.closed_option_profile
+                        && !self.reusable_slot_profile
+                        && !self.point_placement_profile
+                        && !self.finite_matcher_profile =>
+                {
+                    if op == b'&' { (2, 3, op) } else { (0, 1, op) }
                 }
                 Token::Punct(b'^') => {
                     return Err(format!("invalid character at byte {}", self.pos - 1));
@@ -2274,6 +2289,8 @@ impl<'a> Parser<'a> {
                 b'*' => Expr::Mul(Box::new(lhs), Box::new(rhs)),
                 b'/' => Expr::Div(Box::new(lhs), Box::new(rhs)),
                 b'^' => Expr::BitXor(Box::new(lhs), Box::new(rhs)),
+                b'&' => Expr::BitAnd(Box::new(lhs), Box::new(rhs)),
+                b'|' => Expr::BitOr(Box::new(lhs), Box::new(rhs)),
                 b'>' => {
                     if rhs != Expr::Literal(8) {
                         return Err("stage-0 only supports signed ashr 8 with literal count".into());
@@ -3011,6 +3028,11 @@ impl<'a> Parser<'a> {
             _ => None,
         };
         if let Some(kind) = unsupported_kind {
+            // Preserve the generic declaration-denial category for existing
+            // clients, but make the unsupported protocol runtime explicit.
+            if kind == "protocol" {
+                return Err("DECL_KIND_UNSUPPORTED: E_PROTOCOL_RUNTIME_UNSUPPORTED: typed protocol graph, affine authority and reply lowering are not verified in scalar Cranelift".into());
+            }
             if kind == "singleton" {
                 return Err("DECL_KIND_UNSUPPORTED: ORES-SINGLETON-UNSUPPORTED: singleton requires compiler-resolved application-domain identity, once-only immutable publication and guarded unique-owner RW lowering; scalar Cranelift cannot provide it".into());
             }
@@ -4029,38 +4051,65 @@ fn reject_source_unicode_controls(text: &str) -> Result<(), String> {
 fn reject_unimplemented_mutex_construction(text: &str) -> Result<(), String> {
     // This scanner only classifies constructors, never admits executable code.
     let mut scan = Parser::with_mutex_scan(text, true)?;
-    let mut window = [Token::End; 6];
-    loop {
+    let mut previous = Token::End;
+    while scan.current != Token::End {
         let token = scan.current;
-        if token == Token::End {
-            break;
-        }
-        window.rotate_left(1);
-        window[5] = token;
-        if matches!(
-            &window[1..],
-            [
-                Token::Word("Mutex"),
-                Token::Punct(b'<'),
-                Token::Word(_),
-                Token::Punct(b'>'),
-                Token::Punct(b'(')
-            ]
-        ) {
-            if window[0] == Token::Word("new") {
+        scan.next()?;
+        if token == Token::Word("Mutex")
+            && scan.current == Token::Punct(b'<')
+            && scan_mutex_type_arguments(&mut scan)?
+            && scan.current == Token::Punct(b'(')
+        {
+            if previous == Token::Word("new") {
                 return Err(
                     "E_LOCK_UNSUPPORTED: no compiled MutexLease or scheduler exists for Cranelift"
                         .into(),
                 );
             }
             return Err(
-                "E_NEW_REQUIRED: Mutex<T> is a nominal resource class; use new Mutex<int>(value)"
+                "E_NEW_REQUIRED: Mutex<T> is a nominal resource class; use new Mutex<T>(value)"
                     .into(),
             );
         }
-        scan.next()?;
+        previous = token;
     }
     Ok(())
+}
+
+// Read balanced nominal type arguments only. Preserve the first token that
+// cannot be part of the type so the outer admission scan can inspect it.
+fn scan_mutex_type_arguments(scan: &mut Parser<'_>) -> Result<bool, String> {
+    let mut depth = 1;
+    let mut needs_type = true;
+    let mut can_open_generic = false;
+    scan.next()?;
+    while depth > 0 {
+        match scan.current {
+            Token::Word(_) if needs_type => {
+                needs_type = false;
+                can_open_generic = true;
+            }
+            Token::Punct(b'<') if can_open_generic => {
+                if depth == 128 {
+                    return Err("Mutex<T> generic nesting limit exceeded".into());
+                }
+                depth += 1;
+                needs_type = true;
+                can_open_generic = false;
+            }
+            Token::Punct(b',') if !needs_type => {
+                needs_type = true;
+                can_open_generic = false;
+            }
+            Token::Punct(b'>') if !needs_type => {
+                depth -= 1;
+                can_open_generic = false;
+            }
+            _ => return Ok(false),
+        }
+        scan.next()?;
+    }
+    Ok(true)
 }
 
 // Separate bounded declaration-header probe. Never emits a Program or
@@ -5875,10 +5924,7 @@ mod tests {
     use super::*;
     #[test]
     fn mutex_new_constructor_is_required_but_not_yet_runtime_supported() {
-        // Constructor grammar applies to all simple nominal type arguments,
-        // not just the currently executable scalar int. Nested type arguments
-        // remain outside this narrowly bounded source admission gate.
-        for ty in ["int", "bool", "float", "Buffer"] {
+        for ty in ["int", "bool", "float", "Buffer", "Buffer<Envelope<int>>"] {
             let old = format!("pub fnc main():int {{ val counter = Mutex<{ty}>(0); return 0; }}");
             let canonical =
                 format!("pub fnc main():int {{ val counter = new Mutex<{ty}>(0); return 0; }}");
@@ -6459,9 +6505,31 @@ end"#;
             "Integer.bitand(1,2)",
             "Integer.bitOr(1)",
             "Integer.bitAnd(1,2,3)",
-            "Integer.bitOr(1 | 2,3)",
+            "Integer.bitOr(1 || 2,3)",
         ] {
             let source = format!("fnc main():int{{return {invalid};}}");
+            assert!(parse(&source).is_err(), "{source}");
+        }
+    }
+
+    #[test]
+    fn canonical_signed_bitwise_precedence_and_fail_closed_tokens() {
+        for (expr, expected) in [
+            ("1 | 2 ^^ 3 & 4", 3_i64),
+            ("7 ^^ 3 & 1", 6),
+            ("1 | 2+4", 7),
+            ("6 & 1+2", 2),
+            ("8 ^^ 256 ashr 8", 9),
+            ("Integer.bitOr(1 | 2, 4)", 7),
+            ("-9223372036854775808 | 1", i64::MIN + 1),
+            ("-1 & -9223372036854775808", i64::MIN),
+        ] {
+            let source = format!("fnc main():int{{return {expr};}}");
+            let program = parse(&source).unwrap();
+            assert_eq!(eval(&program.result, &[]), Ok(expected), "{source}");
+        }
+        for expr in ["1 || 2", "1 && 2", "1 ^ 2", "&1", "1 |", "1 & true", "true | 1", "1 |= 2", "1 & = 2"] {
+            let source = format!("fnc main():int{{return {expr};}}");
             assert!(parse(&source).is_err(), "{source}");
         }
     }

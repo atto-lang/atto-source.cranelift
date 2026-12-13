@@ -1,0 +1,28 @@
+name: Owned physical tail (HOST_ONLY)
+on:
+  pull_request:
+    paths: ['src/pool_retirement_registry_v1.rs', 'tests/pool_owned_physical_tail_v1.rs', '.github/workflows/pool-owned-physical-tail-v1.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          for opt in 0 3; do
+            rustc --edition=2024 --test -D warnings -C opt-level="$opt" -C overflow-checks=yes tests/pool_owned_physical_tail_v1.rs -o "$RUNNER_TEMP/tail"
+            timeout 120 "$RUNNER_TEMP/tail" --test-threads=1 --nocapture > "$RUNNER_TEMP/tail.log" 2>&1
+            cat "$RUNNER_TEMP/tail.log"
+            grep -Fx 'test actual_socket_tails_block_owned_pool_retirement ... OWNED_PHYSICAL_TAIL_PASS cases=64 reads=128 joins=128' "$RUNNER_TEMP/tail.log"
+            grep -Fx 'test seal_admission_races_and_quarantine ... OWNED_PHYSICAL_SEAL_PASS races=128' "$RUNNER_TEMP/tail.log"
+          done
