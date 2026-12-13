@@ -2,7 +2,11 @@
 //! physical worker receipts. No guest ABI, scheduler or OS reclamation claim.
 use crate::protocol_session_ledger_v1::{AwaitSettlement, ClaimReply, Handle, Ledger, Pending, Preparation, Rule, StageReply};
 use crate::physical_receipt_registry_v1::{PhysicalReceiptRegistry, Receipt, ReceiptError, Snapshot};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+#[cfg(not(feature = "loom"))]
+use std::sync::Mutex;
+#[cfg(feature = "loom")]
+use loom::sync::Mutex;
 
 #[derive(Debug)]
 pub enum Error { Logical(&'static str), Physical(ReceiptError), Unavailable }
