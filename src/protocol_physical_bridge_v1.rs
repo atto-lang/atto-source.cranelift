@@ -26,6 +26,12 @@ pub enum CancelIntent { Marked, NotMarked, Unavailable, NotAttempted }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settlement { pub logical: AwaitSettlement, pub physical_intent: CancelIntent }
 
+/// Drain result for the two domains owned by this bridge. Not a certificate
+/// for actor destruction: scheduler, mailbox, callbacks and other pools are
+/// outside this gate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Drain { Open, LogicalOutstanding(usize), PhysicalOutstanding, Drained }
+
 pub struct Bridge {
     logical: Ledger,
     physical: PhysicalReceiptRegistry,
@@ -109,6 +115,21 @@ impl Bridge {
     /// prove logical authority, mailboxes and other resource domains drained.
     pub fn try_retire_physical(&self) -> Result<bool, ReceiptError> {
         self.physical.try_retire()
+    }
+    /// After sealing, no method of this bridge can increase the logical slot
+    /// count or enroll another receipt. Claim changes pending to owned without
+    /// changing the count. Thus sequential checks under the admission gate
+    /// cannot observe a false combined drain even with concurrent settlement.
+    /// The private ledgers cannot be independently reopened or restarted.
+    pub fn try_drain(&self) -> Result<Drain, Error> {
+        let sealed = self.sealed.lock().map_err(|_| Error::Unavailable)?;
+        if !*sealed { return Ok(Drain::Open); }
+        let live = self.logical.outstanding().ok_or(Error::Unavailable)?;
+        if live != 0 { return Ok(Drain::LogicalOutstanding(live)); }
+        if !self.physical.try_retire().map_err(Error::Physical)? {
+            return Ok(Drain::PhysicalOutstanding);
+        }
+        Ok(Drain::Drained)
     }
     pub fn physical_snapshot(&self) -> Result<Snapshot, ReceiptError> {
         self.physical.snapshot()

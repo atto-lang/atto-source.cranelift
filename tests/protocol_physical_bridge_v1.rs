@@ -6,7 +6,7 @@ mod physical_receipt_registry_v1;
 #[path = "../src/protocol_physical_bridge_v1.rs"]
 mod protocol_physical_bridge_v1;
 use protocol_session_ledger_v1::{AwaitSettlement, ClaimReply, Rule, StageReply};
-use protocol_physical_bridge_v1::{Begin, Bridge, CancelIntent, Refusal, Request, WorkerReceipt};
+use protocol_physical_bridge_v1::{Begin, Bridge, CancelIntent, Drain, Refusal, Request, WorkerReceipt};
 use std::sync::Barrier;
 fn make(cap: usize, limit: u64) -> Bridge {
     Bridge::new("Start", "End", 2, limit, vec![
@@ -155,4 +155,109 @@ fn seal_and_prepare_are_serialized() {
         assert!(b.open().is_none());
     }
     println!("PASS protocol physical admission/seal races=128 HOST_ONLY");
+}
+
+#[test]
+fn combined_drain_requires_seal_and_both_domains() {
+    let b = make(1, 8);
+    assert_eq!(b.try_drain().unwrap(), Drain::Open);
+    let h = b.open().unwrap();
+    let (r, receipt) = begin(&b, &h, "Close");
+    assert!(b.admit(&r) && b.commit(&r));
+    assert_eq!(b.stage_reply(&r, "Closed"), StageReply::Staged);
+    b.seal().unwrap();
+    assert_eq!(b.try_drain().unwrap(), Drain::LogicalOutstanding(1));
+    // Physical worker joined before the reply is consumed.
+    assert!(b.acknowledge_join(&receipt).unwrap());
+    assert!(b.try_retire_physical().unwrap());
+    assert_eq!(b.try_drain().unwrap(), Drain::LogicalOutstanding(1));
+    let ClaimReply::Claimed(h) = b.claim_reply(&r) else { panic!("claim"); };
+    assert_eq!(b.try_drain().unwrap(), Drain::LogicalOutstanding(1));
+    assert!(matches!(b.prepare(&h, "Close").unwrap(), Begin::PhysicalDenied));
+    assert!(b.complete(&h));
+    assert_eq!(b.try_drain().unwrap(), Drain::Drained);
+    assert_eq!(b.try_drain().unwrap(), Drain::Drained);
+    assert!(b.open().is_none());
+    assert!(!b.abort(&h));
+    assert_eq!(b.settle_await(&r).logical, AwaitSettlement::InvalidAuthority);
+}
+#[test]
+fn combined_drain_blocks_unjoined_cancelled_and_quarantined_work() {
+    for quarantine in [false, true] {
+        let b = make(1, 8);
+        let (r, receipt) = begin(&b, &b.open().unwrap(), "Read");
+        let peer = b.open().unwrap();
+        b.seal().unwrap();
+        assert_eq!(b.try_drain().unwrap(), Drain::LogicalOutstanding(2));
+        assert_eq!(b.settle_await(&r).logical, AwaitSettlement::NotAdmitted);
+        assert_eq!(b.try_drain().unwrap(), Drain::LogicalOutstanding(1));
+        assert!(b.abort(&peer));
+        assert_eq!(b.try_drain().unwrap(), Drain::PhysicalOutstanding);
+        if quarantine {
+            assert!(b.quarantine(&receipt).unwrap());
+            assert!(!b.acknowledge_join(&receipt).unwrap());
+            assert_eq!(b.try_drain().unwrap(), Drain::PhysicalOutstanding);
+        } else {
+            assert!(b.acknowledge_join(&receipt).unwrap());
+            assert_eq!(b.try_drain().unwrap(), Drain::Drained);
+        }
+    }
+}
+#[test]
+fn drain_races_claim_and_join_without_premature_success() {
+    for _ in 0..128 {
+        let b = make(1, 8);
+        let (r, receipt) = begin(&b, &b.open().unwrap(), "Close");
+        assert!(b.admit(&r) && b.commit(&r));
+        assert_eq!(b.stage_reply(&r, "Closed"), StageReply::Staged);
+        b.seal().unwrap();
+        let gate = Barrier::new(2);
+        let claimed = std::thread::scope(|s| {
+            let worker = s.spawn(|| { gate.wait(); b.claim_reply(&r) });
+            gate.wait();
+            assert!(b.acknowledge_join(&receipt).unwrap());
+            assert_eq!(b.try_drain().unwrap(), Drain::LogicalOutstanding(1));
+            worker.join().unwrap()
+        });
+        let ClaimReply::Claimed(h) = claimed else { panic!("claim"); };
+        assert_eq!(b.try_drain().unwrap(), Drain::LogicalOutstanding(1));
+        assert!(b.complete(&h));
+        assert_eq!(b.try_drain().unwrap(), Drain::Drained);
+    }
+    println!("PASS combined drain claim/join races=128 HOST_ONLY");
+}
+#[test]
+fn drain_races_seal_and_admission_then_settlement() {
+    for _ in 0..128 {
+        let b = make(1, 8);
+        let h = b.open().unwrap();
+        let gate = Barrier::new(2);
+        let start = std::thread::scope(|s| {
+            let a = s.spawn(|| { gate.wait(); b.prepare(&h, "Read").unwrap() });
+            gate.wait(); b.seal().unwrap();
+            assert_eq!(b.try_drain().unwrap(), Drain::LogicalOutstanding(1));
+            a.join().unwrap()
+        });
+        match start {
+            Begin::Started { request, receipt } => {
+                let gate = Barrier::new(2);
+                let observed = std::thread::scope(|s| {
+                    let a = s.spawn(|| { gate.wait(); b.settle_await(&request) });
+                    gate.wait();
+                    let d = b.try_drain().unwrap();
+                    assert!(matches!(d, Drain::LogicalOutstanding(1) | Drain::PhysicalOutstanding));
+                    assert_eq!(a.join().unwrap().logical, AwaitSettlement::NotAdmitted);
+                    d
+                });
+                assert_ne!(observed, Drain::Drained);
+                assert_eq!(b.try_drain().unwrap(), Drain::PhysicalOutstanding);
+                assert!(b.acknowledge_join(&receipt).unwrap());
+            }
+            Begin::PhysicalDenied => assert!(b.abort(&h)),
+            _ => panic!("unexpected refusal"),
+        }
+        assert_eq!(b.try_drain().unwrap(), Drain::Drained);
+        assert!(b.open().is_none());
+    }
+    println!("PASS combined drain admission/settlement races=128 HOST_ONLY");
 }
