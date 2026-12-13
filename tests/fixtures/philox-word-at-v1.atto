@@ -1,0 +1,157 @@
+// Candidate Philox4x32-10 scalar policy. Deterministic simulation only.
+// Precondition: all input words are in 0..4294967295; lane is 0..3.
+// Every arithmetic intermediate fits signed i64; no unsigned primitive required.
+fnc philox_mod_word(int x) -> int { return x - (x / 4294967296) * 4294967296; }
+fnc philox_low16(int x) -> int { return x - (x / 65536) * 65536; }
+fnc philox_mul_mid(int x, int y) -> int {
+  return (x / 65536) * philox_low16(y) + philox_low16(x) * (y / 65536) + (philox_low16(x) * philox_low16(y)) / 65536;
+}
+fnc philox_mul_high(int x, int y) -> int { return (x / 65536) * (y / 65536) + philox_mul_mid(x,y) / 65536; }
+fnc philox_mul_low(int x, int y) -> int { return philox_low16(philox_mul_mid(x,y)) * 65536 + philox_low16(philox_low16(x) * philox_low16(y)); }
+fnc philox_bit(int x, int p) -> int { val int q = x / p; return q - (q / 2) * 2; }
+fnc philox_parity3(int x, int y, int z) -> int { val int s = x + y + z; return s - (s / 2) * 2; }
+fnc philox_xor3(int x, int y, int z) -> int {
+  val int b0 = philox_parity3(philox_bit(x,1),philox_bit(y,1),philox_bit(z,1)) * 1;
+  val int b1 = philox_parity3(philox_bit(x,2),philox_bit(y,2),philox_bit(z,2)) * 2;
+  val int b2 = philox_parity3(philox_bit(x,4),philox_bit(y,4),philox_bit(z,4)) * 4;
+  val int b3 = philox_parity3(philox_bit(x,8),philox_bit(y,8),philox_bit(z,8)) * 8;
+  val int b4 = philox_parity3(philox_bit(x,16),philox_bit(y,16),philox_bit(z,16)) * 16;
+  val int b5 = philox_parity3(philox_bit(x,32),philox_bit(y,32),philox_bit(z,32)) * 32;
+  val int b6 = philox_parity3(philox_bit(x,64),philox_bit(y,64),philox_bit(z,64)) * 64;
+  val int b7 = philox_parity3(philox_bit(x,128),philox_bit(y,128),philox_bit(z,128)) * 128;
+  val int b8 = philox_parity3(philox_bit(x,256),philox_bit(y,256),philox_bit(z,256)) * 256;
+  val int b9 = philox_parity3(philox_bit(x,512),philox_bit(y,512),philox_bit(z,512)) * 512;
+  val int b10 = philox_parity3(philox_bit(x,1024),philox_bit(y,1024),philox_bit(z,1024)) * 1024;
+  val int b11 = philox_parity3(philox_bit(x,2048),philox_bit(y,2048),philox_bit(z,2048)) * 2048;
+  val int b12 = philox_parity3(philox_bit(x,4096),philox_bit(y,4096),philox_bit(z,4096)) * 4096;
+  val int b13 = philox_parity3(philox_bit(x,8192),philox_bit(y,8192),philox_bit(z,8192)) * 8192;
+  val int b14 = philox_parity3(philox_bit(x,16384),philox_bit(y,16384),philox_bit(z,16384)) * 16384;
+  val int b15 = philox_parity3(philox_bit(x,32768),philox_bit(y,32768),philox_bit(z,32768)) * 32768;
+  val int b16 = philox_parity3(philox_bit(x,65536),philox_bit(y,65536),philox_bit(z,65536)) * 65536;
+  val int b17 = philox_parity3(philox_bit(x,131072),philox_bit(y,131072),philox_bit(z,131072)) * 131072;
+  val int b18 = philox_parity3(philox_bit(x,262144),philox_bit(y,262144),philox_bit(z,262144)) * 262144;
+  val int b19 = philox_parity3(philox_bit(x,524288),philox_bit(y,524288),philox_bit(z,524288)) * 524288;
+  val int b20 = philox_parity3(philox_bit(x,1048576),philox_bit(y,1048576),philox_bit(z,1048576)) * 1048576;
+  val int b21 = philox_parity3(philox_bit(x,2097152),philox_bit(y,2097152),philox_bit(z,2097152)) * 2097152;
+  val int b22 = philox_parity3(philox_bit(x,4194304),philox_bit(y,4194304),philox_bit(z,4194304)) * 4194304;
+  val int b23 = philox_parity3(philox_bit(x,8388608),philox_bit(y,8388608),philox_bit(z,8388608)) * 8388608;
+  val int b24 = philox_parity3(philox_bit(x,16777216),philox_bit(y,16777216),philox_bit(z,16777216)) * 16777216;
+  val int b25 = philox_parity3(philox_bit(x,33554432),philox_bit(y,33554432),philox_bit(z,33554432)) * 33554432;
+  val int b26 = philox_parity3(philox_bit(x,67108864),philox_bit(y,67108864),philox_bit(z,67108864)) * 67108864;
+  val int b27 = philox_parity3(philox_bit(x,134217728),philox_bit(y,134217728),philox_bit(z,134217728)) * 134217728;
+  val int b28 = philox_parity3(philox_bit(x,268435456),philox_bit(y,268435456),philox_bit(z,268435456)) * 268435456;
+  val int b29 = philox_parity3(philox_bit(x,536870912),philox_bit(y,536870912),philox_bit(z,536870912)) * 536870912;
+  val int b30 = philox_parity3(philox_bit(x,1073741824),philox_bit(y,1073741824),philox_bit(z,1073741824)) * 1073741824;
+  val int b31 = philox_parity3(philox_bit(x,2147483648),philox_bit(y,2147483648),philox_bit(z,2147483648)) * 2147483648;
+  return b0 + b1 + b2 + b3 + b4 + b5 + b6 + b7 + b8 + b9 + b10 + b11 + b12 + b13 + b14 + b15 + b16 + b17 + b18 + b19 + b20 + b21 + b22 + b23 + b24 + b25 + b26 + b27 + b28 + b29 + b30 + b31;
+}
+pub fnc philox_word_valid(int x) -> bool { return x >= 0 && x <= 4294967295; }
+pub fnc philox_word_at(int a0, int b0, int c0, int d0, int k0, int l0, int lane) -> Option<int> {
+  if philox_word_valid(a0) eq false then return None; fi
+  if philox_word_valid(b0) eq false then return None; fi
+  if philox_word_valid(c0) eq false then return None; fi
+  if philox_word_valid(d0) eq false then return None; fi
+  if philox_word_valid(k0) eq false then return None; fi
+  if philox_word_valid(l0) eq false then return None; fi
+  if lane < 0 then return None; fi
+  if lane > 3 then return None; fi
+  val int a1 = philox_xor3(philox_mul_high(3449720151,c0),b0,k0);
+  val int b1 = philox_mul_low(3449720151,c0);
+  val int c1 = philox_xor3(philox_mul_high(3528531795,a0),d0,l0);
+  val int d1 = philox_mul_low(3528531795,a0);
+  val int k1 = philox_mod_word(k0 + 2654435769);
+  val int l1 = philox_mod_word(l0 + 3144134277);
+  val int a2 = philox_xor3(philox_mul_high(3449720151,c1),b1,k1);
+  val int b2 = philox_mul_low(3449720151,c1);
+  val int c2 = philox_xor3(philox_mul_high(3528531795,a1),d1,l1);
+  val int d2 = philox_mul_low(3528531795,a1);
+  val int k2 = philox_mod_word(k1 + 2654435769);
+  val int l2 = philox_mod_word(l1 + 3144134277);
+  val int a3 = philox_xor3(philox_mul_high(3449720151,c2),b2,k2);
+  val int b3 = philox_mul_low(3449720151,c2);
+  val int c3 = philox_xor3(philox_mul_high(3528531795,a2),d2,l2);
+  val int d3 = philox_mul_low(3528531795,a2);
+  val int k3 = philox_mod_word(k2 + 2654435769);
+  val int l3 = philox_mod_word(l2 + 3144134277);
+  val int a4 = philox_xor3(philox_mul_high(3449720151,c3),b3,k3);
+  val int b4 = philox_mul_low(3449720151,c3);
+  val int c4 = philox_xor3(philox_mul_high(3528531795,a3),d3,l3);
+  val int d4 = philox_mul_low(3528531795,a3);
+  val int k4 = philox_mod_word(k3 + 2654435769);
+  val int l4 = philox_mod_word(l3 + 3144134277);
+  val int a5 = philox_xor3(philox_mul_high(3449720151,c4),b4,k4);
+  val int b5 = philox_mul_low(3449720151,c4);
+  val int c5 = philox_xor3(philox_mul_high(3528531795,a4),d4,l4);
+  val int d5 = philox_mul_low(3528531795,a4);
+  val int k5 = philox_mod_word(k4 + 2654435769);
+  val int l5 = philox_mod_word(l4 + 3144134277);
+  val int a6 = philox_xor3(philox_mul_high(3449720151,c5),b5,k5);
+  val int b6 = philox_mul_low(3449720151,c5);
+  val int c6 = philox_xor3(philox_mul_high(3528531795,a5),d5,l5);
+  val int d6 = philox_mul_low(3528531795,a5);
+  val int k6 = philox_mod_word(k5 + 2654435769);
+  val int l6 = philox_mod_word(l5 + 3144134277);
+  val int a7 = philox_xor3(philox_mul_high(3449720151,c6),b6,k6);
+  val int b7 = philox_mul_low(3449720151,c6);
+  val int c7 = philox_xor3(philox_mul_high(3528531795,a6),d6,l6);
+  val int d7 = philox_mul_low(3528531795,a6);
+  val int k7 = philox_mod_word(k6 + 2654435769);
+  val int l7 = philox_mod_word(l6 + 3144134277);
+  val int a8 = philox_xor3(philox_mul_high(3449720151,c7),b7,k7);
+  val int b8 = philox_mul_low(3449720151,c7);
+  val int c8 = philox_xor3(philox_mul_high(3528531795,a7),d7,l7);
+  val int d8 = philox_mul_low(3528531795,a7);
+  val int k8 = philox_mod_word(k7 + 2654435769);
+  val int l8 = philox_mod_word(l7 + 3144134277);
+  val int a9 = philox_xor3(philox_mul_high(3449720151,c8),b8,k8);
+  val int b9 = philox_mul_low(3449720151,c8);
+  val int c9 = philox_xor3(philox_mul_high(3528531795,a8),d8,l8);
+  val int d9 = philox_mul_low(3528531795,a8);
+  val int k9 = philox_mod_word(k8 + 2654435769);
+  val int l9 = philox_mod_word(l8 + 3144134277);
+  val int a10 = philox_xor3(philox_mul_high(3449720151,c9),b9,k9);
+  val int b10 = philox_mul_low(3449720151,c9);
+  val int c10 = philox_xor3(philox_mul_high(3528531795,a9),d9,l9);
+  val int d10 = philox_mul_low(3528531795,a9);
+  if lane eq 0 then return Some(a10); fi
+  if lane eq 1 then return Some(b10); fi
+  if lane eq 2 then return Some(c10); fi
+  return Some(d10);
+}
+
+// Guest harness; prefix is the exact common-source candidate.
+fnc philox_value_or_invalid(Option<int> input): int {
+  return match input over
+    on Some(n) -> n,
+    on None -> -1
+  end;
+}
+pub fnc main(): int {
+  if philox_value_or_invalid(philox_word_at(0,0,0,0,0,0,0)) neq 1713891541 then return 1; fi
+  if philox_value_or_invalid(philox_word_at(0,0,0,0,0,0,1)) neq 3781805453 then return 2; fi
+  if philox_value_or_invalid(philox_word_at(0,0,0,0,0,0,2)) neq 3159862348 then return 3; fi
+  if philox_value_or_invalid(philox_word_at(0,0,0,0,0,0,3)) neq 2600524760 then return 4; fi
+  if philox_value_or_invalid(philox_word_at(4294967295,4294967295,4294967295,4294967295,4294967295,4294967295,0)) neq 1083123565 then return 5; fi
+  if philox_value_or_invalid(philox_word_at(4294967295,4294967295,4294967295,4294967295,4294967295,4294967295,1)) neq 1103641358 then return 6; fi
+  if philox_value_or_invalid(philox_word_at(4294967295,4294967295,4294967295,4294967295,4294967295,4294967295,2)) neq 2718681030 then return 7; fi
+  if philox_value_or_invalid(philox_word_at(4294967295,4294967295,4294967295,4294967295,4294967295,4294967295,3)) neq 1834242557 then return 8; fi
+  if philox_value_or_invalid(philox_word_at(608135816,2242054355,320440878,57701188,2752067618,698298832,0)) neq 3513581065 then return 9; fi
+  if philox_value_or_invalid(philox_word_at(608135816,2242054355,320440878,57701188,2752067618,698298832,1)) neq 2499661035 then return 10; fi
+  if philox_value_or_invalid(philox_word_at(608135816,2242054355,320440878,57701188,2752067618,698298832,2)) neq 1342301216 then return 11; fi
+  if philox_value_or_invalid(philox_word_at(608135816,2242054355,320440878,57701188,2752067618,698298832,3)) neq 605187745 then return 12; fi
+  if philox_value_or_invalid(philox_word_at(-1,0,0,0,0,0,0)) neq -1 then return 13; fi
+  if philox_value_or_invalid(philox_word_at(4294967296,0,0,0,0,0,0)) neq -1 then return 14; fi
+  if philox_value_or_invalid(philox_word_at(0,-1,0,0,0,0,0)) neq -1 then return 15; fi
+  if philox_value_or_invalid(philox_word_at(0,4294967296,0,0,0,0,0)) neq -1 then return 16; fi
+  if philox_value_or_invalid(philox_word_at(0,0,-1,0,0,0,0)) neq -1 then return 17; fi
+  if philox_value_or_invalid(philox_word_at(0,0,4294967296,0,0,0,0)) neq -1 then return 18; fi
+  if philox_value_or_invalid(philox_word_at(0,0,0,-1,0,0,0)) neq -1 then return 19; fi
+  if philox_value_or_invalid(philox_word_at(0,0,0,4294967296,0,0,0)) neq -1 then return 20; fi
+  if philox_value_or_invalid(philox_word_at(0,0,0,0,-1,0,0)) neq -1 then return 21; fi
+  if philox_value_or_invalid(philox_word_at(0,0,0,0,4294967296,0,0)) neq -1 then return 22; fi
+  if philox_value_or_invalid(philox_word_at(0,0,0,0,0,-1,0)) neq -1 then return 23; fi
+  if philox_value_or_invalid(philox_word_at(0,0,0,0,0,4294967296,0)) neq -1 then return 24; fi
+  if philox_value_or_invalid(philox_word_at(0,0,0,0,0,0,-1)) neq -1 then return 25; fi
+  if philox_value_or_invalid(philox_word_at(0,0,0,0,0,0,4)) neq -1 then return 26; fi
+  return 42;
+}
