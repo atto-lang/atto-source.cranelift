@@ -6,6 +6,7 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'tests/fixtures/random-u32-map-guest-v1.atto'
+      - 'tests/fixtures/philox-word-at-v1.atto'
       - '.github/workflows/random-u32-map-guest-v1.yml'
   push:
     branches: [test/random-u32-map-guest-v1]
@@ -30,9 +31,13 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           test "$(git hash-object tests/fixtures/random-u32-map-guest-v1.atto)" = 78d3541c39677d2e67fbb63eb150a30c8706c09b
+          test "$(git hash-object tests/fixtures/philox-word-at-v1.atto)" = 87e0e295357af9839ed45a8fa628abdfa2930495
           cargo build --locked --bin orescranelift
           sha256sum target/debug/orescranelift
           result="$(timeout 30s target/debug/orescranelift run tests/fixtures/random-u32-map-guest-v1.atto)"
           test "$result" = 42
           echo 'RANDOM_U32_MAP_GUEST_PASS cases=14 native-jit'
+          result="$(timeout 30s target/debug/orescranelift run tests/fixtures/philox-word-at-v1.atto)"
+          test "$result" = 42
+          echo 'PHILOX_WORD_AT_GUEST_PASS cases=26 native-jit'
           git diff --exit-code HEAD --
