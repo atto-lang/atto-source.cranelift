@@ -3,7 +3,7 @@
 //! not part of the modeled synchronization. No scheduler/guest proof.
 #[path = "../../../src/protocol_session_ledger_v1.rs"]
 mod ledger;
-use ledger::{Cancellation, Ledger, Preparation, Rule};
+use ledger::{AwaitSettlement, Cancellation, ClaimReply, Ledger, Preparation, Rule, StageReply};
 use loom::{sync::Arc, thread};
 
 fn make(limit: u64, capacity: usize) -> Arc<Ledger> {
@@ -195,4 +195,43 @@ fn typed_prepare_last_ordinal_and_retirement_races() {
         });
     }
     println!("PASS modeled typed prepare scenarios=2 HOST_ONLY");
+}
+
+#[test]
+fn arbitrated_stage_vs_settlement_and_claim_vs_settlement() {
+    for ready in [false, true] {
+        loom::model(move || {
+            let l = make(8, 2);
+            let peer = l.open().unwrap();
+            let Preparation::Prepared(p) = l.prepare_arbitrated(&l.open().unwrap(), "Close") else { panic!("prepare"); };
+            assert!(l.admit(&p) && l.commit(&p));
+            if ready { assert_eq!(l.stage_reply(&p, "Closed"), StageReply::Staged); }
+            let a = l.clone(); let x = p.clone();
+            let b = l.clone(); let y = p.clone();
+            let c = thread::spawn(move || b.settle_await(&y));
+            if ready {
+                let r = thread::spawn(move || a.claim_reply(&x));
+                match (r.join().unwrap(), c.join().unwrap()) {
+                    (ClaimReply::Claimed(h), AwaitSettlement::InvalidAuthority) => {
+                        assert_eq!(h.state(), "End"); assert!(l.complete(&h) && !l.complete(&h));
+                    }
+                    (ClaimReply::InvalidAuthority, AwaitSettlement::DiscardedReply) => {}
+                    _ => panic!("claim/settlement disposition"),
+                }
+            } else {
+                let r = thread::spawn(move || a.stage_reply(&x, "Closed"));
+                match (r.join().unwrap(), c.join().unwrap()) {
+                    (StageReply::Staged, AwaitSettlement::DiscardedReply) |
+                    (StageReply::InvalidAuthority, AwaitSettlement::Committed) => {}
+                    _ => panic!("stage/settlement disposition"),
+                }
+            }
+            assert_eq!(l.settle_await(&p), AwaitSettlement::InvalidAuthority);
+            assert!(matches!(l.claim_reply(&p), ClaimReply::InvalidAuthority));
+            assert_eq!(l.stage_reply(&p, "Closed"), StageReply::InvalidAuthority);
+            let h = l.open().unwrap(); assert!(l.open().is_none());
+            assert!(l.abort(&peer) && l.abort(&h));
+        });
+    }
+    println!("PASS modeled await arbiter scenarios=2 HOST_ONLY");
 }
