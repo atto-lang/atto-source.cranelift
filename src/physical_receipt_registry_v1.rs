@@ -1,7 +1,11 @@
 //! HOST_ONLY fixed-capacity exact physical receipts. A trusted join observer
 //! settles only after physical access ends. Dropping a ticket is not settlement.
 //! No OS reclamation, guest scheduler or bounded lock-latency claim.
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+#[cfg(not(feature = "loom"))]
+use std::sync::Mutex;
+#[cfg(feature = "loom")]
+use loom::sync::Mutex;
 
 #[derive(Clone, Debug)]
 pub struct Receipt { owner: Arc<()>, slot: usize, generation: u64 }
@@ -93,7 +97,7 @@ impl PhysicalReceiptRegistry {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "loom")))]
 mod tests {
     use super::*;
     use std::sync::Barrier;
