@@ -58,6 +58,7 @@ fn tcp_actor_completions_use_aot_and_hold_stop_until_settlement() {
         [
             "ATTO_CRANELIFT_AOT_TCP_COMPLETION_PASS",
             "ATTO_CRANELIFT_SUPERVISOR_TERMINAL_PASS",
+            "ATTO_CRANELIFT_SHUTDOWN_DEBT_PASS",
         ]
     );
     print!("{receipt}");
