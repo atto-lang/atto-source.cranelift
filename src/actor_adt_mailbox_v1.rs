@@ -41,7 +41,7 @@ pub struct Mailbox {
     bytes: usize,
     closed: bool,
     pending: BTreeMap<u64, (usize, Value)>,
-    queued: VecDeque<(usize, Value)>,
+    queued: VecDeque<(u64, usize, Value)>,
 }
 impl Mailbox {
     pub fn new(slots: usize, capacity: usize) -> Result<Self, Error> {
@@ -98,8 +98,8 @@ impl Mailbox {
         }
         self.verify(t)?;
         self.queued.reserve(1);
-        self.queued
-            .push_back(self.pending.remove(&t.serial).expect("verified ticket"));
+        let (n, value) = self.pending.remove(&t.serial).expect("verified ticket");
+        self.queued.push_back((t.serial, n, value));
         Ok(())
     }
     pub fn rollback(&mut self, t: &Ticket) -> Result<(), Error> {
@@ -108,7 +108,7 @@ impl Mailbox {
         Ok(())
     }
     pub fn poll(&mut self) -> PollOutcome {
-        if let Some((n, v)) = self.queued.pop_front() {
+        if let Some((_, n, v)) = self.queued.pop_front() {
             self.bytes -= n;
             PollOutcome::Message(v)
         } else if self.closed {
@@ -477,5 +477,114 @@ mod terminal_ticket_tests {
         assert_eq!(replacement.poll(), PollOutcome::Message(Value::None));
         mailbox.close();
         assert_eq!(mailbox.poll(), PollOutcome::ClosedDrained);
+    }
+}
+
+/// Mailbox-local reservation identity plus actual committed value.
+/// The outer adapter must independently bind the mailbox and actor incarnation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReplayHead<'a> {
+    Message { serial: u64, value: &'a Value },
+    OpenEmpty,
+    ClosedDrained,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReplayMismatch;
+
+impl Mailbox {
+    /// Observe commit order without consuming or granting dispatch authority.
+    pub fn replay_head(&self) -> ReplayHead<'_> {
+        match self.queued.front() {
+            Some((serial, _, value)) => ReplayHead::Message {
+                serial: *serial,
+                value,
+            },
+            None if self.closed => ReplayHead::ClosedDrained,
+            None => ReplayHead::OpenEmpty,
+        }
+    }
+
+    /// Compare the full expected head before changing any state.
+    /// This is a serialized host dequeue, not handler completion.
+    pub fn replay_poll(&mut self, expected: ReplayHead<'_>) -> Result<PollOutcome, ReplayMismatch> {
+        if self.replay_head() != expected {
+            return Err(ReplayMismatch);
+        }
+        Ok(self.poll())
+    }
+}
+
+#[cfg(test)]
+mod replay_tests {
+    use super::*;
+    use crate::actor_adt_data_wire_v1::encode;
+
+    #[test]
+    fn replay_retains_commit_order_and_distinguishes_equal_values() {
+        let value = Value::SomeOk(7);
+        let wrong = Value::SomeOk(8);
+        let frame = encode(&value).unwrap();
+        for reverse in [false, true] {
+            let mut m = Mailbox::new(3, 45).unwrap();
+            let a = m.reserve(&frame).unwrap();
+            let b = m.reserve(&frame).unwrap();
+            let c = m.reserve(&frame).unwrap();
+            assert_eq!(m.replay_head(), ReplayHead::OpenEmpty);
+            let order = if reverse { [&b, &a] } else { [&a, &b] };
+            for ticket in order {
+                m.commit(ticket).unwrap();
+            }
+            m.close();
+            assert_eq!(m.rollback(&c), Err(Error::Ticket));
+            for ticket in order {
+                let serial = ticket.serial;
+                let expected = ReplayHead::Message {
+                    serial,
+                    value: &value,
+                };
+                assert_eq!(m.replay_head(), expected);
+                let before = m.stats();
+                for incorrect in [
+                    ReplayHead::Message {
+                        serial: serial + 1,
+                        value: &value,
+                    },
+                    ReplayHead::Message {
+                        serial,
+                        value: &wrong,
+                    },
+                    ReplayHead::OpenEmpty,
+                    ReplayHead::ClosedDrained,
+                ] {
+                    assert_eq!(m.replay_poll(incorrect), Err(ReplayMismatch));
+                    assert_eq!(m.stats(), before);
+                    assert_eq!(m.replay_head(), expected);
+                }
+                assert_eq!(m.replay_poll(expected), Ok(PollOutcome::Message(value.clone())));
+                assert_eq!(m.stats().bytes, before.bytes - frame.len());
+            }
+            assert_eq!(m.replay_head(), ReplayHead::ClosedDrained);
+            assert_eq!(m.replay_poll(ReplayHead::OpenEmpty), Err(ReplayMismatch));
+            assert_eq!(m.replay_poll(ReplayHead::ClosedDrained), Ok(PollOutcome::ClosedDrained));
+        }
+    }
+
+    #[test]
+    fn abort_never_replays_discarded_message() {
+        let mut m = Mailbox::new(1, 7).unwrap();
+        let ticket = m.reserve(&encode(&Value::None).unwrap()).unwrap();
+        m.commit(&ticket).unwrap();
+        assert_eq!(m.abort(), 1);
+        let before = m.stats();
+        assert_eq!(
+            m.replay_poll(ReplayHead::Message {
+                serial: ticket.serial,
+                value: &Value::None,
+            }),
+            Err(ReplayMismatch)
+        );
+        assert_eq!(m.stats(), before);
+        assert_eq!(m.replay_head(), ReplayHead::ClosedDrained);
     }
 }
