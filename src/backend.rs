@@ -16,7 +16,7 @@ mod telemetry;
 pub use crate::frontend::native_readonly::Plan as ReadonlyPlan;
 pub use crate::frontend::point_placement::Plan as PlacementPlan;
 pub use native_readonly::ReadonlyResourceReceipt;
-pub use telemetry::Span;
+pub use telemetry::{Span, TraceLoss};
 
 pub struct Compiled {
     pub(crate) module: JITModule, // Own executable allocations until after every native call.
@@ -1219,6 +1219,11 @@ fn emit_scalar_object_named(
 impl Compiled {
     pub fn run_traced(&self, args: &[i64]) -> (Result<i64, String>, Vec<Span>) {
         telemetry::record(|| self.run(args))
+    }
+
+    /// Host trace observations with explicit loss semantics.
+    pub fn run_traced_with_loss(&self, args: &[i64]) -> (Result<i64, String>, Vec<Span>, TraceLoss) {
+        telemetry::record_with_loss(|| self.run(args))
     }
 
     // This is a trusted, host-mediated tenant step, not a native pointer ABI.
