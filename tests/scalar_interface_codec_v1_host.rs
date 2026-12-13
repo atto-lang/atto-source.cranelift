@@ -61,7 +61,66 @@ fn accepted(b: &[u8]) -> bool {
         false
     }
 }
+fn frame_boundaries() {
+    let (mut roundtrips, mut prefixes, mut suffixes, mut headers) = (0,0,0,0);
+    for n in 1usize..=64 {
+        let name = vec![b'x';n];
+        for a in 0..=3u8 {
+            for c in 0..=3u8 {
+                if a == 0 && c != 0 { continue; }
+                let params = if a == 0 { vec![] } else if c == 0 { vec![a] } else { vec![a,c] };
+                for result in 0..=3u8 {
+                    let s = Signature { name: name.clone(), params: params.clone(), result };
+                    let b = encode(&s).unwrap();
+                    assert_eq!(b.len(),13+n+params.len());
+                    assert_eq!(decode(&b),Some(s));
+                    roundtrips += 1;
+                    for len in 0..b.len() { assert!(!accepted(&b[..len])); prefixes += 1; }
+                    let mut extended = b.clone();
+                    extended.push(0);
+                    assert!(!accepted(&extended));
+                    suffixes += 1;
+                }
+            }
+        }
+        for k in 0usize..=2 {
+            let b = encode(&Signature { name: name.clone(), params: vec![1;k], result: 2 }).unwrap();
+            for offset in [10,11+n] {
+                for value in 0..=255u8 {
+                    if value == b[offset] { continue; }
+                    let mut changed = b.clone();
+                    changed[offset] = value;
+                    assert!(!accepted(&changed));
+                    headers += 1;
+                }
+            }
+        }
+    }
+    assert_eq!((roundtrips,prefixes,suffixes,headers),(3328,156800,3328,97920));
+    println!("SCALAR_FRAME_BOUNDARIES_PASS roundtrips={roundtrips} prefixes={prefixes} suffixes={suffixes} headers={headers}");
+    let b = encode(&Signature { name: vec![b'x';64], params: vec![1,2], result: 3 }).unwrap();
+    let (mut cases,mut valid)=(0,0);
+    for i in 0..64 {
+        for value in 0..=255u8 {
+            let mut changed = b.clone();
+            changed[11+i] = value;
+            let alpha = (65..=90).contains(&value) || (97..=122).contains(&value);
+            let expected = alpha || value == 95 || (i>0 && (48..=57).contains(&value));
+            let decoded=decode(&changed);
+            assert_eq!(decoded.is_some(),expected);
+            if let Some(s)=decoded {
+                assert_eq!(s.name[i],value);
+                assert_eq!(encode(&s).as_deref(),Some(changed.as_slice()));
+                valid += 1;
+            }
+            cases += 1;
+        }
+    }
+    assert_eq!((cases,valid),(16384,4022));
+    println!("SCALAR_NAME_ALPHABET_PASS cases={cases} accepted={valid} rejected={}",cases-valid);
+}
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    frame_boundaries();
     let mut args = std::env::args_os();
     args.next();
     let output = PathBuf::from(args.next().ok_or("output directory required")?);
