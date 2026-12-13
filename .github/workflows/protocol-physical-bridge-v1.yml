@@ -26,6 +26,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED"
-          rustc --edition 2021 --test tests/protocol_physical_bridge_v1.rs -o /tmp/bridge
-          /tmp/bridge --nocapture
+          rustc --edition 2021 --test -D warnings -C overflow-checks=yes tests/protocol_physical_bridge_v1.rs -o "$RUNNER_TEMP/bridge"
+          timeout 120 "$RUNNER_TEMP/bridge" --nocapture --test-threads=1 | tee "$RUNNER_TEMP/bridge.log"
+          grep -F 'OWNED_WORKER_NONSTART_PASS cases=2 injected=yes' "$RUNNER_TEMP/bridge.log"
           cargo test --locked --manifest-path verification/loom-ledger/Cargo.toml --test protocol_physical_bridge -- --test-threads=1 --nocapture
