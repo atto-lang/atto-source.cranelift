@@ -44,18 +44,7 @@ jobs:
             echo "$actual O$opt"
             cc -std=c11 -Wall -Wextra -Werror -O"$opt" -fsanitize=undefined -fno-sanitize-recover=all tests/fixtures/qualified_provider_division_widened.c "$work/provider.o" -o "$work/widened"
             "$work/widened" | tee "$work/widened.log"
-            grep -E '^QUALIFIED_DIVISION_WIDENED_PASS cases=98304 success=[0-9]+ overflow=[0-9]+ zero=[0-9]+ controls=5          done
-          for invalid in 'x//y' 'x/*y*/' 'x*/y' 'x/y; return 0' 'x/z' 'x/'; do
-            printf 'namespace billing;\npub fnc value(int x, int y): int { return %s; }\n' "$invalid" > "$work/invalid"
-            rc=0
-            target/debug/orescranelift emit-qualified-provider-object-v1 pkg 1.0.0 billing value 2 < "$work/invalid" > "$work/denied.o" 2> "$work/denied.err" || rc=$?
-            test "$rc" -eq 1
-            test ! -s "$work/denied.o"
-            test -s "$work/denied.err"
-          done
-          echo QUALIFIED_PROVIDER_DENIAL_PASS cases=6
-          git diff --exit-code
- "$work/widened.log"
+            grep -Ex 'QUALIFIED_DIVISION_WIDENED_PASS cases=98304 success=[0-9]+ overflow=[0-9]+ zero=[0-9]+ controls=5' "$work/widened.log"
           done
           for invalid in 'x//y' 'x/*y*/' 'x*/y' 'x/y; return 0' 'x/z' 'x/'; do
             printf 'namespace billing;\npub fnc value(int x, int y): int { return %s; }\n' "$invalid" > "$work/invalid"
