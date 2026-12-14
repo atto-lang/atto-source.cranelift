@@ -2,7 +2,7 @@
 //! Loom and TSan separately exercise concurrent behavior; no driver proof.
 #![allow(dead_code)]
 #![allow(unexpected_cfgs)]
-#[path = "../../../src/pool_retirement_registry_v1.rs"]
+#[path = "../../src/pool_retirement_registry_v1.rs"]
 mod registry;
 use registry::Registry;
 
