@@ -60,6 +60,18 @@ fn task_and_nb_blocks_are_rejected_as_execution_tasks() {
 }
 
 #[test]
+fn execution_domains_preflight_before_future_bindings_and_void_entry_errors() {
+    for source in [
+        "pub fnc main():int{let Future<int> f = task { 42 }; return await f; }",
+        "pub fnc main():int{let Future<int> f = gpu task { 42 }; return await f; }",
+        "pub fnc main():int{let Future<int> f = nb gpu { 42 }; return await f; }",
+        "pub fnc main():void{gpu task {};}",
+    ] {
+        rejected_without_output(source);
+    }
+}
+
+#[test]
 fn comments_and_longer_identifiers_stay_ordinary() {
     let source = "// gpu { cpu { quantum } } task { }\n\
                   fnc main(int task, int gpu_count): int {\n\

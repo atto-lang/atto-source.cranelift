@@ -1,4 +1,4 @@
-//! Compile-time, fixed-capacity AoS/SoA planning for future owned guest aggregates.
+//! Compile-time, fixed-capacity AoS/SoA/AoSoA planning for future owned guest aggregates.
 //!
 //! This does not allocate guest memory, trace objects, lower classes, or enable
 //! untrusted native JIT. A runtime allocator must separately prove ownership,
@@ -33,11 +33,13 @@ impl ScalarField {
     }
 }
 
-/// An AoS object has adjacent fields; a SoA (inverted class) has field columns.
+/// AoS keeps fields per record, SoA keeps field columns, and AoSoA tiles
+/// field columns into fixed lane groups for SIMD/cache-friendly access.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LayoutMode {
     Aos,
     Soa,
+    AoSoa { lanes: u32 },
 }
 
 /// Address bounds must be checked for the *target*, not the compiler host.
@@ -63,6 +65,9 @@ pub struct FieldPlacement {
     pub element_stride: u64,
     pub bytes: u64,
     pub alignment: u64,
+    /// AoSoA distance between corresponding fields in adjacent tiles.
+    /// Zero for AoS and SoA.
+    pub tile_stride: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,6 +78,7 @@ pub struct LayoutPlan {
     allocation_bytes: u64,
     /// Only meaningful for AoS; SoA elements have individual field strides.
     record_stride: Option<u64>,
+    tile_stride: Option<u64>,
     fields: Vec<FieldPlacement>,
 }
 
@@ -84,6 +90,7 @@ pub enum LayoutError {
     BudgetExceeded,
     UnknownField,
     UnknownElement,
+    InvalidTileLanes,
 }
 
 const MAX_FIELDS: usize = 1024;
@@ -123,7 +130,7 @@ pub fn plan_layout(
         .unwrap_or(1);
     let mut placements = Vec::with_capacity(fields.len());
 
-    let (allocation_bytes, record_stride) = match mode {
+    let (allocation_bytes, record_stride, tile_stride) = match mode {
         LayoutMode::Aos => {
             let mut cursor = 0_u64;
             for field in fields {
@@ -134,6 +141,7 @@ pub fn plan_layout(
                     element_stride: 0,
                     bytes: field.bytes(),
                     alignment: field.alignment(),
+                    tile_stride: 0,
                 });
                 cursor = cursor
                     .checked_add(field.bytes())
@@ -146,7 +154,7 @@ pub fn plan_layout(
             let length = stride
                 .checked_mul(capacity)
                 .ok_or(LayoutError::ArithmeticOverflow)?;
-            (length, Some(stride))
+            (length, Some(stride), None)
         }
         LayoutMode::Soa => {
             let mut cursor = 0_u64;
@@ -158,6 +166,7 @@ pub fn plan_layout(
                     element_stride: field.bytes(),
                     bytes: field.bytes(),
                     alignment: field.alignment(),
+                    tile_stride: 0,
                 });
                 let column_bytes = field
                     .bytes()
@@ -167,7 +176,46 @@ pub fn plan_layout(
                     .checked_add(column_bytes)
                     .ok_or(LayoutError::ArithmeticOverflow)?;
             }
-            (align_up(cursor, allocation_alignment)?, None)
+            (align_up(cursor, allocation_alignment)?, None, None)
+        }
+        LayoutMode::AoSoa { lanes } => {
+            if lanes == 0 || lanes > 1024 || !lanes.is_power_of_two() {
+                return Err(LayoutError::InvalidTileLanes);
+            }
+            let lane_count = u64::from(lanes);
+            let mut cursor = 0_u64;
+            for field in fields {
+                cursor = align_up(cursor, field.alignment())?;
+                placements.push(FieldPlacement {
+                    kind: *field,
+                    offset: cursor,
+                    element_stride: field.bytes(),
+                    bytes: field.bytes(),
+                    alignment: field.alignment(),
+                    tile_stride: 0,
+                });
+                let column_bytes = field
+                    .bytes()
+                    .checked_mul(lane_count)
+                    .ok_or(LayoutError::ArithmeticOverflow)?;
+                cursor = cursor
+                    .checked_add(column_bytes)
+                    .ok_or(LayoutError::ArithmeticOverflow)?;
+            }
+            let stride = align_up(cursor, allocation_alignment)?;
+            for placement in &mut placements {
+                placement.tile_stride = stride;
+            }
+            // Use checked ceiling division so a near-u64::MAX capacity cannot
+            // wrap while computing the final partial tile.
+            let rounded = capacity
+                .checked_add(lane_count - 1)
+                .ok_or(LayoutError::ArithmeticOverflow)?;
+            let tile_count = rounded / lane_count;
+            let length = stride
+                .checked_mul(tile_count)
+                .ok_or(LayoutError::ArithmeticOverflow)?;
+            (length, None, Some(stride))
         }
     };
 
@@ -180,6 +228,7 @@ pub fn plan_layout(
         allocation_alignment,
         allocation_bytes,
         record_stride,
+        tile_stride,
         fields: placements,
     })
 }
@@ -205,6 +254,11 @@ impl LayoutPlan {
         self.record_stride
     }
 
+    /// Present only for AoSoA: the byte distance between successive tiles.
+    pub fn tile_stride(&self) -> Option<u64> {
+        self.tile_stride
+    }
+
     pub fn fields(&self) -> &[FieldPlacement] {
         &self.fields
     }
@@ -216,10 +270,28 @@ impl LayoutPlan {
         if element >= self.capacity {
             return Err(LayoutError::UnknownElement);
         }
-        let displacement = placement
-            .element_stride
-            .checked_mul(element)
-            .ok_or(LayoutError::ArithmeticOverflow)?;
+        let displacement = match self.mode {
+            LayoutMode::AoSoa { lanes } => {
+                let lane_count = u64::from(lanes);
+                let tile = element / lane_count;
+                let lane = element % lane_count;
+                let tile_offset = placement
+                    .tile_stride
+                    .checked_mul(tile)
+                    .ok_or(LayoutError::ArithmeticOverflow)?;
+                let lane_offset = placement
+                    .element_stride
+                    .checked_mul(lane)
+                    .ok_or(LayoutError::ArithmeticOverflow)?;
+                tile_offset
+                    .checked_add(lane_offset)
+                    .ok_or(LayoutError::ArithmeticOverflow)?
+            }
+            LayoutMode::Aos | LayoutMode::Soa => placement
+                .element_stride
+                .checked_mul(element)
+                .ok_or(LayoutError::ArithmeticOverflow)?,
+        };
         let offset = placement
             .offset
             .checked_add(displacement)
@@ -309,8 +381,98 @@ mod tests {
     }
 
     #[test]
+    fn aosoa_tiles_keep_lanes_contiguous_and_bound_the_partial_tail() {
+        let plan = plan_layout(
+            &SHAPE,
+            5,
+            LayoutMode::AoSoa { lanes: 4 },
+            AddressWidth::Bits64,
+            96,
+        )
+        .unwrap();
+        assert_eq!(plan.record_stride(), None);
+        assert_eq!(plan.tile_stride(), Some(48));
+        assert_eq!(plan.allocation_alignment(), 8);
+        assert_eq!(plan.allocation_bytes(), 96);
+        assert_eq!(plan.field_offset(0, 0), Ok(0));
+        assert_eq!(plan.field_offset(0, 3), Ok(3));
+        assert_eq!(plan.field_offset(0, 4), Ok(48));
+        assert_eq!(plan.field_offset(1, 0), Ok(8));
+        assert_eq!(plan.field_offset(1, 3), Ok(32));
+        assert_eq!(plan.field_offset(1, 4), Ok(56));
+        assert_eq!(plan.field_offset(2, 0), Ok(40));
+        assert_eq!(plan.field_offset(2, 3), Ok(46));
+        assert_eq!(plan.field_offset(2, 4), Ok(88));
+        for field in 0..SHAPE.len() {
+            let placement = &plan.fields()[field];
+            for element in 0..plan.capacity() {
+                assert_eq!(
+                    plan.field_offset(field, element).unwrap() % placement.alignment,
+                    0
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn aosoa_accepts_canonical_power_of_two_lane_widths() {
+        for lanes in [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024] {
+            let plan = plan_layout(
+                &[ScalarField::U32],
+                5,
+                LayoutMode::AoSoa { lanes },
+                AddressWidth::Bits64,
+                u64::MAX,
+            )
+            .unwrap();
+            assert!(plan.field_offset(0, 4).is_ok());
+            assert_eq!(plan.fields()[0].tile_stride, u64::from(lanes) * 4);
+        }
+    }
+
+    #[test]
+    fn aosoa_rejects_noncanonical_lane_widths_and_checks_tile_overflow() {
+        for lanes in [0, 3, 6, 7, 257, 512 + 1, 1025, 2048] {
+            assert_eq!(
+                plan_layout(
+                    &SHAPE,
+                    5,
+                    LayoutMode::AoSoa { lanes },
+                    AddressWidth::Bits64,
+                    u64::MAX
+                ),
+                Err(LayoutError::InvalidTileLanes)
+            );
+        }
+        assert_eq!(
+            plan_layout(
+                &[ScalarField::U8],
+                u64::MAX,
+                LayoutMode::AoSoa { lanes: 4 },
+                AddressWidth::Bits64,
+                u64::MAX
+            ),
+            Err(LayoutError::ArithmeticOverflow)
+        );
+        let empty = plan_layout(
+            &SHAPE,
+            0,
+            LayoutMode::AoSoa { lanes: 4 },
+            AddressWidth::Bits32,
+            0,
+        )
+        .unwrap();
+        assert_eq!(empty.allocation_bytes(), 0);
+        assert_eq!(empty.field_offset(0, 0), Err(LayoutError::UnknownElement));
+    }
+
+    #[test]
     fn zero_capacity_is_safe_but_yields_no_valid_elements() {
-        for mode in [LayoutMode::Aos, LayoutMode::Soa] {
+        for mode in [
+            LayoutMode::Aos,
+            LayoutMode::Soa,
+            LayoutMode::AoSoa { lanes: 4 },
+        ] {
             let plan = plan_layout(&SHAPE, 0, mode, AddressWidth::Bits32, 0).unwrap();
             assert_eq!(plan.allocation_bytes, 0);
             assert_eq!(plan.field_offset(0, 0), Err(LayoutError::UnknownElement));
@@ -339,7 +501,11 @@ mod tests {
 
     #[test]
     fn checked_arithmetic_and_target_quotas_fail_closed() {
-        for mode in [LayoutMode::Aos, LayoutMode::Soa] {
+        for mode in [
+            LayoutMode::Aos,
+            LayoutMode::Soa,
+            LayoutMode::AoSoa { lanes: 4 },
+        ] {
             assert_eq!(
                 plan_layout(
                     &[ScalarField::U64],
@@ -384,7 +550,11 @@ mod tests {
         ];
         for shape in shapes {
             for capacity in 1..=16 {
-                for mode in [LayoutMode::Aos, LayoutMode::Soa] {
+                for mode in [
+                    LayoutMode::Aos,
+                    LayoutMode::Soa,
+                    LayoutMode::AoSoa { lanes: 4 },
+                ] {
                     let plan =
                         plan_layout(shape, capacity, mode, AddressWidth::Bits32, 4096).unwrap();
                     let mut covered = vec![false; plan.allocation_bytes() as usize];
@@ -429,7 +599,11 @@ mod tests {
     fn canonical_boolean_byte_is_one_wide_and_one_aligned() {
         assert_eq!(ScalarField::Bool.bytes(), 1);
         assert_eq!(ScalarField::Bool.alignment(), 1);
-        for mode in [LayoutMode::Aos, LayoutMode::Soa] {
+        for mode in [
+            LayoutMode::Aos,
+            LayoutMode::Soa,
+            LayoutMode::AoSoa { lanes: 4 },
+        ] {
             let plan = plan_layout(
                 &[ScalarField::I64, ScalarField::Bool, ScalarField::F64],
                 3,
@@ -464,4 +638,52 @@ mod tests {
             LayoutMode::Soa
         );
     }
+}
+
+#[cfg(kani)]
+mod kani_layout_cells {
+    use super::*;
+
+    // Actual planner and offset API. Five rows deliberately exercise a
+    // partial final tile; all field and row selectors are nondeterministic.
+    fn check(mode: LayoutMode) {
+        let shape = [ScalarField::I64, ScalarField::Bool, ScalarField::F64];
+        let width = if kani::any() { AddressWidth::Bits32 } else { AddressWidth::Bits64 };
+        let plan = plan_layout(&shape, 5, mode, width, 160).unwrap();
+        let f: usize = kani::any();
+        let r: u64 = kani::any();
+        let g: usize = kani::any();
+        let s: u64 = kani::any();
+        let first = plan.field_offset(f, r);
+        if f >= shape.len() {
+            assert_eq!(first, Err(LayoutError::UnknownField));
+        } else if r >= 5 {
+            assert_eq!(first, Err(LayoutError::UnknownElement));
+        } else {
+            let a = first.unwrap();
+            let w = shape[f].bytes();
+            assert_eq!(a % shape[f].alignment(), 0);
+            assert!(a.checked_add(w).unwrap() <= plan.allocation_bytes());
+            if g < shape.len() && s < 5 {
+                let b = plan.field_offset(g, s).unwrap();
+                let z = shape[g].bytes();
+                if f == g && r == s {
+                    assert_eq!(a,b);
+                } else {
+                    assert!(a + w <= b || b + z <= a);
+                }
+            }
+        }
+        kani::cover!(f < shape.len() && r < 5 && g < shape.len() && s < 5 && (f != g || r != s));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(12)]
+    fn actual_layout_aos_cells() { check(LayoutMode::Aos); }
+    #[kani::proof]
+    #[kani::unwind(12)]
+    fn actual_layout_soa_cells() { check(LayoutMode::Soa); }
+    #[kani::proof]
+    #[kani::unwind(12)]
+    fn actual_layout_aosoa_cells() { check(LayoutMode::AoSoa { lanes: 4 }); }
 }

@@ -1,0 +1,39 @@
+name: Receipt admission retirement reference
+on:
+  pull_request:
+    paths: ['formal/ReceiptAdmissionRetirementReference.mjs', '.github/workflows/receipt-admission-retirement-reference.yml']
+  push:
+    branches: [main]
+    paths: ['formal/ReceiptAdmissionRetirementReference.mjs', '.github/workflows/receipt-admission-retirement-reference.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute exact bounded admission and retirement reference
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          src=formal/ReceiptAdmissionRetirementReference.mjs
+          test "$(git hash-object "$src")" = "$(git rev-parse "HEAD:$src")"
+          timeout 60 node "$src" | tee "$RUNNER_TEMP/receipt-admission.json"
+          node --input-type=module - "$RUNNER_TEMP/receipt-admission.json" <<'JS'
+          import assert from 'node:assert/strict';
+          import fs from 'node:fs';
+          const r=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
+          assert.deepEqual(r.baseline,{"states":1071,"edges":3733,"stutters":1572,"publishedStates":343,"dead":0});
+          assert.deepEqual(Object.fromEntries(Object.entries(r.mutations).map(([k,v])=>[k,v.violation])),{"late-admit":"admission after retirement","drop-early":"incorrect failure accounting","snapshot-double":"incorrect failure accounting","duplicate-count":"incorrect failure accounting","lost-snapshot":"snapshot lost admitted receipt","early-publish":"publication before completion"});
+          assert.ok(Object.values(r.mutations).every(v=>v.witness.length>1));
+          console.log('RECEIPT_ADMISSION_RETIREMENT_REFERENCE_PASS');
+          JS
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='QUALIFIED_SOURCE_HEAD_TREE %H %T'

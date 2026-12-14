@@ -108,6 +108,8 @@ fn parse_manifest(text: &str) -> Result<(String, String, BTreeMap<String, String
     let mut direct = BTreeMap::new();
     let mut dev_fast = BTreeMap::new();
     let mut saw_dev_fast = false;
+    let mut saw_rust_lints = false;
+    let mut rust_lints = BTreeMap::new();
     let mut bins: Vec<BTreeMap<String, String>> = Vec::new();
     for raw in text.lines() {
         let line = raw.trim();
@@ -126,6 +128,10 @@ fn parse_manifest(text: &str) -> Result<(String, String, BTreeMap<String, String
                 "[profile.dev-fast]" if !saw_dev_fast => {
                     saw_dev_fast = true;
                     "dev-fast"
+                }
+                "[lints.rust]" if !saw_rust_lints => {
+                    saw_rust_lints = true;
+                    "rust-lints"
                 }
                 _ => return Err("unapproved manifest section".into()),
             };
@@ -154,6 +160,14 @@ fn parse_manifest(text: &str) -> Result<(String, String, BTreeMap<String, String
             "dev-fast" => {
                 if dev_fast.insert(key.to_owned(), value.to_owned()).is_some() {
                     return Err("duplicate dev-fast profile field".into());
+                }
+            }
+            "rust-lints" => {
+                if rust_lints
+                    .insert(key.to_owned(), value.to_owned())
+                    .is_some()
+                {
+                    return Err("duplicate Rust lint field".into());
                 }
             }
             "dependencies" => {
@@ -194,6 +208,16 @@ fn parse_manifest(text: &str) -> Result<(String, String, BTreeMap<String, String
         ]);
         if dev_fast != expected {
             return Err("unapproved dev-fast profile".into());
+        }
+    }
+    if saw_rust_lints {
+        let expected = BTreeMap::from([(
+            "unexpected_cfgs".to_owned(),
+            r#"{ level = "warn", check-cfg = ['cfg(kani)', 'cfg(feature, values("loom"))'] }"#
+                .to_owned(),
+        )]);
+        if rust_lints != expected {
+            return Err("unapproved Rust lint declaration".into());
         }
     }
     Ok((
@@ -535,5 +559,75 @@ bench = false
         format!("{canonical}[build-dependencies]\nextra = \"*\"\n"),
     ] {
         assert!(validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{changed}")).is_err());
+    }
+}
+
+#[test]
+fn kani_cfg_registration_is_exact_and_keeps_unknown_cfg_warnings() {
+    let canonical = r#"
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(feature, values("loom"))'] }
+"#;
+    assert_eq!(
+        validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{canonical}")),
+        Ok(3)
+    );
+    for changed in [
+        canonical.replace("warn", "allow"),
+        canonical.replace("cfg(kani)", "cfg(unknown)"),
+        canonical.replace("cfg(kani)", "cfg(any())"),
+        canonical.replace(r#"values("loom")"#, "values(any())"),
+        canonical.replace(r#"values("loom")"#, r#"values("other")"#),
+        canonical.replace(r#", 'cfg(feature, values("loom"))'"#, ""),
+        canonical.replace("unexpected_cfgs", "dead_code"),
+        format!("{canonical}dead_code = \"allow\"\n"),
+        format!("{canonical}{canonical}"),
+        "\n[lints.rust]\n".to_owned(),
+        "\n[lints.clippy]\nall = \"allow\"\n".to_owned(),
+    ] {
+        assert!(validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{changed}")).is_err());
+    }
+}
+
+#[test]
+fn exact_binary_aliases_preserve_lock_policy() {
+    let old = r#"
+[[bin]]
+name = "orescranelift"
+path = "src/main.rs"
+"#;
+    let canonical = r#"
+[[bin]]
+name = "attoc-cranelift"
+path = "src/attoc_cranelift.rs"
+test = false
+bench = false
+"#;
+    let both = format!("{old}{canonical}");
+    assert_eq!(
+        validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{both}")),
+        Ok(3)
+    );
+    assert_eq!(
+        validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{canonical}{old}")),
+        Ok(3)
+    );
+    for bad in [
+        old.to_owned(),
+        canonical.to_owned(),
+        format!("{old}{old}"),
+        format!("{both}{old}"),
+        both.replace("src/attoc_cranelift.rs", "build.rs"),
+        both.replace("attoc-cranelift", "other"),
+        both.replace("test = false", "test = true"),
+        both.replace("bench = false", "bench = true"),
+        both.replace("bench = false", "bench = false\nrequired-features = []"),
+        both.replace("bench = false", "bench = false\nbench = false"),
+        both.replace("[[bin]]", "[bin]"),
+    ] {
+        assert!(
+            validate(FIXTURE_LOCK, &format!("{FIXTURE_MANIFEST}{bad}")).is_err(),
+            "{bad}"
+        );
     }
 }

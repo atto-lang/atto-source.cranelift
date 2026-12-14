@@ -1,0 +1,36 @@
+name: Multi-pool disjoint composition
+on:
+  pull_request:
+    paths:
+      - 'formal/MultiPoolDisjointComposition.smt2'
+      - '.github/workflows/multi-pool-disjoint-composition.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install solver
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+      - name: Verify pointwise proof and negative controls
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/MultiPoolDisjointComposition.smt2)" = 731efc698f443244c3f0c05116d21fcf8421c446
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          timeout 60s z3 -smt2 formal/MultiPoolDisjointComposition.smt2 2> "$RUNNER_TEMP/disjoint.err" | tee "$RUNNER_TEMP/disjoint.out"
+          test ! -s "$RUNNER_TEMP/disjoint.err"
+          { for i in {1..6}; do echo unsat; done; for i in {1..4}; do echo sat; done; } | diff - "$RUNNER_TEMP/disjoint.out"
+          test -z "$(git status --porcelain --untracked-files=all)"

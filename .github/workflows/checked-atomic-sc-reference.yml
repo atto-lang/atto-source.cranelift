@@ -1,0 +1,29 @@
+name: Checked atomic SC reference model
+on:
+  pull_request:
+    paths: ['formal/checked_atomic_refinement.smt2','formal/replay_checked_atomic_refinement.py','docs/checked-atomic-sc-reference.md','.github/workflows/checked-atomic-sc-reference.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact reference and solve full-width obligations
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/checked_atomic_refinement.smt2)" = 6bae04ccafadefbf58a038a30fbefcfb2f6cb0fe
+          test "$(git hash-object formal/replay_checked_atomic_refinement.py)" = 77d5ceb3f011a7c1770bcb58bc0b84fd9d366437
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          python3 formal/replay_checked_atomic_refinement.py
+          python3 -O formal/replay_checked_atomic_refinement.py
+          test -z "$(git status --porcelain --untracked-files=all)"

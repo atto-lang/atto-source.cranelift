@@ -1,0 +1,32 @@
+name: Cranelift external physical socket receipts
+on:
+  pull_request:
+    paths: ['src/select_continuation_fence.rs','src/multi_pool*','verification/external_pipe_receipts.rs','.github/workflows/cranelift-external-pipe-receipts.yml']
+  push:
+    branches: [main]
+    paths: ['src/select_continuation_fence.rs','src/multi_pool*','verification/external_pipe_receipts.rs','.github/workflows/cranelift-external-pipe-receipts.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
+          git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
+          for opt in 0 3; do
+            rustc --edition=2021 -D warnings -C opt-level="$opt" -C overflow-checks=yes 'verification/external_pipe_receipts.rs' -o "$RUNNER_TEMP/socket"
+            timeout 120 "$RUNNER_TEMP/socket" | tee "$RUNNER_TEMP/receipt"
+            grep -Fx 'CRANELIFT_EXTERNAL_SOCKET_PASS cases=128 receipts=256' "$RUNNER_TEMP/receipt"
+          done
+          rustc --edition=2021 --test -C opt-level=2 'src/select_continuation_fence.rs' -o "$RUNNER_TEMP/fence"
+          timeout 120 "$RUNNER_TEMP/fence" --nocapture | tee "$RUNNER_TEMP/fence.log"
+          grep -Fx 'CONTINUATION_FENCE_REFINEMENT traces=100000 transitions=500000' "$RUNNER_TEMP/fence.log"
+          git diff --exit-code HEAD --

@@ -1,0 +1,57 @@
+name: Shared queue and CAS reference proofs
+on:
+  pull_request:
+    paths:
+      - 'formal/bounded-queue-deferred-receipt-v1.*'
+      - 'formal/CheckedAtomicCasRetryRank.smt2'
+      - 'formal/replay_checked_atomic_cas_rank.py'
+      - 'docs/checked-atomic-cas-rank.md'
+      - '.github/workflows/shared-queue-cas-reference.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'formal/bounded-queue-deferred-receipt-v1.*'
+      - 'formal/CheckedAtomicCasRetryRank.smt2'
+      - 'formal/replay_checked_atomic_cas_rank.py'
+      - 'docs/checked-atomic-cas-rank.md'
+      - '.github/workflows/shared-queue-cas-reference.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact model sources
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git hash-object 'formal/bounded-queue-deferred-receipt-v1.mjs')" = 86f0069669a1662f3bbf0b66e636f8e0751d3287
+          test "$(git hash-object 'formal/bounded-queue-deferred-receipt-v1.md')" = 62983a2d1a0dcc72d8b46f3af8199b08e74fcff2
+          test "$(git hash-object 'formal/CheckedAtomicCasRetryRank.smt2')" = f9e89e68e880e733286223dc9cef0bdce5be5107
+          test "$(git hash-object 'formal/replay_checked_atomic_cas_rank.py')" = f5bc1017747f8e45f56643ff34c500ceba98143d
+          test "$(git hash-object 'docs/checked-atomic-cas-rank.md')" = 29067947a6571aa7d1f280fb93c7c5e768557e14
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - name: Verify bounded queue reference and four mutation counterexamples
+        run: |
+          set -euo pipefail
+          node --version
+          timeout 60s node formal/bounded-queue-deferred-receipt-v1.mjs
+      - name: Verify conditional CAS rank and exact solver transcripts
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          python3 formal/replay_checked_atomic_cas_rank.py
+          python3 -O formal/replay_checked_atomic_cas_rank.py
+          test -z "$(git status --porcelain --untracked-files=all)"
+          echo REFERENCE_ONLY_NOT_BACKEND_QUALIFICATION

@@ -1,0 +1,26 @@
+name: Cranelift full-width factory AOT allocation observation
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'Cargo.*'
+      - 'tests/inline-factory/**'
+      - '.github/workflows/inline-factory-full-width.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build actual compiler and execute full-width guest objects
+        run: |
+          set -euo pipefail
+          curl -fsSL https://raw.githubusercontent.com/atto-lang/atto-platform-conformance/96381b9f988c1600763c57a37c2976ab1887ae4f/fixtures/nested-closure-checked-v1/corpus.mjs -o "$RUNNER_TEMP/corpus.mjs"
+          test "$(git hash-object "$RUNNER_TEMP/corpus.mjs")" = 9a3552939b6311287f1754079b0c69117603afa7
+          cargo build --locked --release --bin orescranelift
+          node tests/inline-factory/full-width.mjs target/release/orescranelift "$RUNNER_TEMP/corpus.mjs" g++
+          git diff --exit-code HEAD --

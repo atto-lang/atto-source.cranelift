@@ -773,6 +773,25 @@ fn prepare_ir_inner(
     placement: Option<&crate::frontend::point_placement::Plan>,
     tagged_numeric: bool,
 ) -> Result<(cranelift_codegen::Context, cranelift_module::FuncId), String> {
+    prepare_ir_named(
+        source,
+        module,
+        linkage,
+        unsigned,
+        placement,
+        tagged_numeric,
+        None,
+    )
+}
+fn prepare_ir_named(
+    source: &Program,
+    module: &mut impl Module,
+    linkage: Linkage,
+    unsigned: bool,
+    placement: Option<&crate::frontend::point_placement::Plan>,
+    tagged_numeric: bool,
+    export: Option<&str>,
+) -> Result<(cranelift_codegen::Context, cranelift_module::FuncId), String> {
     // Separate candidate ABI; scalar, unsigned and placement callers cannot
     // enter this lane. No source admission or public host API is added here.
     if tagged_numeric
@@ -805,7 +824,7 @@ fn prepare_ir_inner(
             } else if unsigned {
                 "atto_u64_scalar_entry"
             } else {
-                "oreslang_scalar_entry"
+                export.unwrap_or("oreslang_scalar_entry")
             },
             linkage,
             &sig,
@@ -1161,6 +1180,18 @@ pub(crate) fn emit_unsigned_object(
 }
 
 fn emit_scalar_object(source: &Program, unsigned: bool) -> Result<Vec<u8>, String> {
+    emit_scalar_object_named(source, unsigned, None)
+}
+
+/// Only the trusted namespace provider adapter supplies a qualified export.
+pub(crate) fn emit_qualified_provider(source: &Program, export: &str) -> Result<Vec<u8>, String> {
+    emit_scalar_object_named(source, false, Some(export))
+}
+fn emit_scalar_object_named(
+    source: &Program,
+    unsigned: bool,
+    export: Option<&str>,
+) -> Result<Vec<u8>, String> {
     let mut flags = settings::builder();
     flags.set("is_pic", "true").map_err(|e| e.to_string())?;
     let isa = cranelift_native::builder()
@@ -1170,7 +1201,15 @@ fn emit_scalar_object(source: &Program, unsigned: bool) -> Result<Vec<u8>, Strin
     let builder = ObjectBuilder::new(isa, "atto_scalar", default_libcall_names())
         .map_err(|e| e.to_string())?;
     let mut module = ObjectModule::new(builder);
-    let (mut ctx, id) = prepare_ir(source, &mut module, Linkage::Export, unsigned)?;
+    let (mut ctx, id) = prepare_ir_named(
+        source,
+        &mut module,
+        Linkage::Export,
+        unsigned,
+        None,
+        false,
+        export,
+    )?;
     module
         .define_function(id, &mut ctx)
         .map_err(|e| e.to_string())?;
@@ -1232,6 +1271,8 @@ impl Compiled {
             Err("E_REFINEMENT_VIOLATION".into())
         } else if status == 8 {
             Err("E_I32_OVERFLOW".into())
+        } else if status == 9 {
+            Err("E_SHIFT_DISTANCE".into())
         } else {
             Err("invalid generated native status".into())
         }

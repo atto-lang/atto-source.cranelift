@@ -1,0 +1,23 @@
+name: Actual pool slot permutation
+on:
+  pull_request:
+    paths: ['verification/pool-slot-permutation-v1.rs', 'src/multi_pool_reservation_ledger_v1.rs', '.github/workflows/pool-slot-permutation.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  actual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Run actual ledger permutation histories
+        run: |
+          set -euo pipefail
+          test "$(git hash-object verification/pool-slot-permutation-v1.rs)" = f778991cc0d018e85781ceba7d13daafffd62786
+          test "$(git hash-object src/multi_pool_reservation_ledger_v1.rs)" = a57a14ed2c62367a42e0859fe8b2b26d534680a8
+          rustc --edition=2021 -C overflow-checks=yes -D warnings verification/pool-slot-permutation-v1.rs -o "$RUNNER_TEMP/pool-slots"
+          "$RUNNER_TEMP/pool-slots"

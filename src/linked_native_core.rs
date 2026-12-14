@@ -1,5 +1,5 @@
 // Shared checked per-function Cranelift IR construction.
-use crate::functional_pipelines::{Fn as ScalarFn, NAMED_STAGE, Raw, ScalarType};
+use crate::functional_pipelines::{Fn as ScalarFn, NAMED_STAGE, Raw, ScalarType, ShiftOp, OVERFLOW_REGION};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::instructions::BlockArg;
 use cranelift_codegen::ir::{AbiParam, Block, FuncRef, InstBuilder, MemFlagsData, Value, types};
@@ -7,11 +7,11 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{FuncId, Module};
 use std::collections::HashMap;
 
-const MAX_FUNCTIONS: usize = 16;
+const MAX_FUNCTIONS: usize = crate::functional_pipelines::LINKED_MAX_FUNCTIONS;
 const MAX_CALL_DEPTH: usize = 16;
 const MAX_EXPR_DEPTH: usize = 32;
 const MAX_EXPR_NODES: usize = 4096;
-const MAX_LOCALS: usize = 4;
+const MAX_LOCALS: usize = crate::functional_pipelines::FUNCTION_LOCAL_LIMIT;
 const NAMED_DEPTH: &str = "$named_depth";
 const MAX_NAMED_EDGES: i64 = 1024;
 
@@ -41,7 +41,7 @@ fn named_reduction(name: &str, args: &[Raw]) -> Result<Option<Raw>, String> {
 
 // Shared checker/emitter slot plan. Keep operands in lexical order.
 fn bind_actuals<'a>(args: &'a [Raw], formals: &[String]) -> Result<Vec<(&'a Raw, usize)>, String> {
-    if args.len() != formals.len() || args.len() > 8 {
+    if args.len() != formals.len() || args.len() > 16 {
         return Err("E_LINK_CALL_ARITY_OR_ENTRY".into());
     }
     let mut occupied = vec![false; formals.len()];
@@ -136,7 +136,7 @@ fn inspect_expression(
             .get(name)
             .copied()
             .ok_or_else(|| "E_LINK_UNBOUND_IDENTIFIER".into()),
-        Raw::Add(a, b) | Raw::Sub(a, b) | Raw::Mul(a, b) | Raw::Div(a, b) | Raw::BitAnd(a, b) => {
+        Raw::Add(a, b) | Raw::Sub(a, b) | Raw::Mul(a, b) | Raw::Div(a, b) | Raw::BitAnd(a, b) | Raw::Shift(_, a, b) => {
             if child(a)? != Int || child(b)? != Int {
                 return Err("E_LINK_INTEGER_OPERANDS".into());
             }
@@ -180,6 +180,31 @@ fn inspect_expression(
             Ok(y)
         }
         Raw::Call(target, args) => {
+            if target == OVERFLOW_REGION {
+                if depth != 0 || !matches!(args.as_slice(), [_, Raw::Literal(_)]) {
+                    return Err("E_LINK_OVERFLOW_REGION_SHAPE".into());
+                }
+                if child(&args[0])? != Int {
+                    return Err("E_LINK_OVERFLOW_REGION_TYPE".into());
+                }
+                return Ok(Int);
+            }
+            // Match the reserved integer intrinsic lowering exactly. Check
+            // operands in source order and keep ordinary expression budgets.
+            if matches!(target.as_str(), "Integer.rem" | "Integer.mod" | "Integer.bitXor") {
+                if scope.contains_key(target) || functions.contains_key(target) {
+                    return Err("E_INTEGER_INTRINSIC_SHADOW".into());
+                }
+                if args.len() != 2 {
+                    return Err("E_INTEGER_INTRINSIC_ARITY".into());
+                }
+                for arg in args {
+                    if child(arg)? != Int {
+                        return Err("E_LINK_INTEGER_OPERANDS".into());
+                    }
+                }
+                return Ok(Int);
+            }
             // Non-callable lexical names must not fall through to an ordinary
             // declaration or the intrinsic solely because the spelling matches.
             if matches!(target.as_str(), "And" | "Or" | "Xor") && scope.contains_key(target) {
@@ -309,6 +334,11 @@ fn validate_named_graph(program: &[ScalarFn]) -> Result<bool, String> {
 
 // Keep the typed dependency inventory from the same validation pass.
 pub(crate) fn validate_direct_calls(program: &[ScalarFn]) -> Result<Vec<Vec<String>>, String> {
+    validate_direct_calls_with_entry(program, false, crate::functional_pipelines::LINKED_MAX_ARITY)
+}
+
+fn validate_direct_calls_with_entry(program: &[ScalarFn], object_entry: bool, cap: usize) -> Result<Vec<Vec<String>>, String> {
+    if cap > 16 { return Err("E_LINK_FUNCTION_ARITY_OR_LOCAL_BUDGET".into()); }
     if program.is_empty() || program.len() > MAX_FUNCTIONS {
         return Err("E_LINK_FUNCTION_BUDGET".into());
     }
@@ -319,7 +349,7 @@ pub(crate) fn validate_direct_calls(program: &[ScalarFn]) -> Result<Vec<Vec<Stri
             return Err("E_LINK_DUP_FUNCTION".into());
         }
         if func.params.len() != func.param_types.len()
-            || func.params.len() > crate::functional_pipelines::LINKED_MAX_ARITY
+            || func.params.len() > cap
             || func.locals.len() > MAX_LOCALS
         {
             return Err("E_LINK_FUNCTION_ARITY_OR_LOCAL_BUDGET".into());
@@ -329,7 +359,10 @@ pub(crate) fn validate_direct_calls(program: &[ScalarFn]) -> Result<Vec<Vec<Stri
     if program[*main].return_type != ScalarType::Int {
         return Err("E_LINK_MAIN_TYPE".into());
     }
-    if !program[*main].params.is_empty() {
+    let entry = &program[*main];
+    if !entry.params.is_empty()
+        && (!object_entry || entry.params.len() > 4 || entry.param_types.iter().any(|t| *t != ScalarType::Int))
+    {
         return Err("E_LINK_MAIN_ARITY".into());
     }
     let mut edges = Vec::with_capacity(program.len());
@@ -343,6 +376,9 @@ pub(crate) fn validate_direct_calls(program: &[ScalarFn]) -> Result<Vec<Vec<Stri
         }
         let mut dependencies = Vec::new();
         for (name, init) in &func.locals {
+            if matches!(init, Raw::Call(name, _) if name == OVERFLOW_REGION) {
+                return Err("E_LINK_OVERFLOW_REGION_SCOPE".into());
+            }
             let ty = inspect_expression(
                 init,
                 &scope,
@@ -431,6 +467,22 @@ fn emit_expr(
             let v = emit_expr(inner, builder, scope, refs, failure, depth + 1)?;
             let flag = builder.ins().icmp_imm_s(IntCC::Equal, v, 0);
             Ok(builder.ins().uextend(types::I64, flag))
+        }
+        Raw::Shift(op, a, b) => {
+            let lhs = emit_expr(a, builder, scope, refs, failure, depth + 1)?;
+            let rhs = emit_expr(b, builder, scope, refs, failure, depth + 1)?;
+            // Reject negative and oversized counts before any masked shift.
+            let invalid = builder.ins().icmp_imm_s(IntCC::UnsignedGreaterThanOrEqual, rhs, 64);
+            let status = builder.ins().iconst(types::I32, 9);
+            let valid = builder.create_block();
+            builder.ins().brif(invalid, failure, &[BlockArg::Value(status)], valid, &[]);
+            builder.switch_to_block(valid);
+            builder.seal_block(valid);
+            Ok(match op {
+                ShiftOp::Left => builder.ins().ishl(lhs, rhs),
+                ShiftOp::LogicalRight => builder.ins().ushr(lhs, rhs),
+                ShiftOp::ArithmeticRight => builder.ins().sshr(lhs, rhs),
+            })
         }
         Raw::BitAnd(a, b) => {
             let lhs = emit_expr(a, builder, scope, refs, failure, depth + 1)?;
@@ -539,6 +591,88 @@ fn emit_expr(
             Ok(value)
         }
         Raw::Call(name, arguments) => {
+            if name == OVERFLOW_REGION {
+                let [protected, Raw::Literal(fallback)] = arguments.as_slice() else {
+                    return Err("E_LINK_OVERFLOW_REGION_SHAPE".into());
+                };
+                if depth != 0 { return Err("E_LINK_OVERFLOW_REGION_SCOPE".into()); }
+                let local_failure = builder.create_block();
+                builder.append_block_param(local_failure, types::I32);
+                let recovered = builder.create_block();
+                let merge = builder.create_block();
+                builder.append_block_param(merge, types::I64);
+                let result = emit_expr(protected, builder, scope, refs, local_failure, depth + 1)?;
+                builder.ins().jump(merge, &[BlockArg::Value(result)]);
+                builder.switch_to_block(local_failure);
+                builder.seal_block(local_failure);
+                let status = builder.block_params(local_failure)[0];
+                let overflow = builder.ins().icmp_imm_s(IntCC::Equal, status, 1);
+                builder.ins().brif(overflow, recovered, &[], failure, &[BlockArg::Value(status)]);
+                builder.switch_to_block(recovered);
+                builder.seal_block(recovered);
+                let value = builder.ins().iconst(types::I64, *fallback);
+                builder.ins().jump(merge, &[BlockArg::Value(value)]);
+                builder.switch_to_block(merge);
+                builder.seal_block(merge);
+                return Ok(builder.block_params(merge)[0]);
+            }
+            if name == "Integer.bitXor" {
+                if arguments.len() != 2 {
+                    return Err("E_INTEGER_INTRINSIC_ARITY".into());
+                }
+                // Total on i64: no failure edge. Operands in source order.
+                let lhs =
+                    emit_expr(&arguments[0], builder, scope, refs, failure, depth + 1)?;
+                let rhs =
+                    emit_expr(&arguments[1], builder, scope, refs, failure, depth + 1)?;
+                return Ok(builder.ins().bxor(lhs, rhs));
+            }
+            if matches!(name.as_str(), "Integer.rem" | "Integer.mod") {
+                if arguments.len() != 2 {
+                    return Err("E_INTEGER_INTRINSIC_ARITY".into());
+                }
+                let lhs =
+                    emit_expr(&arguments[0], builder, scope, refs, failure, depth + 1)?;
+                let rhs =
+                    emit_expr(&arguments[1], builder, scope, refs, failure, depth + 1)?;
+                let zero_divisor = builder.ins().icmp_imm_s(IntCC::Equal, rhs, 0);
+                let status = builder.ins().iconst(types::I32, 2);
+                let nonzero = builder.create_block();
+                builder
+                    .ins()
+                    .brif(zero_divisor, failure, &[BlockArg::Value(status)], nonzero, &[]);
+                builder.switch_to_block(nonzero);
+                builder.seal_block(nonzero);
+                let minimum = builder.ins().icmp_imm_s(IntCC::Equal, lhs, i64::MIN);
+                let minus_one = builder.ins().icmp_imm_s(IntCC::Equal, rhs, -1);
+                let overflow = builder.ins().band(minimum, minus_one);
+                let zero_value = builder.ins().iconst(types::I64, 0);
+                let safe = builder.create_block();
+                let merge = builder.create_block();
+                builder.append_block_param(merge, types::I64);
+                builder
+                    .ins()
+                    .brif(overflow, merge, &[BlockArg::Value(zero_value)], safe, &[]);
+                builder.switch_to_block(safe);
+                builder.seal_block(safe);
+                let remainder = builder.ins().srem(lhs, rhs);
+                let value = if name == "Integer.rem" {
+                    remainder
+                } else {
+                    let negative =
+                        builder.ins().icmp_imm_s(IntCC::SignedLessThan, remainder, 0);
+                    let rhs_positive =
+                        builder.ins().icmp_imm_s(IntCC::SignedGreaterThan, rhs, 0);
+                    let add_rhs = builder.ins().iadd(remainder, rhs);
+                    let sub_rhs = builder.ins().isub(remainder, rhs);
+                    let adjusted = builder.ins().select(rhs_positive, add_rhs, sub_rhs);
+                    builder.ins().select(negative, adjusted, remainder)
+                };
+                builder.ins().jump(merge, &[BlockArg::Value(value)]);
+                builder.switch_to_block(merge);
+                builder.seal_block(merge);
+                return Ok(builder.block_params(merge)[0]);
+            }
             if matches!(name.as_str(), "And" | "Or" | "Xor") && scope.contains_key(name) {
                 return Err("E_LINK_BOOLEAN_SHADOW".into());
             }

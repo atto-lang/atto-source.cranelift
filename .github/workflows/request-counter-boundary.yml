@@ -1,0 +1,42 @@
+name: Request counter boundary reference (host only)
+on:
+  pull_request:
+    paths:
+      - 'verification/request-counter-boundary.rs'
+      - '.github/workflows/request-counter-boundary.yml'
+      - 'verification/request-domain-counter-bv64.smt2'
+  push:
+    branches: [main]
+    paths:
+      - 'verification/request-counter-boundary.rs'
+      - '.github/workflows/request-counter-boundary.yml'
+      - 'verification/request-domain-counter-bv64.smt2'
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Execute exact source reference
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object verification/request-counter-boundary.rs)" = c79156ce6d2a8a4bc900c8733bdf55ba0e64255f
+          rustc --edition=2021 -D warnings -C opt-level=2 -C overflow-checks=yes verification/request-counter-boundary.rs -o "$RUNNER_TEMP/counter"
+          "$RUNNER_TEMP/counter"
+      - name: Replay shared BV64 proof
+        run: |
+          set -euo pipefail
+          test "$(git hash-object verification/request-domain-counter-bv64.smt2)" = f726e95c74f877bf6517cae3882e36a18e553971
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends z3
+          timeout 30s z3 -smt2 verification/request-domain-counter-bv64.smt2 > "$RUNNER_TEMP/proof"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat sat sat sat sat | diff - "$RUNNER_TEMP/proof"
+          cat "$RUNNER_TEMP/proof"

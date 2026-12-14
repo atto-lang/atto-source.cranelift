@@ -80,10 +80,7 @@ impl<'a> Reader<'a> {
             return Err(deny("expression depth"));
         }
         let mut lhs = self.atom(depth)?;
-        loop {
-            let Token::Punct(op) = self.p.current else {
-                break;
-            };
+        while let Token::Punct(op) = self.p.current {
             let precedence = match op {
                 b'+' | b'-' => 1,
                 b'*' => 2,

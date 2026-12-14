@@ -171,7 +171,9 @@ fn scoped_settlement_shards_execute_all_shared_cases_and_mutations() {
         .unwrap_or_else(|| main.strip_suffix("  return 42;\n}").unwrap());
     let lines: Vec<_> = cases.lines().collect();
     assert_eq!(lines.len(), 32 * 3);
-    let cases: Vec<_> = lines.chunks_exact(3).collect();
+    let (triples, remainder) = lines.as_chunks::<3>();
+    assert!(remainder.is_empty());
+    let cases: Vec<&[&str]> = triples.iter().map(|case| case.as_slice()).collect();
     for (i, case) in cases.iter().enumerate() {
         assert!(case[0].starts_with("  if (settlement("));
         assert_eq!(case[1], format!("    return {};", i + 1));

@@ -21,7 +21,7 @@ function checkTrace(capacity, events) {
   };
   require(positive(capacity) && Array.isArray(events), "invalid trace envelope");
   for (const e of events) {
-    require(e && Object.hasOwn(fields,e.op) && id(e.receipt), "invalid event");
+    require(e && typeof e.op === "string" && Object.hasOwn(fields,e.op) && id(e.receipt), "invalid event");
     const keys = ["op","receipt",...fields[e.op]];
     require(Object.keys(e).length === keys.length && keys.every(k => Object.hasOwn(e,k)), "event schema mismatch");
     if (e.op === "reserve") {
@@ -122,9 +122,10 @@ function selfTest() {
     duplicate_pin:[...good.slice(0,5),pin,...good.slice(5)],
     unknown_field:good.map((x,i)=>i===0?{...x,extra:1}:x),
     unknown_event:[...good,e("unrecognized")],
+    array_operation:[...good.slice(0,1),e(["publish"]),...good.slice(1)],
     release_end_early:[...good.slice(0,-3),end,free,settle]
   };
-  const expected={"early_refund":"premature settlement","missing_unpin":"release before quiescence","missing_retire":"release before quiescence","missing_free":"physical backing still owned","stale_claim":"claim denied","wrong_carrier":"execution retirement denied","duplicate_settle":"unknown or settled receipt","duplicate_free":"invalid physical free","incomplete":"incomplete lifecycle","claim_after_close":"claim denied","overlapping_incarnation":"incarnation overlap or replay","stale_incarnation":"incarnation overlap or replay","peer_early_admission":"reservation denied","duplicate_unpin":"invalid pin retirement","duplicate_pin":"pin denied","unknown_field":"event schema mismatch","unknown_event":"invalid event","release_end_early":"physical backing still owned","empty_trace":"incomplete lifecycle"};
+  const expected={"early_refund":"premature settlement","missing_unpin":"release before quiescence","missing_retire":"release before quiescence","missing_free":"physical backing still owned","stale_claim":"claim denied","wrong_carrier":"execution retirement denied","duplicate_settle":"unknown or settled receipt","duplicate_free":"invalid physical free","incomplete":"incomplete lifecycle","claim_after_close":"claim denied","overlapping_incarnation":"incarnation overlap or replay","stale_incarnation":"incarnation overlap or replay","peer_early_admission":"reservation denied","duplicate_unpin":"invalid pin retirement","duplicate_pin":"pin denied","unknown_field":"event schema mismatch","unknown_event":"invalid event","release_end_early":"physical backing still owned","empty_trace":"incomplete lifecycle","array_operation":"invalid event"};
   const detected={};
   for(const [name,t] of Object.entries(mutations)) {
     try {checkTrace(name==="overlapping_incarnation"?3:2,t);}
@@ -135,15 +136,43 @@ function selfTest() {
   // Each reserves one unit; both may overlap under capacity two.
   const a=[reserve("a",1,1,"a"),part,close("rollback"),begin,free,end,settle].map(x=>({...x,receipt:"a"}));
   const b=a.map(x=>({...x,receipt:"b",...(x.op==="reserve"?{actor:"b"}:{})}));
-  let interleavings=0;
+  let interleavings=0, capacityOneAccepted=0, capacityOneRejected=0,
+    orderedGenerationAccepted=0, orderedGenerationRejected=0;
+  function expectOutcome(capacity, trace, expectedError) {
+    let actual=null;
+    try { checkTrace(capacity,trace); }
+    catch (err) { actual=err.message; }
+    if(actual!==expectedError) throw new Error("schedule oracle mismatch: "+JSON.stringify({capacity,expectedError,actual,trace}));
+    return actual===null;
+  }
   function shuffle(i,j,t) {
-    if(i===a.length&&j===b.length){checkTrace(2,t);interleavings++;return;}
+    if(i===a.length&&j===b.length){
+      checkTrace(2,t);interleavings++;
+      // Independent position-based oracle: a unit stays charged from reserve
+      // through settle, so capacity one admits exactly non-overlapping intervals.
+      const at=(receipt,op)=>t.findIndex(x=>x.receipt===receipt&&x.op===op);
+      const ar=at("a","reserve"), as=at("a","settle"),
+        br=at("b","reserve"), bs=at("b","settle");
+      const disjoint=as<br||bs<ar;
+      if(expectOutcome(1,t,disjoint?null:"reservation denied"))capacityOneAccepted++;
+      else capacityOneRejected++;
+      // Same actor, generations 1 then 2: only a fully settled generation 1
+      // followed by generation 2 is legal, irrespective of available capacity.
+      const sameActor=t.map(x=>x.op==="reserve"&&x.receipt==="b"?{...x,actor:"a",generation:2}:x);
+      if(expectOutcome(2,sameActor,as<br?null:"incarnation overlap or replay"))orderedGenerationAccepted++;
+      else orderedGenerationRejected++;
+      return;
+    }
     if(i<a.length)shuffle(i+1,j,[...t,a[i]]);
     if(j<b.length)shuffle(i,j+1,[...t,b[j]]);
   }
   shuffle(0,0,[]);
   if(interleavings!==3432)throw new Error("interleaving coverage drift");
-  return {positive:positives.length,interleavings,mutations:Object.keys(detected).length,detected};
+  if(capacityOneAccepted!==2||capacityOneRejected!==3430||
+      orderedGenerationAccepted!==1||orderedGenerationRejected!==3431)
+    throw new Error("negative schedule coverage drift");
+  return {positive:positives.length,interleavings,mutations:Object.keys(detected).length,detected,
+    capacityOneAccepted,capacityOneRejected,orderedGenerationAccepted,orderedGenerationRejected};
 }
 if (process.argv.length === 3 && process.argv[2] === "--self-test") {
   console.log(JSON.stringify(selfTest()));
