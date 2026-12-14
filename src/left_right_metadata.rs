@@ -33,6 +33,10 @@ pub enum Step { Idle, Waiting, Repaired, Busy }
 /// Pending means more scan work remains (including a zero budget).
 #[derive(Debug, PartialEq, Eq)]
 pub enum BudgetStep { Idle, Waiting, Pending, Repaired, Busy }
+/// Distinguish retryable admission contention from permanent slot denial.
+/// A failed CAS is Busy even if a later retry would observe exhaustion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadError { InvalidSlot, Busy, Exhausted }
 struct Guard<'a>(&'a AtomicBool);
 impl Drop for Guard<'_> { fn drop(&mut self) { self.0.store(false, SeqCst); } }
 
@@ -66,15 +70,21 @@ impl<const S: usize> Store<S> {
         Some(Guard(&self.gate))
     }
     pub fn read(&self, id: usize) -> Option<Snapshot> {
-        let slot = self.tickets.get(id)?;
+        self.try_read_detailed(id).ok()
+    }
+    /// Read a detached value. An odd ticket is owned by the physical reader;
+    /// a caller must never clear it on cancellation or migration.
+    pub fn try_read_detailed(&self, id: usize) -> Result<Snapshot,ReadError> {
+        let slot = self.tickets.get(id).ok_or(ReadError::InvalidSlot)?;
         let t = slot.load(SeqCst);
-        if t & 1 != 0 || t >= u64::MAX - 1 { return None; }
-        slot.compare_exchange(t, t+1, SeqCst, SeqCst).ok()?;
+        if t & 1 != 0 { return Err(ReadError::Busy); }
+        if t >= u64::MAX - 1 { return Err(ReadError::Exhausted); }
+        slot.compare_exchange(t, t+1, SeqCst, SeqCst).map_err(|_|ReadError::Busy)?;
         let a = self.active.load(SeqCst);
         let r = self.cells[a][0].load(SeqCst);
         let table = std::array::from_fn(|i| (self.cells[a][1+2*i].load(SeqCst),self.cells[a][2+2*i].load(SeqCst)));
         slot.store(t+2, SeqCst);
-        Some(Snapshot { owner: self.owner.clone(), revision: r, table })
+        Ok(Snapshot { owner: self.owner.clone(), revision: r, table })
     }
     pub fn publish(&self, token: &Snapshot, table: Table) -> Publish {
         if !Arc::ptr_eq(&self.owner, &token.owner) { return Publish::Foreign; }
@@ -196,5 +206,74 @@ mod budget_tests {
         drop(g);
         assert_eq!(s.step(),Step::Repaired);
         assert_eq!(s.step(),Step::Idle);
+    }
+}
+
+#[cfg(test)]
+mod admission_tests {
+    use super::*;
+    use std::thread;
+    fn value(n:u64)->Table {[(1,n),(2,!n),(0,0),(0,0)]}
+    #[test]
+    fn detailed_denial_does_not_change_ticket() {
+        let s=Store::<2>::new(0,value(0)).unwrap();
+        assert!(matches!(s.try_read_detailed(2),Err(ReadError::InvalidSlot)));
+        s.tickets[0].store(1,SeqCst);
+        assert!(matches!(s.try_read_detailed(0),Err(ReadError::Busy)));
+        assert_eq!(s.tickets[0].load(SeqCst),1);
+        s.tickets[0].store(u64::MAX-3,SeqCst);
+        let saved=s.try_read_detailed(0).unwrap();
+        assert!(matches!(s.try_read_detailed(0),Err(ReadError::Exhausted)));
+        assert_eq!(s.tickets[0].load(SeqCst),u64::MAX-1);
+        assert!(s.read(0).is_none());
+        assert_eq!(s.publish(&saved,value(1)),Publish::Published);
+        assert_eq!(s.step(),Step::Repaired);
+        assert_eq!(saved.table(),value(0));
+        assert_eq!(s.read(1).unwrap().table(),value(1));
+    }
+    #[test]
+    fn concurrent_same_slot_readers_and_budgeted_helper() {
+        let s=Store::<3>::new(0,value(0)).unwrap();
+        let done=AtomicBool::new(false);
+        let ready=AtomicUsize::new(0);
+        const COUNT:u64=10000;
+        thread::scope(|scope|{
+            for id in [0,0,1] {
+                let (s,done,ready)=(&s,&done,&ready);
+                scope.spawn(move||{
+                    ready.fetch_add(1,SeqCst);
+                    let mut last=0;
+                    while !done.load(SeqCst) {
+                        match s.try_read_detailed(id) {
+                            Ok(v)=>{assert!(v.revision()>=last);last=v.revision();assert_eq!(v.table(),value(last));}
+                            Err(ReadError::Busy)=>thread::yield_now(),
+                            Err(e)=>panic!("unexpected read denial: {:?}",e),
+                        }
+                    }
+                });
+            }
+            let (sr,dr,rr)=(&s,&done,&ready);
+            scope.spawn(move||{
+                rr.fetch_add(1,SeqCst);
+                while !dr.load(SeqCst){sr.step_budgeted(1);thread::yield_now();}
+            });
+            while ready.load(SeqCst)!=4{thread::yield_now();}
+            for n in 1..=COUNT{
+                let token=s.try_read_detailed(2).unwrap();
+                assert_eq!(token.revision(),n-1);
+                loop {
+                    match s.publish(&token,value(n)) {
+                        Publish::Published=>break,
+                        Publish::Busy|Publish::RepairPending=>{s.step_budgeted(1);thread::yield_now();}
+                        e=>panic!("unexpected publish denial: {:?}",e),
+                    }
+                }
+            }
+            done.store(true,SeqCst);
+        });
+        assert!(matches!(s.step(),Step::Idle|Step::Repaired));
+        let end=s.try_read_detailed(2).unwrap();
+        assert_eq!(end.revision(),COUNT);assert_eq!(end.table(),value(COUNT));
+        println!("READ_ADMISSION_HELPER_PASS publications=10000");
     }
 }
