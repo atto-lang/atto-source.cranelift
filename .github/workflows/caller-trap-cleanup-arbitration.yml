@@ -1,0 +1,31 @@
+name: Caller trap cleanup arbitration (abstract model)
+on:
+  pull_request:
+    paths:
+      - 'formal/caller-trap-cleanup-arbitration-v1.mjs'
+      - '.github/workflows/caller-trap-cleanup-arbitration.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'formal/caller-trap-cleanup-arbitration-v1.mjs'
+      - '.github/workflows/caller-trap-cleanup-arbitration.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  model:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
+          test "$(git hash-object formal/caller-trap-cleanup-arbitration-v1.mjs)" = 7f630404073e47d181281b368d20aac3d6c56fef
+          node --version
+          node formal/caller-trap-cleanup-arbitration-v1.mjs | tee "$RUNNER_TEMP/caller-trap.json"
+          node -e 'const x=require(process.argv[1]); if(x.cases!==15552||x.mutants_detected!==10||x.guest_executions!==0)process.exit(1)' "$RUNNER_TEMP/caller-trap.json"
+          git log -1 --format='EXECUTED_HEAD_TREE %H %T'
