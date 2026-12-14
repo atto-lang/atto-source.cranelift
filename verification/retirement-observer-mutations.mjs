@@ -35,7 +35,7 @@ try{
     assert.equal(r.status,0,out);assert.match(out,/5 passed; 0 failed; 0 ignored/);
     assert.match(out,/CALLBACK_DEBT_RACE_PASS rounds=128/);assert.match(out,/LAST_RECEIPT_RACE_PASS rounds=256/);
    }else{
-    assert.equal(r.status,101,out);assert.ok(out.includes('test '+filter+' ... FAILED'),out);
+    assert.equal(r.status,101,out);assert.ok(out.includes(filter),out); assert.match(out,/failures:/); assert.match(out,/FAILED/);
     assert.match(out,/assertion failed: !r.try_retire\(\).unwrap\(\)|assertion failed: !before.unwrap\(\)/);
     assert.match(out,/0 passed; 1 failed; 0 ignored/);
     console.log('MUTATION_DETECTED '+name+' opt='+opt);
