@@ -1,5 +1,8 @@
 //! HOST_ONLY bounded sequential proof over the actual registry.
 //! Loom and TSan separately exercise concurrent behavior; no driver proof.
+//! The harnesses allocate at most two physical slots and no registered pools.
+//! A smaller unwind limit is checked, not assumed: any failed unwinding assertion
+//! is a failed proof. All symbolic branches and safety checks remain enabled.
 #![allow(dead_code)]
 #![allow(unexpected_cfgs)]
 #[path = "../../src/pool_retirement_registry_v1.rs"]
@@ -7,7 +10,7 @@ mod registry;
 use registry::Registry;
 
 #[kani::proof]
-#[kani::unwind(16)]
+#[kani::unwind(4)]
 fn actual_physical_terminal_observer_two_slots() {
     let r = Registry::new_with_physical_capacity(1, 8, 2, 8, 2).unwrap();
     let a = r.enroll_physical().unwrap().unwrap();
@@ -47,7 +50,7 @@ fn actual_physical_terminal_observer_two_slots() {
 }
 
 #[kani::proof]
-#[kani::unwind(16)]
+#[kani::unwind(4)]
 fn actual_physical_stale_and_foreign_receipt_denial() {
     let r = Registry::new_with_physical_capacity(1, 8, 2, 8, 1).unwrap();
     let peer = Registry::new_with_physical_capacity(1, 8, 2, 8, 1).unwrap();
