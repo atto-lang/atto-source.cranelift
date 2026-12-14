@@ -325,3 +325,53 @@ fn held_stream_selection(){
         g.revoke().unwrap();assert!(g.quiescent());
     }
 }
+
+#[test]
+fn held_select_two_descriptor_loser_retirement(){
+    use stdin_descriptor_broker::{StdinStreamContinuation as G,ResumeRead};
+    for outcome in 0..4 { for retire_first in [false,true] {
+        let mut winner=G::new(8,16).unwrap();
+        let mut loser=G::new(8,16).unwrap();
+        let wl=winner.open().unwrap();let ll=loser.open().unwrap();
+        let w=winner.reserve_next(wl).unwrap();let old=loser.reserve_next(ll).unwrap();
+        let wp=ticket(winner.drive().unwrap());let lp=ticket(loser.drive().unwrap());
+        assert_eq!(loser.complete_chunk(wp,Ok(None)),Err(Error::StalePhysical));
+        assert_eq!(winner.dispatch(old),ResumeRead::Stale);
+        assert!(winner.retire(w));
+        winner.complete_chunk(wp,Ok(Some(b"winner\n"))).unwrap();
+        assert_eq!(winner.drive(),Ok(Drive::Published));
+        assert_eq!(winner.dispatch(w),ResumeRead::Ready(Ok(Read::Record("winner".into()))));
+        assert!(loser.abandon(old));assert_eq!(loser.dispatch(old),ResumeRead::Stale);
+        assert_eq!(loser.reserve_next(ll),Err(Error::ReadBusy));
+        let bytes=match outcome{0=>Ok(Some(&b"x\n"[..])),1=>Ok(None),2=>Err(()),_=>Ok(Some(&b"\xff\n"[..]))};
+        let next=if retire_first {
+            assert!(loser.retire(old));
+            let n=loser.reserve_next(ll).unwrap();
+            assert_eq!(loser.drive(),Ok(Drive::Idle));
+            loser.complete_chunk(lp,bytes).unwrap();n
+        }else{
+            loser.complete_chunk(lp,bytes).unwrap();
+            assert_eq!(loser.drive(),Ok(Drive::Idle));
+            assert_eq!(loser.reserve_next(ll),Err(Error::ReadBusy));
+            assert!(loser.retire(old));loser.reserve_next(ll).unwrap()
+        };
+        assert_ne!(next,old);assert_eq!(loser.wake_token(),None);
+        assert_eq!(loser.dispatch(next),ResumeRead::Waiting);
+        assert!(!loser.retire(old)&&!loser.abandon(old));
+        if outcome!=2{assert_eq!(loser.drive(),Ok(Drive::Published));}
+        assert!(loser.retire(next));assert_eq!(loser.wake_token(),Some(next));
+        assert_eq!(loser.dispatch(next),ResumeRead::Ready(match outcome{0=>Ok(Read::Record("x".into())),1=>Ok(Read::Eof),2=>Err(Error::SourceFailure),_=>Err(Error::InvalidRecord)}));
+        assert_eq!(loser.dispatch(next),ResumeRead::Stale);
+        assert_eq!(loser.complete_chunk(lp,Ok(None)),Err(Error::StalePhysical));
+        winner.revoke().unwrap();loser.revoke().unwrap();assert!(winner.quiescent()&&loser.quiescent());
+    }}
+    for carrier_first in [false,true] {
+        let mut g=G::new(8,8).unwrap();let l=g.open().unwrap();
+        let op=g.reserve_next(l).unwrap();let p=ticket(g.drive().unwrap());
+        g.revoke().unwrap();assert_eq!(g.dispatch(op),ResumeRead::Stale);assert!(!g.quiescent());
+        if carrier_first{assert!(g.retire(op));assert!(!g.quiescent());}
+        g.complete_chunk(p,Ok(Some(b"late\n"))).unwrap();
+        if !carrier_first{assert!(!g.quiescent());assert!(g.retire(op));}
+        assert!(g.quiescent());assert_eq!(g.open(),Err(Error::Revoked));
+    }
+}
