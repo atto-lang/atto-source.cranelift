@@ -1,0 +1,42 @@
+name: Signed division diamond guard reference proof
+on:
+  pull_request:
+    paths:
+      - 'formal/checked_division_phi.smt2'
+      - '.github/workflows/checked-division-phi.yml'
+  push:
+    branches: [main, formal/checked-division-phi-20261213]
+    paths:
+      - 'formal/checked_division_phi.smt2'
+      - '.github/workflows/checked-division-phi.yml'
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Check exact model and all ordered solver outcomes
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/checked_division_phi.smt2)" = 6f21c6c34c7ab3afd7fac0ecbabcec0481fba7f8
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 -version
+          tmp="$(mktemp -d)"
+          trap 'rm -rf -- "$tmp"' EXIT
+          timeout 120s z3 -smt2 formal/checked_division_phi.smt2 >"$tmp/out" 2>"$tmp/err"
+          test ! -s "$tmp/err"
+          printf '%s\n' unsat unsat unsat sat sat sat sat sat sat >"$tmp/expected"
+          diff -u "$tmp/expected" "$tmp/out"
+          cat "$tmp/out"
+          git diff --exit-code HEAD --
+          git log -1 --format='EXECUTED_HEAD_TREE %H %T'
+          echo DIVISION_DIAMOND_REFERENCE_PASS
