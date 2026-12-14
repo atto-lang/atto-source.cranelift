@@ -28,6 +28,7 @@ impl StdinDescriptorBroker {
     pub fn request(&mut self,lease:Lease)->Result<Read,Error>{self.host.request(lease)}
     pub fn poll(&mut self,lease:Lease)->Result<Read,Error>{self.host.poll(lease)}
     pub fn cancel(&mut self,lease:Lease)->bool{self.host.cancel(lease)}
+    pub fn cancel_pending(&mut self,lease:Lease)->bool{self.host.cancel_pending(lease)}
     pub fn ready(&self,lease:Lease)->bool{self.host.ready(lease)}
     pub fn retained_bytes(&self)->usize{self.end-self.pos}
     pub fn quiescent(&self)->bool{self.host.quiescent()&&self.chunk.is_none()}
@@ -224,6 +225,12 @@ impl StdinStreamContinuation {
             Ok(Read::Pending)=>ResumeRead::Waiting,
             result=>{if !matches!(result,Ok(Read::Record(_))){self.stream=None}self.wait=None;ResumeRead::Ready(result)}
         }
+    }
+    /// Losing select arm: preserve stream authority and descriptor-owned input.
+    pub fn abandon(&mut self,op:StreamOp)->bool{
+        let Some(w)=self.wait.as_mut() else{return false};
+        if w.op!=op||w.abandoned||!self.broker.cancel_pending(w.lease){return false}
+        w.abandoned=true;if w.retired{self.wait=None}true
     }
     pub fn close(&mut self,lease:Lease)->bool{
         if self.stream!=Some(lease)||!self.broker.cancel(lease){return false}
