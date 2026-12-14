@@ -1,16 +1,16 @@
 
-// Portable scalar guest target. Failure is a nonzero case number, success 42.
+// Portable scalar guest target (legacy on Some(item) compiler compatibility syntax). Failure is a nonzero case number, success 42.
 fnc time_expect_some(Option<int> value, int expected) -> bool {
-  match value over
+  return match value over
     on Some(item) -> { return item eq expected; }
     on None -> { return false; }
-  end
+  end;
 }
 fnc time_expect_none(Option<int> value) -> bool {
-  match value over
+  return match value over
     on Some(item) -> { return false; }
     on None -> { return true; }
-  end
+  end;
 }
 pub fnc main() -> int {
   if (regular_extent_valid(0, 1, 0) eq true) eq false then return 1; fi

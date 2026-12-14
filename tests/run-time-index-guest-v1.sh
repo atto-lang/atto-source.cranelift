@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-test "$(git hash-object --no-filters tests/fixtures/time-index-guest-v1/kernels.atto)" = "6bd600838bff940ea5dd56edfeba5103ab47e637"
-test "$(git hash-object --no-filters tests/fixtures/time-index-guest-v1/main-suffix.atto)" = "284f60205de56dcb7637caf8befdc3641ce513fd"
+test "$(git hash-object --no-filters tests/fixtures/time-index-guest-v1/kernels.atto)" = "7bacc0c0bfa3667dde8c073067cd9400cbb340c8"
+test "$(git hash-object --no-filters tests/fixtures/time-index-guest-v1/main-suffix.atto)" = "dcd95c1032fc3fe54feb5d5e618af100411bf989"
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
 cat tests/fixtures/time-index-guest-v1/kernels.atto tests/fixtures/time-index-guest-v1/main-suffix.atto > "$work/guest.atto"

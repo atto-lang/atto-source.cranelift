@@ -8,11 +8,11 @@ pub fnc regular_extent_valid(int origin, int period, int count) -> bool {
 }
 
 // Half-open interval; invalid or mismatched domains are rejected by caller.
-pub fnc window_valid(int start, int stop) -> bool {
-  return start >= 0 && stop > start;
+pub fnc window_valid(int start, int end_tick) -> bool {
+  return start >= 0 && end_tick > start;
 }
-pub fnc window_contains(int start, int stop, int tick) -> bool {
-  return window_valid(start, stop) && tick >= start && tick < stop;
+pub fnc window_contains(int start, int end_tick, int tick) -> bool {
+  return window_valid(start, end_tick) && tick >= start && tick < end_tick;
 }
 
 // Offset is restricted to one full ring; do not compute head+offset before wrap.
