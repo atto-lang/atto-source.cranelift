@@ -59,6 +59,8 @@ This README describes the repository's intended responsibilities. Feature suppor
 
 ## Repository ownership and contribution routing
 
+See [shared standard-library adoption](docs/SHARED_STDLIB_ADOPTION.md) for source ownership, pinned integration and this backend’s rollout.
+
 **Belongs here:** Cranelift code generation, ABI lowering, compiled guest smoke tests, runtime integration and independent backend differential evidence.
 
 **Belongs elsewhere:** LLVM-specific IR and codegen in atto-source.llvm; other backend implementations in their respective atto-source.* repositories.
@@ -87,6 +89,11 @@ cargo run --locked -- ir tests/fixtures/clients-scalar-v1/01-precedence.ores
 **Evidence status:** these commands are test instructions, not a claim they ran successfully in this canonical repository. The [native GitHub Actions workflow](.github/workflows/native-cranelift.yml) must show assigned jobs, nonzero executed steps, native guest results and an exact source SHA before recording any capability as passed. A mirror in another private organization requires the same blob SHA proof and explicit runner logs. The repository inventory remains `NOT_CERTIFIED` with `not_executed` statuses until then.
 
 This compiler does **not** currently support full AOT, actor-language compilation, untrusted-isolate sandboxing, ownership-bang lowering, the complete Atto parser, or five-backend parity. It is a stage-0 **trusted** scalar JIT, not a substitute for LLVM/Forge/Java backend verification. No Python scripts or test harnesses are imported.
+
+`tests/continuation_admission.rs` exercises the mutex-wait refusal in JIT, IR
+and object-emission modes. Enabling guest mutex waits requires a scheduler
+with generation-checked continuations and the
+[cooperative deadlock conformance cases](https://github.com/atto-lang/atto-platform-conformance/blob/main/contracts/cooperative-deadlock-v1.json).
 
 ### Scalar AOT objects and scoped spans
 

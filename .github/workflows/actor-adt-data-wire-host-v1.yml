@@ -1,0 +1,26 @@
+name: Actor ADT DATA wire host parity
+on:
+  pull_request:
+    paths:
+      - 'src/actor_adt_data_wire_v1.rs'
+      - 'src/lib.rs'
+      - '.github/workflows/actor-adt-data-wire-host-v1.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact head and run host codec tests
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          git rev-parse HEAD HEAD^{tree}
+          rustc --edition=2021 -D warnings --test src/actor_adt_data_wire_v1.rs -O -o /tmp/adt-codec; /tmp/adt-codec; cargo check --locked --lib

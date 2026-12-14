@@ -1,0 +1,29 @@
+name: Physical socket receipt tail (HOST_ONLY)
+on:
+  pull_request:
+    paths: ['src/physical_receipt_registry_v1.rs', 'src/owner_completion_pump.rs', 'verification/physical-socket-tail-v1.rs', '.github/workflows/physical-socket-tail-v1.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          rustc --version
+          for opt in 0 3; do
+            rustc --edition=2024 --test -D warnings -C opt-level="$opt" -C overflow-checks=yes verification/physical-socket-tail-v1.rs -o "$RUNNER_TEMP/receipt"
+            timeout 180 "$RUNNER_TEMP/receipt" --nocapture --test-threads=1 > "$RUNNER_TEMP/receipt.log" 2>&1
+            cat "$RUNNER_TEMP/receipt.log"
+            grep -Fx 'test two_workers_keep_physical_debt_after_logical_drain ... PHYSICAL_SOCKET_TAIL_PASS cases=128 reads=256 joins=256 guest=no' "$RUNNER_TEMP/receipt.log"
+            grep -Fx 'test physical_receipt_registry_v1::tests::admission_seal_races ... PHYSICAL_RECEIPT_SEAL_RACES_PASS cases=256' "$RUNNER_TEMP/receipt.log"
+          done

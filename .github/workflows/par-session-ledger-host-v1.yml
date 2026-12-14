@@ -1,0 +1,35 @@
+name: Cranelift protocol session ledger host refinement
+on:
+  pull_request:
+    paths:
+      - 'src/protocol_session_ledger_v1.rs'
+      - 'src/lib.rs'
+      - 'tests/protocol_session_ledger_v1.rs'
+      - '.github/workflows/par-session-ledger-host-v1.yml'
+permissions:
+  contents: read
+jobs:
+  host-refinement:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact head and files
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          git log -1 --format='%H %T'
+          for path in src/protocol_session_ledger_v1.rs tests/protocol_session_ledger_v1.rs src/lib.rs; do
+            test "$(git rev-parse "HEAD:$path")" = "$(git hash-object --no-filters "$path")"
+          done
+      - name: Execute host ledger and preserve compiler denial
+        run: |
+          set -euo pipefail
+          cargo test --locked --test protocol_session_ledger_v1 --test par_filesession_denial
+          echo ATTO_PROTOCOL_HOST_ONLY_PASS
+          echo ATTO_PROTOCOL_GUEST_NOT_EXECUTED

@@ -1,0 +1,23 @@
+name: Actor ADT transactional host mailbox
+on:
+  pull_request:
+    paths:
+      - 'src/actor_adt_mailbox_v1.rs'
+      - 'src/actor_adt_data_wire_v1.rs'
+      - 'src/lib.rs'
+      - '.github/workflows/actor-adt-mailbox-host-v1.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          cargo test --locked --lib actor_adt_mailbox_v1::
