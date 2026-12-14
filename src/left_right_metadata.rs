@@ -30,6 +30,9 @@ pub fn lookup(table: &Table, key: u64) -> Option<u64> {
 pub enum Publish { Published, Foreign, Stale, Exhausted, RepairPending, Busy, Invalid }
 #[derive(Debug, PartialEq, Eq)]
 pub enum Step { Idle, Waiting, Repaired, Busy }
+/// Pending means more scan work remains (including a zero budget).
+#[derive(Debug, PartialEq, Eq)]
+pub enum BudgetStep { Idle, Waiting, Pending, Repaired, Busy }
 struct Guard<'a>(&'a AtomicBool);
 impl Drop for Guard<'_> { fn drop(&mut self) { self.0.store(false, SeqCst); } }
 
@@ -92,23 +95,106 @@ impl<const S: usize> Store<S> {
         Publish::Published
     }
     pub fn step(&self) -> Step {
-        let Some(_g) = self.enter() else { return Step::Busy; };
-        if !self.pending.load(SeqCst) { return Step::Idle; }
+        match self.step_budgeted(usize::MAX) {
+            BudgetStep::Idle => Step::Idle,
+            BudgetStep::Waiting => Step::Waiting,
+            BudgetStep::Repaired => Step::Repaired,
+            BudgetStep::Busy => Step::Busy,
+            BudgetStep::Pending => unreachable!("unlimited scan"),
+        }
+    }
+    /// Scan at most max_slots slots, then perform at most one fixed-size
+    /// replica copy if all slots are certified. A zero budget does no work.
+    /// Pending/Waiting preserve the cursor for a subsequent trusted helper.
+    /// This is an operation-count bound, not a wall-clock or RT guarantee.
+    pub fn step_budgeted(&self, max_slots: usize) -> BudgetStep {
+        let Some(_g) = self.enter() else { return BudgetStep::Busy; };
+        if !self.pending.load(SeqCst) { return BudgetStep::Idle; }
+        if max_slots == 0 { return BudgetStep::Pending; }
         let mut i = self.cursor.load(SeqCst);
-        while i < self.tickets.len() {
+        let mut scanned = 0;
+        while i < self.tickets.len() && scanned < max_slots {
+            scanned += 1;
             if !self.watching.load(SeqCst) {
                 self.observed.store(self.tickets[i].load(SeqCst), SeqCst);
                 self.watching.store(true, SeqCst);
             }
             let t = self.observed.load(SeqCst);
-            if t & 1 != 0 && self.tickets[i].load(SeqCst) == t { return Step::Waiting; }
+            if t & 1 != 0 && self.tickets[i].load(SeqCst) == t { return BudgetStep::Waiting; }
             i += 1;
             self.cursor.store(i, SeqCst);
             self.watching.store(false, SeqCst);
         }
+        if i < self.tickets.len() { return BudgetStep::Pending; }
         let old = self.old.load(SeqCst);
         for j in 0..1+2*N { self.cells[old][j].store(self.cells[1-old][j].load(SeqCst), SeqCst); }
         self.pending.store(false, SeqCst);
-        Step::Repaired
+        BudgetStep::Repaired
+    }
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::*;
+    const OLD:Table=[(1,41),(2,42),(0,0),(0,0)];
+    const NEW:Table=[(1,42),(2,43),(0,0),(0,0)];
+    #[test]
+    fn budget_and_wait_resume_exact_cursor() {
+        let s=Store::<4>::new(0,OLD).unwrap();
+        let token=s.read(3).unwrap();
+        // Deterministic in-flight reader on old side, after announcement.
+        s.tickets[1].store(1,SeqCst);
+        let old=s.active.load(SeqCst);
+        assert_eq!(s.publish(&token,NEW),Publish::Published);
+        assert_eq!(s.step_budgeted(0),BudgetStep::Pending);
+        assert_eq!(s.cursor.load(SeqCst),0);
+        assert!(!s.watching.load(SeqCst));
+        assert_eq!(s.step_budgeted(1),BudgetStep::Pending);
+        assert_eq!(s.cursor.load(SeqCst),1);
+        assert_eq!(s.step_budgeted(1),BudgetStep::Waiting);
+        assert_eq!(s.cursor.load(SeqCst),1);
+        assert_eq!(s.cells[old][2].load(SeqCst),41);
+        assert_eq!(s.read(0).unwrap().table(),NEW);
+        s.tickets[1].store(2,SeqCst);
+        assert_eq!(s.step_budgeted(2),BudgetStep::Pending);
+        assert_eq!(s.cursor.load(SeqCst),3);
+        assert_eq!(s.cells[old][2].load(SeqCst),41);
+        assert_eq!(s.step_budgeted(1),BudgetStep::Repaired);
+        assert_eq!(s.cells[old][2].load(SeqCst),42);
+        assert_eq!(s.step_budgeted(0),BudgetStep::Idle);
+    }
+    #[test]
+    fn reused_odd_ticket_is_not_old_reader() {
+        let s=Store::<2>::new(0,OLD).unwrap();
+        let token=s.read(1).unwrap();
+        s.tickets[0].store(1,SeqCst);
+        let old=s.active.load(SeqCst);
+        assert_eq!(s.publish(&token,NEW),Publish::Published);
+        assert_eq!(s.step_budgeted(1),BudgetStep::Waiting);
+        // Old reader retires, another reader announces and selects new side.
+        s.tickets[0].store(2,SeqCst);
+        s.tickets[0].store(3,SeqCst);
+        assert_ne!(s.active.load(SeqCst),old);
+        assert_eq!(s.step_budgeted(1),BudgetStep::Pending);
+        assert_eq!(s.cursor.load(SeqCst),1);
+        assert_eq!(s.step_budgeted(1),BudgetStep::Repaired);
+        assert_eq!(s.cells[old][2].load(SeqCst),42);
+        s.tickets[0].store(4,SeqCst);
+    }
+    #[test]
+    fn exhaustion_busy_and_legacy_wrapper() {
+        let s=Store::<2>::new(0,OLD).unwrap();
+        s.tickets[0].store(u64::MAX-3,SeqCst);
+        assert_eq!(s.read(0).unwrap().table(),OLD);
+        assert_eq!(s.tickets[0].load(SeqCst),u64::MAX-1);
+        assert!(s.read(0).is_none());
+        let token=s.read(1).unwrap();
+        assert_eq!(s.publish(&token,NEW),Publish::Published);
+        let g=s.enter().unwrap();
+        assert_eq!(s.step_budgeted(1),BudgetStep::Busy);
+        assert_eq!(s.cursor.load(SeqCst),0);
+        drop(g);
+        assert_eq!(s.step(),Step::Repaired);
+        assert_eq!(s.step(),Step::Idle);
     }
 }
