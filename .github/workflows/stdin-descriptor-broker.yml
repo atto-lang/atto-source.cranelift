@@ -1,0 +1,19 @@
+name: Rust stdin descriptor broker
+on:
+  pull_request:
+    paths: ['src/stdin_*.rs','verification/stdin_descriptor_broker.rs','.github/workflows/stdin-descriptor-broker.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  broker:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          rustc --edition=2021 --test verification/stdin_descriptor_broker.rs -o /tmp/broker
+          /tmp/broker --nocapture
+          rustc --edition=2021 -O --test verification/stdin_descriptor_broker.rs -o /tmp/broker-opt
+          /tmp/broker-opt --nocapture
