@@ -1,0 +1,34 @@
+name: Session loan and ticket symbolic induction (MODEL_ONLY)
+on:
+  pull_request:
+    paths: ['verification/session-loan-ticket-induction-v1.*', '.github/workflows/session-loan-ticket-induction-v1.yml']
+  push:
+    branches: [main]
+    paths: ['verification/session-loan-ticket-induction-v1.*', '.github/workflows/session-loan-ticket-induction-v1.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Replay symbolic proof and actual formula mutations
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          test "$(git hash-object verification/session-loan-ticket-induction-v1.smt2)" = b048317e92096b5c21a02cf0ccf43f2607ddfc0e
+          test "$(git hash-object verification/session-loan-ticket-induction-v1.mjs)" = 9099d42ee466205960d12bf7fb375f064f2ff79b
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          node verification/session-loan-ticket-induction-v1.mjs
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
