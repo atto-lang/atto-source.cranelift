@@ -28,6 +28,7 @@ impl StdinDescriptorBroker {
     pub fn request(&mut self,lease:Lease)->Result<Read,Error>{self.host.request(lease)}
     pub fn poll(&mut self,lease:Lease)->Result<Read,Error>{self.host.poll(lease)}
     pub fn cancel(&mut self,lease:Lease)->bool{self.host.cancel(lease)}
+    pub fn ready(&self,lease:Lease)->bool{self.host.ready(lease)}
     pub fn retained_bytes(&self)->usize{self.end-self.pos}
     pub fn quiescent(&self)->bool{self.host.quiescent()&&self.chunk.is_none()}
     fn clear_tail(&mut self){self.tail[..self.end].fill(0);self.pos=0;self.end=0;}
@@ -139,8 +140,13 @@ impl StdinReadContinuation {
         if wait.retired{self.wait=None}
         true
     }
-    /// Event-driven caller invokes after retirement or Published, never while
-    /// the old carrier is running. The exact lease is the one-shot wake token.
+    /// Level-triggered non-consuming readiness, including accepted failure callbacks.
+    pub fn wake_token(&self)->Option<Lease>{
+        let w=self.wait.as_ref()?;
+        (w.retired&&!w.abandoned&&self.broker.ready(w.lease)).then_some(w.lease)
+    }
+    /// Scheduler rechecks on retirement, every accepted callback and publication.
+    /// The exact lease is the one-shot wake token.
     pub fn dispatch(&mut self,lease:Lease)->ResumeRead{
         let Some(wait)=self.wait.as_ref() else{return ResumeRead::Stale};
         if wait.lease!=lease||wait.abandoned{return ResumeRead::Stale}
