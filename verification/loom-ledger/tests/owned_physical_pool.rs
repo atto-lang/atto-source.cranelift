@@ -65,3 +65,51 @@ fn abandonment_cannot_be_repaid_by_physical_return(){
         assert!(!r.try_retire().unwrap());assert_eq!(r.physical_snapshot().unwrap().live,0);
     });
 }
+
+// Exercise the same observer contract as the OS-thread regression, through
+// the actual registry's Loom mutex. No modeled OS driver or std Arc lifetime.
+#[test]
+fn held_callback_blocks_observer_after_physical_return(){
+    loom::model(||{
+        let r=make();let p=r.register(1,8).unwrap();let h=r.begin_handler().unwrap();
+        let mut w=r.launch(&p,&h).unwrap();let t=r.enroll_physical().unwrap().unwrap();
+        w.run(|b|b[0]=42).unwrap();r.finish_handler(&h).unwrap();r.close().unwrap();
+        let (entered,seen)=loom::sync::mpsc::channel();
+        let (release,hold)=loom::sync::mpsc::channel();
+        let worker=thread::spawn(move||{
+            w.settle(|b,o|{entered.send(()).unwrap();hold.recv().unwrap();assert!(o.is_ok()&&b[0]==42)}).unwrap().unwrap();
+        });
+        seen.recv().unwrap();
+        assert!(r.settle_physical(&t).unwrap());
+        let before=r.try_retire().unwrap();let s=r.snapshot().unwrap();let ph=r.physical_snapshot().unwrap();
+        release.send(()).unwrap();worker.join().unwrap();
+        assert!(!before&&!s.retired);
+        assert_eq!((s.work,s.io_bytes,s.pools[0].leased,s.pools[0].storage_bytes),(1,8,1,8));
+        assert_eq!((ph.live,ph.cancelled,ph.quarantine,ph.failed),(0,0,0,false));
+        assert!(r.try_retire().unwrap());let s=r.snapshot().unwrap();
+        assert_eq!((s.work,s.io_bytes,s.pools[0].storage_bytes),(0,0,0));
+        assert!(!r.settle_physical(&t).unwrap());
+    });
+}
+#[test]
+fn last_receipt_or_quarantine_races_actual_observer(){
+    for quarantine in [false,true]{
+        loom::model(move||{
+            let r=make();let t=r.enroll_physical().unwrap().unwrap();
+            assert!(r.cancel_physical(&t).unwrap());r.close().unwrap();assert!(!r.try_retire().unwrap());
+            let a=r.clone();let x=t.clone();
+            let worker=thread::spawn(move||if quarantine{a.quarantine_physical(&x).unwrap()}else{a.settle_physical(&x).unwrap()});
+            let early=r.try_retire().unwrap();
+            if early{
+                let p=r.physical_snapshot().unwrap();
+                assert_eq!((p.live,p.cancelled,p.quarantine,p.failed),(0,0,0,false));
+                assert!(r.snapshot().unwrap().retired);
+            }
+            assert!(worker.join().unwrap());if quarantine{assert!(!early);}
+            assert_eq!(r.try_retire().unwrap(),!quarantine);
+            assert_eq!(r.try_retire().unwrap(),!quarantine);
+            assert_eq!(r.snapshot().unwrap().retired,!quarantine);
+            assert!(!r.settle_physical(&t).unwrap()&&!r.quarantine_physical(&t).unwrap());
+        });
+    }
+}
