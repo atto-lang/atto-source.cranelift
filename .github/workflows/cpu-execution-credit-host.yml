@@ -1,0 +1,36 @@
+name: CPU execution credit host broker
+on:
+  pull_request:
+    paths:
+      - 'src/execution_credit_broker.rs'
+      - 'src/lib.rs'
+      - '.github/workflows/cpu-execution-credit-host.yml'
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Test exact host component and library
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
+          REPO_ID: ${{ github.repository_id }}
+        run: |
+          set -euo pipefail
+          test "$HEAD_REPO_ID" = "$REPO_ID"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object src/execution_credit_broker.rs)" = e2b7e619e0a6703d11fe275c420f3eebca3361a2
+          for opt in 0 3; do
+            rustc --edition=2021 -D warnings --test -C opt-level="$opt" src/execution_credit_broker.rs -o "$RUNNER_TEMP/broker-$opt"
+            timeout 90 "$RUNNER_TEMP/broker-$opt"
+          done
+          cargo check --locked --lib
+          cargo test --locked --lib execution_credit_broker::tests
+          test -z "$(git status --porcelain --untracked-files=all)"
