@@ -43,11 +43,44 @@ fn revoke_and_cross_descriptor(){
 }
 #[test]
 fn sticky_failures(){
-    for (bytes,error) in [(&b"\xff\n"[..],Error::InvalidRecord),(&b""[..],Error::SourceFailure),(&b"abcdefghi"[..],Error::SourceFailure)]{
+    for (bytes,error) in [(&b"\xff\nsecret"[..],Error::InvalidRecord),(&b""[..],Error::SourceFailure),(&b"abcdefghi"[..],Error::SourceFailure)]{
         let mut b=B::new(8,8).unwrap();let a=b.claim(Kind::Read).unwrap();
         b.request(a).unwrap();let t=ticket(b.drive().unwrap());b.complete_chunk(t,Ok(Some(bytes))).unwrap();
         if error==Error::InvalidRecord{assert_eq!(b.drive(),Ok(Drive::Published));}
-        assert_eq!(b.poll(a),Err(error));let s=b.claim(Kind::Read).unwrap();assert_eq!(b.request(s),Err(error));
+        assert_eq!(b.retained_bytes(),0);assert_eq!(b.poll(a),Err(error));let s=b.claim(Kind::Read).unwrap();assert_eq!(b.request(s),Err(error));
         assert_eq!(b.drive(),Ok(Drive::Idle));b.revoke().unwrap();assert!(b.quiescent());
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn actual_broker_pipe_cancelled_first_read(){
+    use std::io::Read as _;
+    use std::process::{Command,Stdio};
+    let mut child=Command::new("sh").args(["-c","printf '\\360\\237\\230\\200\\r\\n\\nx\\r'"]).stdout(Stdio::piped()).spawn().unwrap();
+    let mut pipe=child.stdout.take().unwrap();
+    let mut broker=B::new(8,2).unwrap();
+    let old=broker.claim(Kind::Read).unwrap();
+    assert_eq!(broker.request(old),Ok(Read::Pending));
+    let first=ticket(broker.drive().unwrap());
+    assert!(broker.cancel(old));
+    let active=broker.claim(Kind::Stream).unwrap();
+    assert_eq!(broker.request(active),Ok(Read::Pending));
+    assert_eq!(broker.drive(),Ok(Drive::Idle));
+    let mut buf=[0u8;2];
+    let n=pipe.read(&mut buf).unwrap();assert!(n>0);
+    broker.complete_chunk(first,Ok(Some(&buf[..n]))).unwrap();
+    let expected=["😀","","x\r"];let mut seen=0;
+    for _ in 0..32 {
+        match broker.drive().unwrap(){
+            Drive::ReadChunk(t)=>{let n=pipe.read(&mut buf).unwrap();broker.complete_chunk(t,Ok(if n==0{None}else{Some(&buf[..n])})).unwrap();}
+            Drive::Published=>match broker.poll(active).unwrap(){
+                Read::Eof=>{assert_eq!(seen,expected.len());broker.revoke().unwrap();assert!(broker.quiescent());assert!(child.wait().unwrap().success());return;}
+                Read::Record(record)=>{assert_eq!(&*record,expected[seen]);seen+=1;assert_eq!(broker.request(active),Ok(Read::Pending));}
+                Read::Pending=>panic!("published pending"),
+            },
+            Drive::Idle=>panic!("unexpected idle"),
+        }
+    }
+    panic!("pipe did not finish");
 }
