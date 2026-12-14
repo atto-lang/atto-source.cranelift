@@ -5,9 +5,32 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-fn issue() -> Result<u64, Error> {
-    NEXT_ID.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+fn issue_from(ids: &AtomicU64) -> Result<u64, Error> {
+    ids.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
         .map_err(|_| Error::IdentityExhausted)
+}
+#[cfg(test)]
+std::thread_local! {
+    static EXHAUSTED_TEST_IDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+#[cfg(test)]
+pub(crate) fn with_exhausted_ids_for_test<T>(f: impl FnOnce() -> T) -> T {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) { EXHAUSTED_TEST_IDS.with(|v| v.set(false)); }
+    }
+    EXHAUSTED_TEST_IDS.with(|v| assert!(!v.replace(true)));
+    let _reset = Reset;
+    f()
+}
+fn issue() -> Result<u64, Error> {
+    // Test threads exercise the same checked allocator against an isolated
+    // exhausted counter; never reset or mutate the production global counter.
+    #[cfg(test)]
+    if EXHAUSTED_TEST_IDS.with(|v| v.get()) {
+        return issue_from(&AtomicU64::new(u64::MAX));
+    }
+    issue_from(&NEXT_ID)
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Lease(u64);
@@ -78,7 +101,10 @@ impl StdinLeaseHost {
     pub fn start(&mut self) -> Result<Option<Physical>, Error> {
         if self.revoked || !self.pending || self.physical.is_some() || self.staged.is_some()
             || self.eof || self.failure.is_some() { return Ok(None); }
-        let ticket = Physical(issue()?);
+        let ticket = match issue() {
+            Ok(id) => Physical(id),
+            Err(error) => { self.failure = Some(error); return Err(error); }
+        };
         self.physical = Some(ticket);
         Ok(Some(ticket))
     }

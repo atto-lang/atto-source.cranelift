@@ -154,3 +154,36 @@ fn level_wake_token_terminal_and_abandon(){
     assert_eq!(g.wake_token(),Some(l));assert!(g.abandon(l));assert_eq!(g.wake_token(),None);
     assert_eq!(g.begin(),Ok(BeginRead::Immediate(Read::Record("x".into()))));
 }
+
+#[test]
+fn exhausted_physical_identity_is_terminal_and_wakes_pending_read(){
+    use stdin_descriptor_broker::{StdinReadContinuation as Gate,BeginRead,ResumeRead};
+    let mut first=Gate::new(8,8).unwrap();let mut second=Gate::new(8,8).unwrap();
+    let mut buffered=B::new(8,8).unwrap();
+    let old=buffered.claim(Kind::Read).unwrap();assert_eq!(buffered.request(old),Ok(Read::Pending));
+    let p=ticket(buffered.drive().unwrap());
+    buffered.complete_chunk(p,Ok(Some(b"a\nsecret"))).unwrap();
+    assert_eq!(buffered.drive(),Ok(Drive::Published));
+    assert_eq!(buffered.poll(old),Ok(Read::Record("a".into())));assert_eq!(buffered.retained_bytes(),6);
+    let l=buffered.claim(Kind::Read).unwrap();assert_eq!(buffered.request(l),Ok(Read::Pending));
+    let BeginRead::Suspended(a)=first.begin().unwrap() else{panic!("pending")};
+    let BeginRead::Suspended(b)=second.begin().unwrap() else{panic!("pending")};
+    assert!(first.retire(a));
+    stdin_lease_host::with_exhausted_ids_for_test(||{
+        assert_eq!(first.drive(),Ok(Drive::Published));assert_eq!(first.wake_token(),Some(a));
+        assert_eq!(first.dispatch(a),ResumeRead::Ready(Err(Error::IdentityExhausted)));
+        assert_eq!(first.dispatch(a),ResumeRead::Stale);assert_eq!(first.begin(),Err(Error::IdentityExhausted));
+        assert_eq!(second.drive(),Ok(Drive::Published));assert_eq!(second.wake_token(),None);
+        assert!(second.retire(b));assert_eq!(second.wake_token(),Some(b));
+        assert_eq!(second.dispatch(b),ResumeRead::Ready(Err(Error::IdentityExhausted)));
+        assert_eq!(buffered.drive(),Ok(Drive::Published));assert_eq!(buffered.retained_bytes(),0);
+        assert!(buffered.ready(l));assert_eq!(buffered.poll(l),Err(Error::IdentityExhausted));
+    });
+    // The test's independent allocator is restored; the descriptor's failure
+    // is sticky even if fresh lease IDs are available.
+    assert_eq!(first.begin(),Err(Error::IdentityExhausted));
+    assert_eq!(second.begin(),Err(Error::IdentityExhausted));
+    first.revoke().unwrap();second.revoke().unwrap();buffered.revoke().unwrap();
+    assert!(first.quiescent()&&second.quiescent()&&buffered.quiescent());
+    println!("PASS physical identity exhaustion, exact wake, retained-tail purge");
+}
