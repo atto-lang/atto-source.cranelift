@@ -187,3 +187,38 @@ fn exhausted_physical_identity_is_terminal_and_wakes_pending_read(){
     assert!(first.quiescent()&&second.quiescent()&&buffered.quiescent());
     println!("PASS physical identity exhaustion, exact wake, retained-tail purge");
 }
+
+#[test]
+fn stream_demand_identity_and_successor(){
+    use stdin_descriptor_broker::{StdinStreamContinuation as G,StreamNext,StreamOp,ResumeRead};
+    fn pending(g:&mut G,l:stdin_lease_host::Lease)->StreamOp{match g.next(l).unwrap(){StreamNext::Suspended(o)=>o,_=>panic!("pending")}}
+    let mut g=G::new(8,16).unwrap();let s=g.open().unwrap();let a=pending(&mut g,s);
+    let p=ticket(g.drive().unwrap());assert_eq!(g.next(s),Err(Error::ReadBusy));
+    g.complete_chunk(p,Ok(Some(b"a\nb\nc\n"))).unwrap();assert_eq!(g.drive(),Ok(Drive::Published));
+    assert_eq!(g.wake_token(),None);assert!(g.retire(a));assert_eq!(g.wake_token(),Some(a));
+    assert_eq!(g.dispatch(a),ResumeRead::Ready(Ok(Read::Record("a".into()))));
+    let b=pending(&mut g,s);assert_ne!(a,b);assert!(!g.retire(a));assert_eq!(g.dispatch(a),ResumeRead::Stale);
+    assert!(g.retire(b));assert_eq!(g.drive(),Ok(Drive::Published));assert_eq!(g.wake_token(),Some(b));
+    assert_eq!(g.dispatch(a),ResumeRead::Stale);assert_eq!(g.dispatch(b),ResumeRead::Ready(Ok(Read::Record("b".into()))));
+    let c=pending(&mut g,s);assert_eq!(g.drive(),Ok(Drive::Published));assert!(g.close(s));
+    assert_eq!(g.open(),Err(Error::ReadBusy));assert_eq!(g.dispatch(c),ResumeRead::Stale);assert!(g.retire(c));
+    let successor=g.open().unwrap();assert_ne!(s,successor);assert_eq!(g.next(s),Err(Error::StaleLease));
+    assert_eq!(g.next(successor),Ok(StreamNext::Immediate(Read::Record("c".into()))));
+    let d=pending(&mut g,successor);let q=ticket(g.drive().unwrap());assert!(g.close(successor));assert!(g.retire(d));
+    let third=g.open().unwrap();let e=pending(&mut g,third);assert!(g.retire(e));assert_eq!(g.drive(),Ok(Drive::Idle));
+    g.complete_chunk(q,Ok(None)).unwrap();assert_eq!(g.drive(),Ok(Drive::Published));assert_eq!(g.dispatch(e),ResumeRead::Ready(Ok(Read::Eof)));
+    assert_eq!(g.next(third),Err(Error::StaleLease));
+    let fourth=g.open().unwrap();assert_eq!(g.next(fourth),Ok(StreamNext::Immediate(Read::Eof)));g.revoke().unwrap();assert!(g.quiescent());
+}
+#[test]
+fn stream_revoke_waits_for_both_retirements(){
+    use stdin_descriptor_broker::{StdinStreamContinuation as G,StreamNext,ResumeRead};
+    for first in [false,true]{
+        let mut g=G::new(8,8).unwrap();let s=g.open().unwrap();let StreamNext::Suspended(op)=g.next(s).unwrap()else{panic!("pending")};
+        let p=ticket(g.drive().unwrap());g.revoke().unwrap();assert_eq!(g.dispatch(op),ResumeRead::Stale);
+        if first{assert!(g.retire(op));assert!(!g.quiescent());}
+        g.complete_chunk(p,Ok(Some(b"x\n"))).unwrap();
+        if !first{assert!(!g.quiescent());assert!(g.retire(op));}
+        assert!(g.quiescent());assert_eq!(g.open(),Err(Error::Revoked));
+    }
+}
