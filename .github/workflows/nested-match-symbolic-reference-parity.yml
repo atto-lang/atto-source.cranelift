@@ -1,0 +1,27 @@
+name: Nested match symbolic reference parity
+on:
+  pull_request:
+    paths: ['tests/formal/nested-match-*.mjs', 'tests/formal/nested-match-*.smt2', '.github/workflows/nested-match-symbolic-reference-parity.yml']
+  push:
+    branches: [main]
+    paths: ['tests/formal/nested-match-*.mjs', 'tests/formal/nested-match-*.smt2', '.github/workflows/nested-match-symbolic-reference-parity.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y z3
+      - name: Verify canonical model identities and execute both reference models
+        run: |
+          set -euo pipefail
+          test "$(git hash-object tests/formal/nested-match-symbolic-induction-v1.smt2)" = 6fec4103da8f277be5e4ecc6a173ebbe8a1a8a9f
+          test "$(git hash-object tests/formal/nested-match-symbolic-induction-v1.mjs)" = de72ee151236218b4c7c28aa24821831fab179ea
+          test "$(git hash-object tests/formal/nested-match-slot-publication.mjs)" = 6cc2f8bf24ed0d273aee1bea2d582b8e7d38f48e
+          node tests/formal/nested-match-symbolic-induction-v1.mjs
+          node tests/formal/nested-match-slot-publication.mjs
