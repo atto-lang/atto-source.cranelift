@@ -176,3 +176,67 @@ impl StdinReadContinuation {
     }
     pub fn quiescent(&self)->bool{self.wait.is_none()&&self.broker.quiescent()}
 }
+
+// Persistent stream lease and per-demand carrier identity are distinct.
+// Closing a stream abandons its current demand but cannot retire its carrier.
+// Owner lane must authenticate each retirement; no guest or scheduler ABI.
+static NEXT_STREAM_OP:AtomicU64=AtomicU64::new(1);
+#[derive(Debug,Clone,Copy,PartialEq,Eq)]
+pub struct StreamOp(u64);
+#[derive(Debug,PartialEq,Eq)]
+pub enum StreamNext { Immediate(Read), Suspended(StreamOp) }
+struct StreamWait { op:StreamOp, lease:Lease, retired:bool, abandoned:bool }
+pub struct StdinStreamContinuation {
+    broker:StdinDescriptorBroker, stream:Option<Lease>, wait:Option<StreamWait>,
+}
+impl StdinStreamContinuation {
+    pub fn new(record_limit:usize,chunk_limit:usize)->Result<Self,Error>{
+        Ok(Self{broker:StdinDescriptorBroker::new(record_limit,chunk_limit)?,stream:None,wait:None})
+    }
+    pub fn open(&mut self)->Result<Lease,Error>{
+        if self.wait.is_some(){return Err(Error::ReadBusy)}
+        let lease=self.broker.claim(Kind::Stream)?;self.stream=Some(lease);Ok(lease)
+    }
+    pub fn next(&mut self,lease:Lease)->Result<StreamNext,Error>{
+        if self.stream!=Some(lease){return Err(Error::StaleLease)}
+        if self.wait.is_some(){return Err(Error::ReadBusy)}
+        let op=StreamOp(NEXT_STREAM_OP.fetch_update(Ordering::Relaxed,Ordering::Relaxed,|n|n.checked_add(1)).map_err(|_|Error::IdentityExhausted)?);
+        match self.broker.request(lease){
+            Ok(Read::Pending)=>{self.wait=Some(StreamWait{op,lease,retired:false,abandoned:false});Ok(StreamNext::Suspended(op))}
+            Ok(value)=>{if !matches!(value,Read::Record(_)){self.stream=None}Ok(StreamNext::Immediate(value))}
+            Err(error)=>{self.broker.cancel(lease);self.stream=None;Err(error)}
+        }
+    }
+    pub fn retire(&mut self,op:StreamOp)->bool{
+        let Some(w)=self.wait.as_mut() else{return false};
+        if w.op!=op||w.retired{return false}
+        w.retired=true;if w.abandoned{self.wait=None}true
+    }
+    pub fn wake_token(&self)->Option<StreamOp>{
+        let w=self.wait.as_ref()?;
+        (w.retired&&!w.abandoned&&self.broker.ready(w.lease)).then_some(w.op)
+    }
+    pub fn dispatch(&mut self,op:StreamOp)->ResumeRead{
+        let Some(w)=self.wait.as_ref() else{return ResumeRead::Stale};
+        if w.op!=op||w.abandoned{return ResumeRead::Stale}
+        if !w.retired{return ResumeRead::Waiting}
+        match self.broker.poll(w.lease){
+            Ok(Read::Pending)=>ResumeRead::Waiting,
+            result=>{if !matches!(result,Ok(Read::Record(_))){self.stream=None}self.wait=None;ResumeRead::Ready(result)}
+        }
+    }
+    pub fn close(&mut self,lease:Lease)->bool{
+        if self.stream!=Some(lease)||!self.broker.cancel(lease){return false}
+        self.stream=None;
+        if let Some(w)=self.wait.as_mut(){w.abandoned=true;if w.retired{self.wait=None}}
+        true
+    }
+    pub fn drive(&mut self)->Result<Drive,Error>{self.broker.drive()}
+    pub fn complete_chunk(&mut self,ticket:Chunk,result:Result<Option<&[u8]>,()>)->Result<(),Error>{self.broker.complete_chunk(ticket,result)}
+    pub fn revoke(&mut self)->Result<(),Error>{
+        self.broker.revoke()?;self.stream=None;
+        if let Some(w)=self.wait.as_mut(){w.abandoned=true;if w.retired{self.wait=None}}
+        Ok(())
+    }
+    pub fn quiescent(&self)->bool{self.wait.is_none()&&self.broker.quiescent()}
+}
