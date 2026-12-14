@@ -91,3 +91,76 @@ impl StdinDescriptorBroker {
         Ok(())
     }
 }
+
+/// One-shot read continuation on the serialized owner lane. The trusted
+/// scheduler authenticates its carrier and calls retire only after frame
+/// access stops. The descriptor never consumes a pending result before then.
+/// One slot is reserved until retirement and dispatch (or abandonment).
+#[derive(Debug,PartialEq,Eq)]
+pub enum BeginRead { Immediate(Read), Suspended(Lease) }
+#[derive(Debug,PartialEq,Eq)]
+pub enum ResumeRead { Waiting, Ready(Result<Read,Error>), Stale }
+struct ReadWait { lease:Lease, retired:bool, abandoned:bool }
+pub struct StdinReadContinuation {
+    broker: StdinDescriptorBroker,
+    wait: Option<ReadWait>,
+}
+impl StdinReadContinuation {
+    pub fn new(record_limit:usize,chunk_limit:usize)->Result<Self,Error>{
+        Ok(Self{broker:StdinDescriptorBroker::new(record_limit,chunk_limit)?,wait:None})
+    }
+    pub fn begin(&mut self)->Result<BeginRead,Error>{
+        if self.wait.is_some(){return Err(Error::ReadBusy)}
+        let lease=self.broker.claim(Kind::Read)?;
+        match self.broker.request(lease){
+            Ok(Read::Pending)=>{
+                self.wait=Some(ReadWait{lease,retired:false,abandoned:false});
+                Ok(BeginRead::Suspended(lease))
+            }
+            Ok(value)=>Ok(BeginRead::Immediate(value)),
+            Err(error)=>{self.broker.cancel(lease);Err(error)}
+        }
+    }
+    /// Called after the old carrier physically stops accessing its frame.
+    pub fn retire(&mut self,lease:Lease)->bool{
+        let Some(wait)=self.wait.as_mut() else{return false};
+        if wait.lease!=lease||wait.retired{return false}
+        wait.retired=true;
+        if wait.abandoned{self.wait=None}
+        true
+    }
+    /// Abandon only this continuation; physical transport still belongs to
+    /// the descriptor. No successor reservation until the old carrier retires.
+    pub fn abandon(&mut self,lease:Lease)->bool{
+        let Some(wait)=self.wait.as_mut() else{return false};
+        if wait.lease!=lease||wait.abandoned{return false}
+        if !self.broker.cancel(lease){return false}
+        wait.abandoned=true;
+        if wait.retired{self.wait=None}
+        true
+    }
+    /// Event-driven caller invokes after retirement or Published, never while
+    /// the old carrier is running. The exact lease is the one-shot wake token.
+    pub fn dispatch(&mut self,lease:Lease)->ResumeRead{
+        let Some(wait)=self.wait.as_ref() else{return ResumeRead::Stale};
+        if wait.lease!=lease||wait.abandoned{return ResumeRead::Stale}
+        if !wait.retired{return ResumeRead::Waiting}
+        match self.broker.poll(lease){
+            Ok(Read::Pending)=>ResumeRead::Waiting,
+            result=>{self.wait=None;ResumeRead::Ready(result)}
+        }
+    }
+    pub fn drive(&mut self)->Result<Drive,Error>{self.broker.drive()}
+    pub fn complete_chunk(&mut self,ticket:Chunk,result:Result<Option<&[u8]>,()>)->Result<(),Error>{
+        self.broker.complete_chunk(ticket,result)
+    }
+    pub fn revoke(&mut self)->Result<(),Error>{
+        self.broker.revoke()?;
+        if let Some(wait)=self.wait.as_mut(){
+            wait.abandoned=true;
+            if wait.retired{self.wait=None}
+        }
+        Ok(())
+    }
+    pub fn quiescent(&self)->bool{self.wait.is_none()&&self.broker.quiescent()}
+}
