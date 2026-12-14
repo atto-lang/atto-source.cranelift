@@ -298,3 +298,30 @@ fn stream_demand_cancellation(){
         assert!(g.quiescent());
     }
 }
+
+#[test]
+fn held_stream_selection(){
+    use stdin_descriptor_broker::{StdinStreamContinuation as G,StreamNext,ResumeRead};
+    for outcome in 0..4{
+        let mut g=G::new(8,16).unwrap();let l=g.open().unwrap();
+        let a=g.reserve_next(l).unwrap();let p=ticket(g.drive().unwrap());
+        let bytes=match outcome{0=>Ok(Some(&b"x\ny\n"[..])),1=>Ok(None),2=>Err(()),_=>Ok(Some(&b"\xff\n"[..]))};
+        g.complete_chunk(p,bytes).unwrap();if outcome!=2{assert_eq!(g.drive(),Ok(Drive::Published));}
+        assert!(g.retire(a));assert_eq!(g.wake_token(),Some(a));assert!(g.abandon(a));
+        let b=g.reserve_next(l).unwrap();assert_ne!(a,b);assert_eq!(g.wake_token(),None);
+        assert_eq!(g.dispatch(b),ResumeRead::Waiting);assert_eq!(g.drive(),Ok(Drive::Idle));
+        assert_eq!(g.next(l),Err(Error::ReadBusy));assert_eq!(g.reserve_next(l),Err(Error::ReadBusy));
+        assert!(g.retire(b));assert_eq!(g.wake_token(),Some(b));assert!(g.abandon(b));
+        assert_eq!(g.dispatch(b),ResumeRead::Stale);
+        let c=g.reserve_next(l).unwrap();assert_ne!(b,c);assert!(!g.abandon(a)&&!g.retire(b)&&g.retire(c));
+        assert_eq!(g.wake_token(),Some(c));assert_eq!(g.dispatch(b),ResumeRead::Stale);
+        assert_eq!(g.dispatch(c),ResumeRead::Ready(match outcome{0=>Ok(Read::Record("x".into())),1=>Ok(Read::Eof),2=>Err(Error::SourceFailure),_=>Err(Error::InvalidRecord)}));
+        assert_eq!(g.dispatch(c),ResumeRead::Stale);
+        if outcome==0{
+            let StreamNext::Suspended(d)=g.next(l).unwrap() else{panic!("pending")};
+            assert!(g.retire(d));assert_eq!(g.drive(),Ok(Drive::Published));
+            assert_eq!(g.dispatch(d),ResumeRead::Ready(Ok(Read::Record("y".into()))));assert!(g.close(l));
+        }else{assert_eq!(g.reserve_next(l),Err(Error::StaleLease));}
+        g.revoke().unwrap();assert!(g.quiescent());
+    }
+}
