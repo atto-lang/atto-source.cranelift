@@ -1,0 +1,29 @@
+name: Q15 reduction mathematical and SSE2 reference
+on:
+  pull_request:
+    paths:
+      - formal/q15-reduction.smt2
+      - tests/q15-simd-reference.c
+      - tests/run-q15-reduction.sh
+      - .github/workflows/q15-reduction-reference.yml
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact head and execute host reference
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          sudo apt-get update -qq
+          sudo apt-get install -y z3 gcc clang
+          z3 --version
+          bash tests/run-q15-reduction.sh

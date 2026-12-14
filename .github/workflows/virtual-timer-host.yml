@@ -1,10 +1,10 @@
 name: Virtual timer queue (HOST_ONLY)
 on:
   pull_request:
-    paths: ['src/virtual_timer_host.rs', 'tests/virtual_timer_host.rs', '.github/workflows/virtual-timer-host.yml', 'src/phase_locked*.rs']
+    paths: ['src/virtual_timer_host.rs', 'tests/virtual_timer_host.rs', 'formal/virtual-timer-replay.mjs', '.github/workflows/virtual-timer-host.yml', 'src/phase_locked*.rs']
   push:
     branches: [main]
-    paths: ['src/virtual_timer_host.rs', 'tests/virtual_timer_host.rs', '.github/workflows/virtual-timer-host.yml', 'src/phase_locked*.rs']
+    paths: ['src/virtual_timer_host.rs', 'tests/virtual_timer_host.rs', 'formal/virtual-timer-replay.mjs', '.github/workflows/virtual-timer-host.yml', 'src/phase_locked*.rs']
 permissions:
   contents: read
 jobs:
@@ -16,6 +16,8 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - name: Independent bounded timer replay model (host only)
+        run: node formal/virtual-timer-replay.mjs
       - name: Exact checked virtual timer tests
         env:
           EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}

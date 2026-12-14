@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "upstream": {
+    "commit": "d01f0d18c96e534d2b1bc6c58adc48f1b057f7a8",
+    "tree": "9138cfa41b360b03dcc69fb6fd796c8c8daae239"
+  },
+  "units": [
+    {
+      "source": "stdlib/core/measure.atto",
+      "output": "stdlib/core/measure.atto",
+      "source_sha256": "a411966eb3188104cd13cc2201b4d1d0de1e12404378aba313b396ae726a3376",
+      "output_sha256": "a411966eb3188104cd13cc2201b4d1d0de1e12404378aba313b396ae726a3376"
+    }
+  ]
+}

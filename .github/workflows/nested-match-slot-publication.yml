@@ -1,0 +1,31 @@
+name: Nested match slot publication (ABSTRACT_ONLY)
+on:
+  pull_request:
+    paths:
+      - 'tests/formal/nested-match-slot-publication.mjs'
+      - '.github/workflows/nested-match-slot-publication.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'tests/formal/nested-match-slot-publication.mjs'
+      - '.github/workflows/nested-match-slot-publication.yml'
+permissions:
+  contents: read
+jobs:
+  model:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exact bounded abstract verification and mutation controls
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          test "$(git hash-object tests/formal/nested-match-slot-publication.mjs)" = 6cc2f8bf24ed0d273aee1bea2d582b8e7d38f48e
+          node tests/formal/nested-match-slot-publication.mjs
+          test -z "$(git status --porcelain --untracked-files=all)"

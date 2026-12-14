@@ -1,0 +1,38 @@
+name: Checked division guard transfer reference
+on:
+  pull_request:
+    paths: ['formal/checked_division_phi.smt2', 'formal/checked_division_invalidation.smt2', '.github/workflows/checked-division-transfer.yml']
+  push:
+    branches: [main]
+    paths: ['formal/checked_division_phi.smt2', 'formal/checked_division_invalidation.smt2', '.github/workflows/checked-division-transfer.yml']
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check exact proof inputs and solver outcomes
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y z3
+          z3 --version
+          test "$(git hash-object formal/checked_division_phi.smt2)" = 6f21c6c34c7ab3afd7fac0ecbabcec0481fba7f8
+          test "$(git hash-object formal/checked_division_invalidation.smt2)" = 45e133f19c1561d334100d60b8be99ec02437ec8
+          scratch="$(mktemp -d)"
+          trap 'rm -rf "$scratch"' EXIT
+          printf '%s\n' unsat unsat unsat sat sat sat sat sat sat > "$scratch/phi.expected"
+          printf '%s\n' unsat unsat unsat unsat sat sat sat sat sat sat > "$scratch/transfer.expected"
+          timeout 60s z3 formal/checked_division_phi.smt2 > "$scratch/phi" 2> "$scratch/err"
+          test ! -s "$scratch/err"
+          diff -u "$scratch/phi.expected" "$scratch/phi"
+          timeout 60s z3 formal/checked_division_invalidation.smt2 > "$scratch/transfer" 2> "$scratch/err"
+          test ! -s "$scratch/err"
+          diff -u "$scratch/transfer.expected" "$scratch/transfer"
+          git diff --exit-code HEAD --
+          echo CHECKED_DIVISION_TRANSFER_REFERENCE_PASS

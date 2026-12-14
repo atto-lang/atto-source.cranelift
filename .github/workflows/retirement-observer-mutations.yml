@@ -1,0 +1,23 @@
+name: Actual Rust retirement registry mutation controls
+on:
+  pull_request:
+    paths: ['src/pool_retirement_registry_v1.rs','tests/physical_retirement_observer_race_v1.rs','verification/retirement-observer-mutations.mjs','.github/workflows/retirement-observer-mutations.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mutations:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          node verification/retirement-observer-mutations.mjs
+          git diff --exit-code HEAD --

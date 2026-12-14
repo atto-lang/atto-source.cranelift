@@ -1,0 +1,25 @@
+name: Cranelift native stdin lease host
+on:
+  pull_request:
+    paths:
+      - 'src/stdin_lease_host.rs'
+      - 'src/lib.rs'
+      - '.github/workflows/stdin-lease-host.yml'
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Exact source and native unit tests
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          rustc --edition=2024 --test src/stdin_lease_host.rs -o /tmp/stdin-lease-test
+          /tmp/stdin-lease-test

@@ -1,0 +1,32 @@
+name: Two socket completion owners (HOST_ONLY)
+on:
+  pull_request:
+    paths:
+      - 'src/owner_completion_pump.rs'
+      - 'verification/owner-two-socket-v1.rs'
+      - '.github/workflows/owner-two-socket-v1.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          rustc --version
+          for opt in 0 3; do
+            rustc --edition=2024 --test -D warnings -C opt-level="$opt" verification/owner-two-socket-v1.rs -o "$RUNNER_TEMP/owner"
+            timeout 180 "$RUNNER_TEMP/owner" --nocapture --test-threads=1 > "$RUNNER_TEMP/result" 2>&1
+            cat "$RUNNER_TEMP/result"
+            grep -Fx 'OWNER_TWO_SOCKET_PASS cases=128 reads=256 guest=no' "$RUNNER_TEMP/result"
+          done
