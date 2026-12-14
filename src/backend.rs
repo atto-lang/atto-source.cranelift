@@ -16,7 +16,7 @@ mod telemetry;
 pub use crate::frontend::native_readonly::Plan as ReadonlyPlan;
 pub use crate::frontend::point_placement::Plan as PlacementPlan;
 pub use native_readonly::ReadonlyResourceReceipt;
-pub use telemetry::Span;
+pub use telemetry::{LossReport, Span};
 
 pub struct Compiled {
     pub(crate) module: JITModule, // Own executable allocations until after every native call.
@@ -1221,6 +1221,11 @@ impl Compiled {
         telemetry::record(|| self.run(args))
     }
 
+    /// The loss report distinguishes an exact maximum from saturation.
+    pub fn run_traced_with_loss(&self, args: &[i64]) -> (Result<i64, String>, Vec<Span>, LossReport) {
+        telemetry::record_with_loss(|| self.run(args))
+    }
+
     // This is a trusted, host-mediated tenant step, not a native pointer ABI.
     // The same compiled machine code is reused for multiple IsolateVMs while
     // mutable scalar state remains owned by the OresVM tenant host.
@@ -1415,7 +1420,12 @@ mod verification_tests {
             (41, Ok(42)),
             (i64::MAX, Err("i64 arithmetic overflow".into())),
         ] {
-            let (outcome, spans) = guest.run_traced(&[input]);
+            let (legacy, legacy_spans) = guest.run_traced(&[input]);
+            let (outcome, spans, loss) = guest.run_traced_with_loss(&[input]);
+            assert_eq!(legacy, expected);
+            assert_eq!(legacy_spans.iter().map(|s| s.operation.as_str()).collect::<Vec<_>>(),
+                spans.iter().map(|s| s.operation.as_str()).collect::<Vec<_>>());
+            assert_eq!(loss, LossReport::Exact(0));
             assert_eq!(outcome, expected);
             assert_eq!(
                 spans
