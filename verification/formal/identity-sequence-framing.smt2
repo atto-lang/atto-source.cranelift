@@ -1,0 +1,46 @@
+; Bounded inductive-step abstraction of a count-prefixed sequence of fields.
+; A length prefix is represented by one integer symbol (32-bit byte framing
+; injectivity is a separate lemma). No claim of compiler refinement.
+(set-option :timeout 10000)
+(set-logic ALL)
+(declare-const x (Seq Int))
+(declare-const y (Seq Int))
+(declare-const tailX (Seq Int))
+(declare-const tailY (Seq Int))
+(declare-const n Int)
+(declare-const m Int)
+(define-fun frame ((v (Seq Int)) (tail (Seq Int))) (Seq Int)
+  (seq.++ (seq.unit (seq.len v)) v tail))
+(assert (and (<= 0 n) (<= n 128) (<= 0 m) (<= m 128)))
+(assert (and (<= (seq.len x) 3) (<= (seq.len y) 3)
+             (<= (seq.len tailX) 4) (<= (seq.len tailY) 4)))
+; Count is a separate leading symbol, so sequences with different counts differ.
+(push)
+(assert (= (seq.++ (seq.unit n) tailX) (seq.++ (seq.unit m) tailY)))
+(assert (distinct n m))
+(check-sat)
+(pop)
+; Equal first-frame-plus-tail implies equal first field length.
+(push)
+(assert (= (frame x tailX) (frame y tailY)))
+(assert (distinct (seq.len x) (seq.len y)))
+(check-sat)
+(pop)
+; Equal first-frame-plus-tail implies equal first field and equal remainder.
+(push)
+(assert (= (frame x tailX) (frame y tailY)))
+(assert (or (distinct x y) (distinct tailX tailY)))
+(check-sat)
+(pop)
+; Negative control: omit length framing, allowing ambiguous segmentation.
+(push)
+(assert (= (seq.++ x tailX) (seq.++ y tailY)))
+(assert (and (distinct x y) (distinct tailX tailY)))
+(check-sat)
+(pop)
+; Negative control: omit sequence count (count is no longer represented).
+(push)
+(assert (= tailX tailY))
+(assert (distinct n m))
+(check-sat)
+(pop)
