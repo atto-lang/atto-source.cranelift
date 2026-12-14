@@ -2906,7 +2906,78 @@ impl<'a> Parser<'a> {
         Err(format!("expected typed bool expression at byte {}", self.pos))
     }
 
+    // Distinguish the existing braced scalar guard fixture profile from
+    // the ordinary Boolean then/else/fi profile without changing lexer state.
+    fn braced_scalar_guard_ahead(&self) -> bool {
+        if self.current != Token::Word("if") || self.unsigned_scalar {
+            return false;
+        }
+        let Ok(mut scan) = Parser::new(&self.input[self.pos..]) else {
+            return false;
+        };
+        for _ in 0..MAX_NODES {
+            match scan.current {
+                Token::Punct(b'{') => return true,
+                Token::Word("then") | Token::Punct(b';' | b'}') | Token::End => return false,
+                _ => {}
+            }
+            if scan.next().is_err() {
+                return false;
+            }
+        }
+        false
+    }
+
+    // Closed signed scalar profile: a bounded chain of ordered comparisons,
+    // each guarding one returning branch, followed by a mandatory return.
+    // No truthiness, Boolean coercion, mutation or fallback after rejection.
+    fn braced_scalar_guard_body(&mut self) -> Result<Expr, String> {
+        let mut guards = Vec::new();
+        while self.take(Token::Word("if"))? {
+            if guards.len() == 16 {
+                return Err("E_SCALAR_GUARD_LIMIT: at most 16 guards".into());
+            }
+            let left = self.expr(0, 0)?;
+            let op = match self.current {
+                Token::Punct(b'<') => 2,
+                Token::Punct(b'>') => 4,
+                _ => return Err("E_SCALAR_GUARD: expected ordered int comparison".into()),
+            };
+            let inclusive = self.input.as_bytes().get(self.pos) == Some(&b'=');
+            self.next()?;
+            if inclusive {
+                self.expect(Token::Punct(b'='))?;
+            }
+            let right = self.expr(0, 0)?;
+            let condition = self.node(Expr::Compare(
+                op + u8::from(inclusive),
+                Box::new(left),
+                Box::new(right),
+            ))?;
+            self.expect(Token::Punct(b'{'))?;
+            self.expect(Token::Word("return"))?;
+            let yes = self.expr(0, 0)?;
+            self.expect(Token::Punct(b';'))?;
+            self.expect(Token::Punct(b'}'))?;
+            guards.push((condition, yes));
+        }
+        self.expect(Token::Word("return"))?;
+        let mut result = self.expr(0, 0)?;
+        self.expect(Token::Punct(b';'))?;
+        for (condition, yes) in guards.into_iter().rev() {
+            result = self.node(Expr::Choose(
+                Box::new(condition),
+                Box::new(yes),
+                Box::new(result),
+            ))?;
+        }
+        Ok(result)
+    }
+
     fn ordinary_bool_body(&mut self) -> Result<Expr, String> {
+        if self.braced_scalar_guard_ahead() {
+            return self.braced_scalar_guard_body();
+        }
         self.ordinary_bool_profile = true;
         let mut locals = std::collections::BTreeMap::new();
         while matches!(self.current, Token::Word("val" | "const")) {
