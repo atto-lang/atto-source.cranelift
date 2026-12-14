@@ -99,6 +99,10 @@ impl StdinLeaseHost {
         }
         Ok(())
     }
+    /// Non-consuming exact-demand readiness, including sticky outcomes.
+    pub fn ready(&self, lease: Lease) -> bool {
+        self.kind(lease).is_ok() && self.pending && (self.staged.is_some() || self.eof || self.failure.is_some())
+    }
     pub fn cancel(&mut self, lease: Lease) -> bool {
         if self.kind(lease).is_err() { return false; }
         self.lease = None;
