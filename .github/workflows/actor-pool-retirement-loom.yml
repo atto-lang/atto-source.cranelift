@@ -25,6 +25,6 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           unset LOOM_MAX_PREEMPTIONS LOOM_MAX_BRANCHES LOOM_MAX_PERMUTATIONS LOOM_MAX_DURATION LOOM_CHECKPOINT_FILE
           cargo test --locked --manifest-path verification/actor-pool-retirement-loom/Cargo.toml --test histories -- --test-threads=1 | tee "$RUNNER_TEMP/loom.log"
-          grep -F '3 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/loom.log"
+          grep -F '5 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/loom.log"
           echo HOST_ONLY_BOUNDED_LOOM=PASS
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
