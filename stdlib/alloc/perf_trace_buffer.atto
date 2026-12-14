@@ -1,4 +1,6 @@
-// cranelift compiler-owned alloc-tier trace storage candidate.
+// Shared AttoLang alloc source: stdlib/alloc/perf_trace_buffer.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+// alloc-tier trace storage candidate.
 // One actor/worker owns each Buffer; no cross-owner mutable sharing.
 // No producer-side I/O, implicit locking, thread, runtime compiler or exporter.
 // Producer allocation may occur when enabled until capacity is reached;

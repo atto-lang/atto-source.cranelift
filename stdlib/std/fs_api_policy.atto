@@ -1,5 +1,7 @@
-// Independent atto-source.cranelift pure Atto library policy. See atto-spec #117.
-// Pure Atto std.fs API preflights (compiler-owned source, no host I/O).
+// Shared AttoLang std source: stdlib/std/fs_api_policy.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+// Pure Atto library policy. See atto-spec #117.
+// Pure Atto std.fs API preflights (no host I/O).
 // Never treat a returned bool as capability or path authority.
 pub fnc fs_mode_has_access(bool read, bool write, bool append): bool {
   if read then return true; fi

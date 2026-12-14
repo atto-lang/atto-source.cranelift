@@ -1,4 +1,6 @@
-// Cranelift-owned, freestanding Atto memory layout policy.
+// Shared AttoLang core source: stdlib/core/policy/mem.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+// Freestanding Atto memory layout policy.
 // Pure arithmetic only: no allocator, destructor, pointer or host access.
 // Invalid operations return -1 (or false). Size units are bytes.
 pub fnc is_power_of_two_alignment(int alignment): bool {

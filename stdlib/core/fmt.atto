@@ -1,3 +1,5 @@
+// Shared AttoLang core source: stdlib/core/fmt.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
 // Atto core/fmt v2: scalar formatter primitives only.
 // No String, Array, heap, I/O or guest-owned pointer manipulation.
 // To construct strings use alloc/text_fmt; to write without allocation,

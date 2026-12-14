@@ -1,4 +1,6 @@
-// Cranelift-owned checked pointer-span arithmetic; NOT a raw-pointer API.
+// Shared AttoLang core source: stdlib/core/ptr.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+// Checked pointer-span arithmetic; NOT a raw-pointer API.
 // All offsets are byte offsets in an externally authenticated region.
 // This module cannot create Pointer<T>, borrow a place, or dereference memory.
 pub fnc checked_span_end(int region_bytes, int start_bytes, int length_bytes): int {

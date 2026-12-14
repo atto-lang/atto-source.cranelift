@@ -1,5 +1,6 @@
-// Compiler-local source candidate for atto-source.cranelift; no shared source dependency.
-// Backend-owned alloc/string: validated, heap-backed UTF-8 bytes.
+// Shared AttoLang alloc source: stdlib/alloc/string.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+// alloc/string: validated, heap-backed UTF-8 bytes.
 // A String/UTF-8 conversion requires the separate, trusted runtime codec.
 // This module never treats character count as byte length or accepts malformed
 // UTF-8. Append stages an independent array before replacing owned bytes.

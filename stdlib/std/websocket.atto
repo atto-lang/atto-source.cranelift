@@ -1,4 +1,5 @@
-// Backend-owned Atto source: cranelift; independent implementation lifecycle.
+// Shared AttoLang std source: stdlib/std/websocket.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
 // std/websocket: RFC 6455 framing, fragmentation and admission in Atto.
 // No host sockets, SHA-1 handshake, TLS, buffer ownership, UTF-8 decoder or
 // actor scheduler are fabricated here. Those require explicit runtime bindings.
