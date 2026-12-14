@@ -122,3 +122,5 @@ pub mod execution_credit_broker;
 
 /// Trusted owner-lane stdin descriptor lease; not native guest lowering.
 pub mod stdin_lease_host;
+/// Owner-lane bounded byte framing; not guest lowering.
+pub mod stdin_byte_framer;
