@@ -7618,7 +7618,12 @@ mod canonical_stdout_scalar_admission_tests {
 pub(crate) mod native_readonly;
 
 // Closed hosted literal profile; existing pure scalar admission is unchanged.
-pub(crate) fn hosted_stdio_plan(source: &str) -> Result<(Vec<Vec<u8>>, i64), String> {
+pub(crate) struct HostedStdioPlan {
+    pub records: Vec<(Vec<u8>, bool)>,
+    pub result: i64,
+    pub endpoint_mode: bool,
+}
+pub(crate) fn hosted_stdio_plan(source: &str) -> Result<HostedStdioPlan, String> {
     fn deny() -> String {
         "E_HOSTED_STDIO_PROFILE: unsupported literal record or envelope".into()
     }
@@ -7712,21 +7717,42 @@ pub(crate) fn hosted_stdio_plan(source: &str) -> Result<(Vec<Vec<u8>>, i64), Str
     }
     let mut records = Vec::new();
     let mut total = 0usize;
-    while p.take(Token::Word("stdio"))? {
+    let mut endpoint_mode = false;
+    while matches!(p.current, Token::Word("stdio" | "process")) {
+        let process = p.take(Token::Word("process"))?;
+        if !process { expect(&mut p, Token::Word("stdio"))?; }
         expect(&mut p, Token::Punct(b'.'))?;
-        let (space, lf) = match p.current {
-            Token::Word("print") => (false, false),
-            Token::Word("println") => (false, true),
-            Token::Word("log") => (true, true),
-            _ => return Err(deny()),
+        let endpoint = process || matches!(p.current, Token::Word("out" | "err"));
+        let stderr;
+        let (space, lf) = if endpoint {
+            stderr = if p.take(Token::Word(if process {"stderr"} else {"err"}))? {
+                true
+            } else {
+                expect(&mut p, Token::Word(if process {"stdout"} else {"out"}))?;
+                false
+            };
+            expect(&mut p, Token::Punct(b'.'))?;
+            expect(&mut p, Token::Word("write_line"))?;
+            endpoint_mode = true;
+            (false, true)
+        } else {
+            stderr = false;
+            let mode = match p.current {
+                Token::Word("print") => (false, false),
+                Token::Word("println") => (false, true),
+                Token::Word("log") => (true, true),
+                _ => return Err(deny()),
+            };
+            p.next()?;
+            mode
         };
-        p.next()?;
         expect(&mut p, Token::Punct(b'('))?;
+        if endpoint && !matches!(p.current, Token::Quoted(_)) { return Err(deny()); }
         let mut record = String::new();
         let mut count = 0;
         if !p.take(Token::Punct(b')'))? {
             loop {
-                if count == 32 {
+                if count == if endpoint {1} else {32} {
                     return Err(deny());
                 }
                 if count > 0 && space {
@@ -7749,7 +7775,7 @@ pub(crate) fn hosted_stdio_plan(source: &str) -> Result<(Vec<Vec<u8>>, i64), Str
             return Err(deny());
         }
         if !record.is_empty() {
-            records.push(record.into_bytes())
+            records.push((record.into_bytes(), stderr))
         }
     }
     expect(&mut p, Token::Word("return"))?;
@@ -7759,7 +7785,7 @@ pub(crate) fn hosted_stdio_plan(source: &str) -> Result<(Vec<Vec<u8>>, i64), Str
     if p.current != Token::End || !(0..=63).contains(&result) {
         return Err(deny());
     }
-    Ok((records, result))
+    Ok(HostedStdioPlan { records, result, endpoint_mode })
 }
 
 // Closed scalar diagnostic pilot: authenticate the entire original token
