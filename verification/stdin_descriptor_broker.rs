@@ -187,3 +187,31 @@ fn exhausted_physical_identity_is_terminal_and_wakes_pending_read(){
     assert!(first.quiescent()&&second.quiescent()&&buffered.quiescent());
     println!("PASS physical identity exhaustion, exact wake, retained-tail purge");
 }
+
+#[test]
+fn queued_wake_revocation_and_successor_authority(){
+    use stdin_descriptor_broker::{StdinReadContinuation as Gate,BeginRead,ResumeRead};
+    for outcome in [Ok(Some(&b"x\n"[..])),Ok(None),Err(())]{
+        let mut g=Gate::new(8,8).unwrap();
+        let BeginRead::Suspended(a)=g.begin().unwrap() else{panic!("pending")};
+        let p=ticket(g.drive().unwrap());assert!(g.retire(a));
+        g.complete_chunk(p,outcome).unwrap();
+        if outcome.is_ok(){assert_eq!(g.drive(),Ok(Drive::Published));}
+        let queued=g.wake_token().unwrap();assert_eq!(queued,a);
+        g.revoke().unwrap();assert!(g.quiescent());assert_eq!(g.wake_token(),None);
+        assert_eq!(g.dispatch(queued),ResumeRead::Stale);assert!(!g.retire(queued));
+        assert_eq!(g.begin(),Err(Error::Revoked));
+    }
+    let mut g=Gate::new(8,8).unwrap();
+    let BeginRead::Suspended(a)=g.begin().unwrap() else{panic!("pending")};
+    let p=ticket(g.drive().unwrap());assert!(g.retire(a));
+    g.complete_chunk(p,Ok(Some(b"a\nb\n"))).unwrap();assert_eq!(g.drive(),Ok(Drive::Published));
+    let queued=g.wake_token().unwrap();assert_eq!(queued,a);
+    assert_eq!(g.dispatch(queued),ResumeRead::Ready(Ok(Read::Record("a".into()))));
+    let BeginRead::Suspended(b)=g.begin().unwrap() else{panic!("pending")};
+    assert_eq!(g.drive(),Ok(Drive::Published));assert!(g.retire(b));
+    assert_eq!(g.dispatch(queued),ResumeRead::Stale);assert!(!g.retire(queued));
+    assert_eq!(g.wake_token(),Some(b));
+    assert_eq!(g.dispatch(b),ResumeRead::Ready(Ok(Read::Record("b".into()))));
+    g.revoke().unwrap();assert!(g.quiescent());
+}
