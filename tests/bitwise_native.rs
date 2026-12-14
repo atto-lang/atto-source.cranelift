@@ -30,6 +30,10 @@ fn execute(mode: &str, expr: &str) -> std::process::Output {
 fn native_bitwise_and_or_compile_and_execute() {
     for (expr, expected, clif_instruction) in [
         ("Integer.bitAnd(x,y)", "3\n", "band"),
+        ("x & y", "3\n", "band"),
+        ("x | y", "7\n", "bor"),
+        ("Integer.bitOr(x | y,1)", "7\n", "bor"),
+        ("-1 & -9223372036854775808", "-9223372036854775808\n", "band"),
         ("Integer.bitOr(x,y)", "7\n", "bor"),
         ("Integer.bitAnd(x+1,y*2)", "0\n", "band"),
         ("Integer.bitOr(x+1,y*2)", "14\n", "bor"),
@@ -78,9 +82,9 @@ fn operand_overflow_and_unsupported_surface_do_not_emit_guest_or_ir() {
         "Integer.bitand(x,y)",
         "Integer.bitOr(x)",
         "Integer.bitAnd(x,y,1)",
-        "Integer.bitOr(x | y,1)",
-        "x & y",
-        "x | y",
+        "x &",
+        "x |",
+        "Integer.bitOr(x |,1)",
     ] {
         for mode in ["run", "ir"] {
             let out = execute(mode, expr);

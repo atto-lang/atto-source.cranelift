@@ -27,16 +27,30 @@ struct Session {
 
 impl Session {
     fn new() -> Self {
-        Self { active: Vec::new(), completed: Vec::new(), lost: 0, saturated: false }
+        Self {
+            active: Vec::new(),
+            completed: Vec::new(),
+            lost: 0,
+            saturated: false,
+        }
     }
     fn lose(&mut self) {
-        if self.lost == u64::MAX { self.saturated = true; }
-        else { self.lost += 1; }
+        if self.lost == u64::MAX {
+            self.saturated = true;
+        } else {
+            self.lost += 1;
+        }
     }
     fn finish(mut self) -> (Vec<Span>, LossReport) {
         // A span without a matching close is not a successful receipt.
-        for _ in 0..self.active.len() { self.lose(); }
-        let loss = if self.saturated { LossReport::AtLeast(self.lost) } else { LossReport::Exact(self.lost) };
+        for _ in 0..self.active.len() {
+            self.lose();
+        }
+        let loss = if self.saturated {
+            LossReport::AtLeast(self.lost)
+        } else {
+            LossReport::Exact(self.lost)
+        };
         (self.completed, loss)
     }
 }
@@ -59,7 +73,10 @@ struct SessionGuard {
 impl SessionGuard {
     fn enter() -> Self {
         let previous = RECORDER.with_borrow_mut(|r| r.session.replace(Session::new()));
-        Self { previous, restored: false }
+        Self {
+            previous,
+            restored: false,
+        }
     }
     fn restore(&mut self) -> Option<Session> {
         self.restored = true;
@@ -91,32 +108,56 @@ pub(super) fn record_with_loss<T>(run: impl FnOnce() -> T) -> (T, Vec<Span>, Los
 pub(super) unsafe extern "C" fn begin(operation: *const u8, length: u64) -> u64 {
     RECORDER.with_borrow_mut(|recorder| {
         let Recorder { last_id, session } = &mut *recorder;
-        let Some(s) = session else { return 0; };
+        let Some(s) = session else {
+            return 0;
+        };
         if s.active.len() >= MAX_DEPTH || operation.is_null() || !(1..=256).contains(&length) {
-            s.lose(); return 0;
+            s.lose();
+            return 0;
         }
-        let Some(id) = last_id.checked_add(1) else { s.lose(); return 0; };
+        let Some(id) = last_id.checked_add(1) else {
+            s.lose();
+            return 0;
+        };
         // SAFETY: only trusted generated callers supply a readable static literal.
         let bytes = unsafe { std::slice::from_raw_parts(operation, length as usize) };
-        let Ok(operation) = std::str::from_utf8(bytes) else { s.lose(); return 0; };
-        if operation.chars().any(char::is_control) { s.lose(); return 0; }
+        let Ok(operation) = std::str::from_utf8(bytes) else {
+            s.lose();
+            return 0;
+        };
+        if operation.chars().any(char::is_control) {
+            s.lose();
+            return 0;
+        }
         let parent = s.active.last().map_or(0, |span| span.id);
         *last_id = id;
-        s.active.push(Span { id, parent, operation: operation.to_owned() });
+        s.active.push(Span {
+            id,
+            parent,
+            operation: operation.to_owned(),
+        });
         id
     })
 }
 
 pub(super) extern "C" fn end(token: u64) {
-    if token == 0 { return; }
+    if token == 0 {
+        return;
+    }
     RECORDER.with_borrow_mut(|recorder| {
-        let Some(s) = &mut recorder.session else { return; };
+        let Some(s) = &mut recorder.session else {
+            return;
+        };
         if s.active.last().is_none_or(|span| span.id != token) {
-            s.lose(); return;
+            s.lose();
+            return;
         }
         let span = s.active.pop().expect("validated top");
-        if s.completed.len() >= MAX_RECEIPTS { s.lose(); }
-        else { s.completed.push(span); }
+        if s.completed.len() >= MAX_RECEIPTS {
+            s.lose();
+        } else {
+            s.completed.push(span);
+        }
     });
 }
 
@@ -133,7 +174,9 @@ mod tests {
         let (_, outer, loss) = record_with_loss(|| {
             let outer = start(b"outer");
             let (_, inner, inner_loss) = record_with_loss(|| {
-                let id = start(b"inner"); end(id); id
+                let id = start(b"inner");
+                end(id);
+                id
             });
             assert_eq!(inner_loss, LossReport::Exact(0));
             assert_eq!(inner.len(), 1);
@@ -164,7 +207,10 @@ mod tests {
     #[test]
     fn bounded_receipts_and_invalid_or_unfinished_spans_count_loss() {
         let (_, spans, loss) = record_with_loss(|| {
-            for _ in 0..MAX_RECEIPTS+1 { let id = start(b"ok"); end(id); }
+            for _ in 0..MAX_RECEIPTS + 1 {
+                let id = start(b"ok");
+                end(id);
+            }
             assert_eq!(start(b"bad\nlabel"), 0);
             assert_eq!(start(&[0xff]), 0);
             let ids: Vec<_> = (0..MAX_DEPTH).map(|_| start(b"depth")).collect();
@@ -173,7 +219,7 @@ mod tests {
             end(0); // disabled/admission refusal sentinel is not another loss.
         });
         assert_eq!(spans.len(), MAX_RECEIPTS);
-        assert_eq!(loss, LossReport::Exact(4+MAX_DEPTH as u64));
+        assert_eq!(loss, LossReport::Exact(4 + MAX_DEPTH as u64));
     }
 
     #[test]

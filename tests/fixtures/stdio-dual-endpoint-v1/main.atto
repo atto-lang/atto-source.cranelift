@@ -1,0 +1,5 @@
+pub fnc main(): int {
+  stdio.out.write_line("Hello");
+  stdio.err.write_line("Diagnostic");
+  return 1;
+}

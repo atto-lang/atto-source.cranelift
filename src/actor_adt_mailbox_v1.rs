@@ -758,3 +758,217 @@ mod scoped_replay_tests {
         assert_eq!(m.replay_head(), Ok(LogicalHead::Message { id: id(2), value: &Value::None }));
     }
 }
+
+/// Bounded, serialized, preloaded host mailbox scheduler. Owns the mailboxes
+/// exclusively; the trace supplies neither eligibility nor runtime authority.
+/// This is a DATA dispatch boundary only, not a compiled guest scheduler.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScheduleError {
+    Bounds,
+    Diverged,
+    Poisoned,
+    Finished,
+}
+
+pub struct ScopedReplayScheduler {
+    mailboxes: Vec<ScopedMailbox>,
+    expected_steps: usize,
+    consumed: usize,
+    failed: bool,
+    finished: bool,
+}
+
+impl ScopedReplayScheduler {
+    pub fn new(
+        mut mailboxes: Vec<ScopedMailbox>,
+        expected_steps: usize,
+    ) -> Result<Self, ScheduleError> {
+        if mailboxes.is_empty() || mailboxes.len() > 64 || expected_steps > 65_536 {
+            return Err(ScheduleError::Bounds);
+        }
+        mailboxes.sort_by_key(|m| (m.receiver, m.incarnation));
+        if mailboxes.windows(2).any(|w| w[0].receiver == w[1].receiver) {
+            return Err(ScheduleError::Bounds);
+        }
+        Ok(Self {
+            mailboxes,
+            expected_steps,
+            consumed: 0,
+            failed: false,
+            finished: false,
+        })
+    }
+
+    /// Canonical order is lexicographic LogicalSendId field order, not
+    /// allocation order or mailbox-local reservation serial.
+    pub fn enabled(&self) -> Result<Vec<LogicalSendId>, ScheduleError> {
+        if self.failed {
+            return Err(ScheduleError::Poisoned);
+        }
+        if self.finished {
+            return Err(ScheduleError::Finished);
+        }
+        let mut ids = Vec::with_capacity(self.mailboxes.len());
+        for mailbox in &self.mailboxes {
+            if let LogicalHead::Message { id, .. } =
+                mailbox.replay_head().map_err(|_| ScheduleError::Diverged)?
+            {
+                ids.push(id);
+            }
+        }
+        ids.sort_unstable();
+        Ok(ids)
+    }
+
+    pub fn consumed(&self) -> usize {
+        self.consumed
+    }
+
+    fn fail<T>(&mut self) -> Result<T, ScheduleError> {
+        self.failed = true;
+        Err(ScheduleError::Diverged)
+    }
+
+    /// A trace step must match the complete actual enabled set, select one
+    /// member and match its payload. Failure is sticky. No fallback selection.
+    pub fn step(
+        &mut self,
+        ordinal: usize,
+        expected_enabled: &[LogicalSendId],
+        chosen: LogicalSendId,
+        expected_value: &Value,
+    ) -> Result<PollOutcome, ScheduleError> {
+        if self.failed {
+            return Err(ScheduleError::Poisoned);
+        }
+        if self.finished {
+            return Err(ScheduleError::Finished);
+        }
+        if ordinal != self.consumed || self.consumed >= self.expected_steps
+            || expected_enabled.len() > self.mailboxes.len()
+        {
+            return self.fail();
+        }
+        let actual = match self.enabled() {
+            Ok(ids) => ids,
+            Err(_) => return self.fail(),
+        };
+        if actual != expected_enabled || actual.binary_search(&chosen).is_err() {
+            return self.fail();
+        }
+        let Some(mailbox) = self.mailboxes.iter_mut().find(|m|
+            m.receiver == chosen.receiver && m.incarnation == chosen.receiver_incarnation)
+        else {
+            return self.fail();
+        };
+        match mailbox.replay_poll(LogicalHead::Message { id: chosen, value: expected_value }) {
+            Ok(PollOutcome::Message(value)) => {
+                self.consumed += 1;
+                Ok(PollOutcome::Message(value))
+            }
+            _ => self.fail(),
+        }
+    }
+
+    /// Complete a preloaded drain campaign only, not arbitrary guest progress.
+    /// Empty but reserved work is incomplete, as are truncated and extra steps.
+    pub fn finish(&mut self) -> Result<(), ScheduleError> {
+        if self.failed {
+            return Err(ScheduleError::Poisoned);
+        }
+        if self.finished {
+            return Err(ScheduleError::Finished);
+        }
+        if self.consumed != self.expected_steps || self.mailboxes.iter().any(|m| {
+            let s = m.stats();
+            s.queued != 0 || s.reserved != 0 || s.bytes != 0
+        }) {
+            return self.fail();
+        }
+        self.finished = true;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod schedule_gate_tests {
+    use super::*;
+    use crate::actor_adt_data_wire_v1::encode;
+
+    fn id(receiver: u64, sequence: u64) -> LogicalSendId {
+        LogicalSendId {
+            sender: 1, sender_incarnation: 1, sequence,
+            receiver, receiver_incarnation: 1,
+        }
+    }
+
+    fn mailbox(receiver: u64, sequence: u64, commit: bool) -> ScopedMailbox {
+        let mut m = ScopedMailbox::new(receiver, 1, 2, 30, 4).unwrap();
+        let t = m.reserve(id(receiver, sequence), &encode(&Value::SomeOk(7)).unwrap()).unwrap();
+        if commit { m.commit(&t).unwrap(); }
+        m
+    }
+
+    fn session() -> ScopedReplayScheduler {
+        ScopedReplayScheduler::new(vec![mailbox(3, 1, true), mailbox(2, 2, true)], 2).unwrap()
+    }
+
+    #[test]
+    fn both_legal_mailbox_orders_use_actual_dispatch() {
+        let a = id(3, 1);
+        let b = id(2, 2);
+        for order in [[a, b], [b, a]] {
+            let mut s = session();
+            assert_eq!(s.enabled(), Ok(vec![a, b]));
+            for (i, choice) in order.into_iter().enumerate() {
+                let expected = if i == 0 { vec![a, b] } else { vec![choice] };
+                assert_eq!(s.step(i, &expected, choice, &Value::SomeOk(7)),
+                    Ok(PollOutcome::Message(Value::SomeOk(7))));
+            }
+            assert_eq!(s.enabled(), Ok(vec![]));
+            assert_eq!(s.finish(), Ok(()));
+            assert_eq!(s.finish(), Err(ScheduleError::Finished));
+            assert_eq!(s.consumed(), 2);
+        }
+    }
+
+    #[test]
+    fn mismatch_is_sticky_and_preserves_all_mailboxes() {
+        let a = id(3, 1);
+        let b = id(2, 2);
+        for (ordinal, set, chosen, value) in [
+            (0, vec![a], a, Value::SomeOk(7)),
+            (0, vec![b, a], a, Value::SomeOk(7)),
+            (0, vec![a, a], a, Value::SomeOk(7)),
+            (0, vec![a,b], id(3, 9), Value::SomeOk(7)),
+            (0, vec![a,b], a, Value::SomeOk(8)),
+            (1, vec![a,b], a, Value::SomeOk(7)),
+        ] {
+            let mut s = session();
+            let before: Vec<_> = s.mailboxes.iter().map(|m| m.stats()).collect();
+            assert_eq!(s.step(ordinal, &set, chosen, &value), Err(ScheduleError::Diverged));
+            assert_eq!(s.consumed(), 0);
+            assert_eq!(s.mailboxes.iter().map(|m| m.stats()).collect::<Vec<_>>(), before);
+            assert_eq!(s.step(0, &[a,b], a, &Value::SomeOk(7)), Err(ScheduleError::Poisoned));
+            assert_eq!(s.finish(), Err(ScheduleError::Poisoned));
+        }
+    }
+
+    #[test]
+    fn incomplete_or_overlong_trace_cannot_pass() {
+        let a = id(3,1);
+        let b = id(2,2);
+        let mut s = session();
+        s.step(0, &[a,b], a, &Value::SomeOk(7)).unwrap();
+        assert_eq!(s.finish(), Err(ScheduleError::Diverged));
+        assert_eq!(s.step(1, &[b], b, &Value::SomeOk(7)), Err(ScheduleError::Poisoned));
+        let mut s = ScopedReplayScheduler::new(vec![mailbox(2,1,false)],0).unwrap();
+        assert_eq!(s.enabled(), Ok(vec![]));
+        assert_eq!(s.finish(), Err(ScheduleError::Diverged));
+        let mut s = ScopedReplayScheduler::new(vec![mailbox(2,1,true)],0).unwrap();
+        assert_eq!(s.step(0, &[id(2,1)], id(2,1), &Value::SomeOk(7)), Err(ScheduleError::Diverged));
+        assert_eq!(s.consumed(), 0);
+        assert!(matches!(ScopedReplayScheduler::new(vec![mailbox(2,1,true),mailbox(2,2,true)],2),
+            Err(ScheduleError::Bounds)));
+    }
+}
