@@ -11,7 +11,7 @@ const gate='if !clean||s.work!=0||s.io_bytes!=0||!s.handlers.is_empty()||s.physi
 const terminal='retirement_observer_races_last_receipt_or_quarantine';
 const callback='blocked_callback_retains_debt_after_physical_settlement';
 const controls=[
- ['cancel-refund','slot.phase=PhysicalPhase::Cancelled;Ok(true)','slot.phase=PhysicalPhase::Free;Ok(true)',terminal],
+ ['cancel-refund','slot.phase=PhysicalPhase::Cancelled;Ok(true)','let _=PhysicalPhase::Cancelled;slot.phase=PhysicalPhase::Free;Ok(true)',terminal],
  ['ignore-live-receipt',gate,gate.replace('||s.physical.iter().any(|x|x.phase!=PhysicalPhase::Free)',''),terminal],
  ['ignore-callback-debt',gate,'let _=clean; if s.physical_failed||s.physical.iter().any(|x|x.phase!=PhysicalPhase::Free){return Ok(false)}',callback]
 ];
