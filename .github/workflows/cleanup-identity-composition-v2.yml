@@ -1,0 +1,32 @@
+name: Cleanup identity composition v2 (MODEL_ONLY)
+on:
+  pull_request:
+    paths: ['formal/cleanup-identity-composition-v2.mjs', '.github/workflows/cleanup-identity-composition-v2.yml']
+  push:
+    branches: [main]
+    paths: ['formal/cleanup-identity-composition-v2.mjs', '.github/workflows/cleanup-identity-composition-v2.yml']
+permissions:
+  contents: read
+jobs:
+  model:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exhaust bounded model and replay actual issued identities
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/cleanup-identity-composition-v2.mjs)" = 5967128c0dee00eed0abac589edaf98e62fb617a
+          test -z "$(git status --porcelain --untracked-files=all)"
+          node --version
+          node formal/cleanup-identity-composition-v2.mjs > "$RUNNER_TEMP/cleanup-v2.json"
+          cat "$RUNNER_TEMP/cleanup-v2.json"
+          node --input-type=commonjs -e 'const r=require(process.argv[1]); if(!r.scope.startsWith("MODEL_ONLY") || r.states!==388 || r.edges!==13580 || r.mutants.length!==10 || new Set(r.mutants).size!==10 || r.realIssuedReplayWitnesses!==4 || r.exhaustionWitnesses!==3) process.exit(1)' "$RUNNER_TEMP/cleanup-v2.json"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='QUALIFIED_MODEL_HEAD_TREE %H %T'

@@ -1,0 +1,22 @@
+name: Callable effect spelling reference (HOST_ONLY)
+on:
+  pull_request:
+    paths: ['src/callable_effect_spelling_v1.rs','.github/workflows/callable-effect-spelling-v1.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          for opt in 0 3; do
+            rustc --edition=2021 --test -D warnings -C opt-level="$opt" -C overflow-checks=yes src/callable_effect_spelling_v1.rs -o "$RUNNER_TEMP/effect"
+            "$RUNNER_TEMP/effect"
+          done

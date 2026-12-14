@@ -1,0 +1,30 @@
+name: Actor turn reservation (HOST_ONLY)
+on:
+  pull_request:
+    paths:
+      - 'formal/actor-turn-reservation-v1.mjs'
+      - '.github/workflows/actor-turn-reservation-v1.yml'
+permissions:
+  contents: read
+jobs:
+  model:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Explore exact-head bounded reservation model
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git diff --quiet HEAD --
+          node formal/actor-turn-reservation-v1.mjs > "$RUNNER_TEMP/model.json"
+          cat "$RUNNER_TEMP/model.json"
+          node --input-type=commonjs -e 'const r=require(process.argv[1]); if(r.classification!=="BOUNDED_SC_TURN_RESERVATION_ONLY"||r.states!==4900||r.edges!==156800||r.mutationsKilled!==11||Object.keys(r.coverage).length!==7||!Object.values(r.coverage).every(Boolean))process.exit(1)' "$RUNNER_TEMP/model.json"
+          echo "SOURCE_SHA=$(git rev-parse HEAD)"
+          echo 'HOST_MODEL_ONLY=PASS'
+          echo 'ATTO_GUEST_BACKENDS=NOT_EXECUTED'

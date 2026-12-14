@@ -2,7 +2,11 @@
 //! Owned work keeps the state alive; abandoned work quarantines the slot and
 //! retains logical debt. No callback executes under the registry mutex.
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::Arc;
+#[cfg(not(feature = "loom"))]
+use std::sync::{Mutex, MutexGuard};
+#[cfg(feature = "loom")]
+use loom::sync::{Mutex, MutexGuard};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error { Bounds, Closed, Full, Foreign, Obligation, Stage, Poisoned, Allocation, Exhausted }
@@ -10,6 +14,16 @@ pub enum Error { Bounds, Closed, Full, Foreign, Obligation, Stage, Poisoned, All
 pub struct PoolToken { identity: Arc<()>, index: usize }
 #[derive(Clone, Debug)]
 pub struct Handler { identity: Arc<()>, id: u64 }
+#[derive(Clone, Debug)]
+pub struct PhysicalTicket { identity: Arc<()>, index: usize, serial: u64 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PhysicalPhase { Free, Live, Cancelled, Quarantine }
+struct PhysicalSlot { serial: u64, phase: PhysicalPhase }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PhysicalSnapshot {
+    pub capacity: usize, pub available: usize, pub exhausted: usize,
+    pub live: usize, pub cancelled: usize, pub quarantine: usize, pub failed: bool,
+}
 #[derive(Debug, PartialEq, Eq)]
 pub struct PoolSnapshot { pub capacity: usize, pub available: usize, pub leased: usize, pub quarantined: usize, pub storage_bytes: usize }
 #[derive(Debug, PartialEq, Eq)]
@@ -24,6 +38,7 @@ struct Pool {
 struct State {
     pools: Vec<Pool>, handlers: Vec<u64>, serial: u64, reserved: usize,
     work: usize, io_bytes: usize, closed: bool, retired: bool,
+    physical: Vec<PhysicalSlot>, physical_failed: bool,
 }
 struct Inner {
     identity: Arc<()>, max_pools: usize, max_storage: usize,
@@ -42,11 +57,17 @@ pub struct Work {
 }
 impl Registry {
     pub fn new(max_pools: usize, max_storage: usize, obligations: usize, io_limit: usize) -> Result<Self, Error> {
-        if !(1..=4096).contains(&max_pools) || max_storage == 0 || !(1..=4096).contains(&obligations) { return Err(Error::Bounds); }
+        Self::new_with_physical_capacity(max_pools,max_storage,obligations,io_limit,0)
+    }
+    pub fn new_with_physical_capacity(max_pools: usize, max_storage: usize, obligations: usize, io_limit: usize, physical_capacity: usize) -> Result<Self, Error> {
+        if !(1..=4096).contains(&max_pools) || max_storage == 0 || !(1..=4096).contains(&obligations) || physical_capacity>4096 { return Err(Error::Bounds); }
+        let mut physical=Vec::new();
+        physical.try_reserve_exact(physical_capacity).map_err(|_|Error::Allocation)?;
+        physical.resize_with(physical_capacity,||PhysicalSlot{serial:0,phase:PhysicalPhase::Free});
         let mut pools=Vec::new(); pools.try_reserve_exact(max_pools).map_err(|_|Error::Allocation)?;
         let mut handlers=Vec::new(); handlers.try_reserve_exact(obligations).map_err(|_|Error::Allocation)?;
         Ok(Self {inner:Arc::new(Inner {identity:Arc::new(()),max_pools,max_storage,obligations,io_limit,
-            state:Mutex::new(State {pools,handlers,serial:0,reserved:0,work:0,io_bytes:0,closed:false,retired:false})})})
+            state:Mutex::new(State {pools,handlers,serial:0,reserved:0,work:0,io_bytes:0,closed:false,retired:false,physical,physical_failed:false})})})
     }
     pub fn register(&self, slots:usize, extent:usize)->Result<PoolToken,Error>{
         let mut s=self.inner.lock()?;
@@ -86,6 +107,51 @@ impl Registry {
         pool.leased+=1;s.work+=1;s.io_bytes+=extent;
         Ok(Work{inner:self.inner.clone(),pool:p.index,buffer:Some(buffer),phase:Phase::Ready,cancelled:false,outcome:None})
     }
+    /// Trusted host operation: enroll before publishing an external driver.
+    /// Only a join/non-start observer may settle. No implicit Drop refund.
+    pub fn enroll_physical(&self)->Result<Option<PhysicalTicket>,Error>{
+        let mut s=self.inner.lock()?;
+        if s.closed||s.physical_failed{return Ok(None)}
+        let Some((index,slot))=s.physical.iter_mut().enumerate().find(|(_,x)|x.phase==PhysicalPhase::Free&&x.serial!=u64::MAX) else{return Ok(None)};
+        slot.serial+=1;slot.phase=PhysicalPhase::Live;
+        Ok(Some(PhysicalTicket{identity:self.inner.identity.clone(),index,serial:slot.serial}))
+    }
+    fn exact_physical<'a>(&self,s:&'a mut State,t:&PhysicalTicket)->Option<&'a mut PhysicalSlot>{
+        if !Arc::ptr_eq(&self.inner.identity,&t.identity){return None}
+        s.physical.get_mut(t.index).filter(|slot|slot.serial==t.serial)
+    }
+    pub fn cancel_physical(&self,t:&PhysicalTicket)->Result<bool,Error>{
+        let mut s=self.inner.lock()?;
+        if s.physical_failed{return Ok(false)}
+        let Some(slot)=self.exact_physical(&mut s,t) else{return Ok(false)};
+        if slot.phase!=PhysicalPhase::Live{return Ok(false)}
+        slot.phase=PhysicalPhase::Cancelled;Ok(true)
+    }
+    pub fn settle_physical(&self,t:&PhysicalTicket)->Result<bool,Error>{
+        let mut s=self.inner.lock()?;
+        if s.physical_failed{return Ok(false)}
+        let Some(slot)=self.exact_physical(&mut s,t) else{return Ok(false)};
+        if !matches!(slot.phase,PhysicalPhase::Live|PhysicalPhase::Cancelled){return Ok(false)}
+        slot.phase=PhysicalPhase::Free;Ok(true)
+    }
+    pub fn quarantine_physical(&self,t:&PhysicalTicket)->Result<bool,Error>{
+        let mut s=self.inner.lock()?;
+        let Some(slot)=self.exact_physical(&mut s,t) else{return Ok(false)};
+        if !matches!(slot.phase,PhysicalPhase::Live|PhysicalPhase::Cancelled){return Ok(false)}
+        slot.phase=PhysicalPhase::Quarantine;s.physical_failed=true;Ok(true)
+    }
+    pub fn physical_snapshot(&self)->Result<PhysicalSnapshot,Error>{
+        let s=self.inner.lock()?;
+        let mut out=PhysicalSnapshot{capacity:s.physical.len(),available:0,exhausted:0,live:0,cancelled:0,quarantine:0,failed:s.physical_failed};
+        for slot in &s.physical{match slot.phase{
+            PhysicalPhase::Free if slot.serial==u64::MAX=>out.exhausted+=1,
+            PhysicalPhase::Free=>out.available+=1,
+            PhysicalPhase::Live=>out.live+=1,
+            PhysicalPhase::Cancelled=>out.cancelled+=1,
+            PhysicalPhase::Quarantine=>out.quarantine+=1,
+        }}
+        Ok(out)
+    }
     pub fn close(&self)->Result<bool,Error>{
         let mut s=self.inner.lock()?;let changed=!s.closed;s.closed=true;Ok(changed)
     }
@@ -97,7 +163,7 @@ impl Registry {
         for p in &mut s.pools {
             if p.leased==0&&p.quarantined==0{p.free.clear();p.released=true}else{clean=false}
         }
-        if !clean||s.work!=0||s.io_bytes!=0||!s.handlers.is_empty(){return Ok(false)}
+        if !clean||s.work!=0||s.io_bytes!=0||!s.handlers.is_empty()||s.physical_failed||s.physical.iter().any(|x|x.phase!=PhysicalPhase::Free){return Ok(false)}
         s.retired=true;Ok(true)
     }
     pub fn snapshot(&self)->Result<Snapshot,Error>{
@@ -126,14 +192,18 @@ impl Work {
         let buffer=self.buffer.as_mut().ok_or(Error::Stage)?;
         let outcome=self.outcome.as_ref().ok_or(Error::Stage)?;
         let result=catch_unwind(AssertUnwindSafe(||callback(buffer,outcome)));
+        // A captured worker panic may own user-defined Drop code. Keep
+        // physical storage and logical credit until that destruction returns.
+        // Never run the destructor under the registry mutex. If it unwinds,
+        // the Settled phase prevents retry and Drop quarantines the lease.
+        drop(self.outcome.take());
         buffer.fill(0);
         let mut s=self.inner.lock()?;
         let p=&mut s.pools[self.pool];
         let extent=p.extent;
         p.free.push(self.buffer.take().ok_or(Error::Stage)?);
         p.leased-=1;s.work-=1;s.io_bytes-=extent;
-        // Drop a potentially user-defined panic payload only outside the mutex.
-        drop(s);self.outcome=None;Ok(result)
+        drop(s);Ok(result)
     }
 }
 impl Drop for Work {
@@ -147,7 +217,7 @@ impl Drop for Work {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "loom")))]
 mod tests {
     use super::*;
     use std::sync::{mpsc,Barrier};
@@ -224,5 +294,41 @@ mod tests {
         drop(r.launch(&p,&h).unwrap());r.finish_handler(&h).unwrap();r.close().unwrap();assert!(!r.try_retire().unwrap());let s=r.snapshot().unwrap();
         assert_eq!((s.work,s.io_bytes,s.pools[0].quarantined),(1,8,1));
         println!("RUST_MULTIPOOL_CONTROL_PASS lifetime=1 abandoned=1 worker_unwind=1");
+    }
+
+    #[test]
+    fn worker_payload_destruction_precedes_retirement() {
+        struct Payload { registry:Registry, observed:mpsc::Sender<(bool,Snapshot)> }
+        impl Drop for Payload {
+            fn drop(&mut self) {
+                let retired=self.registry.try_retire().unwrap();
+                self.observed.send((retired,self.registry.snapshot().unwrap())).unwrap();
+            }
+        }
+        let r=make();let p=r.register(1,8).unwrap();let h=r.begin_handler().unwrap();
+        let mut w=r.launch(&p,&h).unwrap();r.finish_handler(&h).unwrap();r.close().unwrap();
+        let (send,recv)=mpsc::channel();
+        let payload=Payload{registry:Registry{inner:r.inner.clone()},observed:send};
+        w.run(|_|std::panic::panic_any(payload)).unwrap();
+        w.settle(|_,outcome|assert!(outcome.is_err())).unwrap().unwrap();
+        let (retired,s)=recv.recv_timeout(WAIT).unwrap();
+        assert!(!retired&&!s.retired);
+        assert_eq!((s.work,s.io_bytes,s.pools[0].leased,s.pools[0].storage_bytes),(1,8,1,8));
+        assert!(r.try_retire().unwrap());
+
+        struct PanickingDrop;
+        impl Drop for PanickingDrop { fn drop(&mut self){panic!("payload destructor fault")} }
+        let r=make();let p=r.register(1,8).unwrap();let h=r.begin_handler().unwrap();
+        let mut w=r.launch(&p,&h).unwrap();r.finish_handler(&h).unwrap();r.close().unwrap();
+        w.run(|_|std::panic::panic_any(PanickingDrop)).unwrap();
+        let failure=catch_unwind(AssertUnwindSafe(||w.settle(|_,outcome|assert!(outcome.is_err()))));
+        assert!(failure.is_err());
+        assert!(!r.try_retire().unwrap());
+        assert!(matches!(w.settle(|_,_|{}),Err(Error::Stage)));
+        drop(w);
+        let s=r.snapshot().unwrap();
+        assert_eq!((s.work,s.io_bytes,s.pools[0].quarantined),(1,8,1));
+        assert!(!r.try_retire().unwrap());
+        println!("RUST_SETTLEMENT_TAIL_PASS reentrant=1 destructor_unwind=1");
     }
 }

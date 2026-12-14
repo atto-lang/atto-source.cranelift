@@ -1,0 +1,33 @@
+name: Exceptional ownership cleanup abstract proof
+on:
+  pull_request:
+    paths: ['verification/exceptional-cleanup/**', '.github/workflows/exceptional-cleanup-proof.yml']
+  push:
+    branches: [main]
+    paths: ['verification/exceptional-cleanup/**', '.github/workflows/exceptional-cleanup-proof.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install solver
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends z3
+      - name: Verify exact head and replay baseline and actual mutations
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git hash-object verification/exceptional-cleanup/verify.sh)" = 7907d2bc90f3e18b1752ca9e9af588039d5e14de
+          z3 --version
+          bash verification/exceptional-cleanup/verify.sh
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='QUALIFIED_ABSTRACT_MODEL_HEAD_TREE %H %T'
