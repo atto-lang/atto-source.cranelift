@@ -9,6 +9,12 @@ on:
 permissions:
   contents: read
 jobs:
+  shared-source:
+    uses: atto-lang/atto-common-source/.github/workflows/shared-stdlib-admission.yml@914e0bf936a7b3faa121821746a6bda23f749a62
+    with:
+      tool_revision: '914e0bf936a7b3faa121821746a6bda23f749a62'
+      require_lock: true
+      compare_base: true
   native-x86_64:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -73,6 +79,8 @@ jobs:
           test "$(cargo run --locked --quiet --bin orescranelift -- run "$RUNNER_TEMP/smoke.atto" 12)" = 42
           printf 'fnc main(x:int):int{return (x+2)*3;}\n' > "$RUNNER_TEMP/smoke-legacy.ores"
           test "$(cargo run --locked --quiet --bin orescranelift -- run "$RUNNER_TEMP/smoke-legacy.ores" 12)" = 42
+          printf 'pub fnc main(): int { return 42000<Millis>.to_unit<Second>() / 1<Second>; }\n' > "$RUNNER_TEMP/shared-measure.atto"
+          test "$(cargo run --locked --quiet --bin orescranelift -- run "$RUNNER_TEMP/shared-measure.atto")" = 42
       - name: Compile six canonical native Oreslang scalar fixtures and execute JIT
         env:
           EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}

@@ -138,6 +138,29 @@ fn helper_intrinsics_match_widened_signed_oracle() {
             );
             assert_eq!(result.stdout, format!("{expected}\n").as_bytes());
             assert!(result.stderr.is_empty());
+
+    for n in [i64::MIN, -257, -1, 0, 1, 257, i64::MAX] {
+        for d in [1i64, 2, 3, 256, i64::MAX] {
+            for operation in ["rem", "mod"] {
+                let source = format!(
+                    "fnc calc(int n, int d): int {{ return Integer.{operation}(n, d); }}\npub fnc main(): int {{ return calc({n}, {d}); }}"
+                );
+                let widened = i128::from(n) % i128::from(d);
+                let expected = if operation == "mod" && widened < 0 {
+                    widened + i128::from(d)
+                } else {
+                    widened
+                };
+                let output = execute(&source);
+                assert_eq!(
+                    output.status.code(),
+                    Some(0),
+                    "{operation}({n}, {d}): {}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                assert_eq!(output.stdout, format!("{expected}\n").into_bytes());
+                assert!(output.stderr.is_empty());
+            }
         }
     }
 }

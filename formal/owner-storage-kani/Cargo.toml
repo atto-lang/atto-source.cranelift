@@ -1,0 +1,10 @@
+[package]
+name = "atto-owner-storage-proof"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+path = "../owner_storage_kani.rs"

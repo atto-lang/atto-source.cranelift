@@ -1,0 +1,29 @@
+name: FIR bounded history refinement (host only)
+on:
+  pull_request:
+    paths: ['formal/fir-history-refinement.smt2','.github/workflows/fir-history-refinement.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Replay exact abstract array-history refinement
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          test "$(git hash-object formal/fir-history-refinement.smt2)" = 92261b04832573ca176ebb43bbba7e4558096502
+          sudo apt-get update -qq
+          sudo apt-get install -y z3
+          z3 --version
+          actual="$(timeout 30s z3 -smt2 formal/fir-history-refinement.smt2)"
+          printf '%s\n' "$actual"
+          test "$actual" = "$(printf '%s\n' sat unsat unsat unsat unsat unsat sat sat sat)"
+          echo FIR_HISTORY_POINTWISE_MATH_ONLY_PASS

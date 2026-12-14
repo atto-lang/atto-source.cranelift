@@ -80,4 +80,33 @@ mod tests {
             assert_eq!(a.used(),Ok(0));
         });
     }
+    #[test]
+    fn cancellation_drop_does_not_implicitly_refund() {
+        loom::model(|| {
+            let ledger=Arc::new(ReservationLedger::<2>::new(8));
+            let (held,wait)=mpsc::channel();
+            let owner_ledger=ledger.clone();
+            let owner=thread::spawn(move || {
+                let reservation=owner_ledger.reserve(4).unwrap();
+                held.send(()).unwrap();
+                thread::yield_now();
+                drop(reservation);
+            });
+            let waiter_ledger=ledger.clone();
+            let waiter=thread::spawn(move || {
+                wait.recv().unwrap();
+                // Drop is not a physical reclaim acknowledgement. Capacity remains charged.
+                assert_eq!(waiter_ledger.used(),Ok(4));
+                assert_eq!(waiter_ledger.reserve(5).unwrap_err(),LedgerError::Exhausted);
+            });
+            owner.join().unwrap();
+            waiter.join().unwrap();
+            assert_eq!(ledger.used(),Ok(4));
+        });
+    }
 }
+
+// Execute actual multi-pool ledger Loom tests with the same locked dependency.
+#[cfg(test)]
+#[path="../../../src/multi_pool_reservation_ledger_v1.rs"]
+mod multi_pool_reservation_ledger_v1;
