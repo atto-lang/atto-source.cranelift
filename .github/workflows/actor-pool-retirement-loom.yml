@@ -1,0 +1,30 @@
+name: Actor pool retirement actual Rust Loom (HOST_ONLY)
+on:
+  pull_request:
+    paths:
+      - 'src/pool_retirement_registry_v1.rs'
+      - 'verification/actor-pool-retirement-loom/**'
+      - '.github/workflows/actor-pool-retirement-loom.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  loom:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Explore actual registry mutex histories with two preemptions
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          unset LOOM_MAX_PREEMPTIONS LOOM_MAX_BRANCHES LOOM_MAX_PERMUTATIONS LOOM_MAX_DURATION LOOM_CHECKPOINT_FILE
+          cargo test --locked --manifest-path verification/actor-pool-retirement-loom/Cargo.toml --test histories -- --test-threads=1 | tee "$RUNNER_TEMP/loom.log"
+          grep -F '5 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/loom.log"
+          echo HOST_ONLY_BOUNDED_LOOM=PASS
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'

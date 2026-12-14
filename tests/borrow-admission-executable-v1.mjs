@@ -96,8 +96,8 @@ function run(profile, adapter, synthetic = false) {
       mkdirSync(caseDir);
       const path=join(caseDir,c.id+(profile==='explicit-legacy'?'.ores':'.atto'));
       writeFileSync(path,c.source,{flag:'wx'});
-      const originalDirectory=lstatSync(caseDir);
-      const originalSource=lstatSync(path);
+      const originalDirectory=lstatSync(caseDir, {bigint:true});
+      const originalSource=lstatSync(path, {bigint:true});
       const build=invoke('compile',path,caseDir);
       let pass=false, detail='';
       if(c.reject) {

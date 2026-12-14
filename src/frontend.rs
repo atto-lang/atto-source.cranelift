@@ -2906,7 +2906,78 @@ impl<'a> Parser<'a> {
         Err(format!("expected typed bool expression at byte {}", self.pos))
     }
 
+    // Distinguish the existing braced scalar guard fixture profile from
+    // the ordinary Boolean then/else/fi profile without changing lexer state.
+    fn braced_scalar_guard_ahead(&self) -> bool {
+        if self.current != Token::Word("if") || self.unsigned_scalar {
+            return false;
+        }
+        let Ok(mut scan) = Parser::new(&self.input[self.pos..]) else {
+            return false;
+        };
+        for _ in 0..MAX_NODES {
+            match scan.current {
+                Token::Punct(b'{') => return true,
+                Token::Word("then") | Token::Punct(b';' | b'}') | Token::End => return false,
+                _ => {}
+            }
+            if scan.next().is_err() {
+                return false;
+            }
+        }
+        false
+    }
+
+    // Closed signed scalar profile: a bounded chain of ordered comparisons,
+    // each guarding one returning branch, followed by a mandatory return.
+    // No truthiness, Boolean coercion, mutation or fallback after rejection.
+    fn braced_scalar_guard_body(&mut self) -> Result<Expr, String> {
+        let mut guards = Vec::new();
+        while self.take(Token::Word("if"))? {
+            if guards.len() == 16 {
+                return Err("E_SCALAR_GUARD_LIMIT: at most 16 guards".into());
+            }
+            let left = self.expr(0, 0)?;
+            let op = match self.current {
+                Token::Punct(b'<') => 2,
+                Token::Punct(b'>') => 4,
+                _ => return Err("E_SCALAR_GUARD: expected ordered int comparison".into()),
+            };
+            let inclusive = self.input.as_bytes().get(self.pos) == Some(&b'=');
+            self.next()?;
+            if inclusive {
+                self.expect(Token::Punct(b'='))?;
+            }
+            let right = self.expr(0, 0)?;
+            let condition = self.node(Expr::Compare(
+                op + u8::from(inclusive),
+                Box::new(left),
+                Box::new(right),
+            ))?;
+            self.expect(Token::Punct(b'{'))?;
+            self.expect(Token::Word("return"))?;
+            let yes = self.expr(0, 0)?;
+            self.expect(Token::Punct(b';'))?;
+            self.expect(Token::Punct(b'}'))?;
+            guards.push((condition, yes));
+        }
+        self.expect(Token::Word("return"))?;
+        let mut result = self.expr(0, 0)?;
+        self.expect(Token::Punct(b';'))?;
+        for (condition, yes) in guards.into_iter().rev() {
+            result = self.node(Expr::Choose(
+                Box::new(condition),
+                Box::new(yes),
+                Box::new(result),
+            ))?;
+        }
+        Ok(result)
+    }
+
     fn ordinary_bool_body(&mut self) -> Result<Expr, String> {
+        if self.braced_scalar_guard_ahead() {
+            return self.braced_scalar_guard_body();
+        }
         self.ordinary_bool_profile = true;
         let mut locals = std::collections::BTreeMap::new();
         while matches!(self.current, Token::Word("val" | "const")) {
@@ -7618,7 +7689,12 @@ mod canonical_stdout_scalar_admission_tests {
 pub(crate) mod native_readonly;
 
 // Closed hosted literal profile; existing pure scalar admission is unchanged.
-pub(crate) fn hosted_stdio_plan(source: &str) -> Result<(Vec<Vec<u8>>, i64), String> {
+pub(crate) struct HostedStdioPlan {
+    pub records: Vec<(Vec<u8>, bool)>,
+    pub result: i64,
+    pub endpoint_mode: bool,
+}
+pub(crate) fn hosted_stdio_plan(source: &str) -> Result<HostedStdioPlan, String> {
     fn deny() -> String {
         "E_HOSTED_STDIO_PROFILE: unsupported literal record or envelope".into()
     }
@@ -7712,21 +7788,42 @@ pub(crate) fn hosted_stdio_plan(source: &str) -> Result<(Vec<Vec<u8>>, i64), Str
     }
     let mut records = Vec::new();
     let mut total = 0usize;
-    while p.take(Token::Word("stdio"))? {
+    let mut endpoint_mode = false;
+    while matches!(p.current, Token::Word("stdio" | "process")) {
+        let process = p.take(Token::Word("process"))?;
+        if !process { expect(&mut p, Token::Word("stdio"))?; }
         expect(&mut p, Token::Punct(b'.'))?;
-        let (space, lf) = match p.current {
-            Token::Word("print") => (false, false),
-            Token::Word("println") => (false, true),
-            Token::Word("log") => (true, true),
-            _ => return Err(deny()),
+        let endpoint = process || matches!(p.current, Token::Word("out" | "err"));
+        let stderr;
+        let (space, lf) = if endpoint {
+            stderr = if p.take(Token::Word(if process {"stderr"} else {"err"}))? {
+                true
+            } else {
+                expect(&mut p, Token::Word(if process {"stdout"} else {"out"}))?;
+                false
+            };
+            expect(&mut p, Token::Punct(b'.'))?;
+            expect(&mut p, Token::Word("write_line"))?;
+            endpoint_mode = true;
+            (false, true)
+        } else {
+            stderr = false;
+            let mode = match p.current {
+                Token::Word("print") => (false, false),
+                Token::Word("println") => (false, true),
+                Token::Word("log") => (true, true),
+                _ => return Err(deny()),
+            };
+            p.next()?;
+            mode
         };
-        p.next()?;
         expect(&mut p, Token::Punct(b'('))?;
+        if endpoint && !matches!(p.current, Token::Quoted(_)) { return Err(deny()); }
         let mut record = String::new();
         let mut count = 0;
         if !p.take(Token::Punct(b')'))? {
             loop {
-                if count == 32 {
+                if count == if endpoint {1} else {32} {
                     return Err(deny());
                 }
                 if count > 0 && space {
@@ -7749,7 +7846,7 @@ pub(crate) fn hosted_stdio_plan(source: &str) -> Result<(Vec<Vec<u8>>, i64), Str
             return Err(deny());
         }
         if !record.is_empty() {
-            records.push(record.into_bytes())
+            records.push((record.into_bytes(), stderr))
         }
     }
     expect(&mut p, Token::Word("return"))?;
@@ -7759,7 +7856,7 @@ pub(crate) fn hosted_stdio_plan(source: &str) -> Result<(Vec<Vec<u8>>, i64), Str
     if p.current != Token::End || !(0..=63).contains(&result) {
         return Err(deny());
     }
-    Ok((records, result))
+    Ok(HostedStdioPlan { records, result, endpoint_mode })
 }
 
 // Closed scalar diagnostic pilot: authenticate the entire original token

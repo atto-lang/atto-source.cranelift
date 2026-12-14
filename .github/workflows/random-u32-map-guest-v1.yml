@@ -9,7 +9,7 @@ on:
       - 'tests/fixtures/philox-word-at-v1.atto'
       - '.github/workflows/random-u32-map-guest-v1.yml'
   push:
-    branches: [test/random-u32-map-guest-v1]
+    branches: [main, test/random-u32-map-guest-v1]
 permissions:
   contents: read
 jobs:
