@@ -51,7 +51,7 @@ fn actual(data:&[u8],limit:usize,mask:usize,empty:bool)->Outcome {
             }}}
         }
     }
-    assert_eq!(count,62058);println!("PASS {count} exhaustive framing comparisons");
+    assert_eq!(count,124116);println!("PASS {count} exhaustive framing comparisons");
 }
 #[test] fn limits_and_os_pipe() {
     assert!(StdinByteFramer::new(0).is_none());assert!(StdinByteFramer::new(65537).is_none());
