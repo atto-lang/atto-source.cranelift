@@ -1,0 +1,31 @@
+name: Provisional return cleanup abstract model
+on:
+  pull_request:
+    paths: ['verification/provisional-return-cleanup/model.mjs', '.github/workflows/provisional-return-cleanup.yml']
+  push:
+    branches: [main]
+    paths: ['verification/provisional-return-cleanup/model.mjs', '.github/workflows/provisional-return-cleanup.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  model:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exhaust reachable abstract states and reject actual mutants
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object verification/provisional-return-cleanup/model.mjs)" = 1216f1b8d11f4f8c84adafac431fb8aac1124277
+          test -z "$(git status --porcelain --untracked-files=all)"
+          node --version
+          node verification/provisional-return-cleanup/model.mjs
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='QUALIFIED_ABSTRACT_MODEL_HEAD_TREE %H %T'
