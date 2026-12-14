@@ -42,3 +42,16 @@ test('implementation refinement against independent Boolean oracle',()=>{
   }
   console.log('COMPOSED_RECEIPT_REFINEMENT_PASS masks=32768');
 });
+
+test('reject inherited receipt values and accessor properties without invoking getters',()=>{
+  let calls=0;
+  for(const key of ['backend','source','compiler','profile','stage','scope','status','artifact']){
+    const r={...run};Object.defineProperty(r,key,{get(){calls++;return run[key];},enumerable:true});
+    assert.equal(compose(expected,build,r,true,true),false);
+    const inherited=Object.create(run);assert.equal(compose(expected,build,inherited,true,true),false);
+  }
+  assert.equal(calls,0);
+  assert.equal(compose(Object.create(expected),build,run,true,true),false);
+  assert.equal(compose(expected,[],run,true,true),false);
+  assert.equal(compose(Object.assign(Object.create(null),expected),build,run,true,true),true);
+});
