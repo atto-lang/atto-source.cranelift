@@ -972,3 +972,110 @@ mod schedule_gate_tests {
             Err(ScheduleError::Bounds)));
     }
 }
+
+/// Trusted, non-cloneable host session issuer. One registration per sender
+/// incarnation for the lifetime of this issuer. Never reconstruct this
+/// authority from replay input. Globally unique production incarnation
+/// allocation and authenticated caller ownership are separate obligations.
+pub struct HostSendIssuer {
+    streams: BTreeMap<(u64, u64), u64>,
+    max_streams: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IssueError {
+    Bounds,
+    Duplicate,
+    UnknownSender,
+    Exhausted,
+    Admission(ScopedError),
+}
+
+impl HostSendIssuer {
+    pub fn new(max_streams: usize) -> Result<Self, IssueError> {
+        if !(1..=4096).contains(&max_streams) {
+            return Err(IssueError::Bounds);
+        }
+        Ok(Self { streams: BTreeMap::new(), max_streams })
+    }
+
+    pub fn register(&mut self, sender: u64, incarnation: u64) -> Result<(), IssueError> {
+        if sender == 0 || incarnation == 0 {
+            return Err(IssueError::Bounds);
+        }
+        let scope = (sender, incarnation);
+        if self.streams.contains_key(&scope) {
+            return Err(IssueError::Duplicate);
+        }
+        if self.streams.len() >= self.max_streams {
+            return Err(IssueError::Bounds);
+        }
+        self.streams.insert(scope, 0);
+        Ok(())
+    }
+
+    /// Issue from the actual sender and target mailbox, not a replay ID.
+    /// Commit the sequence only after reservation succeeds. Rollback after
+    /// successful reservation never rewinds the issuer. No wrap at u64::MAX.
+    pub fn reserve(
+        &mut self, sender: u64, sender_incarnation: u64,
+        mailbox: &mut ScopedMailbox, frame: &[u8],
+    ) -> Result<(LogicalSendId, Ticket), IssueError> {
+        let last = self.streams.get_mut(&(sender, sender_incarnation))
+            .ok_or(IssueError::UnknownSender)?;
+        let sequence = last.checked_add(1).ok_or(IssueError::Exhausted)?;
+        let id = LogicalSendId {
+            sender, sender_incarnation, sequence,
+            receiver: mailbox.receiver, receiver_incarnation: mailbox.incarnation,
+        };
+        let ticket = mailbox.reserve(id, frame).map_err(IssueError::Admission)?;
+        *last = sequence;
+        Ok((id, ticket))
+    }
+}
+
+#[cfg(test)]
+mod issuer_tests {
+    use super::*;
+    use crate::actor_adt_data_wire_v1::encode;
+
+    #[test]
+    fn actual_target_scope_and_monotone_sender_identity() {
+        let frame = encode(&Value::None).unwrap();
+        let mut issuer = HostSendIssuer::new(2).unwrap();
+        issuer.register(9, 1).unwrap();
+        assert_eq!(issuer.register(9,1), Err(IssueError::Duplicate));
+        issuer.register(9,2).unwrap();
+        assert_eq!(issuer.register(9,3), Err(IssueError::Bounds));
+        let mut a = ScopedMailbox::new(2,1,1,7,4).unwrap();
+        let mut b = ScopedMailbox::new(3,7,1,7,4).unwrap();
+        let (first,t) = issuer.reserve(9,1,&mut a,&frame).unwrap();
+        assert_eq!((first.sequence,first.receiver,first.receiver_incarnation),(1,2,1));
+        assert!(matches!(issuer.reserve(9,1,&mut a,&frame),Err(IssueError::Admission(_))));
+        a.rollback(&t).unwrap();
+        let (second,t) = issuer.reserve(9,1,&mut b,&frame).unwrap();
+        assert_eq!((second.sequence,second.receiver,second.receiver_incarnation),(2,3,7));
+        b.commit(&t).unwrap();
+        assert_eq!(b.replay_head(),Ok(LogicalHead::Message{id:second,value:&Value::None}));
+        let (replacement,t) = issuer.reserve(9,2,&mut a,&frame).unwrap();
+        assert_eq!((replacement.sender_incarnation,replacement.sequence),(2,1));
+        a.rollback(&t).unwrap();
+        assert!(matches!(issuer.reserve(8,1,&mut a,&frame),Err(IssueError::UnknownSender)));
+    }
+
+    #[test]
+    fn final_sequence_is_issued_once_then_exhaustion_stutters() {
+        let mut issuer = HostSendIssuer::new(1).unwrap();
+        issuer.register(1,1).unwrap();
+        *issuer.streams.get_mut(&(1,1)).unwrap()=u64::MAX-1;
+        let mut a = ScopedMailbox::new(2,1,1,7,3).unwrap();
+        let frame = encode(&Value::None).unwrap();
+        let (last,ticket)=issuer.reserve(1,1,&mut a,&frame).unwrap();
+        assert_eq!(last.sequence,u64::MAX);
+        a.rollback(&ticket).unwrap();
+        let before=a.stats();
+        assert!(matches!(issuer.reserve(1,1,&mut a,&frame),Err(IssueError::Exhausted)));
+        assert_eq!(a.stats(),before);
+        assert_eq!(issuer.streams[&(1,1)],u64::MAX);
+    }
+}
