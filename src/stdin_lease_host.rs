@@ -74,10 +74,15 @@ impl StdinLeaseHost {
     fn kind(&self, lease: Lease) -> Result<Kind, Error> {
         self.lease.filter(|(id, _)| *id == lease).map(|(_, kind)| kind).ok_or(Error::StaleLease)
     }
-    pub fn request(&mut self, lease: Lease) -> Result<Read, Error> {
+    /// Reserve without consuming even a staged record or terminal result.
+    pub fn reserve(&mut self, lease: Lease) -> Result<(), Error> {
         self.kind(lease)?;
         if self.pending { return Err(Error::ReadBusy); }
         self.pending = true;
+        Ok(())
+    }
+    pub fn request(&mut self, lease: Lease) -> Result<Read, Error> {
+        self.reserve(lease)?;
         self.poll(lease)
     }
     /// Called on the owner lane after a physical completion or a demand.
