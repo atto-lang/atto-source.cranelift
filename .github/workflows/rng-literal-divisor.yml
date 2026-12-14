@@ -1,4 +1,4 @@
-name: Literal-divisor scalar Philox cranelift guest
+name: Compact bitwise scalar Philox Cranelift guest
 on:
   pull_request:
     paths:
@@ -6,6 +6,7 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'tests/fixtures/philox-word-at-literal-divisor.atto'
+      - 'tests/fixtures/philox-word-at-compact-bitwise.atto'
       - '.github/workflows/rng-literal-divisor.yml'
   push:
     branches: [test/rng-literal-divisor-guest-v1]
@@ -30,9 +31,10 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           test "$(git hash-object tests/fixtures/philox-word-at-literal-divisor.atto)" = a9b13dba458d45359a6ae7de6d7afa3882317d7b
+          test "$(git hash-object tests/fixtures/philox-word-at-compact-bitwise.atto)" = cfe824073340a463924b34a58b3b9edf49b60ce3
           cargo build --locked --bin orescranelift
           sha256sum target/debug/orescranelift
-          result="$(timeout 30s target/debug/orescranelift run tests/fixtures/philox-word-at-literal-divisor.atto)"
+          result="$(timeout 30s target/debug/orescranelift run tests/fixtures/philox-word-at-compact-bitwise.atto)"
           test "$result" = 42
-          echo 'PHILOX_LITERAL_DIVISOR_SCALAR_PASS cases=26 native-jit'
+          echo 'PHILOX_COMPACT_BITWISE_SCALAR_PASS cases=26 native-jit'
           git diff --exit-code HEAD --
