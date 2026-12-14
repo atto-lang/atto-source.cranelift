@@ -92,11 +92,6 @@ impl Drop for SessionGuard {
     }
 }
 
-pub(super) fn record<T>(run: impl FnOnce() -> T) -> (T, Vec<Span>) {
-    let (outcome, completed, _) = record_with_loss(run);
-    (outcome, completed)
-}
-
 pub(super) fn record_with_loss<T>(run: impl FnOnce() -> T) -> (T, Vec<Span>, LossReport) {
     let mut guard = SessionGuard::enter();
     let outcome = run();

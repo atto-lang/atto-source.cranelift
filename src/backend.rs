@@ -1218,7 +1218,8 @@ fn emit_scalar_object_named(
 
 impl Compiled {
     pub fn run_traced(&self, args: &[i64]) -> (Result<i64, String>, Vec<Span>) {
-        telemetry::record(|| self.run(args))
+        let (outcome, spans, _) = self.run_traced_with_loss(args);
+        (outcome, spans)
     }
 
     /// The loss report distinguishes an exact maximum from saturation.
