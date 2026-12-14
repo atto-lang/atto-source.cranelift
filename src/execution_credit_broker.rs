@@ -183,6 +183,39 @@ mod tests {
         assert_eq!(cases, 376);
     }
 
+    #[test]
+    fn competing_retirement_debits_exactly_once() {
+        use std::sync::Barrier;
+        for _ in 0..128 {
+            let b = Broker::new(2).unwrap();
+            let lease = b.try_acquire(Lane::Shared).unwrap();
+            let peer = b.try_acquire(Lane::Private).unwrap();
+            let start = Barrier::new(3);
+            let (first, second, cancelled) = std::thread::scope(|scope| {
+                let r1 = scope.spawn(|| {
+                    start.wait();
+                    retry(|| b.retire(&lease, true))
+                });
+                let r2 = scope.spawn(|| {
+                    start.wait();
+                    retry(|| b.retire(&lease, true))
+                });
+                let cancel = scope.spawn(|| {
+                    start.wait();
+                    retry(|| b.cancel(&lease))
+                });
+                (r1.join().unwrap(), r2.join().unwrap(), cancel.join().unwrap())
+            });
+            assert!(matches!((first, second),
+                (Ok(()), Err(Error::Denied)) | (Err(Error::Denied), Ok(()))));
+            assert!(matches!(cancelled, Ok(()) | Err(Error::Denied)));
+            assert_eq!(b.snapshot().unwrap().used, 1);
+            assert_eq!(b.retire(&lease, true), Err(Error::Denied));
+            b.retire(&peer, true).unwrap();
+            assert_eq!(b.snapshot().unwrap().used, 0);
+        }
+    }
+
     fn retry<T>(mut f: impl FnMut() -> Result<T, Error>) -> Result<T, Error> {
         for _ in 0..100_000 {
             match f() { Err(Error::Busy) => std::thread::yield_now(), result => return result }

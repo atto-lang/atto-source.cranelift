@@ -4,6 +4,7 @@ on:
     paths:
       - 'src/execution_credit_broker.rs'
       - 'src/lib.rs'
+      - 'formal/LeaseRetirementAtomic.smt2'
       - '.github/workflows/cpu-execution-credit-host.yml'
 permissions:
   contents: read
@@ -26,11 +27,17 @@ jobs:
           test "$HEAD_REPO_ID" = "$REPO_ID"
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
-          test "$(git hash-object src/execution_credit_broker.rs)" = e2b7e619e0a6703d11fe275c420f3eebca3361a2
+          test "$(git hash-object src/execution_credit_broker.rs)" = 6345a368b7880943482aca01b01412450a389f49
           for opt in 0 3; do
             rustc --edition=2021 -D warnings --test -C opt-level="$opt" src/execution_credit_broker.rs -o "$RUNNER_TEMP/broker-$opt"
             timeout 90 "$RUNNER_TEMP/broker-$opt"
           done
           cargo check --locked --lib
           cargo test --locked --lib execution_credit_broker::tests
+          test "$(git hash-object formal/LeaseRetirementAtomic.smt2)" = a1dfc755297d4129b7b65863662786ab77014be1
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          timeout 60s z3 -smt2 formal/LeaseRetirementAtomic.smt2 > "$RUNNER_TEMP/retirement.out" 2> "$RUNNER_TEMP/retirement.err"
+          test ! -s "$RUNNER_TEMP/retirement.err"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat sat sat sat | diff - "$RUNNER_TEMP/retirement.out"
           test -z "$(git status --porcelain --untracked-files=all)"
