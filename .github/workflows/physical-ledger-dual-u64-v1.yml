@@ -1,0 +1,30 @@
+name: Dual ledger full-width runtime oracle
+on:
+  pull_request:
+    paths: ['src/physical_reservation_ledger_v1.rs', 'tests/physical_ledger_dual_u64_v1.rs', '.github/workflows/physical-ledger-dual-u64-v1.yml']
+  push:
+    branches: [main]
+    paths: ['src/physical_reservation_ledger_v1.rs', 'tests/physical_ledger_dual_u64_v1.rs', '.github/workflows/physical-ledger-dual-u64-v1.yml']
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
+          test "$(git hash-object src/physical_reservation_ledger_v1.rs)" = 628f4dde9c71301a5e7ab829eadadc229b799784
+          rustc --edition=2021 --test -O -D warnings tests/physical_ledger_dual_u64_v1.rs -o "$RUNNER_TEMP/dual"
+          "$RUNNER_TEMP/dual" --nocapture | tee "$RUNNER_TEMP/dual.log"
+          grep -Fx 'DUAL_U64_PASS cases=10368 admits=5442 denies=15294 physical_only=6910 charge_only=2710' "$RUNNER_TEMP/dual.log"
+          grep -Fx 'BACKING_CONTENTION_PASS rounds=64' "$RUNNER_TEMP/dual.log"
+          rustc --edition=2021 --test -C overflow-checks=yes -D warnings tests/physical_ledger_dual_u64_v1.rs -o "$RUNNER_TEMP/dual-checked"
+          "$RUNNER_TEMP/dual-checked" --nocapture | tee "$RUNNER_TEMP/dual-checked.log"
+          grep -Fx 'DUAL_U64_PASS cases=10368 admits=5442 denies=15294 physical_only=6910 charge_only=2710' "$RUNNER_TEMP/dual-checked.log"
+          git diff --exit-code HEAD --
