@@ -129,6 +129,12 @@ impl StdinLeaseHost {
     pub fn ready(&self, lease: Lease) -> bool {
         self.kind(lease).is_ok() && self.pending && (self.staged.is_some() || self.eof || self.failure.is_some())
     }
+    /// Cancel one stream demand while preserving the lease and physical ticket.
+    pub fn cancel_pending(&mut self, lease: Lease) -> bool {
+        if self.kind(lease) != Ok(Kind::Stream) || !self.pending { return false; }
+        self.pending = false;
+        true
+    }
     pub fn cancel(&mut self, lease: Lease) -> bool {
         if self.kind(lease).is_err() { return false; }
         self.lease = None;
