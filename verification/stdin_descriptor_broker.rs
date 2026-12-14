@@ -126,3 +126,31 @@ fn continuation_gate_completion_retirement_and_abandonment(){
     assert!(g.retire(l));assert!(!g.quiescent());
     g.complete_chunk(p,Ok(Some(b"late"))).unwrap();assert!(g.quiescent());assert_eq!(g.begin(),Err(Error::Revoked));
 }
+
+#[test]
+fn level_wake_token_terminal_and_abandon(){
+    use stdin_descriptor_broker::{StdinReadContinuation as Gate,BeginRead,ResumeRead};
+    for retire_first in [false,true]{
+        for outcome in [Ok(Some(&b"x\n"[..])),Ok(None),Err(()),Ok(Some(&b"\xff\n"[..]))]{
+            let mut g=Gate::new(8,8).unwrap();
+            let BeginRead::Suspended(l)=g.begin().unwrap() else{panic!("pending")};
+            let p=ticket(g.drive().unwrap());assert_eq!(g.wake_token(),None);
+            if retire_first{assert!(g.retire(l));assert_eq!(g.wake_token(),None);}
+            g.complete_chunk(p,outcome).unwrap();
+            if outcome.is_ok(){assert_eq!(g.wake_token(),None);assert_eq!(g.drive(),Ok(Drive::Published));}
+            if !retire_first{assert_eq!(g.wake_token(),None);assert!(g.retire(l));}
+            assert_eq!(g.wake_token(),Some(l));assert_eq!(g.wake_token(),Some(l));
+            assert_eq!(g.complete_chunk(p,Ok(None)),Err(Error::StalePhysical));
+            assert_eq!(g.wake_token(),Some(l));
+            let expected=match outcome{Ok(Some(b"x\n"))=>Ok(Read::Record("x".into())),Ok(None)=>Ok(Read::Eof),Err(())=>Err(Error::SourceFailure),_=>Err(Error::InvalidRecord)};
+            assert_eq!(g.dispatch(l),ResumeRead::Ready(expected));
+            assert_eq!(g.wake_token(),None);assert_eq!(g.dispatch(l),ResumeRead::Stale);
+        }
+    }
+    let mut g=Gate::new(8,8).unwrap();
+    let BeginRead::Suspended(l)=g.begin().unwrap() else{panic!("pending")};
+    let p=ticket(g.drive().unwrap());assert!(g.retire(l));
+    g.complete_chunk(p,Ok(Some(b"x\n"))).unwrap();assert_eq!(g.drive(),Ok(Drive::Published));
+    assert_eq!(g.wake_token(),Some(l));assert!(g.abandon(l));assert_eq!(g.wake_token(),None);
+    assert_eq!(g.begin(),Ok(BeginRead::Immediate(Read::Record("x".into()))));
+}
