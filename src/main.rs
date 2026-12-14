@@ -1,7 +1,7 @@
-// Host-only STOP ledger; no guest supervisor lowering.
-#[allow(dead_code)]
 #[cfg(not(target_arch = "wasm32"))]
 pub mod left_right_metadata;
+// Host-only STOP ledger; no guest supervisor lowering.
+#[allow(dead_code)]
 mod actor_isolation_access_v1;
 mod backend;
 mod callable_metadata_plan_v1;
