@@ -51,7 +51,13 @@ impl StdinDescriptorBroker {
     pub fn drive(&mut self)->Result<Drive,Error>{
         if self.revoked||self.chunk.is_some()||!self.host.accounting().pending{return Ok(Drive::Idle)}
         if self.physical.is_none(){
-            self.physical=self.host.start()?;
+            self.physical=match self.host.start(){
+                Ok(ticket)=>ticket,
+                Err(Error::IdentityExhausted)=>{
+                    self.clear_tail();self.frame=None;return Ok(Drive::Published)
+                }
+                Err(error)=>return Err(error),
+            };
             if self.physical.is_none(){return Ok(Drive::Idle)}
         }
         if self.pos<self.end{
