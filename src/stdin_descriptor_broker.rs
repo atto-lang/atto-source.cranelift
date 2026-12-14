@@ -39,6 +39,8 @@ impl StdinDescriptorBroker {
                 let record=frame.record().ok_or(Error::SourceFailure)?;
                 self.host.complete(ticket,Ok(Some(record)))?;
                 frame.acknowledge();
+                // Terminal UTF-8 failure must not retain unread bytes.
+                if !self.host.accounting().staged { self.clear_tail(); self.frame=None; }
             }
             F::Eof=>self.host.complete(ticket,Ok(None))?,
             _=>{self.host.complete(ticket,Err(()))?;self.clear_tail();self.frame=None;}
