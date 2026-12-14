@@ -1,0 +1,26 @@
+name: Budgeted metadata repair (host only)
+on:
+  pull_request:
+    paths: ['src/left_right_metadata.rs', '.github/workflows/left-right-repair-budget.yml']
+  push:
+    branches: [main]
+    paths: ['src/left_right_metadata.rs', '.github/workflows/left-right-repair-budget.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
+          for opt in 0 3; do
+            rustc --edition=2021 --test -D warnings -C overflow-checks=yes -C opt-level="$opt" src/left_right_metadata.rs -o /tmp/repair
+            timeout 30s /tmp/repair
+          done
+          git log -1 --format='EXECUTED_HEAD_TREE %H %T'
