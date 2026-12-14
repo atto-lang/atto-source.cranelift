@@ -1,0 +1,27 @@
+name: Sealed owner snapshot scan (HOST_ONLY)
+on:
+  pull_request:
+    paths:
+      - 'src/owner_completion_pump.rs'
+      - 'verification/owner-sealed-scan-v1.rs'
+      - '.github/workflows/owner-sealed-scan-v1.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          for opt in 0 3; do
+            rustc --edition=2024 --test -D warnings -C opt-level="$opt" -C overflow-checks=yes verification/owner-sealed-scan-v1.rs -o "$RUNNER_TEMP/pump"
+            timeout 120 "$RUNNER_TEMP/pump" --show-output | tee "$RUNNER_TEMP/result"
+            grep -Fx 'SEALED_SCAN_PASS cases=256 conservative=256 active=256 guest=no' "$RUNNER_TEMP/result"
+          done

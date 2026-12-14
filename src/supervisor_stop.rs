@@ -434,11 +434,12 @@ mod tests {
             (41_i64, Ok(42_i64)),
             (i64::MAX, Err("i64 arithmetic overflow".to_owned())),
         ] {
-            let fence = Fence::new(5, 2).unwrap();
+            let fence = Fence::new(5, 3).unwrap();
             let active = fence.register(5).unwrap();
             let replay = active.clone();
             let pending = fence.register(5).unwrap();
-            let mut ledger = SupervisorStopLedger::new(2, 3, 1).unwrap();
+            let external = fence.retain_external(5).unwrap();
+            let mut ledger = SupervisorStopLedger::new(2, 3, 2).unwrap();
             let child = ledger.register(actor(4, 5)).unwrap();
             let (claimed_tx, claimed_rx) = mpsc::channel();
             let (invoke_tx, invoke_rx) = mpsc::channel();
@@ -456,15 +457,32 @@ mod tests {
                     result
                 });
                 assert_eq!(claimed_rx.recv_timeout(timeout).unwrap(), 5);
-                assert_eq!(fence.counts(), (1, 1));
+                assert_eq!(fence.counts(), (1, 2));
                 assert!(fence.close());
                 assert!(!fence.retirement_ready());
                 assert!(fence.claim(&pending).is_none());
                 assert!(!fence.advance(5).unwrap());
                 assert!(ledger.reserve_stop(child).is_err());
+                let successor = ledger.register(actor(4, 6)).unwrap();
+                let successor_fence = Fence::new(6, 1).unwrap();
+                let successor_ticket = successor_fence.register(6).unwrap();
+                assert!(successor_fence.claim(&pending).is_none());
+                assert!(fence.claim(&successor_ticket).is_none());
+                let successor_lease = successor_fence.claim(&successor_ticket).unwrap();
+                let peer = frontend::parse("pub fnc main():int{return 42;}").unwrap();
+                assert_eq!(backend::compile(&peer).unwrap().run(&[]), Ok(42));
+                drop(successor_lease);
+                assert!(successor_fence.close() && successor_fence.retirement_ready());
+                ledger.assert_physically_finalized(successor).unwrap();
+                assert_eq!(ledger.snapshot(child).unwrap(), Phase::Active);
+                assert_eq!(fence.counts(), (0, 2));
                 invoke_tx.send(()).unwrap();
                 assert_eq!(worker.join().unwrap(), expected);
             });
+            assert_eq!(fence.counts(), (0, 1));
+            assert!(!fence.retirement_ready());
+            assert!(ledger.reserve_stop(child).is_err());
+            drop(external);
             assert!(fence.retirement_ready());
             assert_eq!(fence.counts(), (0, 0));
             assert!(fence.claim(&replay).is_none());

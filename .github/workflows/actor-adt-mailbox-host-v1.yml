@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'src/actor_adt_mailbox_v1.rs'
+      - 'formal/mailbox-replay-dequeue.mjs'
       - 'src/actor_adt_data_wire_v1.rs'
       - 'src/lib.rs'
       - '.github/workflows/actor-adt-mailbox-host-v1.yml'
@@ -17,7 +18,13 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - run: |
+      - name: Exact-head mailbox qualification
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
           set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain)"
           git rev-parse HEAD HEAD^{tree}
+          node formal/mailbox-replay-dequeue.mjs
           cargo test --locked --lib actor_adt_mailbox_v1::

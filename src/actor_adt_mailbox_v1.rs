@@ -26,6 +26,13 @@ pub struct Stats {
     pub bytes: usize,
     pub closed: bool,
 }
+/// Host dequeue result, not a processing or durable settlement receipt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PollOutcome {
+    Message(Value),
+    OpenEmpty,
+    ClosedDrained,
+}
 pub struct Mailbox {
     owner: Arc<()>,
     next: u64,
@@ -34,7 +41,7 @@ pub struct Mailbox {
     bytes: usize,
     closed: bool,
     pending: BTreeMap<u64, (usize, Value)>,
-    queued: VecDeque<(usize, Value)>,
+    queued: VecDeque<(u64, usize, Value)>,
 }
 impl Mailbox {
     pub fn new(slots: usize, capacity: usize) -> Result<Self, Error> {
@@ -91,8 +98,8 @@ impl Mailbox {
         }
         self.verify(t)?;
         self.queued.reserve(1);
-        self.queued
-            .push_back(self.pending.remove(&t.serial).expect("verified ticket"));
+        let (n, value) = self.pending.remove(&t.serial).expect("verified ticket");
+        self.queued.push_back((t.serial, n, value));
         Ok(())
     }
     pub fn rollback(&mut self, t: &Ticket) -> Result<(), Error> {
@@ -100,10 +107,30 @@ impl Mailbox {
         self.bytes -= self.pending.remove(&t.serial).expect("verified ticket").0;
         Ok(())
     }
+    pub fn poll(&mut self) -> PollOutcome {
+        if let Some((_, n, v)) = self.queued.pop_front() {
+            self.bytes -= n;
+            PollOutcome::Message(v)
+        } else if self.closed {
+            PollOutcome::ClosedDrained
+        } else {
+            PollOutcome::OpenEmpty
+        }
+    }
     pub fn receive(&mut self) -> Option<Value> {
-        let (n, v) = self.queued.pop_front()?;
-        self.bytes -= n;
-        Some(v)
+        match self.poll() {
+            PollOutcome::Message(value) => Some(value),
+            PollOutcome::OpenEmpty | PollOutcome::ClosedDrained => None,
+        }
+    }
+    /// Terminal forced discard, distinct from close() (graceful drain).
+    /// Returns a count, not a per-message settlement receipt.
+    pub fn abort(&mut self) -> usize {
+        self.close();
+        let discarded = self.queued.len();
+        self.queued.clear();
+        self.bytes = 0;
+        discarded
     }
     pub fn close(&mut self) {
         self.closed = true;
@@ -247,7 +274,7 @@ mod mixed_trace_tests {
         let sizes = [7usize, 15, 11];
         let frames: Vec<_> = vals.iter().map(|v| encode(v).unwrap()).collect();
         for (slots, cap) in [(2, 22), (3, 21)] {
-            for start in 0..59049 {
+            for start in 0..100000 {
                 let mut code = start;
                 let mut m = Mailbox::new(slots, cap).unwrap();
                 let mut tickets = Vec::new();
@@ -255,8 +282,8 @@ mod mixed_trace_tests {
                 let mut queue: VecDeque<usize> = VecDeque::new();
                 let mut closed = false;
                 for _ in 0..5 {
-                    let op = code % 9;
-                    code /= 9;
+                    let op = code % 10;
+                    code /= 10;
                     let bytes = pending.iter().map(|(_, k)| sizes[*k]).sum::<usize>()
                         + queue.iter().map(|k| sizes[*k]).sum::<usize>();
                     match op {
@@ -292,11 +319,25 @@ mod mixed_trace_tests {
                                 }
                             }
                         }
-                        6 => assert_eq!(m.receive(), queue.pop_front().map(|k| vals[k].clone())),
+                        6 => {
+                            let expected = match queue.pop_front() {
+                                Some(k) => PollOutcome::Message(vals[k].clone()),
+                                None if closed => PollOutcome::ClosedDrained,
+                                None => PollOutcome::OpenEmpty,
+                            };
+                            assert_eq!(m.poll(), expected);
+                        }
                         7 => {
                             m.close();
                             closed = true;
                             pending.clear();
+                        }
+                        8 => {
+                            assert_eq!(m.abort(), queue.len());
+                            queue.clear();
+                            pending.clear();
+                            closed = true;
+                            assert_eq!(m.poll(), PollOutcome::ClosedDrained);
                         }
                         _ => assert!(m.reserve(b"bad").is_err()),
                     }
@@ -314,6 +355,406 @@ mod mixed_trace_tests {
                 }
             }
         }
-        println!("MIXED_ADT_TRACE_PASS|traces=118098|transitions=590490");
+        println!("MIXED_ADT_TRACE_PASS|traces=200000|transitions=1000000");
+    }
+}
+
+#[cfg(test)]
+mod typed_lifecycle_tests {
+    use super::*;
+    use crate::actor_adt_data_wire_v1::encode;
+
+    #[test]
+    fn bounded_lifecycle_conservation() {
+        let frame = encode(&Value::None).unwrap();
+        for start in 0..117649 {
+            let mut code = start;
+            let mut m = Mailbox::new(2, 14).unwrap();
+            let mut tickets = Vec::new();
+            let mut pending = Vec::new();
+            let (mut queued, mut accepted, mut delivered, mut discarded) = (0, 0, 0, 0);
+            let mut closed = false;
+            for _ in 0..6 {
+                let op = code % 7;
+                code /= 7;
+                match op {
+                    0 => {
+                        let result = m.reserve(&frame);
+                        if !closed && pending.len() + queued < 2 {
+                            tickets.push(result.unwrap());
+                            pending.push(tickets.len() - 1);
+                        } else {
+                            assert!(result.is_err());
+                        }
+                    }
+                    1 | 2 => {
+                        if let Some(ticket) = tickets.last() {
+                            let index = tickets.len() - 1;
+                            let pos = pending.iter().position(|i| *i == index);
+                            let result = if op == 1 {
+                                m.commit(ticket)
+                            } else {
+                                m.rollback(ticket)
+                            };
+                            if let Some(pos) = pos {
+                                assert!(result.is_ok());
+                                pending.remove(pos);
+                                if op == 1 {
+                                    queued += 1;
+                                    accepted += 1;
+                                }
+                            } else {
+                                assert!(result.is_err());
+                            }
+                        }
+                    }
+                    3 => {
+                        let expected = if queued > 0 {
+                            queued -= 1;
+                            delivered += 1;
+                            PollOutcome::Message(Value::None)
+                        } else if closed {
+                            PollOutcome::ClosedDrained
+                        } else {
+                            PollOutcome::OpenEmpty
+                        };
+                        assert_eq!(m.poll(), expected);
+                    }
+                    4 => {
+                        m.close();
+                        closed = true;
+                        pending.clear();
+                    }
+                    5 => {
+                        assert_eq!(m.abort(), queued);
+                        discarded += queued;
+                        queued = 0;
+                        closed = true;
+                        pending.clear();
+                    }
+                    _ => assert!(m.reserve(b"bad").is_err()),
+                }
+                assert_eq!(
+                    m.stats(),
+                    Stats {
+                        reserved: pending.len(),
+                        queued,
+                        bytes: 7 * (pending.len() + queued),
+                        closed,
+                    }
+                );
+                assert_eq!(accepted, delivered + discarded + queued);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod terminal_ticket_tests {
+    use super::*;
+    use crate::actor_adt_data_wire_v1::encode;
+
+    #[test]
+    fn last_ticket_does_not_wrap_or_reuse_identity() {
+        let frame = encode(&Value::None).unwrap();
+        let mut mailbox = Mailbox::new(2, 14).unwrap();
+        mailbox.next = u64::MAX - 1;
+        let last = mailbox.reserve(&frame).unwrap();
+        assert_eq!(last.serial, u64::MAX);
+        let before = mailbox.stats();
+        assert_eq!(mailbox.reserve(&frame).unwrap_err(), Error::Exhausted);
+        assert_eq!(mailbox.stats(), before);
+        mailbox.rollback(&last).unwrap();
+        let before = mailbox.stats();
+        assert_eq!(mailbox.reserve(&frame).unwrap_err(), Error::Exhausted);
+        assert_eq!(mailbox.stats(), before);
+        assert_eq!(mailbox.commit(&last), Err(Error::Ticket));
+        let mut replacement = Mailbox::new(2, 14).unwrap();
+        let fresh = replacement.reserve(&frame).unwrap();
+        assert_eq!(replacement.commit(&last), Err(Error::Ticket));
+        assert_eq!(replacement.rollback(&last), Err(Error::Ticket));
+        replacement.commit(&fresh).unwrap();
+        assert_eq!(replacement.poll(), PollOutcome::Message(Value::None));
+        mailbox.close();
+        assert_eq!(mailbox.poll(), PollOutcome::ClosedDrained);
+    }
+}
+
+/// Mailbox-local reservation identity plus actual committed value.
+/// The outer adapter must independently bind the mailbox and actor incarnation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReplayHead<'a> {
+    Message { serial: u64, value: &'a Value },
+    OpenEmpty,
+    ClosedDrained,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReplayMismatch;
+
+impl Mailbox {
+    /// Observe commit order without consuming or granting dispatch authority.
+    pub fn replay_head(&self) -> ReplayHead<'_> {
+        match self.queued.front() {
+            Some((serial, _, value)) => ReplayHead::Message {
+                serial: *serial,
+                value,
+            },
+            None if self.closed => ReplayHead::ClosedDrained,
+            None => ReplayHead::OpenEmpty,
+        }
+    }
+
+    /// Compare the full expected head before changing any state.
+    /// This is a serialized host dequeue, not handler completion.
+    pub fn replay_poll(&mut self, expected: ReplayHead<'_>) -> Result<PollOutcome, ReplayMismatch> {
+        if self.replay_head() != expected {
+            return Err(ReplayMismatch);
+        }
+        Ok(self.poll())
+    }
+}
+
+#[cfg(test)]
+mod replay_tests {
+    use super::*;
+    use crate::actor_adt_data_wire_v1::encode;
+
+    #[test]
+    fn replay_retains_commit_order_and_distinguishes_equal_values() {
+        let value = Value::SomeOk(7);
+        let wrong = Value::SomeOk(8);
+        let frame = encode(&value).unwrap();
+        for reverse in [false, true] {
+            let mut m = Mailbox::new(3, 45).unwrap();
+            let a = m.reserve(&frame).unwrap();
+            let b = m.reserve(&frame).unwrap();
+            let c = m.reserve(&frame).unwrap();
+            assert_eq!(m.replay_head(), ReplayHead::OpenEmpty);
+            let order = if reverse { [&b, &a] } else { [&a, &b] };
+            for ticket in order {
+                m.commit(ticket).unwrap();
+            }
+            m.close();
+            assert_eq!(m.rollback(&c), Err(Error::Ticket));
+            for ticket in order {
+                let serial = ticket.serial;
+                let expected = ReplayHead::Message {
+                    serial,
+                    value: &value,
+                };
+                assert_eq!(m.replay_head(), expected);
+                let before = m.stats();
+                for incorrect in [
+                    ReplayHead::Message {
+                        serial: serial + 1,
+                        value: &value,
+                    },
+                    ReplayHead::Message {
+                        serial,
+                        value: &wrong,
+                    },
+                    ReplayHead::OpenEmpty,
+                    ReplayHead::ClosedDrained,
+                ] {
+                    assert_eq!(m.replay_poll(incorrect), Err(ReplayMismatch));
+                    assert_eq!(m.stats(), before);
+                    assert_eq!(m.replay_head(), expected);
+                }
+                assert_eq!(m.replay_poll(expected), Ok(PollOutcome::Message(value.clone())));
+                assert_eq!(m.stats().bytes, before.bytes - frame.len());
+            }
+            assert_eq!(m.replay_head(), ReplayHead::ClosedDrained);
+            assert_eq!(m.replay_poll(ReplayHead::OpenEmpty), Err(ReplayMismatch));
+            assert_eq!(m.replay_poll(ReplayHead::ClosedDrained), Ok(PollOutcome::ClosedDrained));
+        }
+    }
+
+    #[test]
+    fn abort_never_replays_discarded_message() {
+        let mut m = Mailbox::new(1, 7).unwrap();
+        let ticket = m.reserve(&encode(&Value::None).unwrap()).unwrap();
+        m.commit(&ticket).unwrap();
+        assert_eq!(m.abort(), 1);
+        let before = m.stats();
+        assert_eq!(
+            m.replay_poll(ReplayHead::Message {
+                serial: ticket.serial,
+                value: &Value::None,
+            }),
+            Err(ReplayMismatch)
+        );
+        assert_eq!(m.stats(), before);
+        assert_eq!(m.replay_head(), ReplayHead::ClosedDrained);
+    }
+}
+
+/// Portable identity from a trusted runtime send admission, never from the replay trace.
+/// This host adapter is serialized and deliberately lifetime-bounded; it is not a
+/// concurrent scheduler, authorization mechanism, or production reclamation policy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LogicalSendId {
+    pub sender: u64,
+    pub sender_incarnation: u64,
+    pub sequence: u64,
+    pub receiver: u64,
+    pub receiver_incarnation: u64,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScopedError { Mailbox, Identity, Budget, Replay }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LogicalHead<'a> {
+    Message { id: LogicalSendId, value: &'a Value },
+    OpenEmpty,
+    ClosedDrained,
+}
+pub struct ScopedMailbox {
+    inner: Mailbox,
+    receiver: u64,
+    incarnation: u64,
+    budget: usize,
+    // Retain bounded tombstones even after rollback, dequeue or abort.
+    seen: std::collections::BTreeSet<LogicalSendId>,
+    // All live reservations and committed messages; bool denotes commit.
+    active: BTreeMap<u64, (LogicalSendId, bool)>,
+}
+impl ScopedMailbox {
+    pub fn new(receiver: u64, incarnation: u64, slots: usize, capacity: usize, budget: usize)
+        -> Result<Self, ScopedError> {
+        if receiver == 0 || incarnation == 0 || budget == 0 || budget > 65536 {
+            return Err(ScopedError::Identity);
+        }
+        Ok(Self { inner: Mailbox::new(slots, capacity).map_err(|_| ScopedError::Mailbox)?,
+            receiver, incarnation, budget, seen: Default::default(), active: Default::default() })
+    }
+    pub fn stats(&self) -> Stats { self.inner.stats() }
+    pub fn reserve(&mut self, id: LogicalSendId, frame: &[u8]) -> Result<Ticket, ScopedError> {
+        if id.sender == 0 || id.sender_incarnation == 0 || id.sequence == 0 ||
+            id.receiver != self.receiver || id.receiver_incarnation != self.incarnation ||
+            self.seen.contains(&id) {
+            return Err(ScopedError::Identity);
+        }
+        if self.seen.len() >= self.budget { return Err(ScopedError::Budget); }
+        let ticket = self.inner.reserve(frame).map_err(|_| ScopedError::Mailbox)?;
+        self.seen.insert(id);
+        self.active.insert(ticket.serial, (id, false));
+        Ok(ticket)
+    }
+    pub fn commit(&mut self, ticket: &Ticket) -> Result<(), ScopedError> {
+        self.inner.verify(ticket).map_err(|_| ScopedError::Mailbox)?;
+        let entry = self.active.get_mut(&ticket.serial).ok_or(ScopedError::Identity)?;
+        self.inner.commit(ticket).map_err(|_| ScopedError::Mailbox)?;
+        entry.1 = true;
+        Ok(())
+    }
+    pub fn rollback(&mut self, ticket: &Ticket) -> Result<(), ScopedError> {
+        self.inner.rollback(ticket).map_err(|_| ScopedError::Mailbox)?;
+        self.active.remove(&ticket.serial);
+        Ok(())
+    }
+    pub fn replay_head(&self) -> Result<LogicalHead<'_>, ScopedError> {
+        match self.inner.replay_head() {
+            ReplayHead::Message { serial, value } => {
+                let (id, committed) = self.active.get(&serial).ok_or(ScopedError::Identity)?;
+                if !committed { return Err(ScopedError::Identity); }
+                Ok(LogicalHead::Message { id: *id, value })
+            }
+            ReplayHead::OpenEmpty => Ok(LogicalHead::OpenEmpty),
+            ReplayHead::ClosedDrained => Ok(LogicalHead::ClosedDrained),
+        }
+    }
+    pub fn replay_poll(&mut self, expected: LogicalHead<'_>) -> Result<PollOutcome, ScopedError> {
+        if self.replay_head()? != expected { return Err(ScopedError::Replay); }
+        let serial = match self.inner.replay_head() {
+            ReplayHead::Message { serial, .. } => Some(serial),
+            _ => None,
+        };
+        let outcome = self.inner.poll();
+        if let Some(serial) = serial { self.active.remove(&serial); }
+        Ok(outcome)
+    }
+    pub fn close(&mut self) {
+        self.inner.close();
+        self.active.retain(|_, (_, committed)| *committed);
+    }
+    pub fn abort(&mut self) -> usize {
+        let discarded = self.inner.abort();
+        self.active.clear();
+        discarded
+    }
+}
+#[cfg(test)]
+mod scoped_replay_tests {
+    use super::*;
+    use crate::actor_adt_data_wire_v1::encode;
+    fn id(sequence: u64) -> LogicalSendId {
+        LogicalSendId { sender: 1, sender_incarnation: 1, sequence,
+            receiver: 2, receiver_incarnation: 1 }
+    }
+    #[test]
+    fn scoped_commit_order_and_full_identity() {
+        let value = Value::None;
+        let frame = encode(&value).unwrap();
+        let mut m = ScopedMailbox::new(2, 1, 3, 21, 8).unwrap();
+        let a = m.reserve(id(1), &frame).unwrap();
+        let b = m.reserve(id(2), &frame).unwrap();
+        let c = m.reserve(id(3), &frame).unwrap();
+        assert_eq!(m.replay_head(), Ok(LogicalHead::OpenEmpty));
+        assert_eq!(m.reserve(id(1), &frame).unwrap_err(), ScopedError::Identity);
+        m.commit(&b).unwrap(); m.rollback(&c).unwrap(); m.commit(&a).unwrap();
+        let before = m.stats();
+        for wrong in [
+            id(1), id(3),
+            LogicalSendId { sender: 9, ..id(2) },
+            LogicalSendId { sender_incarnation: 9, ..id(2) },
+            LogicalSendId { receiver: 9, ..id(2) },
+            LogicalSendId { receiver_incarnation: 9, ..id(2) },
+        ] {
+            assert_eq!(m.replay_poll(LogicalHead::Message { id: wrong, value: &value }), Err(ScopedError::Replay));
+            assert_eq!(m.stats(), before);
+        }
+        assert_eq!(m.replay_poll(LogicalHead::Message { id: id(2), value: &Value::SomeOk(1) }), Err(ScopedError::Replay));
+        for sequence in [2, 1] {
+            assert_eq!(m.replay_poll(LogicalHead::Message { id: id(sequence), value: &value }), Ok(PollOutcome::Message(value.clone())));
+            assert_eq!(m.reserve(id(sequence), &frame).unwrap_err(), ScopedError::Identity);
+        }
+        assert_eq!(m.reserve(id(3), &frame).unwrap_err(), ScopedError::Identity);
+        assert!(m.active.is_empty());
+        assert_eq!(m.stats().bytes, 0);
+    }
+    #[test]
+    fn scoped_close_abort_restart_and_budget() {
+        let frame = encode(&Value::None).unwrap();
+        let mut m = ScopedMailbox::new(2, 1, 2, 14, 2).unwrap();
+        let a = m.reserve(id(1), &frame).unwrap();
+        let b = m.reserve(id(2), &frame).unwrap();
+        m.commit(&a).unwrap();
+        m.close();
+        assert_eq!(m.commit(&b), Err(ScopedError::Mailbox));
+        assert_eq!(m.active.len(), 1);
+        assert_eq!(m.abort(), 1);
+        assert!(m.active.is_empty());
+        assert_eq!(m.replay_head(), Ok(LogicalHead::ClosedDrained));
+        let mut replacement = ScopedMailbox::new(2, 2, 1, 7, 1).unwrap();
+        assert_eq!(replacement.reserve(id(1), &frame).unwrap_err(), ScopedError::Identity);
+        let fresh = LogicalSendId { receiver_incarnation: 2, ..id(1) };
+        let t = replacement.reserve(fresh, &frame).unwrap();
+        assert_eq!(replacement.commit(&a), Err(ScopedError::Mailbox));
+        replacement.rollback(&t).unwrap();
+        assert_eq!(replacement.reserve(fresh, &frame).unwrap_err(), ScopedError::Identity);
+        assert_eq!(replacement.reserve(LogicalSendId { sequence: 2, ..fresh }, &frame).unwrap_err(), ScopedError::Budget);
+        assert_eq!(replacement.stats().bytes, 0);
+    }
+    #[test]
+    fn scoped_failed_reservation_does_not_burn_identity() {
+        let frame = encode(&Value::None).unwrap();
+        let mut m = ScopedMailbox::new(2, 1, 1, 7, 2).unwrap();
+        let a = m.reserve(id(1), &frame).unwrap();
+        assert_eq!(m.reserve(id(2), &frame).unwrap_err(), ScopedError::Mailbox);
+        assert_eq!(m.seen.len(), 1);
+        m.rollback(&a).unwrap();
+        let b = m.reserve(id(2), &frame).unwrap();
+        m.commit(&b).unwrap();
+        assert_eq!(m.replay_head(), Ok(LogicalHead::Message { id: id(2), value: &Value::None }));
     }
 }

@@ -1,0 +1,25 @@
+name: Physical receipt terminal arbitration (HOST_ONLY)
+on:
+  pull_request:
+    paths: ['tests/physical_receipt_race_product_v1.rs', 'src/pool_retirement_registry_v1.rs', '.github/workflows/physical-receipt-race-product.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          for opt in 0 3; do
+            rustc --edition=2024 --test -D warnings -C overflow-checks=yes -C opt-level="$opt" tests/physical_receipt_race_product_v1.rs -o "$RUNNER_TEMP/race"
+            timeout 90 "$RUNNER_TEMP/race" --exact receipt_terminal_arbitration --nocapture
+          done

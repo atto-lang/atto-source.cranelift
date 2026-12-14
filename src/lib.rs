@@ -103,6 +103,8 @@ pub mod ready_slots;
 pub mod actor_adt_data_wire_v1;
 /// Serialized validated DATA copy-admission host mailbox.
 pub mod actor_adt_mailbox_v1;
+/// Trusted host unary protocol authority; no compiled guest transition lowering.
+pub mod protocol_session_ledger_v1;
 
 /// Canonical host metadata codec; not resolver authority or cache admission.
 pub mod incremental_declaration_id;
@@ -110,3 +112,7 @@ pub mod incremental_declaration_id;
 /// Opt-in closed scalar native object compiler with identity wrapper elision.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub use linked_native::compile_identity_wrappers;
+
+// Trusted host-only protocol/physical receipt bridge; not guest lowering.
+pub mod physical_receipt_registry_v1;
+pub mod protocol_physical_bridge_v1;
