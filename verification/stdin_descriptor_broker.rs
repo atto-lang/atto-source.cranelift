@@ -84,3 +84,45 @@ fn actual_broker_pipe_cancelled_first_read(){
     }
     panic!("pipe did not finish");
 }
+
+#[test]
+fn continuation_gate_completion_retirement_and_abandonment(){
+    use stdin_descriptor_broker::{StdinReadContinuation as Gate,BeginRead,ResumeRead};
+    fn suspended(g:&mut Gate)->stdin_lease_host::Lease{
+        match g.begin().unwrap(){BeginRead::Suspended(l)=>l,_=>panic!("expected pending read")}
+    }
+    for retire_first in [false,true]{
+        let mut g=Gate::new(8,8).unwrap();let l=suspended(&mut g);
+        let p=ticket(g.drive().unwrap());
+        assert_eq!(g.begin(),Err(Error::ReadBusy));
+        if retire_first{assert!(g.retire(l));assert_eq!(g.dispatch(l),ResumeRead::Waiting);}
+        g.complete_chunk(p,Ok(Some(b"a\nb\n"))).unwrap();
+        assert_eq!(g.drive(),Ok(Drive::Published));
+        if !retire_first{assert_eq!(g.dispatch(l),ResumeRead::Waiting);assert!(g.retire(l));}
+        assert_eq!(g.dispatch(l),ResumeRead::Ready(Ok(Read::Record("a".into()))));
+        assert_eq!(g.dispatch(l),ResumeRead::Stale);assert!(!g.retire(l));
+        let next=suspended(&mut g);assert_eq!(g.drive(),Ok(Drive::Published));
+        assert!(g.retire(next));assert_eq!(g.dispatch(l),ResumeRead::Stale);
+        assert_eq!(g.dispatch(next),ResumeRead::Ready(Ok(Read::Record("b".into()))));
+        let eof=suspended(&mut g);let t=ticket(g.drive().unwrap());assert!(g.retire(eof));
+        g.complete_chunk(t,Ok(None)).unwrap();assert_eq!(g.drive(),Ok(Drive::Published));
+        assert_eq!(g.dispatch(eof),ResumeRead::Ready(Ok(Read::Eof)));
+        assert_eq!(g.begin(),Ok(BeginRead::Immediate(Read::Eof)));
+    }
+    for published in [false,true]{
+        let mut g=Gate::new(8,8).unwrap();let old=suspended(&mut g);let p=ticket(g.drive().unwrap());
+        if published{g.complete_chunk(p,Ok(Some(b"x\n"))).unwrap();assert_eq!(g.drive(),Ok(Drive::Published));}
+        assert!(g.abandon(old));assert_eq!(g.dispatch(old),ResumeRead::Stale);
+        assert_eq!(g.begin(),Err(Error::ReadBusy));assert!(g.retire(old));
+        if published{assert_eq!(g.begin(),Ok(BeginRead::Immediate(Read::Record("x".into()))));}
+        else {
+            let next=suspended(&mut g);assert_eq!(g.drive(),Ok(Drive::Idle));
+            g.complete_chunk(p,Ok(Some(b"x\n"))).unwrap();assert_eq!(g.drive(),Ok(Drive::Published));
+            assert!(g.retire(next));assert_eq!(g.dispatch(next),ResumeRead::Ready(Ok(Read::Record("x".into()))));
+        }
+    }
+    let mut g=Gate::new(8,8).unwrap();let l=suspended(&mut g);let p=ticket(g.drive().unwrap());
+    g.revoke().unwrap();assert!(!g.quiescent());assert_eq!(g.dispatch(l),ResumeRead::Stale);
+    assert!(g.retire(l));assert!(!g.quiescent());
+    g.complete_chunk(p,Ok(Some(b"late"))).unwrap();assert!(g.quiescent());assert_eq!(g.begin(),Err(Error::Revoked));
+}
