@@ -1,0 +1,30 @@
+name: Dual-budget accounting induction (MODEL_ONLY)
+on:
+  pull_request:
+    paths: ['formal/dual-budget-accounting-induction-v1.*','.github/workflows/dual-budget-accounting-induction-v1.yml']
+  push:
+    branches: [main]
+    paths: ['formal/dual-budget-accounting-induction-v1.*','.github/workflows/dual-budget-accounting-induction-v1.yml']
+permissions:
+  contents: read
+jobs:
+  model:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
+          test "$(git hash-object formal/dual-budget-accounting-induction-v1.smt2)" = f6d2818f9ee65d97d72de97464b120d16873c55a
+          test "$(git hash-object formal/dual-budget-accounting-induction-v1.py)" = 9c2088a31a8ba3926f53d1e31d2d03cc63c3879e
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          python3 -I formal/dual-budget-accounting-induction-v1.py
+          test -z "$(git status --porcelain --untracked-files=all)"
