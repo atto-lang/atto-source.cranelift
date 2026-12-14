@@ -100,3 +100,60 @@ fn worker_payload_tail_blocks_observer_retirement() {
         assert!(r.try_retire().unwrap());
     });
 }
+
+#[test]
+fn quarantine_and_exact_settlement_are_mutually_exclusive() {
+    check(|| {
+        let r = Arc::new(Registry::new_with_physical_capacity(1, 8, 2, 8, 2).unwrap());
+        let old = r.enroll_physical().unwrap().unwrap();
+        assert!(r.settle_physical(&old).unwrap());
+        let target = r.enroll_physical().unwrap().unwrap();
+        let peer = r.enroll_physical().unwrap().unwrap();
+        assert!(r.cancel_physical(&target).unwrap());
+        r.close().unwrap();
+        let a = r.clone();
+        let b = r.clone();
+        let x = target.clone();
+        let y = target.clone();
+        let quarantine = thread::spawn(move || a.quarantine_physical(&x).unwrap());
+        let settle = thread::spawn(move || b.settle_physical(&y).unwrap());
+        assert!(!r.settle_physical(&old).unwrap());
+        assert!(!r.try_retire().unwrap()); // peer debt cannot disappear
+        let q = quarantine.join().unwrap();
+        let s = settle.join().unwrap();
+        assert_ne!(q,s);
+        let snap = r.physical_snapshot().unwrap();
+        assert_eq!(snap.live,1);
+        assert_eq!(snap.quarantine,usize::from(q));
+        assert_eq!(snap.available,usize::from(s));
+        assert_eq!(snap.failed,q);
+        assert!(!r.settle_physical(&target).unwrap());
+        assert_eq!(r.settle_physical(&peer).unwrap(),s);
+        assert_eq!(r.try_retire().unwrap(),s);
+        assert!(r.enroll_physical().unwrap().is_none());
+    });
+}
+
+#[test]
+fn peer_quarantine_preserves_own_credit_and_never_reopens_admission() {
+    check(|| {
+        let r = Arc::new(Registry::new_with_physical_capacity(1, 8, 2, 8, 2).unwrap());
+        let own = r.enroll_physical().unwrap().unwrap();
+        let peer = r.enroll_physical().unwrap().unwrap();
+        let a = r.clone();
+        let b = r.clone();
+        let x = own.clone();
+        let q = thread::spawn(move || a.quarantine_physical(&peer).unwrap());
+        let s = thread::spawn(move || b.settle_physical(&x).unwrap());
+        assert!(q.join().unwrap());
+        let settled = s.join().unwrap();
+        let snap = r.physical_snapshot().unwrap();
+        assert_eq!(snap.quarantine,1);
+        assert_eq!(snap.live,usize::from(!settled));
+        assert!(snap.failed);
+        assert!(r.enroll_physical().unwrap().is_none());
+        assert!(!r.settle_physical(&own).unwrap());
+        r.close().unwrap();
+        assert!(!r.try_retire().unwrap());
+    });
+}
