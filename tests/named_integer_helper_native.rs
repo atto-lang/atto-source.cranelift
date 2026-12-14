@@ -138,6 +138,8 @@ fn helper_intrinsics_match_widened_signed_oracle() {
             );
             assert_eq!(result.stdout, format!("{expected}\n").as_bytes());
             assert!(result.stderr.is_empty());
+        }
+    }
 
     for n in [i64::MIN, -257, -1, 0, 1, 257, i64::MAX] {
         for d in [1i64, 2, 3, 256, i64::MAX] {
