@@ -481,6 +481,35 @@ mod tests {
     }
 
     #[test]
+    fn external_advance_stop_race_preserves_physical_debt() {
+        use std::sync::Barrier;
+        for _ in 0..256 {
+            let fence = Fence::new(1, 2).unwrap();
+            let old = fence.register(1).unwrap();
+            let start = Barrier::new(4);
+            let (physical, advanced, closed) = std::thread::scope(|scope| {
+                let a = scope.spawn(|| { start.wait(); fence.retain_external(1) });
+                let b = scope.spawn(|| { start.wait(); fence.advance(1).unwrap() });
+                let c = scope.spawn(|| { start.wait(); fence.close() });
+                start.wait();
+                (a.join().unwrap(), b.join().unwrap(), c.join().unwrap())
+            });
+            assert!(closed);
+            assert!(!old.close() && fence.claim(&old).is_none());
+            assert!(!(advanced && physical.is_ok()));
+            assert_eq!(fence.counts(), (0, usize::from(physical.is_ok())));
+            assert_eq!(fence.retirement_ready(), physical.is_err());
+            if let Ok(lease) = physical {
+                assert_eq!(lease.generation(), 1);
+                drop(lease);
+            }
+            assert!(fence.retirement_ready());
+            assert!(matches!(fence.retain_external(if advanced { 2 } else { 1 }), Err(AdmissionError::Closed)));
+        }
+        println!("CRANELIFT_EXTERNAL_ADVANCE_STOP_PASS rounds=256");
+    }
+
+    #[test]
     fn callback_unwind_releases_lease() {
         let fence = Fence::new(1, 1).unwrap();
         let ticket = fence.register(1).unwrap();
