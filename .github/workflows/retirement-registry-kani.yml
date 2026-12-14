@@ -9,6 +9,10 @@ jobs:
   proof:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        harness: [actual_physical_terminal_observer_two_slots, actual_physical_stale_and_foreign_receipt_denial]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -22,9 +26,8 @@ jobs:
           cargo install --locked kani-verifier --version 0.67.0
           cargo kani setup
           kani --version
-          for proof in actual_physical_terminal_observer_two_slots actual_physical_stale_and_foreign_receipt_denial; do
-            cargo kani --manifest-path verification/kani-retirement-registry/Cargo.toml --harness "$proof" | tee "$RUNNER_TEMP/$proof.log"
-            grep -F 'VERIFICATION:- SUCCESSFUL' "$RUNNER_TEMP/$proof.log"
-            echo "ACTUAL_REGISTRY_KANI_PASS $proof"
-          done
+          proof="${{ matrix.harness }}"
+          cargo kani --manifest-path verification/kani-retirement-registry/Cargo.toml --harness "$proof" | tee "$RUNNER_TEMP/$proof.log"
+          grep -F 'VERIFICATION:- SUCCESSFUL' "$RUNNER_TEMP/$proof.log"
+          echo "ACTUAL_REGISTRY_KANI_PASS $proof"
           git diff --exit-code HEAD --
