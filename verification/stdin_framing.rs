@@ -54,7 +54,7 @@ fn actual(data:&[u8],limit:usize,mask:usize,empty:bool)->Outcome {
     assert_eq!(count,124116);println!("PASS {count} exhaustive framing comparisons");
 }
 #[test] fn limits_and_os_pipe() {
-    assert!(StdinByteFramer::new(0).is_none());assert!(StdinByteFramer::new(65537).is_none());
+    assert!(StdinByteFramer::new(0).is_err());assert!(StdinByteFramer::new(65537).is_err());
     let mut data=vec![65;65536];data.extend_from_slice(b"\r\n");
     let mut f=StdinByteFramer::new(65536).unwrap();assert_eq!(f.feed(&data).status,Record);
     assert_eq!(f.record().unwrap().len(),65536);assert!(f.acknowledge());assert_eq!(f.finish(),Eof);
