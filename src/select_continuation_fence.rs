@@ -408,6 +408,79 @@ mod tests {
     }
 
     #[test]
+    fn ticket_id_exhaustion_preserves_live_registration_and_external_credit() {
+        let fence = Fence::new(1, 3).unwrap();
+        // Inject only the monotonic counter boundary; never mutate live slots.
+        fence.state.lock().unwrap().next_id = u64::MAX - 1;
+        let last = fence.register(1).unwrap();
+        assert_eq!(last.id, u64::MAX - 1);
+        assert_eq!(fence.counts(), (1, 0));
+        for _ in 0..3 {
+            assert!(matches!(fence.register(1), Err(AdmissionError::IdentityExhausted)));
+            assert_eq!(fence.counts(), (1, 0));
+        }
+        let physical = fence.retain_external(1).unwrap();
+        assert_eq!(fence.counts(), (1, 1));
+        let execution = fence.claim(&last).unwrap();
+        assert_eq!(fence.counts(), (0, 2));
+        assert!(!last.close());
+        assert!(fence.claim(&last).is_none());
+        assert_eq!(fence.advance(1), Ok(false));
+        drop(execution);
+        assert_eq!(fence.advance(1), Ok(false));
+        drop(physical);
+        assert_eq!(fence.advance(1), Ok(true));
+        // A generation advance must not reset an exhausted identity counter.
+        assert!(matches!(fence.register(2), Err(AdmissionError::IdentityExhausted)));
+        assert_eq!(fence.counts(), (0, 0));
+        assert!(fence.close() && fence.retirement_ready());
+    }
+
+    #[test]
+    fn external_credit_and_registration_race_at_one_remaining_slot() {
+        use std::sync::Barrier;
+        for _ in 0..256 {
+            let fence = Fence::new(1, 2).unwrap();
+            let pending = fence.register(1).unwrap();
+            let start = Barrier::new(3);
+            let (physical, registration) = std::thread::scope(|scope| {
+                let a = scope.spawn(|| {
+                    start.wait();
+                    fence.retain_external(1)
+                });
+                let b = scope.spawn(|| {
+                    start.wait();
+                    fence.register(1)
+                });
+                start.wait();
+                (a.join().unwrap(), b.join().unwrap())
+            });
+            assert_ne!(physical.is_ok(), registration.is_ok());
+            if let Err(err) = &physical {
+                assert_eq!(*err, AdmissionError::Capacity);
+            }
+            if let Err(err) = &registration {
+                assert_eq!(*err, AdmissionError::Capacity);
+            }
+            assert_eq!(fence.counts(), (1 + usize::from(registration.is_ok()),
+                                        usize::from(physical.is_ok())));
+            assert!(fence.close());
+            assert!(!pending.close());
+            if let Ok(ticket) = registration {
+                assert!(!ticket.close());
+                assert!(fence.claim(&ticket).is_none());
+            }
+            if let Ok(lease) = physical {
+                assert!(!fence.retirement_ready());
+                assert_eq!(fence.counts(), (0, 1));
+                drop(lease);
+            }
+            assert!(fence.retirement_ready());
+            assert_eq!(fence.counts(), (0, 0));
+        }
+    }
+
+    #[test]
     fn callback_unwind_releases_lease() {
         let fence = Fence::new(1, 1).unwrap();
         let ticket = fence.register(1).unwrap();
