@@ -7690,7 +7690,7 @@ pub(crate) mod native_readonly;
 
 // Closed hosted literal profile; existing pure scalar admission is unchanged.
 pub(crate) struct HostedStdioPlan {
-    pub records: Vec<(Vec<u8>, bool)>,
+    pub records: Vec<(Vec<u8>, u8)>,
     pub result: i64,
     pub endpoint_mode: bool,
 }
@@ -7793,21 +7793,23 @@ pub(crate) fn hosted_stdio_plan(source: &str) -> Result<HostedStdioPlan, String>
         let process = p.take(Token::Word("process"))?;
         if !process { expect(&mut p, Token::Word("stdio"))?; }
         expect(&mut p, Token::Punct(b'.'))?;
-        let endpoint = process || matches!(p.current, Token::Word("out" | "err"));
-        let stderr;
+        let endpoint = process || matches!(p.current, Token::Word("out" | "err" | "meta"));
+        let sink;
         let (space, lf) = if endpoint {
-            stderr = if p.take(Token::Word(if process {"stderr"} else {"err"}))? {
-                true
+            sink = if p.take(Token::Word(if process {"stderr"} else {"err"}))? {
+                1
+            } else if p.take(Token::Word(if process {"stdmeta"} else {"meta"}))? {
+                2
             } else {
                 expect(&mut p, Token::Word(if process {"stdout"} else {"out"}))?;
-                false
+                0
             };
             expect(&mut p, Token::Punct(b'.'))?;
             expect(&mut p, Token::Word("write_line"))?;
             endpoint_mode = true;
             (false, true)
         } else {
-            stderr = false;
+            sink = 0;
             let mode = match p.current {
                 Token::Word("print") => (false, false),
                 Token::Word("println") => (false, true),
@@ -7841,12 +7843,13 @@ pub(crate) fn hosted_stdio_plan(source: &str) -> Result<HostedStdioPlan, String>
         if lf {
             record.push('\n')
         }
+        if sink == 2 && record.len() > 256 { return Err(deny()); }
         total = total.checked_add(record.len()).ok_or_else(deny)?;
         if total > 16384 || records.len() >= 256 {
             return Err(deny());
         }
         if !record.is_empty() {
-            records.push((record.into_bytes(), stderr))
+            records.push((record.into_bytes(), sink))
         }
     }
     expect(&mut p, Token::Word("return"))?;

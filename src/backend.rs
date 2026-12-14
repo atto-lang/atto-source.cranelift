@@ -2848,6 +2848,9 @@ pub fn emit_hosted_stdio_object(source: &str) -> Result<Vec<u8>, String> {
     let stderr = if plan.endpoint_mode {
         Some(module.declare_function("atto_host_stderr_record", Linkage::Import, &sink_sig).map_err(|e| e.to_string())?)
     } else { None };
+    let metadata = if plan.records.iter().any(|(_, sink)| *sink == 2) {
+        Some(module.declare_function("atto_host_stdmeta_record", Linkage::Import, &sink_sig).map_err(|e| e.to_string())?)
+    } else { None };
     let shutdown = if plan.endpoint_mode {
         let mut shutdown_sig = module.make_signature();
         shutdown_sig.params.push(AbiParam::new(types::I32));
@@ -2863,9 +2866,10 @@ pub fn emit_hosted_stdio_object(source: &str) -> Result<Vec<u8>, String> {
     ctx.func.signature = sig;
     let sink = module.declare_func_in_func(sink, &mut ctx.func);
     let stderr = stderr.map(|id| module.declare_func_in_func(id, &mut ctx.func));
+    let metadata = metadata.map(|id| module.declare_func_in_func(id, &mut ctx.func));
     let shutdown = shutdown.map(|id| module.declare_func_in_func(id, &mut ctx.func));
     let mut data_refs = Vec::new();
-    for (bytes, is_stderr) in plan.records {
+    for (bytes, sink_index) in plan.records {
         let len = bytes.len();
         let id = module
             .declare_anonymous_data(false, false)
@@ -2873,16 +2877,16 @@ pub fn emit_hosted_stdio_object(source: &str) -> Result<Vec<u8>, String> {
         let mut data = DataDescription::new();
         data.define(bytes.into_boxed_slice());
         module.define_data(id, &data).map_err(|e| e.to_string())?;
-        data_refs.push((module.declare_data_in_func(id, &mut ctx.func), len, is_stderr));
+        data_refs.push((module.declare_data_in_func(id, &mut ctx.func), len, sink_index));
     }
     let mut fb = FunctionBuilderContext::new();
     let mut b = FunctionBuilder::new(&mut ctx.func, &mut fb);
     let entry = b.create_block();
     b.switch_to_block(entry);
-    for (data, len, is_stderr) in data_refs {
+    for (data, len, sink_index) in data_refs {
         let address = b.ins().symbol_value(ptr, data);
         let n = b.ins().iconst(ptr, len as i64);
-        let call = b.ins().call(if is_stderr {stderr.expect("stderr plan has endpoint mode")} else {sink}, &[address, n]);
+        let call = b.ins().call(match sink_index { 2 => metadata.expect("metadata plan has host import"), 1 => stderr.expect("stderr plan has endpoint mode"), _ => sink }, &[address, n]);
         let status = b.inst_results(call)[0];
         let failed = b.ins().icmp_imm_s(IntCC::NotEqual, status, 0);
         let reject = b.create_block();
