@@ -256,4 +256,101 @@ mod tests {
             }
         }
     }
+
+    // Same operation alphabet/depth as the JS/Wasm host credit trace oracle.
+    // Start near u64 exhaustion so both implementations have two acquisitions
+    // per lane. This is a test-only initial state, never a guest authority.
+    #[test]
+    fn bounded_mixed_lane_traces_preserve_physical_credit_and_epoch_fencing() {
+      const OPS: usize = 9;
+      const DEPTH: usize = 5;
+      let lanes = [Lane::Shared, Lane::Control];
+      let foreign = Broker::new(1).unwrap();
+      let foreign_lease = foreign.try_acquire(Lane::Shared).unwrap();
+      let mut traces = 0usize;
+      let mut transitions = 0usize;
+      for capacity in [1u8, 2] {
+        for code in 0..OPS.pow(DEPTH as u32) {
+          let broker = Broker::new(capacity).unwrap();
+          {
+            let mut s = broker.state.lock().unwrap();
+            for lane in lanes { s.slots[lane.index()].epoch = u64::MAX - 2; }
+          }
+          // Independent finite-state oracle: 0 idle, 1 running, 2 cancelling.
+          let mut live = [0u8; 2];
+          let mut epochs = [0u64; 2];
+          let mut receipts: [Option<Lease>; 2] = [None, None];
+          let mut stale: Option<Lease> = None;
+          let mut pending = false;
+          let mut digits = code;
+          for step in 0..DEPTH {
+            let op = digits % OPS;
+            digits /= OPS;
+            let used = live.iter().filter(|&&phase| phase != 0).count() as u8;
+            let ctx = (capacity, code, step, op);
+            match op {
+              0 | 1 => {
+                let allowed = live[op] == 0 && epochs[op] < 2 && used < capacity
+                  && !(op == 0 && pending && used + 1 == capacity);
+                match broker.try_acquire(lanes[op]) {
+                  Ok(lease) => {
+                    assert!(allowed, "{ctx:?}");
+                    epochs[op] += 1;
+                    assert_eq!(lease.epoch, u64::MAX - 2 + epochs[op], "{ctx:?}");
+                    assert_eq!(lease.lane, lanes[op], "{ctx:?}");
+                    receipts[op] = Some(lease);
+                    live[op] = 1;
+                  }
+                  Err(Error::Denied) => assert!(!allowed, "{ctx:?}"),
+                  Err(e) => panic!("unexpected {e:?} at {ctx:?}"),
+                }
+              }
+              2 => {
+                let receipt = receipts[0].as_ref().unwrap_or(&foreign_lease);
+                let allowed = live[0] == 1;
+                assert_eq!(broker.cancel(receipt), if allowed { Ok(()) } else { Err(Error::Denied) }, "{ctx:?}");
+                if allowed { live[0] = 2; }
+              }
+              3 => {
+                let receipt = receipts[0].as_ref().unwrap_or(&foreign_lease);
+                assert_eq!(broker.retire(receipt, false), Err(Error::Denied), "{ctx:?}");
+              }
+              4 | 5 => {
+                let lane = op - 4;
+                let receipt = receipts[lane].as_ref().unwrap_or(&foreign_lease);
+                let allowed = live[lane] != 0;
+                assert_eq!(broker.retire(receipt, true), if allowed { Ok(()) } else { Err(Error::Denied) }, "{ctx:?}");
+                if allowed {
+                  if stale.is_none() {
+                    stale = Some(Lease {
+                      identity: Arc::clone(&receipt.identity),
+                      lane: receipt.lane,
+                      epoch: receipt.epoch,
+                    });
+                  }
+                  live[lane] = 0;
+                }
+              }
+              6 | 7 => {
+                pending = op == 6;
+                assert_eq!(broker.set_control_pending(pending), Ok(()), "{ctx:?}");
+              }
+              _ => {
+                let receipt = stale.as_ref().unwrap_or(&foreign_lease);
+                assert_eq!(broker.cancel(receipt), Err(Error::Denied), "{ctx:?}");
+                assert_eq!(broker.retire(receipt, true), Err(Error::Denied), "{ctx:?}");
+              }
+            }
+            assert_eq!(broker.snapshot().unwrap(), Snapshot {
+              used: live.iter().filter(|&&phase| phase != 0).count() as u8,
+              cap: capacity, control_pending: pending,
+            }, "{ctx:?}");
+            transitions += 1;
+          }
+          traces += 1;
+        }
+      }
+      assert_eq!(traces, 118_098);
+      assert_eq!(transitions, 590_490);
+    }
 }
