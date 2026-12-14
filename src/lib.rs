@@ -96,6 +96,9 @@ pub mod owner_storage_aot_v1;
 /// Bounded host-locality selection and diagnostic counters.
 pub mod locality_budget;
 
+/// Fixed-capacity ready-slot list for serialized owner-lane dispatch.
+pub mod ready_slots;
+
 /// Bounded actor DATA host codec; no guest lowering or authority.
 pub mod actor_adt_data_wire_v1;
 /// Serialized validated DATA copy-admission host mailbox.
