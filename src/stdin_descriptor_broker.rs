@@ -187,7 +187,7 @@ static NEXT_STREAM_OP:AtomicU64=AtomicU64::new(1);
 pub struct StreamOp(u64);
 #[derive(Debug,PartialEq,Eq)]
 pub enum StreamNext { Immediate(Read), Suspended(StreamOp) }
-struct StreamWait { op:StreamOp, lease:Lease, retired:bool, abandoned:bool }
+struct StreamWait { op:StreamOp, lease:Lease, retired:bool, abandoned:bool, held:bool }
 pub struct StdinStreamContinuation {
     broker:StdinDescriptorBroker, stream:Option<Lease>, wait:Option<StreamWait>,
 }
@@ -205,7 +205,7 @@ impl StdinStreamContinuation {
         if self.wait.is_some(){return Err(Error::ReadBusy)}
         let op=StreamOp(NEXT_STREAM_OP.fetch_update(Ordering::Relaxed,Ordering::Relaxed,|n|n.checked_add(1)).map_err(|_|Error::IdentityExhausted)?);
         self.broker.reserve(lease)?;
-        self.wait=Some(StreamWait{op,lease,retired:false,abandoned:false});
+        self.wait=Some(StreamWait{op,lease,retired:false,abandoned:false,held:true});
         Ok(op)
     }
     pub fn next(&mut self,lease:Lease)->Result<StreamNext,Error>{
@@ -213,10 +213,22 @@ impl StdinStreamContinuation {
         if self.wait.is_some(){return Err(Error::ReadBusy)}
         let op=StreamOp(NEXT_STREAM_OP.fetch_update(Ordering::Relaxed,Ordering::Relaxed,|n|n.checked_add(1)).map_err(|_|Error::IdentityExhausted)?);
         match self.broker.request(lease){
-            Ok(Read::Pending)=>{self.wait=Some(StreamWait{op,lease,retired:false,abandoned:false});Ok(StreamNext::Suspended(op))}
+            Ok(Read::Pending)=>{self.wait=Some(StreamWait{op,lease,retired:false,abandoned:false,held:false});Ok(StreamNext::Suspended(op))}
             Ok(value)=>{if !matches!(value,Read::Record(_)){self.stream=None}Ok(StreamNext::Immediate(value))}
             Err(error)=>{self.broker.cancel(lease);self.stream=None;Err(error)}
         }
+    }
+    fn held_live(&self,op:StreamOp)->bool {
+        self.wait.as_ref().is_some_and(|w|w.op==op&&w.held&&!w.abandoned)
+    }
+    /// Trusted serialized owner lane: distinct mutable borrows exclude aliasing.
+    /// No external callback between winner consumption and loser abandonment.
+    pub fn commit_pair(winner:&mut Self,w:StreamOp,loser:&mut Self,l:StreamOp)->ResumeRead{
+        if !winner.held_live(w)||!loser.held_live(l){return ResumeRead::Stale}
+        if winner.wake_token()!=Some(w){return ResumeRead::Waiting}
+        let r=winner.dispatch(w);
+        assert!(loser.abandon(l),"serialized selection invariant");
+        r
     }
     pub fn retire(&mut self,op:StreamOp)->bool{
         let Some(w)=self.wait.as_mut() else{return false};
