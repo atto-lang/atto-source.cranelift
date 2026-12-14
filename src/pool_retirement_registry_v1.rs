@@ -192,14 +192,18 @@ impl Work {
         let buffer=self.buffer.as_mut().ok_or(Error::Stage)?;
         let outcome=self.outcome.as_ref().ok_or(Error::Stage)?;
         let result=catch_unwind(AssertUnwindSafe(||callback(buffer,outcome)));
+        // A captured worker panic may own user-defined Drop code. Keep
+        // physical storage and logical credit until that destruction returns.
+        // Never run the destructor under the registry mutex. If it unwinds,
+        // the Settled phase prevents retry and Drop quarantines the lease.
+        drop(self.outcome.take());
         buffer.fill(0);
         let mut s=self.inner.lock()?;
         let p=&mut s.pools[self.pool];
         let extent=p.extent;
         p.free.push(self.buffer.take().ok_or(Error::Stage)?);
         p.leased-=1;s.work-=1;s.io_bytes-=extent;
-        // Drop a potentially user-defined panic payload only outside the mutex.
-        drop(s);self.outcome=None;Ok(result)
+        drop(s);Ok(result)
     }
 }
 impl Drop for Work {
@@ -290,5 +294,41 @@ mod tests {
         drop(r.launch(&p,&h).unwrap());r.finish_handler(&h).unwrap();r.close().unwrap();assert!(!r.try_retire().unwrap());let s=r.snapshot().unwrap();
         assert_eq!((s.work,s.io_bytes,s.pools[0].quarantined),(1,8,1));
         println!("RUST_MULTIPOOL_CONTROL_PASS lifetime=1 abandoned=1 worker_unwind=1");
+    }
+
+    #[test]
+    fn worker_payload_destruction_precedes_retirement() {
+        struct Payload { registry:Registry, observed:mpsc::Sender<(bool,Snapshot)> }
+        impl Drop for Payload {
+            fn drop(&mut self) {
+                let retired=self.registry.try_retire().unwrap();
+                self.observed.send((retired,self.registry.snapshot().unwrap())).unwrap();
+            }
+        }
+        let r=make();let p=r.register(1,8).unwrap();let h=r.begin_handler().unwrap();
+        let mut w=r.launch(&p,&h).unwrap();r.finish_handler(&h).unwrap();r.close().unwrap();
+        let (send,recv)=mpsc::channel();
+        let payload=Payload{registry:Registry{inner:r.inner.clone()},observed:send};
+        w.run(|_|std::panic::panic_any(payload)).unwrap();
+        w.settle(|_,outcome|assert!(outcome.is_err())).unwrap().unwrap();
+        let (retired,s)=recv.recv_timeout(WAIT).unwrap();
+        assert!(!retired&&!s.retired);
+        assert_eq!((s.work,s.io_bytes,s.pools[0].leased,s.pools[0].storage_bytes),(1,8,1,8));
+        assert!(r.try_retire().unwrap());
+
+        struct PanickingDrop;
+        impl Drop for PanickingDrop { fn drop(&mut self){panic!("payload destructor fault")} }
+        let r=make();let p=r.register(1,8).unwrap();let h=r.begin_handler().unwrap();
+        let mut w=r.launch(&p,&h).unwrap();r.finish_handler(&h).unwrap();r.close().unwrap();
+        w.run(|_|std::panic::panic_any(PanickingDrop)).unwrap();
+        let failure=catch_unwind(AssertUnwindSafe(||w.settle(|_,outcome|assert!(outcome.is_err()))));
+        assert!(failure.is_err());
+        assert!(!r.try_retire().unwrap());
+        assert!(matches!(w.settle(|_,_|{}),Err(Error::Stage)));
+        drop(w);
+        let s=r.snapshot().unwrap();
+        assert_eq!((s.work,s.io_bytes,s.pools[0].quarantined),(1,8,1));
+        assert!(!r.try_retire().unwrap());
+        println!("RUST_SETTLEMENT_TAIL_PASS reentrant=1 destructor_unwind=1");
     }
 }
