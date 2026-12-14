@@ -62,6 +62,8 @@ fn actual_partial_registration_rollback_and_retry(){
             let peer=r.register(1,8).unwrap();let h=r.begin_handler().unwrap();
             let mut peer_work=r.launch(&peer,&h).unwrap();peer_work.run(|b|b[0]=73).unwrap();
             let t=r.enroll_physical().unwrap().unwrap();
+            assert!(r.cancel_physical(&t).unwrap());
+            assert_eq!(r.physical_snapshot().unwrap().cancelled,1);
             arm(fail);
             let rejected=r.register(SLOTS,EXTENT);
             let state=disarm();
@@ -85,11 +87,17 @@ fn actual_partial_registration_rollback_and_retry(){
                 assert!(e.is_ok()&&b[0]==19);assert!(!r.try_retire().unwrap());assert_eq!(snapshot().payload_live,3);
             }).unwrap().unwrap();
             assert!(!r.try_retire().unwrap());assert_eq!(snapshot().payload_live,0);
-            assert!(r.settle_physical(&t).unwrap());assert!(r.try_retire().unwrap());
+            assert!(r.settle_physical(&t).unwrap());assert!(!r.quarantine_physical(&t).unwrap());assert!(r.try_retire().unwrap());
             assert!(r.try_retire().unwrap());
         }
         assert_eq!((snapshot().live,snapshot().payload_live),(0,0));
     }
     assert_eq!(failures,4);
+    let q=Registry::new_with_physical_capacity(1,8,2,8,1).unwrap();
+    let ticket=q.enroll_physical().unwrap().unwrap();
+    assert!(q.quarantine_physical(&ticket).unwrap());
+    let state=q.physical_snapshot().unwrap();
+    assert!(state.failed&&state.quarantine==1);
+    assert!(q.close().unwrap()&&!q.try_retire().unwrap());
     println!("RUST_POOL_ALLOC_ROLLBACK_PASS registration_failpoints=4 reclaimed_payloads=12 physical_debt_fenced=4");
 }
