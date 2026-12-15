@@ -161,6 +161,19 @@ impl Plan {
         leaves(&self.owners, self.root)
     }
     pub(crate) fn physical_slots(&self) -> Result<(Storage, Vec<(u64, Storage)>), String> {
+        // Authenticate parser-profile bounds even for internal plans. The
+        // general layout engine has a total field quota, not this profile's
+        // per-owner and flattened-leaf quotas.
+        if self.owners.is_empty()
+            || self.owners.len() > 8
+            || self.root != self.owners.len() - 1
+            || self.owners.iter().any(|owner| owner.fields.is_empty() || owner.fields.len() > 8)
+        {
+            return Err(err());
+        }
+        for id in 0..self.owners.len() {
+            leaves(&self.owners, id)?;
+        }
         let leaves = self.leaves()?;
         let owners = self
             .owners
@@ -869,4 +882,51 @@ pub(crate) fn parse(text: &str) -> Result<Plan, String> {
     // Ordinary scalar and raw-pointer slot parsers keep the class-allocation denial.
     p.point_placement_profile = true;
     PointParser { p }.parse()
+}
+
+#[cfg(test)]
+mod placement_plan_budget_tests {
+    use super::*;
+
+    fn owner(name: &str, count: usize) -> Decl {
+        Decl {
+            name: name.to_owned(),
+            fields: (0..count).map(|i| (format!("f{i}"), FieldKind::Scalar(Kind::I64))).collect(),
+        }
+    }
+
+    #[test]
+    fn independent_plan_verifier_enforces_every_owner_budget() {
+        let mut accepted = 0;
+        let mut rejected = 0;
+        for unused in 0..=10 {
+            for root in 0..=10 {
+                let p = Plan {
+                    owners: vec![owner("Unused", unused), owner("Root", root)],
+                    root: 1,
+                    parameters: vec![],
+                    steps: vec![Step::Construct(vec![Operand::Literal(42); root]),
+                        Step::Bind, Step::CopyField(0), Step::Detach, Step::Destroy, Step::Free],
+                    result: vec![(0, false)],
+                };
+                let expected = (1..=8).contains(&unused) && (1..=8).contains(&root);
+                assert_eq!(p.verify().is_ok(), expected, "unused={unused}, root={root}");
+                if expected {
+                    accepted += 1;
+                    let mut bad = p.clone();
+                    bad.root = 0;
+                    assert!(bad.verify().is_err());
+                    let mut bad = p.clone();
+                    bad.owners[0].fields = vec![("oversized".into(), FieldKind::ScalarArray(Kind::I64, 9))];
+                    assert!(bad.verify().is_err());
+                    let mut bad = p.clone();
+                    bad.owners[0].fields = vec![("forward".into(), FieldKind::Inline(1))];
+                    assert!(bad.verify().is_err());
+                } else {
+                    rejected += 1;
+                }
+            }
+        }
+        assert_eq!((accepted, rejected), (64, 57));
+    }
 }
