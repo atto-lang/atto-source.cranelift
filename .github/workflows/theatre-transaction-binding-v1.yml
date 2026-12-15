@@ -1,0 +1,29 @@
+name: Theatre transaction wire reference (HOST ONLY)
+on:
+  pull_request:
+    paths:
+      - 'verification/theatre-transaction-binding/src/lib.rs'
+      - 'verification/theatre-transaction-binding/Cargo.toml'
+      - '.github/workflows/theatre-transaction-binding-v1.yml'
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact head and execute host witness
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          cd verification/theatre-transaction-binding
+          cargo generate-lockfile
+          sha256sum Cargo.lock
+          cargo test --locked -- --nocapture
+          cargo test --locked --release -- --nocapture
