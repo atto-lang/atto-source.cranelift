@@ -71,3 +71,6 @@ fn full_preparation_permutations_and_substitution(){
     assert_eq!((subsets,permutations),(40,126));
     println!("CRANELIFT_TX_HOST_PASS subsets={subsets} permutations={permutations} guest_atto=0");
 }
+
+#[cfg(test)]
+mod signed_prepare;
