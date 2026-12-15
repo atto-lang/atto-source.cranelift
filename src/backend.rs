@@ -16,7 +16,7 @@ mod telemetry;
 pub use crate::frontend::native_readonly::Plan as ReadonlyPlan;
 pub use crate::frontend::point_placement::Plan as PlacementPlan;
 pub use native_readonly::ReadonlyResourceReceipt;
-pub use telemetry::{Span, TraceLoss};
+pub use telemetry::{LossReport, Span};
 
 pub struct Compiled {
     pub(crate) module: JITModule, // Own executable allocations until after every native call.
@@ -1218,11 +1218,15 @@ fn emit_scalar_object_named(
 
 impl Compiled {
     pub fn run_traced(&self, args: &[i64]) -> (Result<i64, String>, Vec<Span>) {
-        telemetry::record(|| self.run(args))
+        let (outcome, spans, _) = self.run_traced_with_loss(args);
+        (outcome, spans)
     }
 
-    /// Host trace observations with explicit loss semantics.
-    pub fn run_traced_with_loss(&self, args: &[i64]) -> (Result<i64, String>, Vec<Span>, TraceLoss) {
+    /// The loss report distinguishes an exact maximum from saturation.
+    pub fn run_traced_with_loss(
+        &self,
+        args: &[i64],
+    ) -> (Result<i64, String>, Vec<Span>, LossReport) {
         telemetry::record_with_loss(|| self.run(args))
     }
 
@@ -1420,7 +1424,20 @@ mod verification_tests {
             (41, Ok(42)),
             (i64::MAX, Err("i64 arithmetic overflow".into())),
         ] {
-            let (outcome, spans) = guest.run_traced(&[input]);
+            let (legacy, legacy_spans) = guest.run_traced(&[input]);
+            let (outcome, spans, loss) = guest.run_traced_with_loss(&[input]);
+            assert_eq!(legacy, expected);
+            assert_eq!(
+                legacy_spans
+                    .iter()
+                    .map(|s| s.operation.as_str())
+                    .collect::<Vec<_>>(),
+                spans
+                    .iter()
+                    .map(|s| s.operation.as_str())
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(loss, LossReport::Exact(0));
             assert_eq!(outcome, expected);
             assert_eq!(
                 spans
@@ -2809,7 +2826,7 @@ mod scoped_call_optimizer_contract {
 
 /// Native object, explicit linked host provider; never JIT fallback.
 pub fn emit_hosted_stdio_object(source: &str) -> Result<Vec<u8>, String> {
-    let (records, result) = crate::frontend::hosted_stdio_plan(source)?;
+    let plan = crate::frontend::hosted_stdio_plan(source)?;
     let mut flags = settings::builder();
     flags.set("is_pic", "true").map_err(|e| e.to_string())?;
     let isa = cranelift_native::builder()
@@ -2828,6 +2845,18 @@ pub fn emit_hosted_stdio_object(source: &str) -> Result<Vec<u8>, String> {
     let sink = module
         .declare_function("atto_host_stdout_record", Linkage::Import, &sink_sig)
         .map_err(|e| e.to_string())?;
+    let stderr = if plan.endpoint_mode {
+        Some(module.declare_function("atto_host_stderr_record", Linkage::Import, &sink_sig).map_err(|e| e.to_string())?)
+    } else { None };
+    let metadata = if plan.records.iter().any(|(_, sink)| *sink == 2) {
+        Some(module.declare_function("atto_host_stdmeta_record", Linkage::Import, &sink_sig).map_err(|e| e.to_string())?)
+    } else { None };
+    let shutdown = if plan.endpoint_mode {
+        let mut shutdown_sig = module.make_signature();
+        shutdown_sig.params.push(AbiParam::new(types::I32));
+        shutdown_sig.returns.push(AbiParam::new(types::I32));
+        Some(module.declare_function("atto_host_stdio_shutdown", Linkage::Import, &shutdown_sig).map_err(|e| e.to_string())?)
+    } else { None };
     let mut sig = module.make_signature();
     sig.returns.push(AbiParam::new(types::I64));
     let id = module
@@ -2836,8 +2865,11 @@ pub fn emit_hosted_stdio_object(source: &str) -> Result<Vec<u8>, String> {
     let mut ctx = module.make_context();
     ctx.func.signature = sig;
     let sink = module.declare_func_in_func(sink, &mut ctx.func);
+    let stderr = stderr.map(|id| module.declare_func_in_func(id, &mut ctx.func));
+    let metadata = metadata.map(|id| module.declare_func_in_func(id, &mut ctx.func));
+    let shutdown = shutdown.map(|id| module.declare_func_in_func(id, &mut ctx.func));
     let mut data_refs = Vec::new();
-    for bytes in records {
+    for (bytes, sink_index) in plan.records {
         let len = bytes.len();
         let id = module
             .declare_anonymous_data(false, false)
@@ -2845,27 +2877,37 @@ pub fn emit_hosted_stdio_object(source: &str) -> Result<Vec<u8>, String> {
         let mut data = DataDescription::new();
         data.define(bytes.into_boxed_slice());
         module.define_data(id, &data).map_err(|e| e.to_string())?;
-        data_refs.push((module.declare_data_in_func(id, &mut ctx.func), len));
+        data_refs.push((module.declare_data_in_func(id, &mut ctx.func), len, sink_index));
     }
     let mut fb = FunctionBuilderContext::new();
     let mut b = FunctionBuilder::new(&mut ctx.func, &mut fb);
     let entry = b.create_block();
     b.switch_to_block(entry);
-    for (data, len) in data_refs {
+    for (data, len, sink_index) in data_refs {
         let address = b.ins().symbol_value(ptr, data);
         let n = b.ins().iconst(ptr, len as i64);
-        let call = b.ins().call(sink, &[address, n]);
+        let call = b.ins().call(match sink_index { 2 => metadata.expect("metadata plan has host import"), 1 => stderr.expect("stderr plan has endpoint mode"), _ => sink }, &[address, n]);
         let status = b.inst_results(call)[0];
         let failed = b.ins().icmp_imm_s(IntCC::NotEqual, status, 0);
         let reject = b.create_block();
         let next = b.create_block();
         b.ins().brif(failed, reject, &[], next, &[]);
         b.switch_to_block(reject);
-        let error = b.ins().iconst(types::I64, 74);
+        let error = if let Some(shutdown) = shutdown {
+            let intended = b.ins().iconst(types::I32, 74);
+            let call = b.ins().call(shutdown, &[intended]);
+            let status = b.inst_results(call)[0];
+            b.ins().sextend(types::I64, status)
+        } else { b.ins().iconst(types::I64, 74) };
         b.ins().return_(&[error]);
         b.switch_to_block(next);
     }
-    let value = b.ins().iconst(types::I64, result);
+    let value = if let Some(shutdown) = shutdown {
+        let intended = b.ins().iconst(types::I32, plan.result);
+        let call = b.ins().call(shutdown, &[intended]);
+        let status = b.inst_results(call)[0];
+        b.ins().sextend(types::I64, status)
+    } else { b.ins().iconst(types::I64, plan.result) };
     b.ins().return_(&[value]);
     b.seal_all_blocks();
     b.finalize(module.target_config());

@@ -2,6 +2,8 @@ use std::cell::RefCell;
 
 pub(super) const BEGIN: &str = "ores_native_telemetry_span_begin";
 pub(super) const END: &str = "ores_native_telemetry_span_end";
+const MAX_DEPTH: usize = 64;
+const MAX_RECEIPTS: usize = 1024;
 
 pub struct Span {
     pub id: u64,
@@ -9,103 +11,122 @@ pub struct Span {
     pub operation: String,
 }
 
-/// Loss of host trace observations; not an end-to-end completeness claim.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct TraceLoss {
-    pub count: u64,
-    pub lower_bound: bool,
+/// A native u64 producer distinguishes exact maximum from a lower bound.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LossReport {
+    Exact(u64),
+    AtLeast(u64),
 }
 
-impl TraceLoss {
-    fn record(&mut self) {
-        if let Some(next) = self.count.checked_add(1) {
-            self.count = next;
-        } else {
-            self.lower_bound = true;
+struct Session {
+    active: Vec<Span>,
+    completed: Vec<Span>,
+    lost: u64,
+    saturated: bool,
+}
+
+impl Session {
+    fn new() -> Self {
+        Self {
+            active: Vec::new(),
+            completed: Vec::new(),
+            lost: 0,
+            saturated: false,
         }
+    }
+    fn lose(&mut self) {
+        if self.lost == u64::MAX {
+            self.saturated = true;
+        } else {
+            self.lost += 1;
+        }
+    }
+    fn finish(mut self) -> (Vec<Span>, LossReport) {
+        // A span without a matching close is not a successful receipt.
+        for _ in 0..self.active.len() {
+            self.lose();
+        }
+        let loss = if self.saturated {
+            LossReport::AtLeast(self.lost)
+        } else {
+            LossReport::Exact(self.lost)
+        };
+        (self.completed, loss)
     }
 }
 
 struct Recorder {
-    enabled: bool,
     last_id: u64,
-    active: Vec<Span>,
-    completed: Vec<Span>,
-    loss: TraceLoss,
+    session: Option<Session>,
 }
-
 thread_local! {
-    static RECORDER: RefCell<Recorder> = const { RefCell::new(Recorder {
-        enabled: false, last_id: 0, active: Vec::new(), completed: Vec::new(),
-        loss: TraceLoss { count: 0, lower_bound: false },
-    }) };
+    static RECORDER: RefCell<Recorder> = const { RefCell::new(Recorder { last_id: 0, session: None }) };
 }
 
-pub(super) fn record<T>(run: impl FnOnce() -> T) -> (T, Vec<Span>) {
-    let (outcome, completed, _) = record_with_loss(run);
-    (outcome, completed)
+/// A nested host invocation has its own receipt/loss boundary. The caller's
+/// session is restored on both success and Rust host unwind. Token identities
+/// are never reset, so a stale inner token cannot close an outer span.
+struct SessionGuard {
+    previous: Option<Session>,
+    restored: bool,
 }
-
-pub(super) fn record_with_loss<T>(run: impl FnOnce() -> T) -> (T, Vec<Span>, TraceLoss) {
-    RECORDER.with_borrow_mut(|recorder| {
-        assert!(!recorder.enabled, "nested host trace sessions are unsupported");
-        recorder.active.clear();
-        recorder.completed.clear();
-        recorder.loss = TraceLoss::default();
-        recorder.enabled = true;
-    });
-    // Cleanup on a Rust host unwind as well as ordinary return. This does
-    // not promise recovery from a native trap or process abort.
-    struct Reset;
-    impl Drop for Reset {
-        fn drop(&mut self) {
-            RECORDER.with_borrow_mut(|recorder| {
-                recorder.enabled = false;
-                recorder.active.clear();
-                recorder.completed.clear();
-            });
+impl SessionGuard {
+    fn enter() -> Self {
+        let previous = RECORDER.with_borrow_mut(|r| r.session.replace(Session::new()));
+        Self {
+            previous,
+            restored: false,
         }
     }
-    let _reset = Reset;
-    let outcome = run();
-    let (completed, loss) = RECORDER.with_borrow_mut(|recorder| {
-        // Unclosed scopes are not silently reported as completed spans.
-        for _ in 0..recorder.active.len() {
-            recorder.loss.record();
+    fn restore(&mut self) -> Option<Session> {
+        self.restored = true;
+        RECORDER.with_borrow_mut(|r| std::mem::replace(&mut r.session, self.previous.take()))
+    }
+}
+impl Drop for SessionGuard {
+    fn drop(&mut self) {
+        if !self.restored {
+            // Preserve the original panic; no fabricated close receipts.
+            drop(self.restore());
         }
-        recorder.active.clear();
-        (std::mem::take(&mut recorder.completed), recorder.loss)
-    });
+    }
+}
+
+pub(super) fn record_with_loss<T>(run: impl FnOnce() -> T) -> (T, Vec<Span>, LossReport) {
+    let mut guard = SessionGuard::enter();
+    let outcome = run();
+    let (completed, loss) = guard.restore().expect("active telemetry session").finish();
     (outcome, completed, loss)
 }
 
 /// The trusted JIT compiler supplies a readable immutable literal range.
 pub(super) unsafe extern "C" fn begin(operation: *const u8, length: u64) -> u64 {
     RECORDER.with_borrow_mut(|recorder| {
-        if !recorder.enabled {
-            return 0;
-        }
-        if recorder.active.len() == 64
-            || operation.is_null()
-            || !(1..=256).contains(&length)
-        {
-            recorder.loss.record();
-            return 0;
-        }
-        let Some(id) = recorder.last_id.checked_add(1) else {
-            recorder.loss.record();
+        let Recorder { last_id, session } = &mut *recorder;
+        let Some(s) = session else {
             return 0;
         };
-        // SAFETY: the only bound callers are compiler-generated native
-        // functions with a statically defined literal and exact byte length.
+        if s.active.len() >= MAX_DEPTH || operation.is_null() || !(1..=256).contains(&length) {
+            s.lose();
+            return 0;
+        }
+        let Some(id) = last_id.checked_add(1) else {
+            s.lose();
+            return 0;
+        };
+        // SAFETY: only trusted generated callers supply a readable static literal.
         let bytes = unsafe { std::slice::from_raw_parts(operation, length as usize) };
         let Ok(operation) = std::str::from_utf8(bytes) else {
-            recorder.loss.record();
+            s.lose();
             return 0;
         };
-        let parent = recorder.active.last().map_or(0, |span| span.id);
-        recorder.last_id = id;
-        recorder.active.push(Span {
+        if operation.chars().any(char::is_control) {
+            s.lose();
+            return 0;
+        }
+        let parent = s.active.last().map_or(0, |span| span.id);
+        *last_id = id;
+        s.active.push(Span {
             id,
             parent,
             operation: operation.to_owned(),
@@ -119,17 +140,18 @@ pub(super) extern "C" fn end(token: u64) {
         return;
     }
     RECORDER.with_borrow_mut(|recorder| {
-        if !recorder.enabled {
+        let Some(s) = &mut recorder.session else {
+            return;
+        };
+        if s.active.last().is_none_or(|span| span.id != token) {
+            s.lose();
             return;
         }
-        if let Some(span) = recorder.active.pop_if(|span| span.id == token) {
-            if recorder.completed.len() < 1024 {
-                recorder.completed.push(span);
-            } else {
-                recorder.loss.record();
-            }
+        let span = s.active.pop().expect("validated top");
+        if s.completed.len() >= MAX_RECEIPTS {
+            s.lose();
         } else {
-            recorder.loss.record();
+            s.completed.push(span);
         }
     });
 }
@@ -137,59 +159,124 @@ pub(super) extern "C" fn end(token: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn span() -> u64 {
-        let name = b"scope";
-        // SAFETY: immutable static literal, exact length.
-        unsafe { begin(name.as_ptr(), name.len() as u64) }
+    fn start(text: &[u8]) -> u64 {
+        // SAFETY: the slice remains readable for the call.
+        unsafe { begin(text.as_ptr(), text.len() as u64) }
     }
 
     #[test]
-    fn loss_report_bounds_and_session_cleanup() {
+    fn nested_and_unwound_invocations_restore_caller_and_reject_stale_tokens() {
+        let (_, outer, loss) = record_with_loss(|| {
+            let outer = start(b"outer");
+            let (_, inner, inner_loss) = record_with_loss(|| {
+                let id = start(b"inner");
+                end(id);
+                id
+            });
+            assert_eq!(inner_loss, LossReport::Exact(0));
+            assert_eq!(inner.len(), 1);
+            assert_eq!(inner[0].parent, 0);
+            end(inner[0].id); // cannot pop the outer scope
+            let abandoned = std::panic::catch_unwind(|| {
+                record_with_loss(|| {
+                    let _ = start(b"abandoned");
+                    panic!("fixture host unwind");
+                });
+            });
+            assert!(abandoned.is_err());
+            let child = start(b"child");
+            end(child);
+            end(outer);
+        });
+        assert_eq!(loss, LossReport::Exact(1));
+        assert_eq!(outer.len(), 2);
+        assert_eq!(outer[0].operation, "child");
+        assert_eq!(outer[0].parent, outer[1].id);
+        assert_eq!(outer[1].operation, "outer");
+        assert_eq!(start(b"disabled"), 0);
+        let (_, spans, loss) = record_with_loss(|| {});
+        assert!(spans.is_empty());
+        assert_eq!(loss, LossReport::Exact(0));
+    }
+
+    #[test]
+    fn bounded_receipts_and_invalid_or_unfinished_spans_count_loss() {
         let (_, spans, loss) = record_with_loss(|| {
-            for _ in 0..1025 {
-                let token = span();
-                assert_ne!(token, 0);
-                end(token);
+            for _ in 0..MAX_RECEIPTS + 1 {
+                let id = start(b"ok");
+                end(id);
             }
-            let unclosed = span();
-            assert_ne!(unclosed, 0);
+            assert_eq!(start(b"bad\nlabel"), 0);
+            assert_eq!(start(&[0xff]), 0);
+            let ids: Vec<_> = (0..MAX_DEPTH).map(|_| start(b"depth")).collect();
+            assert!(ids.iter().all(|id| *id != 0));
+            assert_eq!(start(b"overflow"), 0);
+            end(0); // disabled/admission refusal sentinel is not another loss.
         });
-        assert_eq!(spans.len(), 1024);
-        assert_eq!(loss, TraceLoss { count: 2, lower_bound: false });
-        let (_, spans, loss) = record_with_loss(|| {
-            let token = span();
-            end(token);
-        });
-        assert_eq!(spans.len(), 1);
-        assert_eq!(spans[0].parent, 0);
-        assert_eq!(loss, TraceLoss::default());
+        assert_eq!(spans.len(), MAX_RECEIPTS);
+        assert_eq!(loss, LossReport::Exact(4 + MAX_DEPTH as u64));
     }
 
     #[test]
-    fn exact_max_and_overflow_are_distinct() {
-        let mut loss = TraceLoss { count: u64::MAX - 1, lower_bound: false };
-        loss.record();
-        assert_eq!(loss, TraceLoss { count: u64::MAX, lower_bound: false });
-        loss.record();
-        assert_eq!(loss, TraceLoss { count: u64::MAX, lower_bound: true });
-        loss.record();
-        assert_eq!(loss, TraceLoss { count: u64::MAX, lower_bound: true });
+    fn exact_maximum_and_overflow_are_distinct() {
+        let (_, _, exact) = record_with_loss(|| {
+            RECORDER.with_borrow_mut(|r| r.session.as_mut().unwrap().lost = u64::MAX - 1);
+            end(1);
+        });
+        let (_, _, lower) = record_with_loss(|| {
+            RECORDER.with_borrow_mut(|r| r.session.as_mut().unwrap().lost = u64::MAX);
+            end(1);
+        });
+        assert_eq!(exact, LossReport::Exact(u64::MAX));
+        assert_eq!(lower, LossReport::AtLeast(u64::MAX));
     }
 
     #[test]
-    fn host_unwind_does_not_leak_session() {
-        let outcome = std::panic::catch_unwind(|| record_with_loss(|| {
-            assert_ne!(span(), 0);
-            panic!("synthetic host unwind");
-        }));
-        assert!(outcome.is_err());
-        let (_, spans, loss) = record_with_loss(|| {
-            let token = span();
-            end(token);
+    fn token_exhaustion_never_wraps_or_reuses() {
+        let (_, _, loss) = record_with_loss(|| {
+            RECORDER.with_borrow_mut(|r| r.last_id = u64::MAX);
+            assert_eq!(start(b"exhausted"), 0);
         });
-        assert_eq!(spans.len(), 1);
-        assert_eq!(spans[0].parent, 0);
-        assert_eq!(loss, TraceLoss::default());
+        assert_eq!(loss, LossReport::Exact(1));
+        RECORDER.with_borrow_mut(|r| r.last_id = 0); // test-thread cleanup only
+    }
+
+    #[test]
+    fn independent_threads_and_invalid_closes_preserve_local_sessions() {
+        use std::sync::{Arc, Barrier};
+        let rendezvous = Arc::new(Barrier::new(2));
+        let threads: Vec<_> = (0..2).map(|thread| {
+            let rendezvous = Arc::clone(&rendezvous);
+            std::thread::spawn(move || {
+                let (_, spans, loss) = record_with_loss(|| {
+                    let parent = start(if thread == 0 { b"left" } else { b"right" });
+                    assert_ne!(parent, 0);
+                    let child = start(b"child");
+                    assert_ne!(child, 0);
+                    rendezvous.wait();
+                    // Out-of-order close must not retire either active scope.
+                    end(parent);
+                    end(child);
+                    end(parent);
+                    // Rejected null and out-of-range lengths must not be read.
+                    assert_eq!(unsafe { begin(std::ptr::null(), 1) }, 0);
+                    assert_eq!(unsafe { begin(b"x".as_ptr(), 0) }, 0);
+                    assert_eq!(unsafe { begin(b"x".as_ptr(), 257) }, 0);
+                    rendezvous.wait();
+                });
+                assert_eq!(loss, LossReport::Exact(4));
+                assert_eq!(spans.len(), 2);
+                assert_eq!(spans[0].operation, "child");
+                assert_eq!(spans[0].parent, spans[1].id);
+                assert_eq!(spans[1].parent, 0);
+                assert_eq!(spans[1].operation, if thread == 0 { "left" } else { "right" });
+                let (_, next, next_loss) = record_with_loss(|| {});
+                assert!(next.is_empty());
+                assert_eq!(next_loss, LossReport::Exact(0));
+            })
+        }).collect();
+        for thread in threads {
+            thread.join().expect("independent trace thread");
+        }
     }
 }
