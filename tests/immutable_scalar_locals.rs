@@ -218,11 +218,15 @@ fn ordinary_const_runtime_and_scalar_aliases_execute() {
         assert_eq!(stderr.matches("warning[redundant_mut]").count(), 1, "{stderr}");
         assert_eq!(stderr.lines().count(), 1, "{stderr}");
     }
-    refuses(
-        "fnc main():int{val mut int a=1;set a<-42;return a;}",
-        &[],
-        "E_IMMUTABLE_REBIND",
-    );
+    for extension in ["atto", "ores"] {
+        let out = guest("fnc main():int{val mut int a=1;set a<-42;return a;}", extension, &[]);
+        assert_eq!(out.status.code(), Some(1));
+        assert!(out.stdout.is_empty());
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(stderr.matches("warning[redundant_mut]").count(), 1, "{stderr}");
+        assert!(stderr.lines().any(|line| line.starts_with("orescranelift: E_IMMUTABLE_REBIND")), "{stderr}");
+        assert!(!stderr.contains("panicked at"), "{stderr}");
+    }
     refuses(
         "fnc main():int{const int a=1;const a as int=42;return a;}",
         &[],
