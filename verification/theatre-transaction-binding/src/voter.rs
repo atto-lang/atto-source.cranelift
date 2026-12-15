@@ -153,4 +153,45 @@ mod historical_roster_tests{
         assert!(h.certify(1,a,u64::MAX,[9;32],&ov[..2]).is_err());
         println!("HISTORICAL_ROSTER_REFERENCE_PASS old=1 new=1 negative=9 guest_atto=0");
     }
+    #[test]
+    fn historical_roster_three_and_five_voter_subset_parity(){
+        let ids:[&[u8];3]=[&[1,2,3,4,5],&[4,5,6,7,8],&[4,5,6]];
+        // Independent Python cryptography Ed25519 raw public-key / SHA256 goldens.
+        let golden=[
+            "94a82823d4e500a409bc33691f09328b0ff5bcfd5340d509aee51ecf5e4fa01e",
+            "99d342acd117036806ce0c85ed98ca0e28a7cda7fba29c8fac8facce5542535c",
+            "2733cab9b5cbedb3b11951340423ac849965107133fa515076609e01aa8c3d6c",
+        ];
+        let mut descriptors=Vec::new();
+        let mut all_votes=Vec::new();
+        for (i,ids) in ids.iter().enumerate(){
+            let r=roster(ids);let digest=r.digest();
+            assert_eq!(digest.iter().map(|b|format!("{b:02x}")).collect::<String>(),golden[i]);
+            all_votes.push(votes(&r,ids));
+            descriptors.push(((i+1) as u64,r,digest));
+        }
+        let digests:Vec<_>=descriptors.iter().map(|x|x.2).collect();
+        let h=HistoricalRosters::new([7;16],descriptors).unwrap();
+        let mut checked=0;
+        for (i,all) in all_votes.iter().enumerate(){
+            for mask in 0usize..1usize<<all.len(){
+                let subset:Vec<_>=all.iter().enumerate().filter(|(j,_)|mask&(1usize<<j)!=0).map(|(_,v)|*v).collect();
+                assert_eq!(h.certify((i+1) as u64,digests[i],u64::MAX,[9;32],&subset).is_ok(),subset.len()>all.len()/2);
+                checked+=1;
+            }
+        }
+        // The same two voter identities exist in the previous five-voter roster.
+        // Their old signatures cannot satisfy the new three-voter quorum.
+        assert!(h.certify(3,digests[2],u64::MAX,[9;32],&all_votes[1][..2]).is_err());
+        assert!(h.certify(2,digests[1],u64::MAX,[9;32],&all_votes[2]).is_err());
+        let good=&all_votes[2];
+        for bit in 0..512{
+            let mut pair=[good[0],good[1]];
+            pair[1].signature[bit/8]^=1<<(bit%8);
+            assert_eq!(h.certify(3,digests[2],u64::MAX,[9;32],&pair),Err(Reject::Signature));
+        }
+        assert_eq!(checked,72);
+        println!("HISTORICAL_ROSTER_SUBSET_PARITY_PASS subsets=72 goldens=3 bitflips=512 cross_roster=2 guest_atto=0");
+    }
+
 }
