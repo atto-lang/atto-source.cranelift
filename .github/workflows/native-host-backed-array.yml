@@ -23,13 +23,16 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
-          test "$(git hash-object 'src/frontend.rs')" = 2462ef4b7d472197724799838492d0eab9b139b3
-          test "$(git hash-object 'src/ordered_scalar_helpers.rs')" = 07b451ffe669befbc3fa7fdf1d0dac0dfaadc500
-          test "$(git hash-object 'src/frontend/sequence_native.rs')" = 4e29087d59b5b6f324f97660be645bd9e86404d4
-          test "$(git hash-object 'src/sequence_native.rs')" = 692c1a71cdfb9890334802d589e7c94094e5d060
-          test "$(git hash-object 'src/main.rs')" = 24fa7f6eb19edb16af0e4f75af4172453dc06efc
-          test "$(git hash-object 'verification/growing-array-host-backed-driver.cpp')" = ab3715818a396e858c1377764790804453c1e912
-          test "$(git hash-object 'verification/growing-array-host-backed-v1.atto')" = 5920a3c1a3822cb42422e77bc42318474df51a91
+          test "$(git write-tree)" = "$(git rev-parse HEAD^{tree})"
+          git diff --exit-code HEAD --
+          test -z "$(git ls-files --others --exclude-standard)"
+          test "$(git hash-object 'src/frontend.rs')" = "$(git rev-parse 'HEAD:src/frontend.rs')"
+          test "$(git hash-object 'src/ordered_scalar_helpers.rs')" = "$(git rev-parse 'HEAD:src/ordered_scalar_helpers.rs')"
+          test "$(git hash-object 'src/frontend/sequence_native.rs')" = "$(git rev-parse 'HEAD:src/frontend/sequence_native.rs')"
+          test "$(git hash-object 'src/sequence_native.rs')" = "$(git rev-parse 'HEAD:src/sequence_native.rs')"
+          test "$(git hash-object 'src/main.rs')" = "$(git rev-parse 'HEAD:src/main.rs')"
+          test "$(git hash-object 'verification/growing-array-host-backed-driver.cpp')" = "$(git rev-parse 'HEAD:verification/growing-array-host-backed-driver.cpp')"
+          test "$(git hash-object 'verification/growing-array-host-backed-v1.atto')" = "$(git rev-parse 'HEAD:verification/growing-array-host-backed-v1.atto')"
           git init -q "$RUNNER_TEMP/native"
           GIT_TERMINAL_PROMPT=0 git -C "$RUNNER_TEMP/native" -c credential.helper= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.llvm.git 916a95cc731b08bcd7972d5ab59b0d042aa0ecf2
           test "$(git -C "$RUNNER_TEMP/native" rev-parse FETCH_HEAD)" = 916a95cc731b08bcd7972d5ab59b0d042aa0ecf2
@@ -56,3 +59,4 @@ jobs:
           if "$compiler" emit-object verification/growing-array-host-backed-v1.atto > "$RUNNER_TEMP/denied.o"; then exit 1; fi
           test ! -s "$RUNNER_TEMP/denied.o"
           node tests/bounded-boolean-sort.mjs "$compiler"
+          git diff --exit-code HEAD --
