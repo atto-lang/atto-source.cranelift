@@ -58,6 +58,18 @@ pub(crate) fn qualified_symbol(
     Ok(out)
 }
 
+// Separate versioned ABI tag; the admitted zero-argument signed scalar
+// lowering already returns 0/1/2 and commits output only on success.
+pub(crate) fn portable_symbol(package:&str,version:&str,namespace:&str,symbol:&str)->Result<String,String>{
+    let name=qualified_symbol(package,version,namespace,symbol,0)?;
+    let stem=name.strip_suffix("_i64a0").ok_or_else(||deny("unexpected symbol encoding"))?;
+    Ok(format!("{stem}_portable_i64a0"))
+}
+pub fn compile_portable(input:&str,package:&str,version:&str,namespace:&str,symbol:&str)->Result<Vec<u8>,String>{
+    let name=portable_symbol(package,version,namespace,symbol)?;
+    compile_selected(input,namespace,symbol,0,Some(&name))
+}
+
 pub fn compile_qualified(
     input: &str,
     package: &str,
@@ -117,7 +129,10 @@ fn compile_selected(
         || expr.len() > 1024
         || !expr
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"_+*() -".contains(&b))
+            .all(|b| b.is_ascii_alphanumeric() || b"_+*/() -".contains(&b))
+        || expr.contains("//")
+        || expr.contains("/*")
+        || expr.contains("*/")
     {
         return Err(deny("closed integer expression required"));
     }
@@ -140,7 +155,7 @@ fn compile_selected(
             Literal(_) => true,
             Param(i) => *i < arity,
             Neg(x) => closed(x, depth + 1, budget, arity),
-            Add(a, b) | Sub(a, b) | Mul(a, b) => {
+            Add(a, b) | Sub(a, b) | Mul(a, b) | Div(a, b) => {
                 closed(a, depth + 1, budget, arity) && closed(b, depth + 1, budget, arity)
             }
             _ => false,
@@ -199,6 +214,35 @@ mod tests {
             .is_err()
         );
         println!("QUALIFIED_PROVIDER_IDENTITY_PASS names=180");
+    }
+    #[test]
+    fn checked_division_provider_admission() {
+        let source = "namespace billing;\npub fnc value(int x, int y): int { return x/y; }\n";
+        let object = compile_qualified(source, "pkg", "1.0.0", "billing", "value", 2).unwrap();
+        assert!(object.starts_with(b"\x7fELF"));
+        assert_eq!(
+            object,
+            compile_qualified(source, "pkg", "1.0.0", "billing", "value", 2).unwrap()
+        );
+        for expression in ["x//y", "x/*y*/", "x*/y", "x/y; return 0", "x/z", "x/"] {
+            let invalid = source.replace("x/y", expression);
+            assert!(
+                compile_qualified(&invalid, "pkg", "1.0.0", "billing", "value", 2).is_err(),
+                "{expression}"
+            );
+        }
+        println!("QUALIFIED_DIVISION_ADMISSION_PASS negatives=6");
+    }
+    #[test]
+    fn portable_checked_division_admission() {
+        let source = "namespace billing;\npub fnc value(): int { return 1/0; }\n";
+        let bytes = compile_portable(source, "pkg", "2.0.0", "billing", "value").unwrap();
+        assert!(bytes.starts_with(b"\x7fELF"));
+        assert_eq!(bytes, compile_portable(source, "pkg", "2.0.0", "billing", "value").unwrap());
+        for bad in ["1//0", "1/*0*/", "1*/0", "1/", "1/z", "1/0; return 0"] {
+            assert!(compile_portable(&source.replace("1/0", bad), "pkg", "2.0.0", "billing", "value").is_err());
+        }
+        println!("PORTABLE_DIVISION_ADMISSION_PASS");
     }
     #[test]
     fn exact_admission_and_native_object() {

@@ -66,6 +66,12 @@ pub(crate) fn emit_closed_object(program: &[ScalarFn]) -> Result<Vec<u8>, String
 // Explicit zero-argument provider calls use the existing checked linked scalar
 // graph. Signature-only synthetic functions are never emitted as definitions.
 pub(crate) fn emit_qualified_consumer(source:&str,bindings:&[String])->Result<Vec<u8>,String>{
+    emit_consumer_impl(source,bindings,false)
+}
+pub(crate) fn emit_portable_consumer(source:&str,bindings:&[String])->Result<Vec<u8>,String>{
+    emit_consumer_impl(source,bindings,true)
+}
+fn emit_consumer_impl(source:&str,bindings:&[String],portable:bool)->Result<Vec<u8>,String>{
     use std::collections::{BTreeMap,BTreeSet};
     use cranelift_codegen::ir::{StackSlotData,StackSlotKind};
     let deny=|s:&str|format!("E_QUALIFIED_CONSUMER: {s}");
@@ -82,7 +88,11 @@ pub(crate) fn emit_qualified_consumer(source:&str,bindings:&[String])->Result<Ve
         if !alias.starts_with("pkg_")||alias.len()<=4||alias.len()>128||!alias.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_'){
             return Err(deny("alias"));
         }
-        let symbol=crate::namespace_provider::qualified_symbol(pkg,version,ns,decl,0)?;
+        let symbol=if portable {
+            crate::namespace_provider::portable_symbol(pkg,version,ns,decl)?
+        }else{
+            crate::namespace_provider::qualified_symbol(pkg,version,ns,decl,0)?
+        };
         if !identities.insert(symbol.clone())||exports.insert((*alias).to_owned(),symbol).is_some(){return Err(deny("duplicate binding"));}
     }
     let units:Vec<_>=exports.keys().map(|a|(a.clone(),a.clone(),format!("pub fnc {a}(): int {{ return 0; }}"))).collect();
@@ -143,6 +153,11 @@ pub(crate) fn emit_qualified_consumer(source:&str,bindings:&[String])->Result<Ve
         let value=b.ins().stack_load(ptr,types::I64,slot,0);
         b.ins().return_(&[value,status]);
         b.switch_to_block(fail);
+        let status=if portable {
+            let known=b.ins().icmp_imm(IntCC::UnsignedLessThanOrEqual,status,2);
+            let invalid=b.ins().iconst(types::I32,3);
+            b.ins().select(known,status,invalid)
+        }else{status};
         b.ins().return_(&[zero,status]);
         b.seal_all_blocks();b.finalize(module.target_config());
         cranelift_codegen::verify_function(&ctx.func,module.isa()).map_err(|e|e.to_string())?;
@@ -195,6 +210,11 @@ mod qualified_consumer_tests{
         assert!(emit_qualified_consumer(source,&[a.clone()]).is_err());
         assert!(emit_qualified_consumer(source,&[a.clone(),a.clone()]).is_err());
         assert!(emit_qualified_consumer(source,&[a.clone(),b.replace("2.0.0","1.0.0")]).is_err());
+        let portable=emit_portable_consumer(source,&[a.clone(),b.clone()]).unwrap();
+        assert_ne!(obj,portable);
+        assert_eq!(portable,emit_portable_consumer(source,&[b.clone(),a.clone()]).unwrap());
+        assert!(emit_portable_consumer(source,&[a.clone()]).is_err());
         println!("CLIF_QUALIFIED_CONSUMER_PASS negatives=8");
+        println!("CLIF_PORTABLE_CONSUMER_PASS");
     }
 }
