@@ -1,0 +1,34 @@
+name: Cranelift shared line-ending guest parity
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'tests/line-ending-guest-v1.mjs'
+      - 'tests/fixtures/line-ending-guest-v1.json'
+      - '.github/workflows/line-ending-guest-v1.yml'
+permissions:
+  contents: read
+jobs:
+  parity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify source and build actual compiler
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object tests/fixtures/line-ending-guest-v1.json)" = 8502f060767c510d3552545a8110489fc63c76dc
+          rustc --version
+          cargo test --locked --bin orescranelift unicode_line_boundaries_align_scalar_lexer_and_actor_preflight
+          cargo build --locked --release --bin orescranelift
+      - name: Execute shared native JIT guests and negative object emission
+        run: |
+          set -euo pipefail
+          node tests/line-ending-guest-v1.mjs target/release/orescranelift | tee "$RUNNER_TEMP/line-ending-receipt"
+          grep -Fxq '{"positive":9,"negative":3}' "$RUNNER_TEMP/line-ending-receipt"

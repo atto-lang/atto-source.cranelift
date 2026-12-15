@@ -1,0 +1,26 @@
+name: Cranelift stdin native refinement
+on:
+  pull_request:
+    paths:
+      - 'src/stdin_lease_host.rs'
+      - 'src/stdin_lease_trace_tests.rs'
+      - 'verification/stdin_lease_refinement.rs'
+      - '.github/workflows/stdin-lease-refinement.yml'
+permissions:
+  contents: read
+jobs:
+  model:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Exact native runtime differential
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          rustc --edition=2024 --test verification/stdin_lease_refinement.rs -o /tmp/stdin-refinement
+          /tmp/stdin-refinement --nocapture

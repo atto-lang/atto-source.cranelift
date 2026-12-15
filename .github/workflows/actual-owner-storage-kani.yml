@@ -1,0 +1,40 @@
+name: Kani actual owner storage bounded proof
+on:
+  pull_request:
+    paths: ['src/owner_storage_v1.rs','src/layout.rs','formal/owner_storage_kani.rs','formal/owner-storage-kani/**','.github/workflows/actual-owner-storage-kani.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact source and execute actual Rust regressions
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/owner_storage_kani.rs)" = 920ad04d415b64fa815b633e97559dfc682b5876
+          rustc --edition=2024 --test -D warnings tests/owner_storage_v1_standalone.rs -o "$RUNNER_TEMP/owner"
+          "$RUNNER_TEMP/owner"
+          bash tests/owner_storage_v1_compile_fail.sh
+      - name: Install pinned Kani verifier
+        run: |
+          set -euo pipefail
+          cargo install --locked kani-verifier --version 0.67.0
+          cargo kani setup
+          kani --version
+      - name: Bounded model check actual owner storage
+        run: |
+          set -euo pipefail
+          cargo kani --manifest-path formal/owner-storage-kani/Cargo.toml --harness owner_append_atomicity | tee "$RUNNER_TEMP/kani.log"
+          grep -F 'VERIFICATION:- SUCCESSFUL' "$RUNNER_TEMP/kani.log"
+          git diff --exit-code HEAD --
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'

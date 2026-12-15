@@ -1,0 +1,20 @@
+name: Rust stdin framing composition
+on:
+  pull_request:
+    paths: ['src/stdin_byte_framer.rs','src/stdin_lease_host.rs','verification/stdin_framing.rs','.github/workflows/stdin-framing-composition.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  framing:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          rustc --edition=2021 --test verification/stdin_framing.rs -o /tmp/framing
+          /tmp/framing --nocapture
+          rustc --edition=2021 -O --test verification/stdin_framing.rs -o /tmp/framing-opt
+          /tmp/framing-opt --nocapture

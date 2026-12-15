@@ -225,3 +225,131 @@ mod tests {
         println!("VIRTUAL_TIMER_ORDER_PASS cases={cases}");
     }
 }
+
+/// A receipt mismatch is distinct from an invalid virtual-clock request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReplayDenied {
+    Clock(Denied),
+    Mismatch,
+}
+
+impl VirtualTimerHost {
+    /// Inspect the next due receipt without advancing time or consuming it.
+    /// The caller owns the serialized clock boundary and target selection.
+    pub fn next_due_at(&self, target: i64) -> Result<Option<Receipt>, Denied> {
+        if target < 0 {
+            return Err(Denied::InvalidTime);
+        }
+        if target < self.now {
+            return Err(Denied::ClockRegression);
+        }
+        Ok(self
+            .pending
+            .iter()
+            .filter(|event| event.deadline <= target)
+            .min_by_key(|event| (event.deadline, event.id))
+            .map(|event| Receipt {
+                id: event.id,
+                deadline_ns: event.deadline,
+                observed_ns: target,
+            }))
+    }
+
+    /// Consume exactly the next due receipt at an independently selected clock
+    /// boundary. A mismatch leaves the clock and queue unchanged. No guest
+    /// authority, replay-session authentication or physical dispatch is implied.
+    pub fn replay_one(
+        &mut self,
+        target: i64,
+        expected: Receipt,
+    ) -> Result<Receipt, ReplayDenied> {
+        let next = self.next_due_at(target).map_err(ReplayDenied::Clock)?;
+        if next != Some(expected) {
+            return Err(ReplayDenied::Mismatch);
+        }
+        let index = self
+            .pending
+            .iter()
+            .position(|event| event.id == expected.id)
+            .ok_or(ReplayDenied::Mismatch)?;
+        let event = self.pending.swap_remove(index);
+        self.now = target;
+        Ok(Receipt {
+            id: event.id,
+            deadline_ns: event.deadline,
+            observed_ns: target,
+        })
+    }
+}
+
+#[cfg(test)]
+mod replay_tests {
+    use super::*;
+
+    #[test]
+    fn replay_receipts_match_live_queue_and_denials_are_atomic() {
+        let mut cases = 0;
+        for a in 0..=2 {
+            for b in 0..=2 {
+                for c in 0..=2 {
+                    for mask in 0..8 {
+                        for target in 0..=2 {
+                            let mut live = VirtualTimerHost::new(0, 3).unwrap();
+                            let mut replay = VirtualTimerHost::new(0, 3).unwrap();
+                            for deadline in [a, b, c] {
+                                assert_eq!(live.arm_at(deadline), replay.arm_at(deadline));
+                            }
+                            for id in 1..=3 {
+                                if mask & (1 << (id - 1)) != 0 {
+                                    assert!(live.cancel(id));
+                                    assert!(replay.cancel(id));
+                                }
+                            }
+                            let mut out = [Receipt::default(); 3];
+                            let count = live.advance_to(target, &mut out).unwrap();
+                            for expected in &out[..count] {
+                                assert_eq!(replay.next_due_at(target), Ok(Some(*expected)));
+                                let before = (replay.now_ns(), replay.pending());
+                                for wrong in [
+                                    Receipt { id: 99, ..*expected },
+                                    Receipt { deadline_ns: expected.deadline_ns + 1, ..*expected },
+                                    Receipt { observed_ns: expected.observed_ns + 1, ..*expected },
+                                ] {
+                                    assert_eq!(
+                                        replay.replay_one(target, wrong),
+                                        Err(ReplayDenied::Mismatch)
+                                    );
+                                    assert_eq!((replay.now_ns(), replay.pending()), before);
+                                    assert_eq!(replay.next_due_at(target), Ok(Some(*expected)));
+                                }
+                                assert_eq!(replay.replay_one(target, *expected), Ok(*expected));
+                            }
+                            let before = (replay.now_ns(), replay.pending());
+                            assert_eq!(replay.next_due_at(target), Ok(None));
+                            assert_eq!(
+                                replay.replay_one(target, Receipt::default()),
+                                Err(ReplayDenied::Mismatch)
+                            );
+                            assert_eq!((replay.now_ns(), replay.pending()), before);
+                            assert_eq!(replay.advance_to(target, &mut []), Ok(0));
+                            assert_eq!(replay.pending(), live.pending());
+                            assert_eq!(replay.now_ns(), live.now_ns());
+                            assert_eq!(
+                                replay.replay_one(-1, Receipt::default()),
+                                Err(ReplayDenied::Clock(Denied::InvalidTime))
+                            );
+                            if target > 0 {
+                                assert_eq!(
+                                    replay.replay_one(target - 1, Receipt::default()),
+                                    Err(ReplayDenied::Clock(Denied::ClockRegression))
+                                );
+                            }
+                            cases += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(cases, 648);
+    }
+}

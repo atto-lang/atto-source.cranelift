@@ -1,0 +1,31 @@
+name: Actor lifetime composition (HOST_ONLY)
+on:
+  pull_request:
+    paths:
+      - 'formal/actor-lifetime-composition-v1.mjs'
+      - '.github/workflows/actor-lifetime-composition-v1.yml'
+permissions:
+  contents: read
+jobs:
+  model:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact head and explore bounded safety model
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git diff --quiet HEAD --
+          node formal/actor-lifetime-composition-v1.mjs > model-evidence.json
+          cat model-evidence.json
+          node --input-type=commonjs -e 'const r=require("./model-evidence.json"); if(r.classification!=="BOUNDED_ABSTRACT_COMPOSITION_ONLY" || r.states!==1816 || r.edges!==90800 || r.mutationsKilled!==12 || Object.keys(r.killed).length!==12 || Object.keys(r.coverage).length!==8 || !Object.values(r.coverage).every(Boolean)) process.exit(1)'
+          echo "SOURCE_SHA=$(git rev-parse HEAD)"
+          echo 'HOST_MODEL_ONLY=PASS'
+          echo 'ATTO_GUEST_BACKENDS=NOT_EXECUTED'

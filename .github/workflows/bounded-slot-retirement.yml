@@ -1,0 +1,36 @@
+name: Bounded native slot retirement
+on:
+  pull_request:
+    paths: ['verification/slot_generation_retirement_test.cpp','verification/run_slot_generation_retirement.py','.github/workflows/bounded-slot-retirement.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute bounded retirement matrix
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          git init -q "$RUNNER_TEMP/provider"
+          GIT_TERMINAL_PROMPT=0 git -C "$RUNNER_TEMP/provider" -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.llvm.git 79405d71bbc004951b8c7444d5b81aad8df67924
+          git -C "$RUNNER_TEMP/provider" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/provider" rev-parse HEAD)" = 79405d71bbc004951b8c7444d5b81aad8df67924
+          git -C "$RUNNER_TEMP/provider" log -1 --format='PROVIDER_HEAD_TREE %H %T'
+          header="$RUNNER_TEMP/provider/src/main/cpp/oreslang/runtime/MultiPoolReservationLedgerV1.hpp"
+          test "$(git hash-object --no-filters "$header")" = 88677b213ef1f0fde8b7924d93df7208a49593d5
+          for p in verification/slot_generation_retirement_test.cpp verification/run_slot_generation_retirement.py; do
+            test "$(git hash-object --no-filters "$p")" = "$(git rev-parse "HEAD:$p")"
+          done
+          python3 verification/run_slot_generation_retirement.py "$header" verification/slot_generation_retirement_test.cpp | tee "$RUNNER_TEMP/retirement.log"
+          grep -Fx 'RETIREMENT_MATRIX_PASS modes=3 limits=5 mutants=5' "$RUNNER_TEMP/retirement.log"
+          git diff --exit-code HEAD --

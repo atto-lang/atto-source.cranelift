@@ -123,17 +123,17 @@ define module alloc_string as
       bytes.add(scalar);
     else
       if scalar <= 2047; do
-        bytes.add(192 + (scalar >> 6));
+        bytes.add(192 + (scalar >>> 6));
         bytes.add(128 + (scalar & 63));
       else
         if scalar <= 65535; do
-          bytes.add(224 + (scalar >> 12));
-          bytes.add(128 + ((scalar >> 6) & 63));
+          bytes.add(224 + (scalar >>> 12));
+          bytes.add(128 + ((scalar >>> 6) & 63));
           bytes.add(128 + (scalar & 63));
         else
-          bytes.add(240 + (scalar >> 18));
-          bytes.add(128 + ((scalar >> 12) & 63));
-          bytes.add(128 + ((scalar >> 6) & 63));
+          bytes.add(240 + (scalar >>> 18));
+          bytes.add(128 + ((scalar >>> 12) & 63));
+          bytes.add(128 + ((scalar >>> 6) & 63));
           bytes.add(128 + (scalar & 63));
         fi
       fi

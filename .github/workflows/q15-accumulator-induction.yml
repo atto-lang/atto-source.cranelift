@@ -1,0 +1,32 @@
+name: Q15 accumulator induction (mathematical reference)
+on:
+  pull_request:
+    paths:
+      - formal/q15-accumulator-induction.smt2
+      - .github/workflows/q15-accumulator-induction.yml
+permissions:
+  contents: read
+jobs:
+  solver:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify model and execute ordered checks
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/q15-accumulator-induction.smt2)" = 4bde8800e4aee974c6f3f4448a3f8b8f1cddda30
+          sudo apt-get update -qq
+          sudo apt-get install -y z3
+          z3 --version
+          expected="$(printf 'sat\nunsat\nsat\nsat\nunsat\nunsat\nunsat\nunsat\nsat\nsat\nsat\n')"
+          observed="$(timeout 60s z3 -smt2 formal/q15-accumulator-induction.smt2)"
+          printf '%s\n' "$observed"
+          test "$observed" = "$expected"
+          echo Q15_ACCUMULATOR_MATH_ONLY_PASS
