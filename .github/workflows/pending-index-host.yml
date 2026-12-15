@@ -1,0 +1,40 @@
+name: Hierarchical pending index host qualification
+on:
+  pull_request:
+    paths:
+      - 'src/pending_index_host.rs'
+      - 'src/lib.rs'
+      - 'formal/verify_hierarchical_pending_index.mjs'
+      - '.github/workflows/pending-index-host.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Execute exact-head pending index tests
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
+          REPO_ID: ${{ github.repository_id }}
+        run: |
+          set -euo pipefail
+          test "$HEAD_REPO_ID" = "$REPO_ID"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object --no-filters src/pending_index_host.rs)" = 120155dc500f6e832cea96e3753acab8b6b4e2fd
+          test "$(git hash-object --no-filters formal/verify_hierarchical_pending_index.mjs)" = 3952d6478e6c3b6bb8b6e2a6733739affe98f44e
+          timeout 60 node formal/verify_hierarchical_pending_index.mjs | tee "$RUNNER_TEMP/index-model.json"
+          grep -Fx '{"scope":"HIERARCHICAL_SPARSE_BOUNDARY_REFERENCE","cases":124752,"checks":622440,"mutants":{"staleSummary":123432,"noWrap":40930,"wrongCommit":123432}}' "$RUNNER_TEMP/index-model.json"
+          for opt in 0 3; do
+            rustc --edition=2021 -D warnings -C opt-level="$opt" --test src/pending_index_host.rs -o "$RUNNER_TEMP/index"
+            timeout 60 "$RUNNER_TEMP/index" --test-threads=1
+          done
+          cargo check --locked --lib
+          cargo test --locked --lib pending_index_host::tests -- --test-threads=1
+          test -z "$(git status --porcelain --untracked-files=all)"

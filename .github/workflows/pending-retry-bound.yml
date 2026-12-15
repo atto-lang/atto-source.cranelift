@@ -1,0 +1,30 @@
+name: Bounded pending wake retry reference
+on:
+  pull_request:
+    paths:
+      - 'formal/verify_pending_retry_bound.mjs'
+      - '.github/workflows/pending-retry-bound.yml'
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Replay exact-head conditional retry bound
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
+          REPO_ID: ${{ github.repository_id }}
+        run: |
+          set -euo pipefail
+          test "$HEAD_REPO_ID" = "$REPO_ID"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          timeout 30 node formal/verify_pending_retry_bound.mjs | tee "$RUNNER_TEMP/retry.json"
+          grep -Fx '{"scope":"CONDITIONAL_ROUND_ROBIN_BOUND","cases":97037,"checks":388148,"visits":414433,"mutants":{"reset":74481,"skip":36488}}' "$RUNNER_TEMP/retry.json"
+          test -z "$(git status --porcelain --untracked-files=all)"

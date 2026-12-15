@@ -1,0 +1,30 @@
+name: Admission snapshot reference
+on:
+  pull_request:
+    paths:
+      - 'formal/verify_admission_snapshot.mjs'
+      - '.github/workflows/admission-snapshot-reference.yml'
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Replay exact-head snapshot lock model
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
+          REPO_ID: ${{ github.repository_id }}
+        run: |
+          set -euo pipefail
+          test "$HEAD_REPO_ID" = "$REPO_ID"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object --no-filters formal/verify_admission_snapshot.mjs)" = ce04554326329bcb074fb0e38b9ba71779e57303
+          timeout 30 node formal/verify_admission_snapshot.mjs | tee "$RUNNER_TEMP/snapshot.json"
+          grep -Fx '{"scope":"ABSTRACT_ALL_GATE_SNAPSHOT_INTERLEAVINGS","good":{"states":238,"edges":345,"deadlocks":0,"bad":0,"complete":7},"omitHigh":{"states":247,"edges":387,"deadlocks":0,"bad":175,"complete":7},"reverse":{"states":252,"edges":373,"deadlocks":4,"bad":0,"complete":7}}' "$RUNNER_TEMP/snapshot.json"
