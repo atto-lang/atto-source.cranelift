@@ -394,6 +394,38 @@ mod tests {
     }
 
     #[test]
+    fn delayed_receipts_cannot_release_reused_slot_or_cancelled_running_turn() {
+        let q = WakeLanes::<1, 1, 1, 1>::new([0], 0);
+        let old = q.enqueue(0, 0).unwrap();
+        assert!(q.claim(old, 0) && q.arm(old) && q.wake(old));
+        assert!(q.retire_to_wait(old, 0));
+        let current = q.ready_ticket(0).unwrap();
+        assert_eq!(current.generation, old.generation + 1);
+        assert!(q.claim(current, 0) && q.arm(current));
+        // The host ticket generation is per ready admission, not an actor
+        // incarnation. A delayed receipt from the previous turn must fail.
+        assert!(!q.complete(old, 0));
+        assert!(!q.retire_to_wait(old, 0));
+        assert!(!q.cancel(old));
+        assert!(!q.wake(old));
+        assert!(q.invariant());
+        // Logical cancellation does not relinquish physical execution.
+        assert!(q.cancel(current));
+        assert!(q.enqueue(0, 0).is_none());
+        assert!(!q.wake(current));
+        assert!(!q.complete(old, 0));
+        assert!(q.invariant());
+        assert!(q.retire_to_wait(current, 0));
+        let next = q.enqueue(0, 0).unwrap();
+        assert_eq!(next.generation, current.generation + 1);
+        assert!(q.claim(next, 0));
+        assert!(!q.complete(current, 0));
+        assert!(!q.retire_to_wait(current, 0));
+        assert!(!q.cancel(current));
+        assert!(q.complete(next, 0) && q.invariant());
+    }
+
+    #[test]
     fn cancelled_armed_wait_cannot_publish() {
         let q = WakeLanes::<1, 1, 1, 1>::new([0], 0);
         let t = q.enqueue(0, 0).unwrap();
