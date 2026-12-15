@@ -710,6 +710,11 @@ impl<'a> Parser<'a> {
             } else {
                 spelling
             });
+            // Look ahead with the existing trivia-aware cursor before the parser
+            // can consume or reject the reserved rt token on its own.
+            if self.current == Token::Word("rt") && self.next_significant_word_is("fail") {
+                return Err(format!("E_REMOVED_RT_FAIL: use typed throw! or raise! at byte {start}"));
+            }
             // Scalar stage-0 has no compiler-owned library linker.
             if self.current == Token::Word("import") {
                 return Err("E_LIBRARY_PROFILE_UNSUPPORTED: atto.core/alloc/std and actor modules require verified import/profile lowering".into());
@@ -8003,6 +8008,23 @@ mod local_sigil_v2_tests {
                   "@ x=1;@ x=42;return x;", "val mut mut=42;return mut;",
                   "@Inject x=42;return x;"] {
             assert!(parse(&format!("pub fnc main():int{{{d}}}")).is_err(), "{d}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod removed_rt_fail_v1_tests {
+    use super::*;
+    #[test]
+    fn removed_operation_before_scalar_lowering() {
+        for pair in ["rt fail", "rt\tfail", "rt\nfail", "rt /* outer /* nested */ */ fail", "rt // comment\n fail"] {
+            let source = format!("fnc main():int{{{pair}(\"bad\"); return 42;}}");
+            let err = parse(&source).unwrap_err();
+            assert!(err.contains("E_REMOVED_RT_FAIL"), "{pair}: {err}");
+            assert!(Parser::new(pair).err().is_some_and(|e| e.contains("E_REMOVED_RT_FAIL")));
+        }
+        for source in ["fnc main():int{/* rt fail /* nested */ */ return 42;}", "fnc main():int{return 42;} // rt fail", "fnc main(rt_failure:int):int{return rt_failure;}"] {
+            assert!(parse(source).is_ok(), "{source}");
         }
     }
 }
