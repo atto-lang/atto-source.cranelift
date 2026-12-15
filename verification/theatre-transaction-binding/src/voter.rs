@@ -195,3 +195,54 @@ mod historical_roster_tests{
     }
 
 }
+
+#[cfg(test)]
+mod settled_publication_parity {
+    use super::*;
+    use ed25519_dalek::{Signer,SigningKey};
+    fn hash(data:&[u8])->[u8;32]{Sha256::digest(data).into()}
+    fn settle(scope:&[u8],id:u8)->Vec<u8>{
+        let mut m=b"atto-fixture-settled-v1\0".to_vec();m.extend(scope);
+        m.extend([id;16]);m.extend(9007199254740993u64.to_be_bytes());m
+    }
+    fn publish(scope:&[u8],proof:&[u8])->Vec<u8>{
+        let mut m=b"atto-fixture-publication-v1\0".to_vec();m.extend(scope);m.extend(hash(proof));m
+    }
+    fn sign(id:u8,msg:&[u8])->[u8;64]{SigningKey::from_bytes(&[id;32]).sign(msg).to_bytes()}
+    fn check(key:&VerifyingKey,msg:&[u8],sig:&[u8])->bool{
+        Signature::from_slice(sig).is_ok_and(|s|key.verify_strict(msg,&s).is_ok())
+    }
+    fn admit(keys:&[VerifyingKey;4],scope:&[u8],proof:&[u8],sig:&[u8])->bool{
+        scope.len()==96&&proof.len()==192&&sig.len()==64
+            &&(0..3).all(|i|check(&keys[i],&settle(scope,(i+1) as u8),&proof[i*64..(i+1)*64]))
+            &&check(&keys[3],&publish(scope,proof),sig)
+    }
+    #[test]
+    fn settled_publication_all_receipt_bits(){
+        let plan=hash(b"fixture committed plan");
+        let event=hash(&[b"atto-fixture-event-v1\0".as_slice(),&plan].concat());
+        let scope=[plan,event,hash(b"committed transfer")].concat();
+        let keys=[1,2,3,9].map(|i|SigningKey::from_bytes(&[i;32]).verifying_key());
+        let proof=(1..=3).flat_map(|i|sign(i,&settle(&scope,i))).collect::<Vec<_>>();
+        let sig=sign(9,&publish(&scope,&proof));
+        let golden=hash(&[proof.as_slice(),&sig].concat()).iter().map(|b|format!("{b:02x}")).collect::<String>();
+        assert_eq!(golden,"cb846483173fb41f6477f93d9555a0776927dd60a21460c5ccdc6ec70c4447cb");
+        assert!(admit(&keys,&scope,&proof,&sig));
+        for bit in 0..512{
+            let mut bad=sig;bad[bit/8]^=1<<(bit%8);assert!(!admit(&keys,&scope,&proof,&bad));
+        }
+        for bit in 0..1536{
+            let mut bad=proof.clone();bad[bit/8]^=1<<(bit%8);
+            assert!(!admit(&keys,&scope,&bad,&sign(9,&publish(&scope,&bad))));
+        }
+        for offset in [0,32,64]{
+            let mut foreign=scope.clone();foreign[offset]^=1;
+            assert!(!admit(&keys,&foreign,&proof,&sign(9,&publish(&foreign,&proof))));
+        }
+        let mut duplicate=proof.clone();duplicate.copy_within(0..64,64);
+        assert!(!admit(&keys,&scope,&duplicate,&sign(9,&publish(&scope,&duplicate))));
+        assert!(!admit(&keys,&scope,&proof[..128],&sig));
+        assert!(!admit(&keys,&scope,&proof,&sign(1,&publish(&scope,&proof))));
+        println!("SETTLED_PUBLICATION_PARITY_PASS golden=1 bitflips=2048 scope=3 duplicate=1 missing=1 wrong_key=1 guest_atto=0");
+    }
+}
