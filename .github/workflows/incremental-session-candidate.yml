@@ -62,6 +62,8 @@ jobs:
           run_nonempty --lib compiler_artifact_store::linked_session::tests::
           run_nonempty --lib linked_native::aot_objects::tests::
           run_nonempty --lib incremental_object::tests::
+          grep -F 'CLIF_OBJECT_HISTORY_PASS semantic=false histories=512 steps=1536' "$log"
+          grep -F 'CLIF_OBJECT_HISTORY_PASS semantic=true histories=512 steps=1536' "$log"
           run_nonempty --lib compiler_cache_key_policy::tests::
           run_nonempty --lib compiler_cache_ledger::tests::
           cargo clippy --locked --all-targets -- -D warnings

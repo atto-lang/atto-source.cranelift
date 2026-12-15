@@ -8,6 +8,8 @@ on:
       - 'tests/fixtures/scoped-settlement-truth-table.atto'
       - 'tests/conditional_selector_native.mjs'
       - 'tests/conditional_linked_object.rs'
+      - 'tests/conditional_return_native.rs'
+      - 'tests/fixtures/scoped-settlement-truth-table.atto'
       - 'tests/conditional_selector_parameterized.mjs'
       - 'tests/formal/conditional-selector-residue-mask.*'
       - 'tests/fixtures/conditional-return-selector-corpus*'
@@ -36,6 +38,7 @@ jobs:
           rustc --version
           cargo build --locked --bin orescranelift
           python3 tests/conditional_return_canonical.py target/debug/orescranelift
+          test "$(git hash-object --no-filters tests/fixtures/scoped-settlement-truth-table.atto)" = b0cac57dfd9792659b47748e7d73803f661a2dfb
           cargo test --locked --test conditional_return_aot --test conditional_return_native --test conditional_linked_object
           test "$(git hash-object tests/fixtures/conditional-return-selector-corpus.mjs)" = f65c58970c2e23335c03660e8fe96a0bf2b94b58
           test "$(git hash-object tests/fixtures/conditional-return-selector-corpus.test.mjs)" = e297d03f3c71e6ede5f64e1f1d69fe65dcaf1b70

@@ -1,0 +1,29 @@
+name: Actual dual affine issued history and move rejection
+on:
+  pull_request:
+    paths: ['src/physical_reservation_ledger_v1.rs','verification/standalone/dual_affine*','.github/workflows/dual-affine-issued-history.yml']
+  push:
+    branches: [main]
+    paths: ['src/physical_reservation_ledger_v1.rs','verification/standalone/dual_affine*','.github/workflows/dual-affine-issued-history.yml']
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
+          for opt in 0 2; do
+            rustc --edition=2021 --test -D warnings -C overflow-checks=yes -C opt-level="$opt" verification/standalone/dual_affine_history.rs -o "$RUNNER_TEMP/history"
+            "$RUNNER_TEMP/history" --nocapture
+          done
+          if rustc --edition=2021 --error-format=json verification/standalone/dual_affine_move_reject.rs -o "$RUNNER_TEMP/reject" 2>"$RUNNER_TEMP/diagnostics"; then exit 1; fi
+          python3 -c 'import json,sys; es=[json.loads(x) for x in open(sys.argv[1])]; codes=[e["code"]["code"] for e in es if e.get("level")=="error" and e.get("code")]; assert codes==["E0382"],codes; print("AFFINE_MOVE_REJECTION_PASS E0382")' "$RUNNER_TEMP/diagnostics"
+          test ! -e "$RUNNER_TEMP/reject"
+          test -z "$(git status --porcelain --untracked-files=all)"

@@ -6,6 +6,8 @@ on:
       - 'src/backend.rs'
       - 'src/frontend.rs'
       - 'tests/fixtures/qualified_provider_division.c'
+      - 'tests/fixtures/qualified_provider_division_widened.c'
+      - 'verification/formal/signed-i8-domain-widened-division.smt2'
       - '.github/workflows/qualified-provider-division.yml'
   workflow_dispatch:
 permissions:
@@ -40,6 +42,9 @@ jobs:
             actual="$("$work/guest")"
             test "$actual" = 'QUALIFIED_PROVIDER_DIVISION_NATIVE_PASS cases=432 success=393 zero=36 overflow=3'
             echo "$actual O$opt"
+            cc -std=c11 -Wall -Wextra -Werror -O"$opt" -fsanitize=undefined -fno-sanitize-recover=all tests/fixtures/qualified_provider_division_widened.c "$work/provider.o" -o "$work/widened"
+            "$work/widened" | tee "$work/widened.log"
+            grep -Ex 'QUALIFIED_DIVISION_WIDENED_PASS cases=98304 success=89856 overflow=4096 zero=4352 controls=5' "$work/widened.log"
           done
           for invalid in 'x//y' 'x/*y*/' 'x*/y' 'x/y; return 0' 'x/z' 'x/'; do
             printf 'namespace billing;\npub fnc value(int x, int y): int { return %s; }\n' "$invalid" > "$work/invalid"
@@ -51,3 +56,26 @@ jobs:
           done
           echo QUALIFIED_PROVIDER_DENIAL_PASS cases=6
           git diff --exit-code
+
+  bounded-proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exact abstract signed input-domain proof
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object verification/formal/signed-i8-domain-widened-division.smt2)" = 945b72879b7cf40878b494084ce7f56b4bbf8e59
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          timeout 90 z3 verification/formal/signed-i8-domain-widened-division.smt2 > "$RUNNER_TEMP/actual" 2> "$RUNNER_TEMP/err"
+          test ! -s "$RUNNER_TEMP/err"
+          printf '%s\n' unsat unsat unsat unsat unsat sat sat sat > "$RUNNER_TEMP/expected"
+          diff -u "$RUNNER_TEMP/expected" "$RUNNER_TEMP/actual"
+          cat "$RUNNER_TEMP/actual"

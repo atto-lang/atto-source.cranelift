@@ -1,0 +1,29 @@
+name: Q15 Wasm SIMD and tail reference qualification
+on:
+  pull_request:
+    paths:
+      - tests/q15-wasm-simd/**
+      - .github/workflows/q15-wasm-simd-reference.yml
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify source and run standalone reference
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          sudo apt-get update -qq
+          sudo apt-get install -y z3 clang lld
+          z3 --version
+          clang --version
+          node --version
+          bash tests/q15-wasm-simd/run.sh

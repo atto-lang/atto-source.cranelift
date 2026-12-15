@@ -1,0 +1,32 @@
+name: Shared relational Cranelift AOT
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'tests/fixtures/shared-relational-v1/**'
+      - 'tests/shared_relational_aot_v1.py'
+      - '.github/workflows/shared-relational-aot-v1.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Build exact compiler and execute native object guests
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          git rev-parse 'HEAD^{tree}'
+          rustc --version
+          clang --version
+          cargo build --locked --release --bin orescranelift
+          python3 tests/shared_relational_aot_v1.py target/release/orescranelift
