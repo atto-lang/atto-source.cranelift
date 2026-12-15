@@ -240,4 +240,43 @@ mod tests {
         assert_eq!(loss, LossReport::Exact(1));
         RECORDER.with_borrow_mut(|r| r.last_id = 0); // test-thread cleanup only
     }
+
+    #[test]
+    fn independent_threads_and_invalid_closes_preserve_local_sessions() {
+        use std::sync::{Arc, Barrier};
+        let rendezvous = Arc::new(Barrier::new(2));
+        let threads: Vec<_> = (0..2).map(|thread| {
+            let rendezvous = Arc::clone(&rendezvous);
+            std::thread::spawn(move || {
+                let (_, spans, loss) = record_with_loss(|| {
+                    let parent = start(if thread == 0 { b"left" } else { b"right" });
+                    assert_ne!(parent, 0);
+                    let child = start(b"child");
+                    assert_ne!(child, 0);
+                    rendezvous.wait();
+                    // Out-of-order close must not retire either active scope.
+                    end(parent);
+                    end(child);
+                    end(parent);
+                    // Rejected null and out-of-range lengths must not be read.
+                    assert_eq!(unsafe { begin(std::ptr::null(), 1) }, 0);
+                    assert_eq!(unsafe { begin(b"x".as_ptr(), 0) }, 0);
+                    assert_eq!(unsafe { begin(b"x".as_ptr(), 257) }, 0);
+                    rendezvous.wait();
+                });
+                assert_eq!(loss, LossReport::Exact(4));
+                assert_eq!(spans.len(), 2);
+                assert_eq!(spans[0].operation, "child");
+                assert_eq!(spans[0].parent, spans[1].id);
+                assert_eq!(spans[1].parent, 0);
+                assert_eq!(spans[1].operation, if thread == 0 { "left" } else { "right" });
+                let (_, next, next_loss) = record_with_loss(|| {});
+                assert!(next.is_empty());
+                assert_eq!(next_loss, LossReport::Exact(0));
+            })
+        }).collect();
+        for thread in threads {
+            thread.join().expect("independent trace thread");
+        }
+    }
 }

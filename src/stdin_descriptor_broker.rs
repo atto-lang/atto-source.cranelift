@@ -26,8 +26,10 @@ impl StdinDescriptorBroker {
     }
     pub fn claim(&mut self,kind:Kind)->Result<Lease,Error>{self.host.claim(kind)}
     pub fn request(&mut self,lease:Lease)->Result<Read,Error>{self.host.request(lease)}
+    pub fn reserve(&mut self,lease:Lease)->Result<(),Error>{self.host.reserve(lease)}
     pub fn poll(&mut self,lease:Lease)->Result<Read,Error>{self.host.poll(lease)}
     pub fn cancel(&mut self,lease:Lease)->bool{self.host.cancel(lease)}
+    pub fn cancel_pending(&mut self,lease:Lease)->bool{self.host.cancel_pending(lease)}
     pub fn ready(&self,lease:Lease)->bool{self.host.ready(lease)}
     pub fn retained_bytes(&self)->usize{self.end-self.pos}
     pub fn quiescent(&self)->bool{self.host.quiescent()&&self.chunk.is_none()}
@@ -185,7 +187,7 @@ static NEXT_STREAM_OP:AtomicU64=AtomicU64::new(1);
 pub struct StreamOp(u64);
 #[derive(Debug,PartialEq,Eq)]
 pub enum StreamNext { Immediate(Read), Suspended(StreamOp) }
-struct StreamWait { op:StreamOp, lease:Lease, retired:bool, abandoned:bool }
+struct StreamWait { op:StreamOp, lease:Lease, retired:bool, abandoned:bool, held:bool, one_shot:bool }
 pub struct StdinStreamContinuation {
     broker:StdinDescriptorBroker, stream:Option<Lease>, wait:Option<StreamWait>,
 }
@@ -197,15 +199,56 @@ impl StdinStreamContinuation {
         if self.wait.is_some(){return Err(Error::ReadBusy)}
         let lease=self.broker.claim(Kind::Stream)?;self.stream=Some(lease);Ok(lease)
     }
+    /// One broker for both one-shot and persistent stream authority.
+    /// Both one-shot forms hold input until exact retired dispatch.
+    pub fn begin_read(&mut self)->Result<StreamOp,Error>{self.admit_read(false)}
+    pub fn reserve_read(&mut self)->Result<StreamOp,Error>{self.admit_read(true)}
+    fn admit_read(&mut self,held:bool)->Result<StreamOp,Error>{
+        if self.wait.is_some(){return Err(Error::ReadBusy)}
+        if self.stream.is_some(){return Err(Error::ConsumerBusy)}
+        let op=StreamOp(NEXT_STREAM_OP.fetch_update(Ordering::Relaxed,Ordering::Relaxed,|n|n.checked_add(1)).map_err(|_|Error::IdentityExhausted)?);
+        let lease=self.broker.claim(Kind::Read)?;
+        if let Err(e)=self.broker.reserve(lease){self.broker.cancel(lease);return Err(e)}
+        self.wait=Some(StreamWait{op,lease,retired:false,abandoned:false,held,one_shot:true});
+        Ok(op)
+    }
+    /// Select admission always returns a fresh operation, even if ready.
+    pub fn reserve_next(&mut self,lease:Lease)->Result<StreamOp,Error>{
+        if self.stream!=Some(lease){return Err(Error::StaleLease)}
+        if self.wait.is_some(){return Err(Error::ReadBusy)}
+        let op=StreamOp(NEXT_STREAM_OP.fetch_update(Ordering::Relaxed,Ordering::Relaxed,|n|n.checked_add(1)).map_err(|_|Error::IdentityExhausted)?);
+        self.broker.reserve(lease)?;
+        self.wait=Some(StreamWait{op,lease,retired:false,abandoned:false,held:true,one_shot:false});
+        Ok(op)
+    }
     pub fn next(&mut self,lease:Lease)->Result<StreamNext,Error>{
         if self.stream!=Some(lease){return Err(Error::StaleLease)}
         if self.wait.is_some(){return Err(Error::ReadBusy)}
         let op=StreamOp(NEXT_STREAM_OP.fetch_update(Ordering::Relaxed,Ordering::Relaxed,|n|n.checked_add(1)).map_err(|_|Error::IdentityExhausted)?);
         match self.broker.request(lease){
-            Ok(Read::Pending)=>{self.wait=Some(StreamWait{op,lease,retired:false,abandoned:false});Ok(StreamNext::Suspended(op))}
+            Ok(Read::Pending)=>{self.wait=Some(StreamWait{op,lease,retired:false,abandoned:false,held:false,one_shot:false});Ok(StreamNext::Suspended(op))}
             Ok(value)=>{if !matches!(value,Read::Record(_)){self.stream=None}Ok(StreamNext::Immediate(value))}
             Err(error)=>{self.broker.cancel(lease);self.stream=None;Err(error)}
         }
+    }
+    fn held_live(&self,op:StreamOp)->bool {
+        self.wait.as_ref().is_some_and(|w|w.op==op&&w.held&&!w.abandoned)
+    }
+    /// Trusted serialized owner lane: distinct mutable borrows exclude aliasing.
+    /// No external callback between winner consumption and loser abandonment.
+    /// Preflight every arm before consumption. Distinct mutable borrows
+    /// prevent aliasing; cap bounds validation and loser cleanup.
+    pub fn commit_many(arms:&mut [(&mut Self,StreamOp)],winner:usize)->ResumeRead{
+        if arms.len()<2||arms.len()>64||winner>=arms.len(){return ResumeRead::Stale}
+        if arms.iter().any(|(g,op)|!g.held_live(*op)){return ResumeRead::Stale}
+        let (g,op)=&mut arms[winner];
+        if g.wake_token()!=Some(*op){return ResumeRead::Waiting}
+        let r=g.dispatch(*op);
+        for(i,(g,op))in arms.iter_mut().enumerate(){if i!=winner{assert!(g.abandon(*op),"serialized selection invariant");}}
+        r
+    }
+    pub fn commit_pair(winner:&mut Self,w:StreamOp,loser:&mut Self,l:StreamOp)->ResumeRead{
+        Self::commit_many(&mut [(winner,w),(loser,l)],0)
     }
     pub fn retire(&mut self,op:StreamOp)->bool{
         let Some(w)=self.wait.as_mut() else{return false};
@@ -224,6 +267,13 @@ impl StdinStreamContinuation {
             Ok(Read::Pending)=>ResumeRead::Waiting,
             result=>{if !matches!(result,Ok(Read::Record(_))){self.stream=None}self.wait=None;ResumeRead::Ready(result)}
         }
+    }
+    /// Losing select arm: preserve stream authority and descriptor-owned input.
+    pub fn abandon(&mut self,op:StreamOp)->bool{
+        let Some(w)=self.wait.as_mut() else{return false};
+        if w.op!=op||w.abandoned{return false}
+        if !(if w.one_shot{self.broker.cancel(w.lease)}else{self.broker.cancel_pending(w.lease)}){return false}
+        w.abandoned=true;if w.retired{self.wait=None}true
     }
     pub fn close(&mut self,lease:Lease)->bool{
         if self.stream!=Some(lease)||!self.broker.cancel(lease){return false}

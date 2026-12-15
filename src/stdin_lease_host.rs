@@ -74,10 +74,15 @@ impl StdinLeaseHost {
     fn kind(&self, lease: Lease) -> Result<Kind, Error> {
         self.lease.filter(|(id, _)| *id == lease).map(|(_, kind)| kind).ok_or(Error::StaleLease)
     }
-    pub fn request(&mut self, lease: Lease) -> Result<Read, Error> {
+    /// Reserve without consuming even a staged record or terminal result.
+    pub fn reserve(&mut self, lease: Lease) -> Result<(), Error> {
         self.kind(lease)?;
         if self.pending { return Err(Error::ReadBusy); }
         self.pending = true;
+        Ok(())
+    }
+    pub fn request(&mut self, lease: Lease) -> Result<Read, Error> {
+        self.reserve(lease)?;
         self.poll(lease)
     }
     /// Called on the owner lane after a physical completion or a demand.
@@ -128,6 +133,12 @@ impl StdinLeaseHost {
     /// Non-consuming exact-demand readiness, including sticky outcomes.
     pub fn ready(&self, lease: Lease) -> bool {
         self.kind(lease).is_ok() && self.pending && (self.staged.is_some() || self.eof || self.failure.is_some())
+    }
+    /// Cancel one stream demand while preserving the lease and physical ticket.
+    pub fn cancel_pending(&mut self, lease: Lease) -> bool {
+        if self.kind(lease) != Ok(Kind::Stream) || !self.pending { return false; }
+        self.pending = false;
+        true
     }
     pub fn cancel(&mut self, lease: Lease) -> bool {
         if self.kind(lease).is_err() { return false; }
