@@ -467,12 +467,12 @@ fn multi_selection_commit(){
   assert_eq!(G::commit_many(&mut arms,winner),ResumeRead::Stale);arms[2].1=old;
   assert_eq!(G::commit_many(&mut arms,3),ResumeRead::Stale);
   assert_eq!(arms[winner].0.wake_token(),Some(arms[winner].1));
-  assert_eq!(G::commit_many(&mut arms,winner),ResumeRead::Ready(Ok(Read::Record(((b'a'+winner as u8)as char).to_string()))));
+  assert_eq!(G::commit_many(&mut arms,winner),ResumeRead::Ready(Ok(Read::Record(((b'a'+winner as u8)as char).to_string().into_boxed_str()))));
   assert_eq!(G::commit_many(&mut arms,winner),ResumeRead::Stale);
   for(i,(g,op))in arms.iter_mut().enumerate(){if i!=winner{
    assert_eq!(g.dispatch(*op),ResumeRead::Stale);assert!(g.retire(*op));
    let n=if i==1{g.reserve_next(bl).unwrap()}else{g.begin_read().unwrap()};
-   assert!(g.retire(n));assert_eq!(g.dispatch(n),ResumeRead::Ready(Ok(Read::Record(((b'a'+i as u8)as char).to_string()))));
+   assert!(g.retire(n));assert_eq!(g.dispatch(n),ResumeRead::Ready(Ok(Read::Record(((b'a'+i as u8)as char).to_string().into_boxed_str()))));
   }}
   assert!(b.close(bl));for g in [&mut a,&mut b,&mut c]{g.revoke().unwrap();assert!(g.quiescent());}
  }
