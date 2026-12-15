@@ -100,3 +100,57 @@ impl Certificate{
 }
 
 mod durable_acceptor;
+
+// Historical verification against trusted immutable roster descriptors.
+// A peer cannot install a roster. No current lease or mutation authority
+// is returned; callers must separately enforce the resource fence.
+pub struct HistoricalRosters {
+    domain: Id,
+    rosters: BTreeMap<u64,Roster>,
+}
+impl HistoricalRosters {
+    pub fn new(domain:Id, descriptors:Vec<(u64,Roster,Value)>)->Result<Self,Reject>{
+        if domain==[0;16]||descriptors.is_empty()||descriptors.len()>64{return Err(Reject::Roster)}
+        let mut rosters=BTreeMap::new();
+        for (version,roster,pinned) in descriptors{
+            if version==0||roster.domain!=domain||roster.digest()!=pinned||rosters.insert(version,roster).is_some(){return Err(Reject::Roster)}
+        }
+        Ok(Self{domain,rosters})
+    }
+    pub fn certify(&self,version:u64,expected_digest:Value,ballot:u64,value:Value,votes:&[AcceptVote])->Result<Certificate,Reject>{
+        let r=self.rosters.get(&version).ok_or(Reject::Roster)?;
+        if r.domain!=self.domain||r.digest()!=expected_digest{return Err(Reject::Scope)}
+        r.certify(ballot,value,votes)
+    }
+}
+#[cfg(test)]
+mod historical_roster_tests{
+    use super::*;
+    use ed25519_dalek::{Signer,SigningKey};
+    fn roster(ids:&[u8])->Roster{
+        Roster::new([7;16],&ids.iter().map(|i|([*i;16],SigningKey::from_bytes(&[*i;32]).verifying_key().to_bytes())).collect::<Vec<_>>()).unwrap()
+    }
+    fn votes(r:&Roster,ids:&[u8])->Vec<AcceptVote>{
+        ids.iter().map(|i|{let signer=[*i;16];let ballot=u64::MAX;let value=[9;32];
+            AcceptVote{signer,ballot,value,signature:SigningKey::from_bytes(&[*i;32]).sign(&r.accept_message(signer,ballot,value)).to_bytes()}
+        }).collect()
+    }
+    #[test]
+    fn historical_descriptor_binding(){
+        let old=roster(&[1,2,3,4,5]);let new=roster(&[4,5,6,7,8]);let a=old.digest();let b=new.digest();
+        let ov=votes(&old,&[1,4,5]);let nv=votes(&new,&[4,5,6]);
+        assert!(HistoricalRosters::new([7;16],vec![(1,roster(&[1,2,3,4,5]),b)]).is_err());
+        assert!(HistoricalRosters::new([7;16],vec![(1,roster(&[1,2,3,4,5]),a),(1,roster(&[4,5,6,7,8]),b)]).is_err());
+        assert!(HistoricalRosters::new([8;16],vec![(1,roster(&[1,2,3,4,5]),a)]).is_err());
+        let h=HistoricalRosters::new([7;16],vec![(1,old,a),(2,new,b)]).unwrap();
+        assert_eq!(h.certify(1,a,u64::MAX,[9;32],&ov).unwrap().roster(),a);
+        assert_eq!(h.certify(2,b,u64::MAX,[9;32],&nv).unwrap().roster(),b);
+        assert!(h.certify(0,a,u64::MAX,[9;32],&ov).is_err());
+        assert!(h.certify(3,b,u64::MAX,[9;32],&nv).is_err());
+        assert!(h.certify(2,a,u64::MAX,[9;32],&ov).is_err());
+        assert!(h.certify(2,b,u64::MAX,[9;32],&ov).is_err());
+        assert!(h.certify(1,a,u64::MAX,[9;32],&[ov[0],nv[0],nv[1]]).is_err());
+        assert!(h.certify(1,a,u64::MAX,[9;32],&ov[..2]).is_err());
+        println!("HISTORICAL_ROSTER_REFERENCE_PASS old=1 new=1 negative=9 guest_atto=0");
+    }
+}
