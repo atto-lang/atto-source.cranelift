@@ -1,0 +1,34 @@
+name: Canonical functional tuple guest regression
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  guest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact checkout and fixture
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test -z "$(git status --porcelain)"
+          test "$(git hash-object tests/fixtures/net-native-tuple-corpus-v1.json)" = d9c3aa4bdb6df10b0a97d384fc5a0d9e7ab09aec
+          echo "EXACT_TREE=$(git rev-parse HEAD^{tree})"
+      - name: Build actual compiler and execute JIT guests
+        run: |
+          set -euo pipefail
+          cargo build --locked --bin orescranelift
+          sha256sum target/debug/orescranelift
+          python3 tests/net_native_tuple_shared.py --compiler target/debug/orescranelift | tee "$RUNNER_TEMP/shared.log"
+          test "$(grep -c '^SHARED_TUPLE_PASS ' "$RUNNER_TEMP/shared.log")" = 23
+          grep -Fx 'SHARED_TUPLE_CORPUS_PASS positive=13 negative=8 overflow=2' "$RUNNER_TEMP/shared.log"
