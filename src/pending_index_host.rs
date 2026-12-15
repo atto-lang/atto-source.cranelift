@@ -143,6 +143,45 @@ mod tests {
     }
 
     #[test]
+    fn sparse_membership_service_strictly_decreases_target_rank() {
+        const N: usize = 64;
+        let ids = [60usize, 61, 62, 63, 0, 1, 2, 3];
+        let (mut cases, mut selections, mut decreases) = (0, 0, 0);
+        for cursor in 0..N {
+            for (t, &target) in ids.iter().enumerate() {
+                for mask in 0..(1usize << ids.len()) {
+                    if mask & (1 << t) == 0 {
+                        continue;
+                    }
+                    let mut p = PendingIndex::<1>::default();
+                    let previous = (cursor + N - 1) % N;
+                    assert!(p.insert(previous) && p.commit(previous));
+                    for (i, &id) in ids.iter().enumerate() {
+                        if mask & (1 << i) != 0 {
+                            assert!(p.insert(id));
+                        }
+                    }
+                    let before = (target + N - cursor) % N + 1;
+                    let selected = p.candidate().unwrap();
+                    assert!(!p.commit((selected + 1) % N));
+                    assert_eq!(p.candidate(), Some(selected));
+                    assert!(p.commit(selected) && p.invariant());
+                    if selected == target {
+                        selections += 1;
+                    } else {
+                        let after = (target + N - ((selected + 1) % N)) % N + 1;
+                        assert!(after < before);
+                        decreases += 1;
+                        assert!(p.insert(selected) && p.invariant());
+                    }
+                    cases += 1;
+                }
+            }
+        }
+        assert_eq!((cases, selections, decreases), (65_536, 16_320, 49_216));
+    }
+
+    #[test]
     fn continuously_pending_target_has_tight_service_bound_under_reinsertion() {
         const N: usize = 128;
         for cursor in 0..N {
