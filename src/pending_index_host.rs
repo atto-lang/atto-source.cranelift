@@ -143,6 +143,65 @@ mod tests {
     }
 
     #[test]
+    fn continuously_pending_target_has_tight_service_bound_under_reinsertion() {
+        const N: usize = 128;
+        for cursor in 0..N {
+            for target in 0..N {
+                let mut p = PendingIndex::<2>::default();
+                // Establish the requested cursor using the real commit API.
+                let previous = (cursor + N - 1) % N;
+                assert!(p.insert(previous) && p.commit(previous));
+                for id in 0..N {
+                    assert!(p.insert(id));
+                }
+                let bound = (target + N - cursor) % N + 1;
+                for service in 1..=bound {
+                    let selected = p.candidate().unwrap();
+                    // A failed publication cannot advance the cursor.
+                    assert_eq!(p.candidate(), Some(selected));
+                    assert!(!p.commit((selected + 1) % N));
+                    assert_eq!(p.candidate(), Some(selected));
+                    assert!(p.commit(selected) && p.invariant());
+                    assert_eq!(selected == target, service == bound);
+                    // Every competitor can immediately become pending again.
+                    if selected != target {
+                        assert!(p.insert(selected));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn continuously_pending_target_survives_adversarial_membership_churn() {
+        const N: usize = 128;
+        for target in 0..N {
+            let mut p = PendingIndex::<2>::default();
+            assert!(p.insert(target));
+            let mut seed = 0x3141_5926u32 ^ target as u32;
+            let mut selected_target = false;
+            for _ in 0..N {
+                for _ in 0..N {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 17;
+                    seed ^= seed << 5;
+                    let id = seed as usize % N;
+                    if id != target {
+                        if seed & 128 == 0 { p.insert(id); } else { p.remove(id); }
+                    }
+                }
+                let selected = p.candidate().unwrap();
+                assert!(p.commit(selected) && p.invariant());
+                if selected == target {
+                    selected_target = true;
+                    break;
+                }
+            }
+            assert!(selected_target, "continuously pending target starved: {target}");
+        }
+    }
+
+    #[test]
     fn circular_selection_matches_scan() {
         let mut p = PendingIndex::<64>::default();
         let mut oracle = [false; 4096];
