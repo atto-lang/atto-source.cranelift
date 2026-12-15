@@ -1,7 +1,7 @@
-name: Hosted dual endpoint guest qualification
+name: Hosted dual and triple endpoint guest qualification
 on:
   pull_request:
-    paths: ['src/frontend.rs','src/backend.rs','tests/hosted-dual-endpoint-stdio-v1.sh','tests/fixtures/stdio-dual-endpoint-v1/**','.github/workflows/hosted-dual-endpoint-stdio.yml']
+    paths: ['src/**','Cargo.toml','Cargo.lock','tests/hosted*stdio*v1.sh','tests/fixtures/stdio-dual-endpoint-v1/**','.github/workflows/hosted-dual-endpoint-stdio.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,3 +20,5 @@ jobs:
           test -c /dev/full
           bash tests/hosted-static-stdio-v1.sh target/release/orescranelift
           bash tests/hosted-dual-endpoint-stdio-v1.sh target/release/orescranelift g++
+          bash tests/hosted-triple-endpoint-stdio-v1.sh target/release/orescranelift g++
+          bash tests/hosted-triple-endpoint-stdio-v1.sh target/release/orescranelift clang++

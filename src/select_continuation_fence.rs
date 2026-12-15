@@ -47,6 +47,17 @@ impl State {
     }
 }
 
+/// Coherent observation of the shared pending/executing capacity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResourceSnapshot {
+    pub generation: u64,
+    pub pending: usize,
+    pub executing: usize,
+    pub available: usize,
+    pub closed: bool,
+    pub retirement_ready: bool,
+}
+
 pub struct Fence {
     state: Arc<Mutex<State>>,
 }
@@ -211,6 +222,19 @@ impl Fence {
         true
     }
 
+    pub fn resource_snapshot(&self) -> ResourceSnapshot {
+        let state = self.state.lock().expect("continuation fence poisoned");
+        let pending = state.slots.len() - state.free.len();
+        ResourceSnapshot {
+            generation: state.generation,
+            pending,
+            executing: state.executing,
+            available: state.free.len() - state.executing,
+            closed: state.closed,
+            retirement_ready: state.closed && pending == 0 && state.executing == 0,
+        }
+    }
+
     pub fn counts(&self) -> (usize, usize) {
         let state = self.state.lock().expect("continuation fence poisoned");
         (state.slots.len() - state.free.len(), state.executing)
@@ -225,6 +249,43 @@ impl Fence {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn held_execution_stop_snapshot() {
+        use std::sync::Barrier;
+        for _ in 0..128 {
+            let fence = Fence::new(1, 2).unwrap();
+            let ticket = fence.register(1).unwrap();
+            let external = fence.retain_external(1).unwrap();
+            let entered = Barrier::new(2);
+            let release = Barrier::new(2);
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    let execution = fence.claim(&ticket).unwrap();
+                    entered.wait();
+                    release.wait();
+                    drop(execution);
+                });
+                entered.wait();
+                assert!(fence.close());
+                assert!(fence.claim(&ticket).is_none());
+                assert!(matches!(fence.retain_external(1), Err(AdmissionError::Closed)));
+                assert_eq!(fence.resource_snapshot(), ResourceSnapshot {
+                    generation: 1, pending: 0, executing: 2, available: 0,
+                    closed: true, retirement_ready: false,
+                });
+                drop(external);
+                assert_eq!(fence.resource_snapshot().executing, 1);
+                assert!(!fence.retirement_ready());
+                release.wait();
+            });
+            assert_eq!(fence.resource_snapshot(), ResourceSnapshot {
+                generation: 1, pending: 0, executing: 0, available: 2,
+                closed: true, retirement_ready: true,
+            });
+        }
+        println!("CRANELIFT_HELD_EXECUTION_STOP_PASS rounds=128");
+    }
 
     #[test]
     fn exhaustive_small_fence_refinement() {
@@ -478,6 +539,35 @@ mod tests {
             assert!(fence.retirement_ready());
             assert_eq!(fence.counts(), (0, 0));
         }
+    }
+
+    #[test]
+    fn external_advance_stop_race_preserves_physical_debt() {
+        use std::sync::Barrier;
+        for _ in 0..256 {
+            let fence = Fence::new(1, 2).unwrap();
+            let old = fence.register(1).unwrap();
+            let start = Barrier::new(4);
+            let (physical, advanced, closed) = std::thread::scope(|scope| {
+                let a = scope.spawn(|| { start.wait(); fence.retain_external(1) });
+                let b = scope.spawn(|| { start.wait(); fence.advance(1).unwrap() });
+                let c = scope.spawn(|| { start.wait(); fence.close() });
+                start.wait();
+                (a.join().unwrap(), b.join().unwrap(), c.join().unwrap())
+            });
+            assert!(closed);
+            assert!(!old.close() && fence.claim(&old).is_none());
+            assert!(!(advanced && physical.is_ok()));
+            assert_eq!(fence.counts(), (0, usize::from(physical.is_ok())));
+            assert_eq!(fence.retirement_ready(), physical.is_err());
+            if let Ok(lease) = physical {
+                assert_eq!(lease.generation(), 1);
+                drop(lease);
+            }
+            assert!(fence.retirement_ready());
+            assert!(matches!(fence.retain_external(if advanced { 2 } else { 1 }), Err(AdmissionError::Closed)));
+        }
+        println!("CRANELIFT_EXTERNAL_ADVANCE_STOP_PASS rounds=256");
     }
 
     #[test]

@@ -119,3 +119,10 @@ pub mod protocol_physical_bridge_v1;
 
 /// Trusted host-only CPU execution credit prototype.
 pub mod execution_credit_broker;
+
+/// Trusted owner-lane stdin descriptor lease; not native guest lowering.
+pub mod stdin_lease_host;
+/// Owner-lane bounded byte framing; not guest lowering.
+pub mod stdin_byte_framer;
+/// Serialized descriptor-local stdin broker, not guest lowering.
+pub mod stdin_descriptor_broker;
