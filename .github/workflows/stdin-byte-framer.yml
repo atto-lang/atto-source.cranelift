@@ -1,0 +1,22 @@
+name: Rust stdin byte framer
+on:
+  pull_request:
+    paths: ['src/stdin_byte_framer.rs', 'src/lib.rs', '.github/workflows/stdin-byte-framer.yml']
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Exact-head framing tests
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          rustc --edition=2021 -D warnings --test src/stdin_byte_framer.rs -o /tmp/framer
+          /tmp/framer --nocapture

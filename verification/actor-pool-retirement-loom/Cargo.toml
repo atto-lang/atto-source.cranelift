@@ -1,0 +1,17 @@
+[package]
+name = "actor-pool-retirement-loom"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "../../src/pool_retirement_registry_v1.rs"
+
+[features]
+default = ["loom"]
+loom = ["dep:loom"]
+
+[dependencies]
+loom = { version = "=0.7.2", optional = true }
+
+[workspace]

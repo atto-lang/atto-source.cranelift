@@ -1,0 +1,70 @@
+name: Multi-pool receipt generation machine-width proof
+on:
+  pull_request:
+    paths: ['formal/MultiPoolReceiptGenerationBitvectors.smt2', '.github/workflows/multi-pool-receipt-generation-bitvectors.yml']
+  push:
+    branches: [main]
+    paths: ['formal/MultiPoolReceiptGenerationBitvectors.smt2', '.github/workflows/multi-pool-receipt-generation-bitvectors.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install solver
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends z3
+      - name: Execute exact generation proof
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          src=formal/MultiPoolReceiptGenerationBitvectors.smt2
+          test "$(git hash-object "$src")" = "$(git rev-parse "HEAD:$src")"
+          z3 --version
+          timeout 60 z3 -smt2 "$src" > "$RUNNER_TEMP/generation.out" 2> "$RUNNER_TEMP/generation.err"
+          test ! -s "$RUNNER_TEMP/generation.err"
+          cat "$RUNNER_TEMP/generation.out"
+          { for i in {1..10}; do echo unsat; done; for i in {1..6}; do echo sat; done; } | diff - "$RUNNER_TEMP/generation.out"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='QUALIFIED_SOURCE_HEAD_TREE %H %T'
+          echo RECEIPT_GENERATION_BITVECTORS_PASS
+      - name: Reject six actual formula mutations
+        run: |
+          set -euo pipefail
+          src=formal/MultiPoolReceiptGenerationBitvectors.smt2
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          expected=$(printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat sat sat)
+          solve() {
+            timeout 60 z3 -smt2 "$1" > "$work/out" 2> "$work/err"
+            test ! -s "$work/err"
+            test "$(wc -l < "$work/out")" -eq 16
+            test "$(grep -Ec '^(sat|unsat)$' "$work/out")" -eq 16
+          }
+          solve "$src"
+          test "$(cat "$work/out")" = "$expected"
+          mutate() {
+            local name=$1 old=$2 new=$3 obligation=$4
+            awk -v old="$old" -v new="$new" '
+              index($0,old) { p=index($0,old); tail=substr($0,p+length(old)); if(index(tail,old)) exit 3; $0=substr($0,1,p-1) new tail; count++ }
+              { print }
+              END { if(count!=1) exit 4 }
+            ' "$src" > "$work/mutant.smt2"
+            solve "$work/mutant.smt2"
+            test "$(sed -n "${obligation}p" "$work/out")" = sat
+            printf 'MUTATION_REJECTED %s obligation=%s\n' "$name" "$obligation"
+          }
+          mutate no_increment '(bvadd g (_ bv1 64))' 'g' 4
+          mutate no_token '(and a owner (= token g))' '(and a owner)' 6
+          mutate no_owner '(and a owner (= token g))' '(and a (= token g))' 10
+          mutate reserve_exhausted '(and (not a) (distinct g maxgen))' '(not a)' 9
+          mutate active_exhausted '(and (distinct g (_ bv0 64)) (=> a (distinct g maxgen)))' '(distinct g (_ bv0 64))' 4
+          mutate no_active '(and a owner (= token g))' '(and owner (= token g))' 9
+          printf '%s\n' RECEIPT_GENERATION_MUTATION_PASS

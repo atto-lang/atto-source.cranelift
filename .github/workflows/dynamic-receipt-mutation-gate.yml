@@ -1,10 +1,10 @@
 name: Dynamic receipt mutation gate
 on:
   pull_request:
-    paths: ['formal/ReceiptAdmissionRetirementInduction.smt2','formal/PhysicalReceiptDiagnosticBitvectors.smt2','formal/verify_dynamic_receipt_mutations.py','.github/workflows/dynamic-receipt-mutation-gate.yml']
+    paths: ['formal/ReceiptAdmissionRetirementInduction.smt2','formal/PhysicalReceiptDiagnosticBitvectors.smt2','formal/verify_dynamic_receipt_mutations.rs','.github/workflows/dynamic-receipt-mutation-gate.yml']
   push:
     branches: [main]
-    paths: ['formal/ReceiptAdmissionRetirementInduction.smt2','formal/PhysicalReceiptDiagnosticBitvectors.smt2','formal/verify_dynamic_receipt_mutations.py','.github/workflows/dynamic-receipt-mutation-gate.yml']
+    paths: ['formal/ReceiptAdmissionRetirementInduction.smt2','formal/PhysicalReceiptDiagnosticBitvectors.smt2','formal/verify_dynamic_receipt_mutations.rs','.github/workflows/dynamic-receipt-mutation-gate.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,7 +22,11 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
-          test "$(git hash-object formal/verify_dynamic_receipt_mutations.py)" = 710ba7ac8c69a51409cce48fd518610717a4ce4e
-          python3 -I formal/verify_dynamic_receipt_mutations.py
-          python3 -I -O formal/verify_dynamic_receipt_mutations.py
+          test "$(git hash-object formal/verify_dynamic_receipt_mutations.rs)" = "$(git rev-parse HEAD:formal/verify_dynamic_receipt_mutations.rs)"
+          rustc --edition=2021 -D warnings --test formal/verify_dynamic_receipt_mutations.rs -o "$RUNNER_TEMP/receipt-tests"
+          "$RUNNER_TEMP/receipt-tests"
+          for opt in 0 3; do
+            rustc --edition=2021 -D warnings -C opt-level="$opt" formal/verify_dynamic_receipt_mutations.rs -o "$RUNNER_TEMP/receipt-proof"
+            "$RUNNER_TEMP/receipt-proof"
+          done
           test -z "$(git status --porcelain --untracked-files=all)"

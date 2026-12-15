@@ -1,0 +1,24 @@
+name: Hosted dual and triple endpoint guest qualification
+on:
+  pull_request:
+    paths: ['src/**','Cargo.toml','Cargo.lock','tests/hosted*stdio*v1.sh','tests/fixtures/stdio-dual-endpoint-v1/**','.github/workflows/hosted-dual-endpoint-stdio.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          cargo build --locked --release --bin orescranelift
+          test -c /dev/full
+          bash tests/hosted-static-stdio-v1.sh target/release/orescranelift
+          bash tests/hosted-dual-endpoint-stdio-v1.sh target/release/orescranelift g++
+          bash tests/hosted-triple-endpoint-stdio-v1.sh target/release/orescranelift g++
+          bash tests/hosted-triple-endpoint-stdio-v1.sh target/release/orescranelift clang++

@@ -1,0 +1,30 @@
+name: Q31 two-limb mathematical contract (host only)
+on:
+  pull_request:
+    paths: ['formal/q31-limb-contract.smt2','.github/workflows/q31-limb-contract.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Replay pinned Q31 mathematical obligations
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/q31-limb-contract.smt2)" = e889f5c9734b8d0ca80c8a44b3a22601d17ea937
+          sudo apt-get update -qq
+          sudo apt-get install -y z3
+          z3 --version
+          observed="$(timeout 45s z3 -smt2 formal/q31-limb-contract.smt2)"
+          printf '%s\n' "$observed"
+          expected="$(printf '%s\n' sat unsat sat sat sat unsat unsat unsat unsat unsat unsat sat sat sat sat unsat unsat unsat unsat sat sat sat)"
+          test "$observed" = "$expected"
+          echo 'Q31_LIMB_MATH_ONLY_PASS properties=11 controls=11'

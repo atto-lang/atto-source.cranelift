@@ -1,0 +1,40 @@
+; Abstract owner append with 64-bit row/generation arithmetic.
+; Payloads modeled as two byte cells, not a proof of Rust or native lowering.
+(set-logic QF_AUFBV)
+(declare-const cap (_ BitVec 64))
+(declare-const len (_ BitVec 64))
+(declare-const gen (_ BitVec 64))
+(declare-const expected-gen (_ BitVec 64))
+(declare-const expected-row (_ BitVec 64))
+(declare-const payload-ok Bool)
+(declare-const data (Array (_ BitVec 64) (_ BitVec 8)))
+(declare-const a (_ BitVec 8))
+(declare-const b (_ BitVec 8))
+(declare-const i (_ BitVec 64))
+(define-fun one () (_ BitVec 64) (_ bv1 64))
+(define-fun max () (_ BitVec 64) (_ bv18446744073709551615 64))
+(assert (and (bvugt cap (_ bv0 64)) (bvule cap (_ bv8388608 64)) (bvule len cap) (bvugt gen (_ bv0 64))))
+(define-fun admitted () Bool (and (= gen expected-gen) (= len expected-row) (bvult len cap) (distinct gen max) payload-ok))
+(define-fun next-len () (_ BitVec 64) (ite admitted (bvadd len one) len))
+(define-fun next-gen () (_ BitVec 64) (ite admitted (bvadd gen one) gen))
+; Two nonoverlapping SoA byte columns with fixed capacity.
+(define-fun next-data () (Array (_ BitVec 64) (_ BitVec 8))
+  (ite admitted (store (store data len a) (bvadd cap len) b) data))
+(push)(assert (bvugt next-len cap))(check-sat)(pop)
+(push)(assert (bvult next-gen gen))(check-sat)(pop)
+(push)(assert (not admitted))(assert (or (distinct next-len len) (distinct next-gen gen) (distinct next-data data)))(check-sat)(pop)
+(push)(assert admitted)(assert (or (distinct (select next-data len) a) (distinct (select next-data (bvadd cap len)) b)))(check-sat)(pop)
+(push)(assert admitted)(assert (or (bvult i len) (and (bvuge i cap) (bvult i (bvadd cap len)))))(assert (distinct (select next-data i) (select data i)))(check-sat)(pop)
+(push)(assert admitted)(assert (bvuge len next-len))(check-sat)(pop)
+; Controls: stale generation, full capacity, first-field partial write on bad payload.
+(push)(assert (distinct gen expected-gen))(assert (= expected-row len))(assert (bvult len cap))(assert (distinct gen max))(assert payload-ok)(check-sat)(pop)
+(push)(assert (= len cap))(assert (= gen expected-gen))(assert (= expected-row len))(assert payload-ok)(assert (distinct gen max))(check-sat)(pop)
+(push)(assert (not payload-ok))(assert (bvult len cap))(assert (distinct (select (store data len a) len) (select data len)))(check-sat)(pop)
+
+; Explicit rejection obligations, rather than mere satisfiable boundary states.
+(push)(assert (distinct gen expected-gen))(assert admitted)(check-sat)(pop)
+(push)(assert (distinct len expected-row))(assert admitted)(check-sat)(pop)
+(push)(assert (= gen max))(assert admitted)(check-sat)(pop)
+(push)(assert (not payload-ok))(assert admitted)(check-sat)(pop)
+; Positive control: a fully matching, nonexhausted transaction exists.
+(push)(assert admitted)(check-sat)(pop)

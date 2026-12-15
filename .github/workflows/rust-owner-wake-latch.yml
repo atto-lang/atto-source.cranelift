@@ -1,0 +1,28 @@
+name: Rust owner wake latch host qualification
+on:
+  pull_request:
+    paths:
+      - 'src/owner_wake_latch.rs'
+      - '.github/workflows/rust-owner-wake-latch.yml'
+permissions:
+  contents: read
+jobs:
+  wake:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Exact-head standalone Rust tests
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          rustc --version
+          rustc --edition=2021 -D warnings --test src/owner_wake_latch.rs -o /tmp/atto-wake-debug
+          timeout 40 /tmp/atto-wake-debug
+          rustc --edition=2021 -D warnings -O --test src/owner_wake_latch.rs -o /tmp/atto-wake-release
+          timeout 40 /tmp/atto-wake-release

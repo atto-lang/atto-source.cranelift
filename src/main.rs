@@ -1,7 +1,11 @@
+#[cfg(not(target_arch = "wasm32"))]
+pub mod left_right_metadata;
 // Host-only STOP ledger; no guest supervisor lowering.
 #[allow(dead_code)]
 mod actor_isolation_access_v1;
 mod backend;
+mod callable_metadata_plan_v1;
+mod closed_metadata_scalar_v1;
 mod counted_static_ready;
 pub mod critical_gate;
 mod frontend;
@@ -13,7 +17,6 @@ mod sequence_native;
 mod functional_pipelines;
 mod index_declarations_v1;
 mod index_scalar_cfg;
-mod isolate;
 pub mod layout;
 mod linked_native;
 mod module_link;
@@ -35,6 +38,7 @@ mod supervisor_stop;
 pub mod proxy_mailbox_ticket_v1;
 pub mod proxy_receipt_gate_v1;
 pub mod uhl1;
+use orescranelift::isolate;
 use std::io::{Read, Write};
 
 // Resolve source paths through openat directory descriptors with O_NOFOLLOW at
@@ -220,7 +224,7 @@ fn run() -> Result<(), String> {
     let mut argv = std::env::args_os();
     let _ = argv.next();
     let mode = argv.next().ok_or(
-        "usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-object-i32|emit-object-static-i32|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-contextual-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object|emit-sequence-object|emit-sequence-heap32-object-v1 <file.atto|file.ores> [i64 args...] or hotload-capabilities",
+        "usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-object-i32|emit-object-static-i32|emit-object-static-i32-scale|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-contextual-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object|emit-sequence-object|emit-sequence-heap32-object-v1 <file.atto|file.ores> [i64 args...] or hotload-capabilities",
     )?.into_string().map_err(|_| "invalid command mode encoding")?;
     if mode == "--venv-compiler-facts-v1" {
         if argv.next().is_some() {
@@ -279,7 +283,10 @@ fn run() -> Result<(), String> {
         return std::io::stdout().lock().write_all(&object).map_err(|e|e.to_string());
     }
     // Explicit trusted-host adapter. No file discovery, JIT or implicit imports.
-    if mode == "emit-namespace-provider-object" || mode == "emit-qualified-provider-object-v1" || mode == "emit-portable-provider-object-v1" {
+    if mode == "emit-namespace-provider-object"
+        || mode == "emit-qualified-provider-object-v1"
+        || mode == "emit-portable-provider-object-v1"
+    {
         let identity = if mode != "emit-namespace-provider-object" {
             let package = argv
                 .next()
@@ -333,9 +340,13 @@ fn run() -> Result<(), String> {
         }
         let source = std::str::from_utf8(&bytes).map_err(|_| "invalid UTF-8")?;
         let object = match identity {
-            Some((package, version)) if mode=="emit-portable-provider-object-v1" => {
-                if arity!=0{return Err("E_NAMESPACE_ARITY: portable profile requires zero arguments".into());}
-                namespace_provider::compile_portable(source,&package,&version,&namespace,&symbol)?
+            Some((package, version)) if mode == "emit-portable-provider-object-v1" => {
+                if arity != 0 {
+                    return Err("E_NAMESPACE_ARITY: portable v1 requires zero arguments".into());
+                }
+                namespace_provider::compile_portable(
+                    source, &package, &version, &namespace, &symbol,
+                )?
             }
             Some((package, version)) => namespace_provider::compile_qualified(
                 source, &package, &version, &namespace, &symbol, arity,
@@ -377,6 +388,25 @@ fn run() -> Result<(), String> {
             .write_all(&object)
             .map_err(|e| e.to_string());
     }
+    // Explicit closed metadata profile. No general parser or JIT fallback.
+    if mode == "emit-metadata-scalar-object-v1" {
+        let path = std::path::PathBuf::from(argv.next().ok_or("E_METADATA_CLOSED")?);
+        if argv.next().is_some() || path.extension().and_then(|s| s.to_str()) != Some("atto") {
+            return Err("E_METADATA_CLOSED".into());
+        }
+        let mut bytes = Vec::new();
+        open_source_file(&path)?
+            .take(4097)
+            .read_to_end(&mut bytes)
+            .map_err(|e| e.to_string())?;
+        let text = std::str::from_utf8(&bytes).map_err(|_| "E_METADATA_CLOSED")?;
+        let functions = closed_metadata_scalar_v1::parse(text)?;
+        let object = linked_native::emit_metadata_closed_object(&functions)?;
+        return std::io::stdout()
+            .lock()
+            .write_all(&object)
+            .map_err(|e| e.to_string());
+    }
     // AOT may never silently fall back to the in-process stage-0 JIT.
     if mode == "aot" || mode == "full-aot" {
         return Err("full AOT executable linking is not implemented by the Cranelift scalar backend; refusing JIT fallback".into());
@@ -392,6 +422,7 @@ fn run() -> Result<(), String> {
             | "emit-object-u64"
             | "emit-object-i32"
             | "emit-object-static-i32"
+            | "emit-object-static-i32-scale"
             | "emit-object-strict"
             | "emit-attached-struct-object"
             | "emit-contextual-object"
@@ -402,7 +433,7 @@ fn run() -> Result<(), String> {
             | "emit-sequence-heap32-object-v1"
             | "emit-growing-array-host-backed-v1"
     ) {
-        return Err("usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-object-i32|emit-object-static-i32|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-contextual-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object|emit-sequence-object|emit-sequence-heap32-object-v1 <file.atto|file.ores> [i64 args...] or hotload-capabilities".into());
+        return Err("usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-object-i32|emit-object-static-i32|emit-object-static-i32-scale|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-contextual-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object|emit-sequence-object|emit-sequence-heap32-object-v1 <file.atto|file.ores> [i64 args...] or hotload-capabilities".into());
     }
     let path = std::path::PathBuf::from(argv.next().ok_or("missing source file")?);
     // The stage-0 JIT ABI takes at most four i64 arguments. Reject surplus
@@ -417,6 +448,7 @@ fn run() -> Result<(), String> {
             | "emit-object-u64"
             | "emit-object-i32"
             | "emit-object-static-i32"
+            | "emit-object-static-i32-scale"
             | "emit-object-strict"
             | "emit-attached-struct-object"
             | "emit-contextual-object"
@@ -531,11 +563,21 @@ fn run() -> Result<(), String> {
             .write_all(&object)
             .map_err(|e| e.to_string());
     }
-    if matches!(mode.as_str(), "emit-object-i32" | "emit-object-static-i32") {
+    if matches!(
+        mode.as_str(),
+        "emit-object-i32" | "emit-object-static-i32" | "emit-object-static-i32-scale"
+    ) {
         if path.extension().and_then(|ext| ext.to_str()) != Some("atto") {
             return Err("E_CHECKED_I32_SOURCE: expected .atto".into());
         }
-        let object = guarded_i32::emit(source, mode == "emit-object-static-i32")?;
+        if mode == "emit-object-static-i32-scale" && !values.is_empty() {
+            return Err("E_CHECKED_I32_SOURCE: expected no runtime arguments".into());
+        }
+        let object = if mode == "emit-object-static-i32-scale" {
+            guarded_i32::emit_scale(source)?
+        } else {
+            guarded_i32::emit(source, mode == "emit-object-static-i32")?
+        };
         return std::io::stdout()
             .lock()
             .write_all(&object)
@@ -581,6 +623,18 @@ fn run() -> Result<(), String> {
             .lock()
             .write_all(&object)
             .map_err(|e| e.to_string());
+    }
+    if path.extension().and_then(|ext| ext.to_str()) == Some("atto")
+        && let Some(functions) = functional_pipelines::parse_cli_overflow_linked_native(source)?
+    {
+        if mode == "emit-object" {
+            let object = linked_native::emit_closed_object(&functions)?;
+            return std::io::stdout()
+                .lock()
+                .write_all(&object)
+                .map_err(|e| e.to_string());
+        }
+        return run_linked_native(&mode, &values, &functions);
     }
     // This is a closed, validated scalar graph, not the imported-module
     // cache/JIT lane. The entire object is built before any bytes are written.
@@ -645,16 +699,25 @@ fn run() -> Result<(), String> {
                 && !source.contains("<|")
                 && !source.contains(": int ->")
                 && (functions.len() > 1
-                    || functional_pipelines::requires_named_boolean_lowering(&functions))))
+                    || functional_pipelines::requires_named_boolean_lowering(&functions)
+                    // Keep the ordinary standalone scalar ABI and depth contract.
+                    // The alternate typed lane is needed only for forms outside
+                    // that grammar, not for a standalone depth-budget denial.
+                    || (functions.first().is_some_and(|f| f.params.is_empty())
+                        && functional_pipelines::requires_named_integer_intrinsic_lowering(
+                            &functions,
+                        )
+                        && frontend::parse(source)
+                            .is_err_and(|error| error != "expression depth budget exceeded"))
+                    || functional_pipelines::requires_closed_conditional_lowering(&functions))))
     {
         // Closed standalone graphs may use the same fully validated object
         // emitter as conditional-return graphs. Imported graphs remain separate.
         if mode == "emit-object" {
-            // Preserve the source-level tuple/named actual admission boundary.
-            if source_tuple_or_named && functional_pipelines::requires_tuple_lowering(&functions) {
-                return Err(
-                    "E_LINK_MODE_UNSUPPORTED: tuple/named actual AOT is not qualified".into(),
-                );
+            // Named scalar calls share the checked binder/emitter with JIT.
+            // Retain the existing source tuple/pattern AOT boundary.
+            if source_tuple_or_named && functional_pipelines::contains_tuple_for_aot(&functions) {
+                return Err("E_LINK_MODE_UNSUPPORTED: tuple AOT is not qualified".into());
             }
             let object = linked_native::emit_closed_object(&functions)?;
             return std::io::stdout()
@@ -791,29 +854,165 @@ fn run() -> Result<(), String> {
     }
     Ok(())
 }
-// Explicit internal one-entry host-native object session. No persistent
-// cache, external package linkage, or JIT fallback.
-#[cfg(test)]
-#[derive(Default)]
-struct IncrementalObjectSession {
-    prior: Option<(String, Vec<u8>)>,
+// Explicit opt-in host-native one-entry object session. No persistent cache,
+// external package linkage, or JIT fallback. No guest API.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ObjectObservationMetadata {
+    pub generation: u64,
+    pub compiled: u64,
+    pub reused: u64,
+    pub retained: u64,
+    pub partitions: u64,
 }
-#[cfg(test)]
-impl IncrementalObjectSession {
-    fn build(&mut self, source: &str, cold: bool) -> Result<(Vec<u8>, bool), String> {
-        if !cold
-            && let Some((old, bytes)) = &self.prior
-            && old == source
-        {
-            return Ok((bytes.clone(), true));
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone)]
+pub struct ObjectObservation(std::sync::Arc<left_right_metadata::Store<3>>);
+#[cfg(not(target_arch = "wasm32"))]
+impl ObjectObservation {
+    pub fn read(&self, slot: usize) -> Option<ObjectObservationMetadata> {
+        if slot >= 2 { return None; }
+        let s = self.0.read(slot)?;
+        Some(ObjectObservationMetadata {
+            generation:s.revision(), compiled:s.lookup(1).unwrap_or(0),
+            reused:s.lookup(2).unwrap_or(0), retained:s.lookup(3).unwrap_or(0),
+            partitions:s.lookup(4).unwrap_or(0),
+        })
+    }
+    fn prepare(&self) -> Result<left_right_metadata::Snapshot,String> {
+        use left_right_metadata::Step;
+        if !matches!(self.0.step(),Step::Idle|Step::Repaired) {
+            return Err("E_INCREMENTAL_OBJECT: observation repair pending".into());
         }
-        let parsed = frontend::parse(source)?;
-        let bytes = backend::emit_object(&parsed)?;
-        self.prior = Some((source.to_owned(), bytes.clone()));
-        Ok((bytes, false))
+        let token=self.0.read(2).ok_or("E_INCREMENTAL_OBJECT: observation ticket exhausted")?;
+        if token.revision()==u64::MAX {
+            return Err("E_INCREMENTAL_OBJECT: observation revision exhausted".into());
+        }
+        Ok(token)
     }
 }
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+pub struct IncrementalObjectSession {
+    prior: Option<(String, Vec<u8>)>,
+    observation: Option<ObjectObservation>,
+}
+#[cfg(not(target_arch = "wasm32"))]
+impl IncrementalObjectSession {
+    pub fn observed() -> (Self,ObjectObservation) {
+        let reader=ObjectObservation(std::sync::Arc::new(left_right_metadata::Store::new(0,[(0,0);4]).expect("valid initial table")));
+        (Self{observation:Some(reader.clone()),..Self::default()},reader)
+    }
+    pub fn build(&mut self, source: &str, cold: bool) -> Result<(Vec<u8>, bool), String> {
+        self.build_checked(source,cold,|_|Ok(()))
+    }
+    /// Trusted host validation, including on warm hits, before cache/receipt
+    /// commit. A rejected candidate changes neither.
+    pub fn build_checked(&mut self, source:&str, cold:bool,
+        validate:impl FnOnce(&[u8])->Result<(),String>) -> Result<(Vec<u8>,bool),String> {
+        let token=self.observation.as_ref().map(ObjectObservation::prepare).transpose()?;
+        let cached=self.prior.as_ref().filter(|(old,_)|!cold&&old==source);
+        let hit=cached.is_some();
+        let bytes=if let Some((_,bytes))=cached {bytes.clone()} else {
+            backend::emit_object(&frontend::parse(source)?)?
+        };
+        validate(&bytes)?;
+        const BUDGET:usize=16*1024*1024;
+        let retained=source.len().saturating_add(bytes.len())<=BUDGET;
+        if !hit {
+            self.prior=if retained {Some((source.to_owned(),bytes.clone()))} else {None};
+        }
+        if let (Some(reader),Some(token))=(&self.observation,token) {
+            let table=[(1,u64::from(!hit)),(2,u64::from(hit)),(3,u64::from(retained)),(4,1)];
+            assert_eq!(reader.0.publish(&token,table),left_right_metadata::Publish::Published);
+        }
+        Ok((bytes,hit))
+    }
+}
+// Portable check-only profile; no generated artifacts or legacy error-text parsing.
+fn portable_jsonl(args: &[std::ffi::OsString]) -> i32 {
+    fn failure(code: &str, phase: &str, message: &str) -> i32 {
+        eprintln!(
+            "{{\"schemaVersion\":1,\"code\":\"{code}\",\"severity\":\"error\",\"phase\":\"{phase}\",\"message\":\"{message}\",\"subject\":null,\"primary\":null,\"related\":[],\"fixes\":[]}}"
+        );
+        2
+    }
+    let unsupported = || {
+        failure(
+            "ATTO-E-CAPABILITY-UNSUPPORTED",
+            "capability",
+            "Portable diagnostic mapping unavailable in this closed scalar profile.",
+        )
+    };
+    let io = || failure("ATTO-E-IO", "io", "Source input unavailable.");
+    if args.len() != 3 || args[1] != "--check" {
+        return unsupported();
+    }
+    let path = std::path::Path::new(&args[2]);
+    let Some(file) = path.file_name().and_then(|s| s.to_str()) else {
+        return io();
+    };
+    let Some(stem) = file.strip_suffix(".atto") else {
+        return io();
+    };
+    let mut b = stem.bytes();
+    if stem.len() > 128
+        || !b
+            .next()
+            .is_some_and(|x| x.is_ascii_alphabetic() || x == b'_')
+        || !b.all(|x| x.is_ascii_alphanumeric() || x == b'_')
+    {
+        return io();
+    }
+    let Ok(input) = open_source_file(path) else {
+        return io();
+    };
+    let mut source = String::new();
+    if input
+        .take(1024 * 1024 + 1)
+        .read_to_string(&mut source)
+        .is_err()
+        || source.len() > 1024 * 1024
+        || source.starts_with('\u{feff}')
+        || source.contains('\0')
+    {
+        return io();
+    }
+    match frontend::portable_check(&source) {
+        frontend::PortableCheck::Accepted(program) => match backend::emit_object(&program) {
+            Ok(_) => 0,
+            Err(_) => unsupported(),
+        },
+        frontend::PortableCheck::Unsupported => unsupported(),
+        frontend::PortableCheck::Unresolved { subject, start } => {
+            let end = start + subject.len();
+            eprintln!(
+                "{{\"schemaVersion\":1,\"code\":\"ATTO-E-NAME-UNRESOLVED\",\"severity\":\"error\",\"phase\":\"resolve\",\"message\":\"Cannot resolve name '{subject}'.\",\"subject\":\"{subject}\",\"primary\":{{\"file\":\"{file}\",\"startByte\":{start},\"endByte\":{end}}},\"related\":[],\"fixes\":[]}}"
+            );
+            1
+        }
+    }
+}
+
 fn main() {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args
+        .first()
+        .is_some_and(|a| a == "--diagnostic-format=jsonl")
+    {
+        std::process::exit(portable_jsonl(&args));
+    }
+    // The launcher requests a check-only operation with the default runtime
+    // policy. Reuse the existing bounded portable checker, not JIT execution.
+    if args.first().is_some_and(|a| a == "--permission-check=runtime") {
+        if args.len() != 3 || args[1] != "--check" || args[2].to_string_lossy().starts_with('-') {
+            eprintln!("E_ARGS: check transport requires exactly one .atto source");
+            std::process::exit(2);
+        }
+        let mut portable_args = args;
+        portable_args[0] = "--diagnostic-format=jsonl".into();
+        std::process::exit(portable_jsonl(&portable_args));
+    }
     if let Err(e) = run() {
         eprintln!("orescranelift: {e}");
         std::process::exit(1);
@@ -823,6 +1022,39 @@ fn main() {
 #[cfg(test)]
 mod incremental_object_tests {
     use super::*;
+    #[test]
+    fn observed_object_validation_rollback() {
+        let a="pub fnc main(): int { return 41+1; }";
+        let b="pub fnc main(): int { return 41+2; }";
+        let (mut session,reader)=IncrementalObjectSession::observed();
+        let zero=ObjectObservationMetadata{generation:0,compiled:0,reused:0,retained:0,partitions:0};
+        assert_eq!(reader.read(0),Some(zero)); assert!(reader.read(2).is_none());
+        let (first,hit)=session.build_checked(a,false,|bytes|{
+            assert!(!bytes.is_empty());
+            let other=reader.clone();
+            std::thread::spawn(move||assert_eq!(other.read(1),Some(zero))).join().unwrap();
+            Ok(())
+        }).unwrap();
+        assert!(!hit);
+        let committed=ObjectObservationMetadata{generation:1,compiled:1,reused:0,retained:1,partitions:1};
+        assert_eq!(reader.read(0),Some(committed));
+        assert_eq!(session.build_checked(b,false,|bytes|{
+            assert_ne!(bytes,first.as_slice()); assert_eq!(reader.read(1),Some(committed));
+            Err("validation refused".into())
+        }).unwrap_err(),"validation refused");
+        assert!(session.build("invalid source",false).is_err());
+        assert_eq!(reader.read(0),Some(committed));
+        assert_eq!(session.build_checked(a,false,|_|Err("warm refused".into())).unwrap_err(),"warm refused");
+        assert_eq!(reader.read(0),Some(committed));
+        assert_eq!(session.build(a,false).unwrap(),(first,true));
+        assert_eq!(reader.read(0),Some(ObjectObservationMetadata{generation:2,compiled:0,reused:1,retained:1,partitions:1}));
+        let (edit,hit)=session.build(b,false).unwrap();assert!(!hit);
+        assert_eq!(edit,backend::emit_object(&frontend::parse(b).unwrap()).unwrap());
+        let last=ObjectObservationMetadata{generation:3,compiled:1,reused:0,retained:1,partitions:1};
+        drop(session);
+        assert_eq!(reader.read(1),Some(last));
+        println!("CRANELIFT_OBSERVATION_PASS");
+    }
     #[test]
     fn exact_native_object_reuse() {
         let a = "pub fnc main(): int { return 41+1; }";
