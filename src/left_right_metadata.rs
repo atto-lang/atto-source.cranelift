@@ -277,3 +277,125 @@ mod admission_tests {
         println!("READ_ADMISSION_HELPER_PASS publications=10000");
     }
 }
+
+#[cfg(test)]
+mod multiwriter_tests {
+    use super::*;
+    use std::sync::Barrier;
+    use std::thread;
+
+    fn value(counts: [u64; 3], generation: u64) -> Table {
+        [(1, counts[0]), (2, counts[1]), (3, counts[2]), (4, !generation)]
+    }
+    fn verify(snapshot: &Snapshot) {
+        let t = snapshot.table();
+        assert_eq!(t[0].1 + t[1].1 + t[2].1, snapshot.revision());
+        assert_eq!(t[3].1, !snapshot.revision());
+        assert!(valid(&t));
+    }
+    #[test]
+    fn competing_writers_with_reader_and_helper() {
+        const ROUNDS: u64 = 5000;
+        let store = Store::<4>::new(0, value([0; 3], 0)).unwrap();
+        let first = Barrier::new(3);
+        let start = Barrier::new(5);
+        let done = AtomicUsize::new(0);
+        let stale = AtomicUsize::new(0);
+        let reads = AtomicUsize::new(0);
+        thread::scope(|scope| {
+            for id in 0..3 {
+                let (s, first, start, done, stale) = (&store, &first, &start, &done, &stale);
+                scope.spawn(move || {
+                    start.wait();
+                    let mut token = s.read(id).unwrap();
+                    assert_eq!(token.revision(), 0);
+                    first.wait();
+                    for _ in 0..ROUNDS {
+                        loop {
+                            verify(&token);
+                            let mut table = token.table();
+                            table[id].1 += 1;
+                            table[3].1 = !(token.revision() + 1);
+                            match s.publish(&token, table) {
+                                Publish::Published => break,
+                                Publish::Stale => {
+                                    stale.fetch_add(1, SeqCst);
+                                    token = s.read(id).unwrap();
+                                }
+                                Publish::Busy | Publish::RepairPending => {
+                                    s.step_budgeted(1);
+                                    thread::yield_now();
+                                }
+                                e => panic!("unexpected publication outcome: {:?}", e),
+                            }
+                        }
+                        token = s.read(id).unwrap();
+                    }
+                    done.fetch_add(1, SeqCst);
+                });
+            }
+            scope.spawn(|| {
+                start.wait();
+                let mut last = 0;
+                loop {
+                    let token = store.read(3).unwrap();
+                    verify(&token);
+                    assert!(token.revision() >= last);
+                    last = token.revision();
+                    reads.fetch_add(1, SeqCst);
+                    if done.load(SeqCst) == 3 { break; }
+                }
+            });
+            scope.spawn(|| {
+                start.wait();
+                while done.load(SeqCst) != 3 {
+                    store.step_budgeted(1);
+                    thread::yield_now();
+                }
+            });
+        });
+        let end = store.read(0).unwrap();
+        assert_eq!(end.revision(), 3 * ROUNDS);
+        assert_eq!(end.table(), value([ROUNDS; 3], 3 * ROUNDS));
+        assert!(stale.load(SeqCst) >= 2);
+        assert!(reads.load(SeqCst) > 0);
+        assert!(matches!(store.step(), Step::Idle | Step::Repaired));
+        println!("RUST_MULTIWRITER_PASS publications={}", 3 * ROUNDS);
+    }
+
+    #[test]
+    fn two_writers_at_terminal_revision() {
+        let s = Store::<2>::new(u64::MAX - 1, value([0; 3], 0)).unwrap();
+        let token = s.read(0).unwrap();
+        let start = Barrier::new(2);
+        let wins = AtomicUsize::new(0);
+        let losses = AtomicUsize::new(0);
+        thread::scope(|scope| {
+            for id in 0..2 {
+                let (s, token, start, wins, losses) = (&s, &token, &start, &wins, &losses);
+                scope.spawn(move || {
+                    let mut table = token.table();
+                    table[id].1 = 1;
+                    start.wait();
+                    loop {
+                        match s.publish(token, table) {
+                            Publish::Published => { wins.fetch_add(1, SeqCst); break; }
+                            Publish::Stale => { losses.fetch_add(1, SeqCst); break; }
+                            Publish::Busy => thread::yield_now(),
+                            e => panic!("unexpected terminal outcome: {:?}", e),
+                        }
+                    }
+                });
+            }
+        });
+        assert_eq!(wins.load(SeqCst), 1);
+        assert_eq!(losses.load(SeqCst), 1);
+        let last = s.read(1).unwrap();
+        assert_eq!(last.revision(), u64::MAX);
+        assert_eq!(last.table()[0].1 + last.table()[1].1, 1);
+        assert_eq!(s.publish(&last, token.table()), Publish::Exhausted);
+        assert_eq!(s.step(), Step::Repaired);
+        assert_eq!(s.publish(&last, token.table()), Publish::Exhausted);
+        assert_eq!(s.read(0).unwrap().table(), last.table());
+    }
+}

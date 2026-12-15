@@ -676,6 +676,12 @@ impl<'a> Parser<'a> {
                     "STATE_INJECTION_UNSUPPORTED: @{name} requires owned state, typed borrow checking and lifecycle lowering"
                 ));
             }
+            // Only declaration boundaries may tokenize the ordinary sigil.
+            // The parser must still authenticate the entire scalar binding.
+            if matches!(self.current, Token::Punct(b'{' | b';') | Token::Word("int")) {
+                self.current = Token::Punct(b'@');
+                return Ok(());
+            }
             return Err(format!(
                 "ANNOTATION_UNSUPPORTED: @{name} requires typed annotation lowering"
             ));
@@ -3331,18 +3337,20 @@ impl<'a> Parser<'a> {
             if self.missing_primitive_initializer() {
                 return Err("E_MISSING_INITIALIZER: explicit initializer required".into());
             }
+            let typed_sigil = self.current == Token::Word("int") && self.next_significant_is(b'@');
+            let sigil = typed_sigil || self.current == Token::Punct(b'@');
             let mut kind = match self.current {
-                Token::Word("const") => "const",
+                Token::Word("const") | Token::Punct(b'@') => "const",
                 Token::Word("int") => "int",
                 Token::Word("val") => "val",
                 _ => break,
             };
-            if kind == "const" && self.next_significant_word_is("Pair") {
+            if !sigil && kind == "const" && self.next_significant_word_is("Pair") {
                 self.next()?;
                 self.typed_local_pair_alias()?;
                 continue;
             }
-            if kind == "const"
+            if !sigil && kind == "const"
                 && (self.next_significant_word_is("Record")
                     || self.next_significant_word_is("Tuple")
                     || self.next_significant_word_is("struct"))
@@ -3353,18 +3361,19 @@ impl<'a> Parser<'a> {
                 continue;
             }
             self.next()?;
+            if typed_sigil {
+                self.expect(Token::Punct(b'@'))?;
+            }
             if self.current == Token::Word("mut") {
-                if kind != "const" {
-                    return Err(
-                        "E_MUT_BACKEND_UNSUPPORTED: duplicate or unsupported scalar qualifier"
-                            .into(),
-                    );
+                if kind == "val" {
+                    eprintln!("warning[redundant_mut] byte={}: 'val' already implies mutable contents", self.pos - 3);
+                } else if kind != "const" && !typed_sigil {
+                    return Err("E_MUT_BACKEND_UNSUPPORTED: duplicate or unsupported scalar qualifier".into());
                 }
                 self.next()?;
-                // Scalar const mut is the same fixed binding as val.
                 kind = "val";
             }
-            let mut typed = kind == "int" || self.take(Token::Word("int"))?;
+            let mut typed = typed_sigil || kind == "int" || self.take(Token::Word("int"))?;
             let name = self.name()?;
             if matches!(name.as_str(), "sync" | "task" | "yield") {
                 return Err("E_PIPE_NAME: reserved authority/scheduler binding".into());
@@ -3378,7 +3387,7 @@ impl<'a> Parser<'a> {
             {
                 return Err("invalid, reserved or duplicate local identifier".into());
             }
-            if kind == "const" && !typed && self.take_pair_separator()? {
+            if !sigil && kind == "const" && !typed && self.take_pair_separator()? {
                 // Same lexical spelling supplies the literal key, not a lookup.
                 self.local_pair_payload(name.clone(), name, false)?;
                 continue;
@@ -3391,7 +3400,7 @@ impl<'a> Parser<'a> {
                 return Err("local binding count exceeds 64".into());
             }
             self.expect(Token::Punct(b'='))?;
-            if kind == "const"
+            if !sigil && kind == "const"
                 && !typed
                 && matches!(self.current, Token::Word(_) | Token::Quoted(_))
                 && self.pair_separator_ahead()
@@ -3403,7 +3412,7 @@ impl<'a> Parser<'a> {
                 self.local_pair_payload(name, key, false)?;
                 continue;
             }
-            if kind == "const" && !typed && self.stored_pair_factory_ahead() {
+            if !sigil && kind == "const" && !typed && self.stored_pair_factory_ahead() {
                 self.expect(Token::Word("Pair"))?;
                 self.expect(Token::Punct(b'.'))?;
                 self.expect(Token::Word("of"))?;
@@ -3422,7 +3431,7 @@ impl<'a> Parser<'a> {
             // Only a complete empty literal in an untyped const binding
             // defaults to Tuple. Existing grouped scalar expressions, typed
             // scalar locals and other aggregate syntax keep their paths.
-            if kind == "const"
+            if !sigil && kind == "const"
                 && !typed
                 && self.current == Token::Punct(b'(')
                 && self.next_significant_word_is(")")
@@ -3439,7 +3448,7 @@ impl<'a> Parser<'a> {
                 );
                 continue;
             }
-            if kind == "const" && !typed && self.record_literal_ahead()? {
+            if !sigil && kind == "const" && !typed && self.record_literal_ahead()? {
                 Self::validate_aggregate_name(&name)?;
                 self.finish_named_aggregate("Record", name, None, false)?;
                 continue;
@@ -7976,6 +7985,24 @@ pub(crate) fn portable_check(text: &str) -> PortableCheck<'_> {
                 return Unsupported;
             }
             Unresolved { subject, start }
+        }
+    }
+}
+
+#[cfg(test)]
+mod local_sigil_v2_tests {
+    use super::*;
+    #[test]
+    fn aliases_are_fixed_and_scalar_only() {
+        for d in ["@x=42;", "@ x:int=42;", "@ int x=42;", "int @x=42;",
+                  "@mut x=42;", "@ mut x:int=42;", "int @ mut x=42;", "val mut x=42;"] {
+            assert!(parse(&format!("pub fnc main():int{{{d}return x;}}")).is_ok(), "{d}");
+        }
+        for d in ["@x=1;set x<-42;return x;", "val mut x=1;set x<-42;return x;",
+                  "int @ int x=42;return x;", "@ x=42;return @x;",
+                  "@ x=1;@ x=42;return x;", "val mut mut=42;return mut;",
+                  "@Inject x=42;return x;"] {
+            assert!(parse(&format!("pub fnc main():int{{{d}}}")).is_err(), "{d}");
         }
     }
 }
