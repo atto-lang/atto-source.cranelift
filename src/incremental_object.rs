@@ -244,4 +244,57 @@ mod tests {
         execute(&changed.bytes, 43);
         assert_eq!(changed.bytes, s.build(B, true).unwrap().bytes);
     }
+
+    #[test]
+    fn actual_object_history_matches_clean_compiler() {
+        // Same 512 three-step history shape as LLVM's IR-session census,
+        // plus semantic formatting equivalence. The oracle is an independent
+        // one-entry source-index model, not the cached Program comparison.
+        const BAD: &str = "pub fnc main(): int { return missing; }";
+        let sources = [A, B, FORMAT, BAD];
+        let fresh: Vec<_> = sources.iter()
+            .map(|src| frontend::parse(src).and_then(|p| backend::emit_object(&p)))
+            .collect();
+        assert!(fresh[0].is_ok() && fresh[1].is_ok() && fresh[2].is_ok() && fresh[3].is_err());
+        assert_eq!(fresh[0], fresh[2]);
+        for (index, expected) in [(0, 42), (1, 43), (2, 42)] {
+            execute(fresh[index].as_ref().unwrap(), expected);
+        }
+        for semantic in [false, true] {
+            let classes = if semantic { [0, 1, 0, 3] } else { [0, 1, 2, 3] };
+            let (mut steps, mut hits, mut rejected) = (0, 0, 0);
+            for mut sequence in 0..512 {
+                let mut session = if semantic { ObjectSession::semantic() } else { ObjectSession::default() };
+                let mut prior = None;
+                for _ in 0..3 {
+                    let request = sequence % 8;
+                    sequence /= 8;
+                    let index = request / 2;
+                    let cold = request % 2 == 1;
+                    let before = session.retained_bytes();
+                    let result = session.build(sources[index], cold);
+                    match &fresh[index] {
+                        Ok(expected) => {
+                            let build = result.unwrap();
+                            assert_eq!(&build.bytes, expected);
+                            assert_eq!(build.reused, !cold && prior == Some(classes[index]));
+                            assert!(build.retained);
+                            assert!(session.retained_bytes() <= MAX_BYTES);
+                            hits += usize::from(build.reused);
+                            prior = Some(classes[index]);
+                        }
+                        Err(expected) => {
+                            assert_eq!(&result.unwrap_err(), expected);
+                            assert_eq!(session.retained_bytes(), before);
+                            rejected += 1;
+                        }
+                    }
+                    steps += 1;
+                }
+            }
+            assert_eq!((steps, rejected), (1536, 384));
+            assert!(hits > 0);
+            println!("CLIF_OBJECT_HISTORY_PASS semantic={semantic} histories=512 steps={steps} hits={hits} rejected={rejected}");
+        }
+    }
 }
