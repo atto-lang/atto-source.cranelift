@@ -74,3 +74,6 @@ fn full_preparation_permutations_and_substitution(){
 
 #[cfg(test)]
 mod signed_prepare;
+
+#[cfg(test)]
+mod voter;
