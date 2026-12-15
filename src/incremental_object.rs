@@ -59,6 +59,13 @@ impl ObjectSession {
         }
     }
 
+    pub(crate) fn semantic_with_byte_budget(budget: usize) -> Result<Self, String> {
+        Ok(Self {
+            semantic: true,
+            ..Self::with_byte_budget(budget)?
+        })
+    }
+
     /// Accounted source length plus object bytes, not resident heap size.
     /// The semantic AST is separately constrained by the frontend's limits.
     pub fn retained_bytes(&self) -> usize {
@@ -296,5 +303,34 @@ mod tests {
             assert!(hits > 0);
             println!("CLIF_OBJECT_HISTORY_PASS semantic={semantic} histories=512 steps={steps} hits={hits} rejected={rejected}");
         }
+    }
+
+    #[test]
+    fn semantic_budget_enforces_current_source_and_cold_equivalence() {
+        let expected = backend::emit_object(&frontend::parse(A).unwrap()).unwrap();
+        assert_eq!(expected, backend::emit_object(&frontend::parse(FORMAT).unwrap()).unwrap());
+        let cost = A.len() + expected.len();
+        let formatted_cost = FORMAT.len() + expected.len();
+        assert!(formatted_cost > cost);
+        for budget in [0, cost - 1, cost, formatted_cost] {
+            let mut s = SemanticObjectSession::with_byte_budget(budget).unwrap();
+            let first = s.build(A, false).unwrap();
+            assert_eq!(first.bytes, expected);
+            assert_eq!(first.retained, budget >= cost);
+            let before = s.retained_bytes();
+            assert!(s.build("pub fnc main(): int { return missing; }", false).is_err());
+            assert_eq!(s.retained_bytes(), before);
+            let formatted = s.build(FORMAT, false).unwrap();
+            assert_eq!(formatted.bytes, expected);
+            assert_eq!(formatted.reused, budget >= formatted_cost);
+            assert_eq!(formatted.retained, budget >= formatted_cost);
+            let cold = s.build(FORMAT, true).unwrap();
+            assert!(!cold.reused);
+            assert_eq!(cold.bytes, expected);
+            assert!(s.retained_bytes() <= budget);
+        }
+        assert!(SemanticObjectSession::with_byte_budget(MAX_BYTES + 1).is_err());
+        execute(&expected, 42);
+        println!("CLIF_SEMANTIC_BUDGET_PASS lanes=4");
     }
 }
