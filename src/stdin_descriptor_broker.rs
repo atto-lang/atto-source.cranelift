@@ -236,12 +236,19 @@ impl StdinStreamContinuation {
     }
     /// Trusted serialized owner lane: distinct mutable borrows exclude aliasing.
     /// No external callback between winner consumption and loser abandonment.
-    pub fn commit_pair(winner:&mut Self,w:StreamOp,loser:&mut Self,l:StreamOp)->ResumeRead{
-        if !winner.held_live(w)||!loser.held_live(l){return ResumeRead::Stale}
-        if winner.wake_token()!=Some(w){return ResumeRead::Waiting}
-        let r=winner.dispatch(w);
-        assert!(loser.abandon(l),"serialized selection invariant");
+    /// Preflight every arm before consumption. Distinct mutable borrows
+    /// prevent aliasing; cap bounds validation and loser cleanup.
+    pub fn commit_many(arms:&mut [(&mut Self,StreamOp)],winner:usize)->ResumeRead{
+        if arms.len()<2||arms.len()>64||winner>=arms.len(){return ResumeRead::Stale}
+        if arms.iter().any(|(g,op)|!g.held_live(*op)){return ResumeRead::Stale}
+        let (g,op)=&mut arms[winner];
+        if g.wake_token()!=Some(*op){return ResumeRead::Waiting}
+        let r=g.dispatch(*op);
+        for(i,(g,op))in arms.iter_mut().enumerate(){if i!=winner{assert!(g.abandon(*op),"serialized selection invariant");}}
         r
+    }
+    pub fn commit_pair(winner:&mut Self,w:StreamOp,loser:&mut Self,l:StreamOp)->ResumeRead{
+        Self::commit_many(&mut [(winner,w),(loser,l)],0)
     }
     pub fn retire(&mut self,op:StreamOp)->bool{
         let Some(w)=self.wait.as_mut() else{return false};

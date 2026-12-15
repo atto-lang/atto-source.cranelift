@@ -449,3 +449,31 @@ fn shared_descriptor_gate(){
     let z=b.reserve_next(s).unwrap();assert!(b.retire(z));assert_eq!(b.dispatch(z),ResumeRead::Ready(Ok(Read::Record("y".into()))));
     assert!(b.close(s));a.revoke().unwrap();b.revoke().unwrap();assert!(a.quiescent()&&b.quiescent());
 }
+
+#[test]
+fn multi_selection_commit(){
+ use stdin_descriptor_broker::{StdinStreamContinuation as G,ResumeRead};
+ for winner in 0..3{
+  let mut a=G::new(8,8).unwrap();let mut b=G::new(8,8).unwrap();let mut c=G::new(8,8).unwrap();
+  let bl=b.open().unwrap();let x=a.reserve_read().unwrap();let y=b.reserve_next(bl).unwrap();let z=c.reserve_read().unwrap();
+  let mut arms=[(&mut a,x),(&mut b,y),(&mut c,z)];
+  for(i,(g,_))in arms.iter_mut().enumerate(){
+   let t=ticket(g.drive().unwrap());let bytes=[b'a'+i as u8,b'\n'];
+   g.complete_chunk(t,Ok(Some(&bytes))).unwrap();assert_eq!(g.drive(),Ok(Drive::Published));
+  }
+  assert_eq!(G::commit_many(&mut arms,winner),ResumeRead::Waiting);
+  let (g,op)=&mut arms[winner];assert!(g.retire(*op));
+  let old=arms[2].1;arms[2].1=x;
+  assert_eq!(G::commit_many(&mut arms,winner),ResumeRead::Stale);arms[2].1=old;
+  assert_eq!(G::commit_many(&mut arms,3),ResumeRead::Stale);
+  assert_eq!(arms[winner].0.wake_token(),Some(arms[winner].1));
+  assert_eq!(G::commit_many(&mut arms,winner),ResumeRead::Ready(Ok(Read::Record(((b'a'+winner as u8)as char).to_string()))));
+  assert_eq!(G::commit_many(&mut arms,winner),ResumeRead::Stale);
+  for(i,(g,op))in arms.iter_mut().enumerate(){if i!=winner{
+   assert_eq!(g.dispatch(*op),ResumeRead::Stale);assert!(g.retire(*op));
+   let n=if i==1{g.reserve_next(bl).unwrap()}else{g.begin_read().unwrap()};
+   assert!(g.retire(n));assert_eq!(g.dispatch(n),ResumeRead::Ready(Ok(Read::Record(((b'a'+i as u8)as char).to_string()))));
+  }}
+  assert!(b.close(bl));for g in [&mut a,&mut b,&mut c]{g.revoke().unwrap();assert!(g.quiescent());}
+ }
+}
