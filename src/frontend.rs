@@ -676,6 +676,12 @@ impl<'a> Parser<'a> {
                     "STATE_INJECTION_UNSUPPORTED: @{name} requires owned state, typed borrow checking and lifecycle lowering"
                 ));
             }
+            // Only declaration boundaries may tokenize the ordinary sigil.
+            // The parser must still authenticate the entire scalar binding.
+            if matches!(self.current, Token::Punct(b'{' | b';') | Token::Word("int")) {
+                self.current = Token::Punct(b'@');
+                return Ok(());
+            }
             return Err(format!(
                 "ANNOTATION_UNSUPPORTED: @{name} requires typed annotation lowering"
             ));
@@ -704,6 +710,11 @@ impl<'a> Parser<'a> {
             } else {
                 spelling
             });
+            // Look ahead with the existing trivia-aware cursor before the parser
+            // can consume or reject the reserved rt token on its own.
+            if self.current == Token::Word("rt") && self.next_significant_word_is("fail") {
+                return Err(format!("E_REMOVED_RT_FAIL: use typed throw! or raise! at byte {start}"));
+            }
             // Scalar stage-0 has no compiler-owned library linker.
             if self.current == Token::Word("import") {
                 return Err("E_LIBRARY_PROFILE_UNSUPPORTED: atto.core/alloc/std and actor modules require verified import/profile lowering".into());
@@ -2240,23 +2251,38 @@ impl<'a> Parser<'a> {
             // continue to reject before executable code is generated.
             // Bind more tightly than multiplication, without changing the
             // underlying i64 value or using an unchecked reinterpretation.
-            if !self.unsigned_scalar && self.current == Token::Word("as") && min_bp <= 5 {
+            if !self.unsigned_scalar && self.current == Token::Word("as") && min_bp <= 7 {
                 self.next()?;
                 self.checked_i64_cast_target()?;
                 continue;
             }
             let (l_bp, r_bp, op) = match self.current {
-                Token::Punct(b'+') => (2, 3, b'+'),
-                Token::Punct(b'-') => (2, 3, b'-'),
-                Token::Punct(b'*') => (4, 5, b'*'),
-                Token::Punct(b'/') => (4, 5, b'/'),
-                Token::Word("ashr") if !self.unsigned_scalar => (1, 2, b'>'),
+                Token::Punct(b'+') => (4, 5, b'+'),
+                Token::Punct(b'-') => (4, 5, b'-'),
+                Token::Punct(b'*') => (6, 7, b'*'),
+                Token::Punct(b'/') => (6, 7, b'/'),
+                Token::Word("ashr") if !self.unsigned_scalar => (3, 4, b'>'),
                 Token::IntegerXor
                     if !self.unsigned_scalar
                         && !self.strict_fixed_arrays
                         && !self.attached_scalar_values =>
                 {
-                    (0, 1, b'^')
+                    (1, 2, b'^')
+                }
+                // Ordinary signed scalar expressions only. Do not widen
+                // specialized array, ownership, matcher or attached profiles.
+                Token::Punct(op @ (b'&' | b'|'))
+                    if !self.unsigned_scalar
+                        && !self.strict_fixed_arrays
+                        && !self.attached_scalar_values
+                        && !self.attached_struct_target
+                        && !self.closed_growing_array_profile
+                        && !self.closed_option_profile
+                        && !self.reusable_slot_profile
+                        && !self.point_placement_profile
+                        && !self.finite_matcher_profile =>
+                {
+                    if op == b'&' { (2, 3, op) } else { (0, 1, op) }
                 }
                 Token::Punct(b'^') => {
                     return Err(format!("invalid character at byte {}", self.pos - 1));
@@ -2274,6 +2300,8 @@ impl<'a> Parser<'a> {
                 b'*' => Expr::Mul(Box::new(lhs), Box::new(rhs)),
                 b'/' => Expr::Div(Box::new(lhs), Box::new(rhs)),
                 b'^' => Expr::BitXor(Box::new(lhs), Box::new(rhs)),
+                b'&' => Expr::BitAnd(Box::new(lhs), Box::new(rhs)),
+                b'|' => Expr::BitOr(Box::new(lhs), Box::new(rhs)),
                 b'>' => {
                     if rhs != Expr::Literal(8) {
                         return Err("stage-0 only supports signed ashr 8 with literal count".into());
@@ -2878,16 +2906,89 @@ impl<'a> Parser<'a> {
             self.next()?;
             return self.node(Expr::Literal(value));
         }
-        if let Token::Word(name) = self.current {
-            if let Some(slot) = locals.get(name).copied() {
-                self.next()?;
-                return self.node(Expr::Local(slot));
-            }
+        let slot = match self.current {
+            Token::Word(name) => locals.get(name).copied(),
+            _ => None,
+        };
+        if let Some(slot) = slot {
+            self.next()?;
+            return self.node(Expr::Local(slot));
         }
         Err(format!("expected typed bool expression at byte {}", self.pos))
     }
 
+    // Distinguish the existing braced scalar guard fixture profile from
+    // the ordinary Boolean then/else/fi profile without changing lexer state.
+    fn braced_scalar_guard_ahead(&self) -> bool {
+        if self.current != Token::Word("if") || self.unsigned_scalar {
+            return false;
+        }
+        let Ok(mut scan) = Parser::new(&self.input[self.pos..]) else {
+            return false;
+        };
+        for _ in 0..MAX_NODES {
+            match scan.current {
+                Token::Punct(b'{') => return true,
+                Token::Word("then") | Token::Punct(b';' | b'}') | Token::End => return false,
+                _ => {}
+            }
+            if scan.next().is_err() {
+                return false;
+            }
+        }
+        false
+    }
+
+    // Closed signed scalar profile: a bounded chain of ordered comparisons,
+    // each guarding one returning branch, followed by a mandatory return.
+    // No truthiness, Boolean coercion, mutation or fallback after rejection.
+    fn braced_scalar_guard_body(&mut self) -> Result<Expr, String> {
+        let mut guards = Vec::new();
+        while self.take(Token::Word("if"))? {
+            if guards.len() == 16 {
+                return Err("E_SCALAR_GUARD_LIMIT: at most 16 guards".into());
+            }
+            let left = self.expr(0, 0)?;
+            let op = match self.current {
+                Token::Punct(b'<') => 2,
+                Token::Punct(b'>') => 4,
+                _ => return Err("E_SCALAR_GUARD: expected ordered int comparison".into()),
+            };
+            let inclusive = self.input.as_bytes().get(self.pos) == Some(&b'=');
+            self.next()?;
+            if inclusive {
+                self.expect(Token::Punct(b'='))?;
+            }
+            let right = self.expr(0, 0)?;
+            let condition = self.node(Expr::Compare(
+                op + u8::from(inclusive),
+                Box::new(left),
+                Box::new(right),
+            ))?;
+            self.expect(Token::Punct(b'{'))?;
+            self.expect(Token::Word("return"))?;
+            let yes = self.expr(0, 0)?;
+            self.expect(Token::Punct(b';'))?;
+            self.expect(Token::Punct(b'}'))?;
+            guards.push((condition, yes));
+        }
+        self.expect(Token::Word("return"))?;
+        let mut result = self.expr(0, 0)?;
+        self.expect(Token::Punct(b';'))?;
+        for (condition, yes) in guards.into_iter().rev() {
+            result = self.node(Expr::Choose(
+                Box::new(condition),
+                Box::new(yes),
+                Box::new(result),
+            ))?;
+        }
+        Ok(result)
+    }
+
     fn ordinary_bool_body(&mut self) -> Result<Expr, String> {
+        if self.braced_scalar_guard_ahead() {
+            return self.braced_scalar_guard_body();
+        }
         self.ordinary_bool_profile = true;
         let mut locals = std::collections::BTreeMap::new();
         while matches!(self.current, Token::Word("val" | "const")) {
@@ -3009,6 +3110,11 @@ impl<'a> Parser<'a> {
             _ => None,
         };
         if let Some(kind) = unsupported_kind {
+            // Preserve the generic declaration-denial category for existing
+            // clients, but make the unsupported protocol runtime explicit.
+            if kind == "protocol" {
+                return Err("DECL_KIND_UNSUPPORTED: E_PROTOCOL_RUNTIME_UNSUPPORTED: typed protocol graph, affine authority and reply lowering are not verified in scalar Cranelift".into());
+            }
             if kind == "singleton" {
                 return Err("DECL_KIND_UNSUPPORTED: ORES-SINGLETON-UNSUPPORTED: singleton requires compiler-resolved application-domain identity, once-only immutable publication and guarded unique-owner RW lowering; scalar Cranelift cannot provide it".into());
             }
@@ -3229,22 +3335,27 @@ impl<'a> Parser<'a> {
         // Ordinary fixed scalar locals admit eager runtime initialization.
         // The file/module define-const environment exception is not local.
         let ordinary_bool = self.ordinary_bool_body_ahead();
-        while !ordinary_bool {
+        loop {
+            if ordinary_bool {
+                break;
+            }
             if self.missing_primitive_initializer() {
                 return Err("E_MISSING_INITIALIZER: explicit initializer required".into());
             }
+            let typed_sigil = self.current == Token::Word("int") && self.next_significant_is(b'@');
+            let sigil = typed_sigil || self.current == Token::Punct(b'@');
             let mut kind = match self.current {
-                Token::Word("const") => "const",
+                Token::Word("const") | Token::Punct(b'@') => "const",
                 Token::Word("int") => "int",
                 Token::Word("val") => "val",
                 _ => break,
             };
-            if kind == "const" && self.next_significant_word_is("Pair") {
+            if !sigil && kind == "const" && self.next_significant_word_is("Pair") {
                 self.next()?;
                 self.typed_local_pair_alias()?;
                 continue;
             }
-            if kind == "const"
+            if !sigil && kind == "const"
                 && (self.next_significant_word_is("Record")
                     || self.next_significant_word_is("Tuple")
                     || self.next_significant_word_is("struct"))
@@ -3255,18 +3366,19 @@ impl<'a> Parser<'a> {
                 continue;
             }
             self.next()?;
+            if typed_sigil {
+                self.expect(Token::Punct(b'@'))?;
+            }
             if self.current == Token::Word("mut") {
-                if kind != "const" {
-                    return Err(
-                        "E_MUT_BACKEND_UNSUPPORTED: duplicate or unsupported scalar qualifier"
-                            .into(),
-                    );
+                if kind == "val" {
+                    eprintln!("warning[redundant_mut] byte={}: 'val' already implies mutable contents", self.pos - 3);
+                } else if kind != "const" && !typed_sigil {
+                    return Err("E_MUT_BACKEND_UNSUPPORTED: duplicate or unsupported scalar qualifier".into());
                 }
                 self.next()?;
-                // Scalar const mut is the same fixed binding as val.
                 kind = "val";
             }
-            let mut typed = kind == "int" || self.take(Token::Word("int"))?;
+            let mut typed = typed_sigil || kind == "int" || self.take(Token::Word("int"))?;
             let name = self.name()?;
             if matches!(name.as_str(), "sync" | "task" | "yield") {
                 return Err("E_PIPE_NAME: reserved authority/scheduler binding".into());
@@ -3280,7 +3392,7 @@ impl<'a> Parser<'a> {
             {
                 return Err("invalid, reserved or duplicate local identifier".into());
             }
-            if kind == "const" && !typed && self.take_pair_separator()? {
+            if !sigil && kind == "const" && !typed && self.take_pair_separator()? {
                 // Same lexical spelling supplies the literal key, not a lookup.
                 self.local_pair_payload(name.clone(), name, false)?;
                 continue;
@@ -3293,7 +3405,7 @@ impl<'a> Parser<'a> {
                 return Err("local binding count exceeds 64".into());
             }
             self.expect(Token::Punct(b'='))?;
-            if kind == "const"
+            if !sigil && kind == "const"
                 && !typed
                 && matches!(self.current, Token::Word(_) | Token::Quoted(_))
                 && self.pair_separator_ahead()
@@ -3305,7 +3417,7 @@ impl<'a> Parser<'a> {
                 self.local_pair_payload(name, key, false)?;
                 continue;
             }
-            if kind == "const" && !typed && self.stored_pair_factory_ahead() {
+            if !sigil && kind == "const" && !typed && self.stored_pair_factory_ahead() {
                 self.expect(Token::Word("Pair"))?;
                 self.expect(Token::Punct(b'.'))?;
                 self.expect(Token::Word("of"))?;
@@ -3324,7 +3436,7 @@ impl<'a> Parser<'a> {
             // Only a complete empty literal in an untyped const binding
             // defaults to Tuple. Existing grouped scalar expressions, typed
             // scalar locals and other aggregate syntax keep their paths.
-            if kind == "const"
+            if !sigil && kind == "const"
                 && !typed
                 && self.current == Token::Punct(b'(')
                 && self.next_significant_word_is(")")
@@ -3341,7 +3453,7 @@ impl<'a> Parser<'a> {
                 );
                 continue;
             }
-            if kind == "const" && !typed && self.record_literal_ahead()? {
+            if !sigil && kind == "const" && !typed && self.record_literal_ahead()? {
                 Self::validate_aggregate_name(&name)?;
                 self.finish_named_aggregate("Record", name, None, false)?;
                 continue;
@@ -4024,38 +4136,65 @@ fn reject_source_unicode_controls(text: &str) -> Result<(), String> {
 fn reject_unimplemented_mutex_construction(text: &str) -> Result<(), String> {
     // This scanner only classifies constructors, never admits executable code.
     let mut scan = Parser::with_mutex_scan(text, true)?;
-    let mut window = [Token::End; 6];
-    loop {
+    let mut previous = Token::End;
+    while scan.current != Token::End {
         let token = scan.current;
-        if token == Token::End {
-            break;
-        }
-        window.rotate_left(1);
-        window[5] = token;
-        if matches!(
-            &window[1..],
-            [
-                Token::Word("Mutex"),
-                Token::Punct(b'<'),
-                Token::Word(_),
-                Token::Punct(b'>'),
-                Token::Punct(b'(')
-            ]
-        ) {
-            if window[0] == Token::Word("new") {
+        scan.next()?;
+        if token == Token::Word("Mutex")
+            && scan.current == Token::Punct(b'<')
+            && scan_mutex_type_arguments(&mut scan)?
+            && scan.current == Token::Punct(b'(')
+        {
+            if previous == Token::Word("new") {
                 return Err(
                     "E_LOCK_UNSUPPORTED: no compiled MutexLease or scheduler exists for Cranelift"
                         .into(),
                 );
             }
             return Err(
-                "E_NEW_REQUIRED: Mutex<T> is a nominal resource class; use new Mutex<int>(value)"
+                "E_NEW_REQUIRED: Mutex<T> is a nominal resource class; use new Mutex<T>(value)"
                     .into(),
             );
         }
-        scan.next()?;
+        previous = token;
     }
     Ok(())
+}
+
+// Read balanced nominal type arguments only. Preserve the first token that
+// cannot be part of the type so the outer admission scan can inspect it.
+fn scan_mutex_type_arguments(scan: &mut Parser<'_>) -> Result<bool, String> {
+    let mut depth = 1;
+    let mut needs_type = true;
+    let mut can_open_generic = false;
+    scan.next()?;
+    while depth > 0 {
+        match scan.current {
+            Token::Word(_) if needs_type => {
+                needs_type = false;
+                can_open_generic = true;
+            }
+            Token::Punct(b'<') if can_open_generic => {
+                if depth == 128 {
+                    return Err("Mutex<T> generic nesting limit exceeded".into());
+                }
+                depth += 1;
+                needs_type = true;
+                can_open_generic = false;
+            }
+            Token::Punct(b',') if !needs_type => {
+                needs_type = true;
+                can_open_generic = false;
+            }
+            Token::Punct(b'>') if !needs_type => {
+                depth -= 1;
+                can_open_generic = false;
+            }
+            _ => return Ok(false),
+        }
+        scan.next()?;
+    }
+    Ok(true)
 }
 
 // Separate bounded declaration-header probe. Never emits a Program or
@@ -5870,10 +6009,7 @@ mod tests {
     use super::*;
     #[test]
     fn mutex_new_constructor_is_required_but_not_yet_runtime_supported() {
-        // Constructor grammar applies to all simple nominal type arguments,
-        // not just the currently executable scalar int. Nested type arguments
-        // remain outside this narrowly bounded source admission gate.
-        for ty in ["int", "bool", "float", "Buffer"] {
+        for ty in ["int", "bool", "float", "Buffer", "Buffer<Envelope<int>>"] {
             let old = format!("pub fnc main():int {{ val counter = Mutex<{ty}>(0); return 0; }}");
             let canonical =
                 format!("pub fnc main():int {{ val counter = new Mutex<{ty}>(0); return 0; }}");
@@ -6454,9 +6590,31 @@ end"#;
             "Integer.bitand(1,2)",
             "Integer.bitOr(1)",
             "Integer.bitAnd(1,2,3)",
-            "Integer.bitOr(1 | 2,3)",
+            "Integer.bitOr(1 || 2,3)",
         ] {
             let source = format!("fnc main():int{{return {invalid};}}");
+            assert!(parse(&source).is_err(), "{source}");
+        }
+    }
+
+    #[test]
+    fn canonical_signed_bitwise_precedence_and_fail_closed_tokens() {
+        for (expr, expected) in [
+            ("1 | 2 ^^ 3 & 4", 3_i64),
+            ("7 ^^ 3 & 1", 6),
+            ("1 | 2+4", 7),
+            ("6 & 1+2", 2),
+            ("8 ^^ 256 ashr 8", 9),
+            ("Integer.bitOr(1 | 2, 4)", 7),
+            ("-9223372036854775808 | 1", i64::MIN + 1),
+            ("-1 & -9223372036854775808", i64::MIN),
+        ] {
+            let source = format!("fnc main():int{{return {expr};}}");
+            let program = parse(&source).unwrap();
+            assert_eq!(eval(&program.result, &[]), Ok(expected), "{source}");
+        }
+        for expr in ["1 || 2", "1 && 2", "1 ^ 2", "&1", "1 |", "1 & true", "true | 1", "1 |= 2", "1 & = 2"] {
+            let source = format!("fnc main():int{{return {expr};}}");
             assert!(parse(&source).is_err(), "{source}");
         }
     }
@@ -7545,7 +7703,12 @@ mod canonical_stdout_scalar_admission_tests {
 pub(crate) mod native_readonly;
 
 // Closed hosted literal profile; existing pure scalar admission is unchanged.
-pub(crate) fn hosted_stdio_plan(source: &str) -> Result<(Vec<Vec<u8>>, i64), String> {
+pub(crate) struct HostedStdioPlan {
+    pub records: Vec<(Vec<u8>, u8)>,
+    pub result: i64,
+    pub endpoint_mode: bool,
+}
+pub(crate) fn hosted_stdio_plan(source: &str) -> Result<HostedStdioPlan, String> {
     fn deny() -> String {
         "E_HOSTED_STDIO_PROFILE: unsupported literal record or envelope".into()
     }
@@ -7639,21 +7802,44 @@ pub(crate) fn hosted_stdio_plan(source: &str) -> Result<(Vec<Vec<u8>>, i64), Str
     }
     let mut records = Vec::new();
     let mut total = 0usize;
-    while p.take(Token::Word("stdio"))? {
+    let mut endpoint_mode = false;
+    while matches!(p.current, Token::Word("stdio" | "process")) {
+        let process = p.take(Token::Word("process"))?;
+        if !process { expect(&mut p, Token::Word("stdio"))?; }
         expect(&mut p, Token::Punct(b'.'))?;
-        let (space, lf) = match p.current {
-            Token::Word("print") => (false, false),
-            Token::Word("println") => (false, true),
-            Token::Word("log") => (true, true),
-            _ => return Err(deny()),
+        let endpoint = process || matches!(p.current, Token::Word("out" | "err" | "meta"));
+        let sink;
+        let (space, lf) = if endpoint {
+            sink = if p.take(Token::Word(if process {"stderr"} else {"err"}))? {
+                1
+            } else if p.take(Token::Word(if process {"stdmeta"} else {"meta"}))? {
+                2
+            } else {
+                expect(&mut p, Token::Word(if process {"stdout"} else {"out"}))?;
+                0
+            };
+            expect(&mut p, Token::Punct(b'.'))?;
+            expect(&mut p, Token::Word("write_line"))?;
+            endpoint_mode = true;
+            (false, true)
+        } else {
+            sink = 0;
+            let mode = match p.current {
+                Token::Word("print") => (false, false),
+                Token::Word("println") => (false, true),
+                Token::Word("log") => (true, true),
+                _ => return Err(deny()),
+            };
+            p.next()?;
+            mode
         };
-        p.next()?;
         expect(&mut p, Token::Punct(b'('))?;
+        if endpoint && !matches!(p.current, Token::Quoted(_)) { return Err(deny()); }
         let mut record = String::new();
         let mut count = 0;
         if !p.take(Token::Punct(b')'))? {
             loop {
-                if count == 32 {
+                if count == if endpoint {1} else {32} {
                     return Err(deny());
                 }
                 if count > 0 && space {
@@ -7671,12 +7857,13 @@ pub(crate) fn hosted_stdio_plan(source: &str) -> Result<(Vec<Vec<u8>>, i64), Str
         if lf {
             record.push('\n')
         }
+        if sink == 2 && record.len() > 256 { return Err(deny()); }
         total = total.checked_add(record.len()).ok_or_else(deny)?;
         if total > 16384 || records.len() >= 256 {
             return Err(deny());
         }
         if !record.is_empty() {
-            records.push(record.into_bytes())
+            records.push((record.into_bytes(), sink))
         }
     }
     expect(&mut p, Token::Word("return"))?;
@@ -7686,7 +7873,7 @@ pub(crate) fn hosted_stdio_plan(source: &str) -> Result<(Vec<Vec<u8>>, i64), Str
     if p.current != Token::End || !(0..=63).contains(&result) {
         return Err(deny());
     }
-    Ok((records, result))
+    Ok(HostedStdioPlan { records, result, endpoint_mode })
 }
 
 // Closed scalar diagnostic pilot: authenticate the entire original token
@@ -7803,6 +7990,41 @@ pub(crate) fn portable_check(text: &str) -> PortableCheck<'_> {
                 return Unsupported;
             }
             Unresolved { subject, start }
+        }
+    }
+}
+
+#[cfg(test)]
+mod local_sigil_v2_tests {
+    use super::*;
+    #[test]
+    fn aliases_are_fixed_and_scalar_only() {
+        for d in ["@x=42;", "@ x:int=42;", "@ int x=42;", "int @x=42;",
+                  "@mut x=42;", "@ mut x:int=42;", "int @ mut x=42;", "val mut x=42;"] {
+            assert!(parse(&format!("pub fnc main():int{{{d}return x;}}")).is_ok(), "{d}");
+        }
+        for d in ["@x=1;set x<-42;return x;", "val mut x=1;set x<-42;return x;",
+                  "int @ int x=42;return x;", "@ x=42;return @x;",
+                  "@ x=1;@ x=42;return x;", "val mut mut=42;return mut;",
+                  "@Inject x=42;return x;"] {
+            assert!(parse(&format!("pub fnc main():int{{{d}}}")).is_err(), "{d}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod removed_rt_fail_v1_tests {
+    use super::*;
+    #[test]
+    fn removed_operation_before_scalar_lowering() {
+        for pair in ["rt fail", "rt\tfail", "rt\nfail", "rt /* outer /* nested */ */ fail", "rt // comment\n fail"] {
+            let source = format!("fnc main():int{{{pair}(\"bad\"); return 42;}}");
+            let err = parse(&source).unwrap_err();
+            assert!(err.contains("E_REMOVED_RT_FAIL"), "{pair}: {err}");
+            assert!(Parser::new(pair).err().is_some_and(|e| e.contains("E_REMOVED_RT_FAIL")));
+        }
+        for source in ["fnc main():int{/* rt fail /* nested */ */ return 42;}", "fnc main():int{return 42;} // rt fail", "fnc main(rt_failure:int):int{return rt_failure;}"] {
+            assert!(parse(source).is_ok(), "{source}");
         }
     }
 }

@@ -1,0 +1,27 @@
+name: Cranelift canonical FileSession source denial
+on:
+  pull_request:
+    paths:
+      - 'src/frontend.rs'
+      - 'tests/par_filesession_denial.rs'
+      - 'tests/fixtures/actor-protocol-typestate-v1/**'
+      - '.github/workflows/par-filesession-denial.yml'
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Execute exact-head source-denial test
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          git log -1 --format='%H %T'
+          cargo test --locked --test par_filesession_denial

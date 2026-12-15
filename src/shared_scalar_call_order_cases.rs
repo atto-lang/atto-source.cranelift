@@ -79,3 +79,75 @@ fn shared_scalar_call_order_native_incremental() {
     assert_eq!(executed,144);
     println!("CRANELIFT_SHARED_SCALAR_PASS cases=48 invocations={executed} rollback=48");
 }
+
+
+// Same 38-inventory / 192-transition graph census as common #316,
+// Rust #1667 and JS #876. This backend retains whole objects, not fragments.
+#[test]
+fn shared_variable_inventory_native_incremental() {
+    use super::*;
+    const NAMES: [&str; 3] = ["a", "b", "c"];
+    const PAIRS: [(usize, usize); 6] = [(0,1),(0,2),(1,0),(1,2),(2,0),(2,1)];
+    const ORDERS: [[usize; 3]; 6] = [[0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]];
+    fn has(m: u8, i: usize) -> bool { m & (1 << i) != 0 }
+    fn source(p: u8, g: u8) -> String {
+        let mut text = String::new();
+        let mut main = String::from("0");
+        for (i, name) in NAMES.iter().enumerate() {
+            if !has(p,i) { continue; }
+            let mut body = (i+1).to_string();
+            for (k, &(a,b)) in PAIRS.iter().enumerate() {
+                if a==i && has(g,k) { body.push_str(&format!("+{}()",NAMES[b])); }
+            }
+            text.push_str(&format!("fnc {name}():int{{return {body};}} "));
+            main.push_str(&format!("+{name}()"));
+        }
+        text.push_str(&format!("pub fnc main():int{{return {main};}}"));
+        text
+    }
+    fn value(g: u8, i: usize) -> i64 {
+        (i+1) as i64 + PAIRS.iter().enumerate()
+            .filter(|(k,(a,_))| *a==i && has(g,*k))
+            .map(|(_,(_,b))| value(g,*b)).sum::<i64>()
+    }
+    fn oracle(p: u8,g: u8) -> i64 {
+        (0..3).filter(|&i| has(p,i)).map(|i| value(g,i)).sum()
+    }
+    let mut graphs = Vec::new();
+    for p in 0u8..8 { for g in 0u8..64 {
+        if PAIRS.iter().enumerate().any(|(k,&(a,b))| has(g,k) && (!has(p,a)||!has(p,b))) { continue; }
+        if ORDERS.iter().any(|rank| PAIRS.iter().enumerate().all(|(k,&(a,b))| !has(g,k)||rank[a]<rank[b])) {
+            graphs.push((p,g));
+        }
+    }}
+    assert_eq!(graphs.len(),38);
+    let mut executions=0;
+    for semantic in [false,true] {
+        let mut transitions=0;
+        for &(p,g) in &graphs { for &(q,h) in &graphs {
+            if (p^q).count_ones()!=1 { continue; }
+            let common=p&q;
+            if PAIRS.iter().enumerate().any(|(k,&(a,b))| has(common,a)&&has(common,b)&&has(g^h,k)) { continue; }
+            transitions+=1;
+            let mut warm=if semantic { ObjectSession::semantic() } else { ObjectSession::default() };
+            let a=source(p,g); let b=source(q,h);
+            let baseline=warm.build(&a,false).unwrap();
+            execute(&baseline.bytes,oracle(p,g)); executions+=1;
+            let edited=warm.build(&b,false).unwrap();
+            let cold=ObjectSession::default().build(&b,true).unwrap();
+            assert_eq!(edited.bytes,cold.bytes);
+            execute(&edited.bytes,oracle(q,h)); executions+=1;
+            execute(&cold.bytes,oracle(q,h)); executions+=1;
+            let bad=b.replace("return 0","return missing_inventory_provider()+0");
+            assert!(warm.build(&bad,false).is_err());
+            let retry=warm.build(&b,false).unwrap();
+            assert!(retry.reused);
+            assert_eq!(retry.bytes,edited.bytes);
+            let restored=warm.build(&a,false).unwrap();
+            assert_eq!(restored.bytes,baseline.bytes);
+        }}
+        assert_eq!(transitions,192);
+    }
+    assert_eq!(executions,1152);
+    println!("CRANELIFT_INVENTORY_PASS transitions=384 executions={executions} rollback=384");
+}
