@@ -209,10 +209,19 @@ fn ordinary_const_runtime_and_scalar_aliases_execute() {
         &[],
         "E_IMMUTABLE_REBIND",
     );
+    // val mut is accepted as the redundant spelling of val, with a warning.
+    for extension in ["atto", "ores"] {
+        let out = guest("fnc main():int{val mut int a=42;return a;}", extension, &[]);
+        assert!(out.status.success(), "{extension}: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "42\n");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(stderr.matches("warning[redundant_mut]").count(), 1, "{stderr}");
+        assert_eq!(stderr.lines().count(), 1, "{stderr}");
+    }
     refuses(
-        "fnc main():int{val mut int a=42;return a;}",
+        "fnc main():int{val mut int a=1;set a<-42;return a;}",
         &[],
-        "E_MUT_BACKEND_UNSUPPORTED",
+        "E_IMMUTABLE_REBIND",
     );
     refuses(
         "fnc main():int{const int a=1;const a as int=42;return a;}",
