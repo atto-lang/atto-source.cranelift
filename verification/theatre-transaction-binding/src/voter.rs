@@ -246,3 +246,46 @@ mod settled_publication_parity {
         println!("SETTLED_PUBLICATION_PARITY_PASS golden=1 bitflips=2048 scope=3 duplicate=1 missing=1 wrong_key=1 guest_atto=0");
     }
 }
+
+#[cfg(test)]
+mod reservation_instance_parity {
+    use super::*;
+    use ed25519_dalek::{Signer,SigningKey};
+    const SCOPE:&str="f5a5c89b9dc480de4742fc69e22dbebd441ffe8548da5c73d8cff2af2ce03a61";
+    fn message(scope:&str,id:u8,read:u8,decision:&str)->Vec<u8>{
+        format!("atto-reservation-reference-v2/{scope}/{id}/{read}/{decision}").into_bytes()
+    }
+    fn sign(v:u8,m:&[u8])->[u8;64]{SigningKey::from_bytes(&[v;32]).sign(m).to_bytes()}
+    fn verify_certificate(scope:&str,id:u8,read:u8,decision:&str,keys:&[VerifyingKey;5],proof:&[(u8,[u8;64])])->bool{
+        if scope.len()!=64||!scope.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b))||id>1||!(1..=3).contains(&read)||!matches!(decision,"commit"|"abort")||!(3..=5).contains(&proof.len()){return false}
+        let m=message(scope,id,read,decision);
+        let mut seen=0u8;
+        for (v,sig) in proof {
+            if !(1..=5).contains(v){return false}
+            let bit=1u8<<(*v-1);if seen&bit!=0{return false}seen|=bit;
+            if keys[(*v-1) as usize].verify_strict(&m,&Signature::from_bytes(sig)).is_err(){return false}
+        }true
+    }
+    #[test]
+    fn scoped_certificate_parity(){
+        let keys=[1u8,2,3,4,5].map(|v|SigningKey::from_bytes(&[v;32]).verifying_key());
+        let m=message(SCOPE,0,3,"commit");
+        let votes:Vec<_>=(1..=5).map(|v|(v,sign(v,&m))).collect();
+        assert_eq!(votes[0].1.iter().map(|b|format!("{b:02x}")).collect::<String>(),"3cd0f806079bfe410edfc9f80325e50bd2f34c29498022067edd017ac4bb73ce8c41620ad6d1ed899f23cd827d8edf1bf5dc7a7fa37669d33bdebc25342b2703");
+        for mask in 0u32..32{
+            let proof:Vec<_>=votes.iter().enumerate().filter(|(i,_)|mask&(1<<i)!=0).map(|(_,v)|*v).collect();
+            assert_eq!(verify_certificate(SCOPE,0,3,"commit",&keys,&proof),mask.count_ones()>=3);
+        }
+        let good=&votes[..3];
+        for (scope,id,read,decision) in [("0000000000000000000000000000000000000000000000000000000000000000",0,3,"commit"),(SCOPE,1,3,"commit"),(SCOPE,0,2,"commit"),(SCOPE,0,3,"abort")]{
+            assert!(!verify_certificate(scope,id,read,decision,&keys,good));
+        }
+        assert!(!verify_certificate(SCOPE,0,3,"commit",&keys,&[good[0],good[0],good[2]]));
+        for bit in 0..512{let mut bad=good.to_vec();bad[1].1[bit/8]^=1<<(bit%8);assert!(!verify_certificate(SCOPE,0,3,"commit",&keys,&bad));}
+        let abort:Vec<_>=(1..=3).map(|v|(v,sign(v,&message(SCOPE,0,3,"abort")))).collect();
+        assert!(verify_certificate(SCOPE,0,3,"abort",&keys,&abort));
+        assert!(!verify_certificate(SCOPE,0,3,"commit",&keys,&abort));
+        assert!(verify_certificate(SCOPE,0,3,"commit",&keys,good));
+        println!("RESERVATION_INSTANCE_CERTIFICATE_PASS subsets=32 bitflips=512 cross_scope=4 abort=1 guest_atto=0");
+    }
+}
