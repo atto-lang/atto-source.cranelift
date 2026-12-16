@@ -212,7 +212,11 @@ fn ordinary_const_runtime_and_scalar_aliases_execute() {
     // Owner-approved local v2: val mut is the same fixed-root binding as
     // const mut, with exactly one redundancy warning rather than rejection.
     for extension in ["atto", "ores"] {
-        let out = guest("fnc main():int{val mut int a=42;return a;}", extension, &[]);
+        let out = guest(
+            "fnc main():int{val mut int a=42;return a;}",
+            extension,
+            &[],
+        );
         assert!(
             out.status.success(),
             "{}",
@@ -223,11 +227,18 @@ fn ordinary_const_runtime_and_scalar_aliases_execute() {
         assert_eq!(stderr.lines().count(), 1, "{stderr}");
         assert!(stderr.starts_with("warning[redundant_mut] "), "{stderr}");
     }
-    refuses(
-        "fnc main():int{val mut int a=1;set a=42;return a;}",
-        &[],
-        "E_IMMUTABLE_REBIND",
-    );
+    for extension in ["atto", "ores"] {
+        let out = guest(
+            "fnc main():int{val mut int a=1;set a=42;return a;}",
+            extension,
+            &[],
+        );
+        assert_eq!(out.status.code(), Some(1));
+        assert!(out.stdout.is_empty());
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("E_IMMUTABLE_REBIND"), "{stderr}");
+        assert!(!stderr.contains("panicked at"), "{stderr}");
+    }
     refuses(
         "fnc main():int{const int a=1;const a as int=42;return a;}",
         &[],
