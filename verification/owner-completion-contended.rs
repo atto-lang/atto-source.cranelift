@@ -1,0 +1,97 @@
+// Standalone bounded multi-producer reference benchmark.
+// Count Rust global allocation calls between warm and finish barriers.
+// Includes timer and instrumentation overhead; no timing or fairness threshold.
+#[allow(dead_code)]
+#[path="../src/owner_completion_pump.rs"]
+mod pump;
+use pump::{OwnerCompletionPump,Outcome};
+use std::alloc::{GlobalAlloc,Layout,System};
+use std::sync::{Barrier,atomic::{AtomicUsize,AtomicU64,Ordering}};
+use std::thread;
+use std::time::{Duration,Instant};
+use std::hint::black_box;
+struct Counting;
+static CALLS:AtomicUsize=AtomicUsize::new(0);
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self,l:Layout)->*mut u8 {CALLS.fetch_add(1,Ordering::Relaxed);unsafe{System.alloc(l)}}
+    unsafe fn alloc_zeroed(&self,l:Layout)->*mut u8 {CALLS.fetch_add(1,Ordering::Relaxed);unsafe{System.alloc_zeroed(l)}}
+    unsafe fn realloc(&self,p:*mut u8,l:Layout,n:usize)->*mut u8 {CALLS.fetch_add(1,Ordering::Relaxed);unsafe{System.realloc(p,l,n)}}
+    unsafe fn dealloc(&self,p:*mut u8,l:Layout){unsafe{System.dealloc(p,l)}}
+}
+#[global_allocator] static ALLOC:Counting=Counting;
+const WARM:usize=1024;
+const COUNT:usize=10000;
+fn bench(producers:usize,capacity:usize){
+    let p=OwnerCompletionPump::new(capacity).unwrap();
+    let barrier=Barrier::new(producers+1);
+    let epoch=Instant::now();
+    let ticks=||u64::try_from(epoch.elapsed().as_nanos()).unwrap();
+    let stamps:Vec<AtomicU64>=(0..producers*COUNT).map(|_|AtomicU64::new(0)).collect();
+    let retries:Vec<AtomicU64>=(0..producers).map(|_|AtomicU64::new(0)).collect();
+    let mut seen=vec![0usize;producers];
+    let mut latency=vec![0u64;producers*COUNT];
+    let mut elapsed=0u128;
+    let mut allocations=0usize;
+    thread::scope(|scope|{
+        for id in 0..producers{
+            let (p,b,stamps,retries,ticks)=(&p,&barrier,&stamps,&retries,&ticks);
+            scope.spawn(move||{
+                for measured in [false,true]{
+                    let mut rejected=0u64;
+                    let count=if measured{COUNT}else{WARM};
+                    for seq in 0..count{
+                        let t=loop{
+                            if let Some(t)=p.reserve().unwrap(){break t}
+                            rejected+=1;thread::yield_now();
+                        };
+                        if measured{stamps[id*COUNT+seq].store(ticks(),Ordering::Release);}
+                        assert!(p.complete(&t,((id as u64)<<32)|seq as u64).unwrap());
+                    }
+                    if measured{retries[id].store(rejected,Ordering::Relaxed);}
+                    b.wait();
+                    if !measured{b.wait();}
+                }
+                // Keep all worker threads alive through allocation snapshot.
+                b.wait();
+            });
+        }
+        for _ in 0..producers*WARM{
+            assert_eq!(p.run_one(Duration::from_secs(10),|v|{
+                let id=(v>>32) as usize;let seq=(v as u32) as usize;
+                assert_eq!(seen[id],seq);seen[id]+=1;
+            }).unwrap(),Outcome::Ran);
+        }
+        assert!(seen.iter().all(|&v|v==WARM));seen.fill(0);
+        barrier.wait();
+        let before=CALLS.load(Ordering::Relaxed);
+        let start=Instant::now();
+        barrier.wait();
+        for i in 0..producers*COUNT{
+            assert_eq!(p.run_one(Duration::from_secs(10),|v|{
+                let id=(v>>32) as usize;let seq=(v as u32) as usize;
+                assert_eq!(seen[id],seq);seen[id]+=1;
+                let t=stamps[id*COUNT+seq].load(Ordering::Acquire);
+                assert!(t>0);latency[i]=ticks().checked_sub(t).unwrap();
+            }).unwrap(),Outcome::Ran);
+        }
+        barrier.wait();
+        elapsed=start.elapsed().as_nanos();
+        allocations=CALLS.load(Ordering::Relaxed)-before;
+        barrier.wait();
+    });
+    assert!(seen.iter().all(|&v|v==COUNT));
+    p.seal().unwrap();assert_eq!(p.run_one(Duration::ZERO,|_|panic!("extra")).unwrap(),Outcome::Drained);
+    assert!(elapsed>0);
+    latency.sort_unstable();
+    let pctl=|q:usize|latency[(latency.len()*q).div_ceil(100)-1];
+    let rejected:u64=retries.iter().map(|r|r.load(Ordering::Relaxed)).sum();
+    println!("OWNER_CONTENDED producers={producers} capacity={capacity} completions={} elapsed_ns={elapsed} retry_attempts={rejected} p50_ns={} p95_ns={} p99_ns={} allocator_calls={allocations}",producers*COUNT,pctl(50),pctl(95),pctl(99));
+    assert_eq!(allocations,0,"warmed global allocator entry calls");
+}
+fn main(){
+    let before=CALLS.load(Ordering::Relaxed);
+    let control=black_box(Box::new(black_box(123u64)));
+    assert_eq!(*control,123);assert!(CALLS.load(Ordering::Relaxed)>before);drop(control);
+    for cap in [8,64]{for n in [1,2,4,8,16]{bench(n,cap);}}
+    println!("OWNER_CONTENDED_PASS cases=10 completions=620000 allocator_control=1");
+}
