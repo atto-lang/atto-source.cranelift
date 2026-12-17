@@ -38,7 +38,10 @@ fn scalar_aliases_fail_closed_before_native_emission() {
             let output = Command::new(compiler).arg(mode).arg(&path).current_dir(&root.0).output().unwrap();
             assert_eq!(output.status.code(), Some(1), "{mode}: {source}");
             assert!(output.stdout.is_empty(), "{mode}: published output");
-            assert!(String::from_utf8_lossy(&output.stderr).contains("E_SCALAR_ALIAS_UNSUPPORTED"), "{mode}: {source}: {:?}", output);
+            let code = if declaration.contains("= Missing") { "E_DENOTE_UNKNOWN" }
+                else if declaration.contains("= Code") { "E_DENOTE_CYCLE" }
+                else { "E_SCALAR_ALIAS_UNSUPPORTED" };
+            assert!(String::from_utf8_lossy(&output.stderr).contains(code), "{mode}: {source}: {:?}", output);
             assert_eq!(fs::read_to_string(&path).unwrap(), source);
             assert_eq!(fs::read_dir(&root.0).unwrap().count(), 1);
         }
