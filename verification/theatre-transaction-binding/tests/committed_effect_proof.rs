@@ -34,3 +34,49 @@ fn committed_effect_wire_and_quorum(){
  p[1]=all[1].clone();assert!(verify(1,1,-7,&p,&keys));
  println!("RUST_COMMITTED_EFFECT_PROOF_PASS subsets=32 bitflips=512 wrong_decision=1 golden=1 guest_atto=0");
 }
+
+// Fixed three-record transport profile. Keep general quorum verification separate.
+fn accept_frame(resource: u8, delta: i64, frame: &[u8], keys: &[VerifyingKey; 5]) -> bool {
+    if frame.len() != 195 {
+        return false;
+    }
+    let proof: Vec<_> = frame.chunks_exact(65)
+        .map(|part| Proof { id: part[0], sig: part[1..].try_into().unwrap() })
+        .collect();
+    verify(resource, 1, delta, &proof, keys)
+}
+
+#[test]
+fn raft_effect_frames() {
+    let digests = [
+        "3f8ac2c086d65c3e8b6b9e07e9ea3efee1964c52865eb12b87ad7f1fda3c720d",
+        "06a02143214095152c72cc8bc98c6beaf511edf329aadd629b8741a17af65f43",
+        "59f6920e9431d9bf89c18cdbbab89adad462a3241d4c7b1ba8b6d80b60326c93",
+    ];
+    let signers: [SigningKey; 5] = std::array::from_fn(|i| SigningKey::from_bytes(&[(i+1) as u8; 32]));
+    let keys = std::array::from_fn(|i| signers[i].verifying_key());
+    for (index, delta) in [-7, 7, 0].into_iter().enumerate() {
+        let resource = (index + 1) as u8;
+        let mut frame = Vec::with_capacity(195);
+        for id in 3u8..=5 {
+            frame.push(id);
+            let msg = message(resource, 1, delta, 1, id);
+            frame.extend(signers[usize::from(id - 1)].sign(&msg).to_bytes());
+        }
+        assert_eq!(format!("{:x}", Sha256::digest(&frame)), digests[index]);
+        let accept = |b: &[u8]| accept_frame(resource, delta, b, &keys);
+        assert!(accept(&frame));
+        for end in 0..195 {
+            assert!(!accept(&frame[..end]));
+            frame[end] ^= 1;
+            assert!(!accept(&frame));
+            frame[end] ^= 1;
+        }
+        frame.push(0);
+        assert!(!accept(&frame));
+        frame.pop();
+        assert!(accept(&frame));
+        frame.copy_within(0..65, 65);
+        assert!(!accept(&frame));
+    }
+}
