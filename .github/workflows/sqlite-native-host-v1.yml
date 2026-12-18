@@ -1,0 +1,40 @@
+name: Cranelift SQLite native host v1
+on:
+  pull_request:
+    paths:
+      - 'src/sqlite_fenced_host_v1.rs'
+      - 'src/lib.rs'
+      - 'Cargo.toml'
+      - '.github/workflows/sqlite-native-host-v1.yml'
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: atto-lang/atto-db
+          ref: 72a78b82f57f25788572b9ed740622c277ff281b
+          path: .sqlite-provider
+          persist-credentials: false
+      - name: Execute Rust 2024 native SQLite mutation host
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          test "$(git -C .sqlite-provider rev-parse HEAD)" = "72a78b82f57f25788572b9ed740622c277ff281b"
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cc -std=c11 -Wall -Wextra -Werror -O2 -I.sqlite-provider/native -c .sqlite-provider/native/sqlite_local_store.c -o "$d/store.o"
+          cc -std=c11 -Wall -Wextra -Werror -O2 -I.sqlite-provider/native -c .sqlite-provider/native/sqlite_owned_gate.c -o "$d/gate.o"
+          cc -std=c11 -Wall -Wextra -Werror -O2 -I.sqlite-provider/native -c .sqlite-provider/native/sqlite_receipt_auth.c -o "$d/auth.o"
+          ar rcs "$d/libatto_sqlite_host.a" "$d/store.o" "$d/gate.o" "$d/auth.o"
+          rustc --edition=2024 -D warnings --test src/sqlite_fenced_host_v1.rs -L native="$d" -o "$d/native"
+          "$d/native"

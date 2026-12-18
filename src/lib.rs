@@ -95,6 +95,10 @@ pub mod owner_storage_v1;
 /// Fixed trusted-host AOT cell kernels; not arbitrary guest pointer admission.
 pub mod owner_storage_aot_v1;
 
+/// Opt-in trusted SQLite mutation host; not guest imports or scheduler admission.
+#[cfg(all(feature = "sqlite-native-host-v1", target_os = "linux", target_pointer_width = "64"))]
+pub mod sqlite_fenced_host_v1;
+
 /// Bounded host-locality selection and diagnostic counters.
 pub mod locality_budget;
 
