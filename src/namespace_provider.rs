@@ -79,13 +79,23 @@ pub fn compile_portable(
     namespace: &str,
     symbol: &str,
 ) -> Result<Vec<u8>, String> {
+    let export = portable_symbol(package, version, namespace, symbol)?;
+    compile_selected(input, namespace, symbol, 0, Some(&export))
+}
+
+// Shared provider and consumer symbol identity; retain the existing encoding.
+pub(crate) fn portable_symbol(
+    package: &str,
+    version: &str,
+    namespace: &str,
+    symbol: &str,
+) -> Result<String, String> {
     let legacy = qualified_symbol(package, version, namespace, symbol, 0)?;
-    let export = legacy
+    Ok(legacy
         .strip_suffix("_i64a0")
         .ok_or_else(|| deny("ABI suffix"))?
         .to_owned()
-        + "_portable_i64a0";
-    compile_selected(input, namespace, symbol, 0, Some(&export))
+        + "_portable_i64a0")
 }
 
 fn compile_selected(

@@ -12,7 +12,7 @@ include!("linked_native_jit.rs");
 
 #[path = "linked_native_object.rs"]
 mod closed_object;
-pub(crate) use closed_object::emit_closed_object;
+pub(crate) use closed_object::{emit_closed_object, emit_portable_consumer, emit_qualified_consumer};
 
 // Only the generated metadata graph may request the wider helper cap.
 pub(crate) fn emit_metadata_closed_object(program: &[ScalarFn]) -> Result<Vec<u8>, String> {
