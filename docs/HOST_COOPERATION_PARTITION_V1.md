@@ -1,6 +1,6 @@
 # Host cooperation partition v1
 
-Host-only arithmetic component for a future compiler/runtime cooperation seam. Port of the Wasm host gate from [Wasm #437](https://github.com/atto-lang/atto-source.wasm/pull/437) and its [reference proof #438](https://github.com/atto-lang/atto-source.wasm/pull/438). Production logic is the same; comments, formatting and test receipt are adapted. The SMT file is byte-identical to the upstream proof blob 2834b3ac9a685b74c89c5f3bf409f3cfcf61b581.
+Host-only arithmetic component for a future compiler/runtime cooperation seam. Port of the Wasm host gate from [Wasm #437](https://github.com/atto-lang/atto-runtime.wasm/pull/437) and its [reference proof #438](https://github.com/atto-lang/atto-runtime.wasm/pull/438). Production logic is the same; comments, formatting and test receipt are adapted. The SMT file is byte-identical to the upstream proof blob 2834b3ac9a685b74c89c5f3bf409f3cfcf61b581.
 
 - Every committed backedge advances a task-owned 128-unit phase. Actual redispatch resets only fairness (512), not phase or hard fuel.
 - The first partial segment contributes its exact length; saturation occurs after charging it. Count cannot decrease before a real dispatch reset.
