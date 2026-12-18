@@ -1,0 +1,10 @@
+define class Box as
+  pub let int value = 0;
+end
+pub routine main(): int {
+  let mut Box box = new Box();
+  val Fnc<borrow mut Box, void> callback =
+    |borrow mut s| -> void { s.value = 42; return; };
+  callback(borrow! mut box);
+  return box.value;
+}

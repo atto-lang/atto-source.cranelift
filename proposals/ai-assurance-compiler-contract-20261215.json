@@ -1,0 +1,14 @@
+{
+  "status": "NOT_EXECUTED",
+  "stage": "AOT-lowering",
+  "spec": "https://github.com/atto-lang/atto-spec/pull/872",
+  "conformance": "https://github.com/atto-lang/atto-platform-conformance/pull/2313",
+  "obligations": [
+    "preserve runtime contract checks under optimization",
+    "reject unchecked evidence at ABI boundaries",
+    "preserve zero-GC capable representation",
+    "qualify static and dynamic linking",
+    "qualify single and multithreaded execution"
+  ],
+  "qualification": "Proposal manifest only; integrate with actual compiler and execute canonical fixtures before claiming parity."
+}

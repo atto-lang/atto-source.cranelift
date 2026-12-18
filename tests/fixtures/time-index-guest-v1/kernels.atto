@@ -1,0 +1,57 @@
+// Full Atto only: freestanding time-series indexing kernels.
+// Source candidate, not guest-certified. No implicit clock, allocation or I/O.
+// All ticks here are nonnegative signed-i64 offsets in an already checked domain.
+pub fnc regular_extent_valid(int origin, int period, int count) -> bool {
+  if origin < 0 || period <= 0 || count < 0 then return false; fi
+  if count == 0 then return true; fi
+  return count - 1 <= (9223372036854775807 - origin) / period;
+}
+
+// Half-open interval; invalid or mismatched domains are rejected by caller.
+pub fnc window_valid(int start, int end_tick) -> bool {
+  return start >= 0 && end_tick > start;
+}
+pub fnc window_contains(int start, int end_tick, int tick) -> bool {
+  return window_valid(start, end_tick) && tick >= start && tick < end_tick;
+}
+
+// Offset is restricted to one full ring; do not compute head+offset before wrap.
+pub fnc ring_index(int capacity, int head, int offset) -> Option<int> {
+  if capacity <= 0 || head < 0 || head >= capacity then return None; fi
+  if offset < 0 || offset >= capacity then return None; fi
+  let int until_wrap = capacity - head;
+  if offset >= until_wrap then return Some(offset - until_wrap); fi
+  return Some(head + offset);
+}
+
+// Full signed-i64 timestamps: domain identity must already be validated.
+// Binary search midpoint for a nonempty half-open index interval.
+pub fnc time_index_midpoint(int lo, int hi) -> Option<int> {
+  if lo < 0 || hi <= lo then return None; fi
+  return Some(lo + (hi - lo) / 2);
+}
+
+// Empty, reversed and merely touching intervals never overlap.
+pub fnc time_intervals_overlap(int a, int b, int c, int d) -> bool {
+  return a < b && c < d && a < d && c < b;
+}
+
+// Return the nearest bracket timestamp (ties prefer earlier time).
+// Reject malformed brackets. Never subtract arbitrary signed timestamps.
+// Duplicate observation selection is handled by the ordered index above this kernel.
+pub fnc time_nearest_tick(int left, int query, int right) -> Option<int> {
+  if left > query || query > right then return None; fi
+  if left >= 0 || right < 0 then
+    if query <= left + (right - left) / 2 then return Some(left); fi
+    return Some(right);
+  fi
+  let int total = left + right;
+  let int half = total / 2;
+  // Twice the truncated half is representable even at signed-i64 MIN.
+  if total < 0 && total != half * 2 then
+    if query <= half - 1 then return Some(left); fi
+    return Some(right);
+  fi
+  if query <= half then return Some(left); fi
+  return Some(right);
+}

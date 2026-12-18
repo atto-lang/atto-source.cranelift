@@ -1,0 +1,36 @@
+name: Cranelift finite ontology host candidate
+on:
+  pull_request:
+    paths:
+      - 'src/finite_ontology_v1.rs'
+      - 'src/lib.rs'
+      - 'verification/ontology/**'
+      - '.github/workflows/ontology-finite-host-v1.yml'
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  host-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify public shared source and fixture blobs
+        run: |
+          set -euo pipefail
+          test "$(git hash-object src/finite_ontology_v1.rs)" = aa3c0a696c1f6c6822494bd37d44ac8d325a95b0
+          test "$(git hash-object verification/ontology/js-trace-corpus-v1.txt)" = c88bafcfae2a759b1122771a549245dfc970e1e7
+      - name: Execute independent finite replay oracle in pinned host module
+        run: |
+          set -euo pipefail
+          rustc --version
+          rustc --edition=2021 -D warnings --test src/finite_ontology_v1.rs -o "$RUNNER_TEMP/ontology-host"
+          "$RUNNER_TEMP/ontology-host" --nocapture
+          rustc --edition=2021 -D warnings -O --test src/finite_ontology_v1.rs -o "$RUNNER_TEMP/ontology-host-opt"
+          "$RUNNER_TEMP/ontology-host-opt" --nocapture
+      - name: Verify Cranelift host library integration
+        run: cargo test --locked --lib finite_ontology_v1

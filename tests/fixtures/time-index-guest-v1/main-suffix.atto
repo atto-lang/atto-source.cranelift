@@ -1,0 +1,49 @@
+
+// Portable scalar guest target (legacy on Some(item) compiler compatibility syntax). Failure is a nonzero case number, success 42.
+fnc time_expect_some(Option<int> value, int expected) -> bool {
+  return match value over
+    on Some(item) -> { return item eq expected; }
+    on None -> { return false; }
+  end;
+}
+fnc time_expect_none(Option<int> value) -> bool {
+  return match value over
+    on Some(item) -> { return false; }
+    on None -> { return true; }
+  end;
+}
+pub fnc main() -> int {
+  if (regular_extent_valid(0, 1, 0) eq true) eq false then return 1; fi
+  if (regular_extent_valid(9223372036854775807, 1, 1) eq true) eq false then return 2; fi
+  if (regular_extent_valid(9223372036854775807, 1, 2) eq false) eq false then return 3; fi
+  if (regular_extent_valid(0, 9223372036854775807, 3) eq false) eq false then return 4; fi
+  if (regular_extent_valid(-1, 1, 0) eq false) eq false then return 5; fi
+  if (window_contains(0, 1, 0) eq true) eq false then return 6; fi
+  if (window_contains(0, 1, 1) eq false) eq false then return 7; fi
+  if (window_contains(0, 0, 0) eq false) eq false then return 8; fi
+  if (window_contains(9223372036854775806, 9223372036854775807, 9223372036854775806) eq true) eq false then return 9; fi
+  if (time_intervals_overlap(-9223372036854775808, -1, -1, 9223372036854775807) eq false) eq false then return 10; fi
+  if (time_intervals_overlap(-9223372036854775808, 0, -1, 9223372036854775807) eq true) eq false then return 11; fi
+  if (time_intervals_overlap(0, 0, -1, 1) eq false) eq false then return 12; fi
+  if (time_intervals_overlap(-9223372036854775808, 9223372036854775807, 0, 1) eq true) eq false then return 13; fi
+  if time_expect_some(ring_index(9223372036854775807, 9223372036854775806, 9223372036854775806), 9223372036854775805) eq false then return 14; fi
+  if time_expect_some(ring_index(5, 4, 2), 1) eq false then return 15; fi
+  if time_expect_some(ring_index(1, 0, 0), 0) eq false then return 16; fi
+  if time_expect_none(ring_index(0, 0, 0)) eq false then return 17; fi
+  if time_expect_none(ring_index(5, 0, 5)) eq false then return 18; fi
+  if time_expect_some(time_index_midpoint(0, 9223372036854775807), 4611686018427387903) eq false then return 19; fi
+  if time_expect_some(time_index_midpoint(9223372036854775806, 9223372036854775807), 9223372036854775806) eq false then return 20; fi
+  if time_expect_none(time_index_midpoint(0, 0)) eq false then return 21; fi
+  if time_expect_none(time_index_midpoint(-1, 0)) eq false then return 22; fi
+  if time_expect_some(time_nearest_tick(-9223372036854775808, 0, 9223372036854775807), 9223372036854775807) eq false then return 23; fi
+  if time_expect_some(time_nearest_tick(-9223372036854775808, -1, 9223372036854775807), -9223372036854775808) eq false then return 24; fi
+  if time_expect_some(time_nearest_tick(-3, 0, 3), -3) eq false then return 25; fi
+  if time_expect_some(time_nearest_tick(-2, 0, 1), 1) eq false then return 26; fi
+  if time_expect_some(time_nearest_tick(-5, -4, -3), -5) eq false then return 27; fi
+  if time_expect_some(time_nearest_tick(0, 9223372036854775806, 9223372036854775807), 9223372036854775807) eq false then return 28; fi
+  if time_expect_none(time_nearest_tick(1, 0, 2)) eq false then return 29; fi
+  if time_expect_none(time_nearest_tick(0, 3, 2)) eq false then return 30; fi
+  if time_expect_some(time_nearest_tick(-9223372036854775808, -9223372036854775808, -9223372036854775808), -9223372036854775808) eq false then return 31; fi
+  if time_expect_some(time_nearest_tick(0, 0, 0), 0) eq false then return 32; fi
+  return 42;
+}

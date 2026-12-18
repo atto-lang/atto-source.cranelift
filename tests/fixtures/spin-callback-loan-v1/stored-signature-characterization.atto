@@ -1,0 +1,6 @@
+define class Box as
+  pub let int value = 0;
+end
+define class Registry as
+  val Array<Fnc<bool(borrow Box)>> middleware;
+end

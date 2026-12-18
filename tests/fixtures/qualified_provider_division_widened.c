@@ -40,9 +40,37 @@ static int equal(struct observed a, struct observed b) {
 static void require(int ok, const char *what) {
     if (!ok) { fprintf(stderr, "%s\n", what); exit(1); }
 }
+/* Independent unsigned restoring division: no signed or unsigned divide.
+ * At each step r < d <= 2^63, so shifting r and adding one bit fits u64.
+ * q*d+r equals the processed dividend prefix. */
+static uint64_t magnitude(int64_t value) {
+    const uint64_t bits = (uint64_t)value;
+    return value < 0 ? UINT64_C(0) - bits : bits;
+}
+static struct observed restoring_reference(int64_t a, int64_t b, int64_t initial) {
+    struct observed e = {0, 1234567, initial, -1234567};
+    if (b == 0) { e.status = 2; return e; }
+    const uint64_t n = magnitude(a), d = magnitude(b);
+    uint64_t q = 0, r = 0;
+    for (unsigned bit = 64; bit-- > 0;) {
+        r = (r << 1) | ((n >> bit) & UINT64_C(1));
+        if (r >= d) {
+            r -= d;
+            q |= UINT64_C(1) << bit;
+        }
+        require(r < d, "restoring remainder invariant");
+    }
+    require((__uint128_t)q * d + r == n, "restoring decomposition invariant");
+    const int negative = (a < 0) != (b < 0);
+    if (!negative && q > (uint64_t)INT64_MAX) { e.status = 1; return e; }
+    e.value = as_signed(negative ? UINT64_C(0) - q : q);
+    return e;
+}
 static unsigned count[3];
 static void check(int64_t a, int64_t b, int64_t initial) {
     const struct observed expected = reference(a,b,initial);
+    require(equal(expected,restoring_reference(a,b,initial)),
+            "independent restoring oracle mismatch");
     int64_t guarded[3] = {1234567,initial,-1234567};
     const int32_t status =
         atto_pkg_v1_706b67_312e302e30_62696c6c696e67_76616c7565_i64a2(
@@ -89,7 +117,8 @@ int main(void) {
         check(a,b,as_signed(next_bits()));
     }
     require(count[0]+count[1]+count[2]==EXHAUSTIVE+SEEDED,"case count");
-    require(count[1]>=SEEDED/8 && count[2]>=256+SEEDED/8,"fault coverage");
+    require(count[0]==89856 && count[1]==4096 && count[2]==4352,
+            "exact deterministic full-domain sample counts");
     printf("QUALIFIED_DIVISION_WIDENED_PASS cases=%u success=%u overflow=%u zero=%u controls=5\n",
            EXHAUSTIVE+SEEDED,count[0],count[1],count[2]);
     return 0;

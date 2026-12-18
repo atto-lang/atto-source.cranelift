@@ -1,0 +1,3 @@
+define class Unsafe as
+  pub let List<Option<borrow int>> hidden;
+end
