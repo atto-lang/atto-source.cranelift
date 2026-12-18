@@ -23,7 +23,7 @@ library; never interpret `std.fs` as a local file or external package.
 The full API target is [atto-spec #117](https://github.com/atto-lang/atto-spec/pull/117).
 The eight-backend SHA-pinned source manifest and all-backend guest gates
 are in [atto-platform-conformance #101](https://github.com/atto-lang/atto-platform-conformance/pull/101).
-Wasm [#43](https://github.com/atto-lang/atto-source.wasm/pull/43)
+Wasm [#43](https://github.com/atto-lang/atto-runtime.wasm/pull/43)
 and JavaScript [#39](https://github.com/atto-lang/atto-source.js/pull/39)
 contain separate, memory-only host VFS implementations; those are not
 Atto guest import links.
