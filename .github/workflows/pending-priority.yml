@@ -1,0 +1,30 @@
+name: Pending admission priority reference
+on:
+  pull_request:
+    paths:
+      - 'formal/verify_pending_priority.mjs'
+      - '.github/workflows/pending-priority.yml'
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Replay exact-head bounded admission priority reference
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
+          REPO_ID: ${{ github.repository_id }}
+        run: |
+          set -euo pipefail
+          test "$HEAD_REPO_ID" = "$REPO_ID"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          timeout 30 node formal/verify_pending_priority.mjs | tee "$RUNNER_TEMP/priority.json"
+          grep -Fx '{"scope":"SERIALIZED_PENDING_PRIORITY_BOUND","states":3806,"transitions":63726,"checks":486648,"mutants":{"releaseWithoutService":5196,"resetCursor":2258}}' "$RUNNER_TEMP/priority.json"
+          test -z "$(git status --porcelain --untracked-files=all)"
