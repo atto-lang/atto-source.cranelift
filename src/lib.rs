@@ -111,6 +111,13 @@ pub mod protocol_session_ledger_v1;
 /// Canonical host metadata codec; not resolver authority or cache admission.
 pub mod incremental_declaration_id;
 
+#[cfg(all(
+    feature = "sqlite-native-host-v1",
+    target_os = "linux",
+    target_pointer_width = "64"
+))]
+pub mod sqlite_fenced_host_v1;
+
 /// Opt-in closed scalar native object compiler with identity wrapper elision.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub use linked_native::compile_identity_wrappers;
