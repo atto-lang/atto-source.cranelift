@@ -1,0 +1,25 @@
+name: Theatre Cranelift durable voter host
+on:
+  pull_request:
+    paths: ['verification/theatre-transaction-binding/**','.github/workflows/theatre-durable-voter.yml']
+permissions:
+  contents: read
+jobs:
+  witness:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Exact host reference debug and release
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          cd verification/theatre-transaction-binding
+          cargo generate-lockfile
+          cargo test --locked --all-targets -- --nocapture
+          cargo test --locked --release --all-targets -- --nocapture

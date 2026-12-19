@@ -1,0 +1,48 @@
+name: Spin Cranelift callback capability baseline
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'tests/fixtures/spin-callback-loan-v1/**'
+      - 'tests/spin_callback_capability.rs'
+      - '.github/workflows/spin-callback-capability.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  capability:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify immutable source and shared corpus
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          dirty="$(git status --porcelain --untracked-files=all)"
+          test -z "$dirty"
+          git rev-parse HEAD HEAD^{tree}
+          for fixture in tests/fixtures/spin-callback-loan-v1/*.atto; do
+            test -f "$fixture" && test ! -L "$fixture" || exit 65
+          done
+          count="$(find tests/fixtures/spin-callback-loan-v1 -maxdepth 1 -name '*.atto' -type f | wc -l)"
+          test "$count" -eq 5
+          test "$(git hash-object --no-filters -- 'tests/fixtures/spin-callback-loan-v1/local-callback-suspension.atto')" = '644e32a3703767b70f7a6bf631336da4925ac42c'
+          test "$(git hash-object --no-filters -- 'tests/fixtures/spin-callback-loan-v1/direct-callback-execution.atto')" = '9e02442be38263591079e25caefde6c38dba0374'
+          test "$(git hash-object --no-filters -- 'tests/fixtures/spin-callback-loan-v1/stored-signature-characterization.atto')" = 'c00d34ea91adb4fa5dc9d2f6b2d65c77fcb16873'
+          test "$(git hash-object --no-filters -- 'tests/fixtures/spin-callback-loan-v1/nested-loan-storage.atto')" = 'f8c3e1ea968c29516b12f123a11ff2a4fdae943c'
+          test "$(git hash-object --no-filters -- 'tests/fixtures/spin-callback-loan-v1/captured-loan.atto')" = 'a72972eaa3622a2e91dc199963428d0d995fc88a'
+      - name: Observe actual compiler capability and execute scalar control
+        run: |
+          set -euo pipefail
+          cargo --version
+          rustc --version
+          cargo test --locked --test spin_callback_capability -- --nocapture
+          echo 'SHARED_CALLBACK_PARITY=NOT_QUALIFIED'

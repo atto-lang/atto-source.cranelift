@@ -1,0 +1,47 @@
+name: Abstract reservation generation reuse
+on:
+  pull_request:
+    paths:
+      - 'formal/ReservationGenerationReuse.smt2'
+      - '.github/workflows/reservation-generation-reuse.yml'
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Replay exact-head generation proof and negative controls
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          src=formal/ReservationGenerationReuse.smt2
+          test "$(git hash-object "$src")" = 4c62aba0b0c78744522968c8c42f34255c141f6e
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          z3 -version
+          z3 -smt2 "$src" > "$d/baseline"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat > "$d/expected"
+          diff -u "$d/expected" "$d/baseline"
+          sed 's/(and (= op 1) (= p 1) (= token g))/(and (= op 1) (= p 1))/' "$src" > "$d/stale.smt2"
+          sed 's/(and (= op 2) (= p 2) (= token g))/(and (= op 2) (or (= p 1) (= p 2)) (= token g))/' "$src" > "$d/live.smt2"
+          sed 's/(ite reserve (+ g 1) g)/(ite reserve (+ g 1) (ite refund 0 g))/' "$src" > "$d/wrap.smt2"
+          sed 's/(< g maxg)/(<= g maxg)/' "$src" > "$d/exhaustion.smt2"
+          for variant in stale live wrap exhaustion; do
+            z3 -smt2 "$d/$variant.smt2" > "$d/$variant"
+            test "$(wc -l < "$d/$variant")" -eq 11
+          done
+          test "$(sed -n '2p' "$d/stale")" = sat
+          test "$(sed -n '5p' "$d/live")" = sat
+          test "$(sed -n '3p' "$d/wrap")" = sat
+          test "$(sed -n '4p' "$d/exhaustion")" = sat
+          echo 'GENERATION_REUSE_PASS unsat=8 sat=3 controls=4'
+          git diff --exit-code HEAD --

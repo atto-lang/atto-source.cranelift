@@ -21,9 +21,11 @@ if (phase === 'compile') {
   if (negative) {
     if (mode === 'artifact') fs.writeFileSync('guest.wasm', 'partial');
     if (mode === 'mutate') fs.writeFileSync(source, 'changed');
+    if (mode === 'reject-touch') fs.utimesSync(source, 1, 1);
     console.error('E_MUTABILITY: cannot mutate read-only binding');
     process.exit(1);
   }
+  if (mode === 'compile-touch') fs.utimesSync(source, 1, 1);
   if (mode === 'compile-chmod') fs.chmodSync(source, 0o400);
   if (mode === 'compile-mutate') fs.writeFileSync(source, 'changed');
   if (mode === 'compile-replace') { const b=fs.readFileSync(source); fs.renameSync(source,'original'); fs.writeFileSync(source,b); }
@@ -31,13 +33,14 @@ if (phase === 'compile') {
   process.exit(0);
 }
 if (phase === 'execute' && !negative && fs.readFileSync('synthetic-only', 'utf8') === 'compiled') {
+  if (mode === 'execute-touch') fs.utimesSync(source, 1, 1);
   if (mode === 'execute-mutate') fs.writeFileSync(source,'changed');
   process.exit(42);
 }
 process.exit(3);
 `;
 for (const profile of ['explicit-legacy', 'borrow-default-v1']) {
-  for (const mode of ['clean', 'artifact', 'mutate', 'compile-mutate', 'compile-replace', 'compile-chmod', 'execute-mutate', 'adapter-mutate']) {
+  for (const mode of ['clean', 'artifact', 'mutate', 'compile-mutate', 'compile-replace', 'compile-chmod', 'reject-touch', 'compile-touch', 'execute-touch', 'execute-mutate', 'adapter-mutate']) {
     test(`${profile}: ${mode}`, () => {
       const root = mkdtempSync(join(tmpdir(), 'atto-harness-output-test-'));
       try {

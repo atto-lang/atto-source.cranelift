@@ -74,11 +74,13 @@ mod tests {
         let (mut accepted, mut rejected, mut mutated) = (0, 0, 0);
         for n in 1usize..=4 {
             for mut mask in 0..(n + 1).pow(n as u32) {
-                let edges: Vec<_> = (0..n).map(|_| {
-                    let digit = mask % (n + 1);
-                    mask /= n + 1;
-                    digit.checked_sub(1)
-                }).collect();
+                let edges: Vec<_> = (0..n)
+                    .map(|_| {
+                        let digit = mask % (n + 1);
+                        mask /= n + 1;
+                        digit.checked_sub(1)
+                    })
+                    .collect();
                 // Independent oracle: repeatedly remove terminals from the graph.
                 let mut oracle = vec![None; n];
                 for _ in 0..n {
@@ -123,29 +125,37 @@ mod tests {
     fn every_small_rank_vector_matches_independent_distance_oracle() {
         for n in 1usize..=4 {
             for mut graph in 0..(n + 1).pow(n as u32) {
-                let edges: Vec<_> = (0..n).map(|_| {
-                    let digit = graph % (n + 1);
-                    graph /= n + 1;
-                    digit.checked_sub(1)
-                }).collect();
-                let expected: Option<Vec<u8>> = (0..n).map(|start| {
-                    let mut current = start;
-                    for distance in 0..n {
-                        match edges[current] {
-                            None => return Some(distance as u8),
-                            Some(next) => current = next,
+                let edges: Vec<_> = (0..n)
+                    .map(|_| {
+                        let digit = graph % (n + 1);
+                        graph /= n + 1;
+                        digit.checked_sub(1)
+                    })
+                    .collect();
+                let expected: Option<Vec<u8>> = (0..n)
+                    .map(|start| {
+                        let mut current = start;
+                        for distance in 0..n {
+                            match edges[current] {
+                                None => return Some(distance as u8),
+                                Some(next) => current = next,
+                            }
                         }
-                    }
-                    None
-                }).collect();
+                        None
+                    })
+                    .collect();
                 for mut encoded in 0..n.pow(n as u32) {
-                    let ranks: Vec<_> = (0..n).map(|_| {
-                        let rank = (encoded % n) as u8;
-                        encoded /= n;
-                        rank
-                    }).collect();
-                    assert_eq!(validate(&edges, &ranks).is_ok(),
-                        expected.as_ref() == Some(&ranks));
+                    let ranks: Vec<_> = (0..n)
+                        .map(|_| {
+                            let rank = (encoded % n) as u8;
+                            encoded /= n;
+                            rank
+                        })
+                        .collect();
+                    assert_eq!(
+                        validate(&edges, &ranks).is_ok(),
+                        expected.as_ref() == Some(&ranks)
+                    );
                 }
             }
         }

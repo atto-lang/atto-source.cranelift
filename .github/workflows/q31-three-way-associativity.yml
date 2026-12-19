@@ -1,0 +1,31 @@
+name: Q31 three-way merge associativity (model only)
+on:
+  pull_request:
+    paths: ['formal/q31-three-way-associativity.smt2', '.github/workflows/q31-three-way-associativity.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact source and replay SMT model
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/q31-three-way-associativity.smt2)" = 6f3b36eb5faca3f4b98a6cb9b3f8bc54f5b182a7
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          timeout 45s z3 -smt2 formal/q31-three-way-associativity.smt2 > "$RUNNER_TEMP/q31-assoc.out"
+          cat "$RUNNER_TEMP/q31-assoc.out"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat sat sat sat | diff - "$RUNNER_TEMP/q31-assoc.out"
+          test -z "$(git status --porcelain --untracked-files=all)"

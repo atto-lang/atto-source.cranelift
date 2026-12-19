@@ -1,0 +1,24 @@
+name: Joined physical pool Loom
+on:
+  pull_request:
+    paths: ['src/pool_retirement_registry_v1.rs', 'verification/loom-ledger/tests/owned_physical_pool.rs', 'verification/loom-ledger/Cargo.*', '.github/workflows/owned-physical-pool-loom.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  loom:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          cargo test --locked --manifest-path verification/loom-ledger/Cargo.toml --test owned_physical_pool -- --test-threads=1 --nocapture
+          rustc --edition=2024 --test -D warnings -C overflow-checks=yes tests/pool_owned_physical_tail_v1.rs -o "$RUNNER_TEMP/tail"
+          timeout 120 "$RUNNER_TEMP/tail" --test-threads=1

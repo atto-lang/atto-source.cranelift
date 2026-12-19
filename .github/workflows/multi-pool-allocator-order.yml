@@ -1,10 +1,10 @@
 name: Scoped native allocator ordering
 on:
   pull_request:
-    paths: ['src/multi_pool*','verification/multi_pool_allocator_order.rs','verification/multi_pool_scope_escape_compile_fail.rs','.github/workflows/multi-pool-allocator-order.yml']
+    paths: ['src/multi_pool*','formal/ScopedArrayLifecycle.smt2','verification/multi_pool_allocator_order.rs','verification/multi_pool_scope_escape_compile_fail.rs','.github/workflows/multi-pool-allocator-order.yml']
   push:
     branches: [main]
-    paths: ['src/multi_pool*','verification/multi_pool_allocator_order.rs','verification/multi_pool_scope_escape_compile_fail.rs','.github/workflows/multi-pool-allocator-order.yml']
+    paths: ['src/multi_pool*','formal/ScopedArrayLifecycle.smt2','verification/multi_pool_allocator_order.rs','verification/multi_pool_scope_escape_compile_fail.rs','.github/workflows/multi-pool-allocator-order.yml']
 permissions:
   contents: read
 jobs:
@@ -23,15 +23,21 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
-          test "$(git hash-object 'src/multi_pool_reservation_ledger_v1.rs')" = a49463e0de0453c58026a7f1129699e468a12c76
+          test "$(git hash-object 'src/multi_pool_reservation_ledger_v1.rs')" = a57a14ed2c62367a42e0859fe8b2b26d534680a8
           test "$(git hash-object 'src/multi_pool_scoped_allocation_v1.rs')" = 6f659ccf863ad59ce0b51cf2e344ed9650073d30
-          test "$(git hash-object 'verification/multi_pool_allocator_order.rs')" = d29ec3b3207e1d8720275e52df1e3506913e8db8
+          test "$(git hash-object 'verification/multi_pool_allocator_order.rs')" = 65dbb042e06651ee2ab6924dbe5ec672ad344aeb
           test "$(git hash-object 'verification/multi_pool_scope_escape_compile_fail.rs')" = abaae9cc80a5aa71f24f7f6364ef827b8e0e3a9a
+          test "$(git hash-object 'formal/ScopedArrayLifecycle.smt2')" = 109b780f97dc1faa7b4b5df3b34a32b1e4312653
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          printf 'unsat\nunsat\nunsat\nsat\nsat\n' > "$RUNNER_TEMP/lifecycle.expected"
+          z3 -T:60 formal/ScopedArrayLifecycle.smt2 | diff -u "$RUNNER_TEMP/lifecycle.expected" -
           for opt in 0 3; do
             rustc --edition=2021 --test -D warnings -C opt-level="$opt" -C overflow-checks=yes verification/multi_pool_allocator_order.rs -o "$RUNNER_TEMP/order-$opt"
             timeout 90 "$RUNNER_TEMP/order-$opt" --nocapture | tee "$RUNNER_TEMP/order-$opt.out"
             grep -F 'ALLOCATOR_ORDER_PASS cases=756 success=432 rollback=324 observed_frees=810' "$RUNNER_TEMP/order-$opt.out"
-            grep -F '9 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/order-$opt.out"
+            grep -F 'SCOPED_ARRAY_FAILURE_PASS faults=482 retries=482' "$RUNNER_TEMP/order-$opt.out"
+            grep -F '10 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/order-$opt.out"
           done
           if rustc --edition=2021 verification/multi_pool_scope_escape_compile_fail.rs -o "$RUNNER_TEMP/escape" > "$RUNNER_TEMP/escape.log" 2>&1; then exit 1; fi
           grep -F 'error[E0597]' "$RUNNER_TEMP/escape.log"

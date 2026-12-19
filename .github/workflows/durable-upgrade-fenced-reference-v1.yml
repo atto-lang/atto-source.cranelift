@@ -1,0 +1,24 @@
+name: Durable upgrade fenced reference v1
+on:
+  push:
+    paths:
+      - 'formal/durable-upgrade-fenced-v1.py'
+      - 'docs/DURABLE_UPGRADE_FENCED_REFERENCE_V1.md'
+      - '.github/workflows/durable-upgrade-fenced-reference-v1.yml'
+  pull_request:
+    paths:
+      - 'formal/durable-upgrade-fenced-v1.py'
+      - 'docs/DURABLE_UPGRADE_FENCED_REFERENCE_V1.md'
+      - '.github/workflows/durable-upgrade-fenced-reference-v1.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python3 formal/durable-upgrade-fenced-v1.py

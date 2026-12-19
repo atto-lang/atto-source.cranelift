@@ -47,6 +47,17 @@ impl State {
     }
 }
 
+/// Coherent observation of the shared pending/executing capacity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResourceSnapshot {
+    pub generation: u64,
+    pub pending: usize,
+    pub executing: usize,
+    pub available: usize,
+    pub closed: bool,
+    pub retirement_ready: bool,
+}
+
 pub struct Fence {
     state: Arc<Mutex<State>>,
 }
@@ -211,6 +222,19 @@ impl Fence {
         true
     }
 
+    pub fn resource_snapshot(&self) -> ResourceSnapshot {
+        let state = self.state.lock().expect("continuation fence poisoned");
+        let pending = state.slots.len() - state.free.len();
+        ResourceSnapshot {
+            generation: state.generation,
+            pending,
+            executing: state.executing,
+            available: state.free.len() - state.executing,
+            closed: state.closed,
+            retirement_ready: state.closed && pending == 0 && state.executing == 0,
+        }
+    }
+
     pub fn counts(&self) -> (usize, usize) {
         let state = self.state.lock().expect("continuation fence poisoned");
         (state.slots.len() - state.free.len(), state.executing)
@@ -225,6 +249,43 @@ impl Fence {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn held_execution_stop_snapshot() {
+        use std::sync::Barrier;
+        for _ in 0..128 {
+            let fence = Fence::new(1, 2).unwrap();
+            let ticket = fence.register(1).unwrap();
+            let external = fence.retain_external(1).unwrap();
+            let entered = Barrier::new(2);
+            let release = Barrier::new(2);
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    let execution = fence.claim(&ticket).unwrap();
+                    entered.wait();
+                    release.wait();
+                    drop(execution);
+                });
+                entered.wait();
+                assert!(fence.close());
+                assert!(fence.claim(&ticket).is_none());
+                assert!(matches!(fence.retain_external(1), Err(AdmissionError::Closed)));
+                assert_eq!(fence.resource_snapshot(), ResourceSnapshot {
+                    generation: 1, pending: 0, executing: 2, available: 0,
+                    closed: true, retirement_ready: false,
+                });
+                drop(external);
+                assert_eq!(fence.resource_snapshot().executing, 1);
+                assert!(!fence.retirement_ready());
+                release.wait();
+            });
+            assert_eq!(fence.resource_snapshot(), ResourceSnapshot {
+                generation: 1, pending: 0, executing: 0, available: 2,
+                closed: true, retirement_ready: true,
+            });
+        }
+        println!("CRANELIFT_HELD_EXECUTION_STOP_PASS rounds=128");
+    }
 
     #[test]
     fn exhaustive_small_fence_refinement() {
@@ -405,6 +466,108 @@ mod tests {
         assert_eq!(execution.generation(), 1);
         drop(execution);
         assert!(!a.close());
+    }
+
+    #[test]
+    fn ticket_id_exhaustion_preserves_live_registration_and_external_credit() {
+        let fence = Fence::new(1, 3).unwrap();
+        // Inject only the monotonic counter boundary; never mutate live slots.
+        fence.state.lock().unwrap().next_id = u64::MAX - 1;
+        let last = fence.register(1).unwrap();
+        assert_eq!(last.id, u64::MAX - 1);
+        assert_eq!(fence.counts(), (1, 0));
+        for _ in 0..3 {
+            assert!(matches!(fence.register(1), Err(AdmissionError::IdentityExhausted)));
+            assert_eq!(fence.counts(), (1, 0));
+        }
+        let physical = fence.retain_external(1).unwrap();
+        assert_eq!(fence.counts(), (1, 1));
+        let execution = fence.claim(&last).unwrap();
+        assert_eq!(fence.counts(), (0, 2));
+        assert!(!last.close());
+        assert!(fence.claim(&last).is_none());
+        assert_eq!(fence.advance(1), Ok(false));
+        drop(execution);
+        assert_eq!(fence.advance(1), Ok(false));
+        drop(physical);
+        assert_eq!(fence.advance(1), Ok(true));
+        // A generation advance must not reset an exhausted identity counter.
+        assert!(matches!(fence.register(2), Err(AdmissionError::IdentityExhausted)));
+        assert_eq!(fence.counts(), (0, 0));
+        assert!(fence.close() && fence.retirement_ready());
+    }
+
+    #[test]
+    fn external_credit_and_registration_race_at_one_remaining_slot() {
+        use std::sync::Barrier;
+        for _ in 0..256 {
+            let fence = Fence::new(1, 2).unwrap();
+            let pending = fence.register(1).unwrap();
+            let start = Barrier::new(3);
+            let (physical, registration) = std::thread::scope(|scope| {
+                let a = scope.spawn(|| {
+                    start.wait();
+                    fence.retain_external(1)
+                });
+                let b = scope.spawn(|| {
+                    start.wait();
+                    fence.register(1)
+                });
+                start.wait();
+                (a.join().unwrap(), b.join().unwrap())
+            });
+            assert_ne!(physical.is_ok(), registration.is_ok());
+            if let Err(err) = &physical {
+                assert_eq!(*err, AdmissionError::Capacity);
+            }
+            if let Err(err) = &registration {
+                assert_eq!(*err, AdmissionError::Capacity);
+            }
+            assert_eq!(fence.counts(), (1 + usize::from(registration.is_ok()),
+                                        usize::from(physical.is_ok())));
+            assert!(fence.close());
+            assert!(!pending.close());
+            if let Ok(ticket) = registration {
+                assert!(!ticket.close());
+                assert!(fence.claim(&ticket).is_none());
+            }
+            if let Ok(lease) = physical {
+                assert!(!fence.retirement_ready());
+                assert_eq!(fence.counts(), (0, 1));
+                drop(lease);
+            }
+            assert!(fence.retirement_ready());
+            assert_eq!(fence.counts(), (0, 0));
+        }
+    }
+
+    #[test]
+    fn external_advance_stop_race_preserves_physical_debt() {
+        use std::sync::Barrier;
+        for _ in 0..256 {
+            let fence = Fence::new(1, 2).unwrap();
+            let old = fence.register(1).unwrap();
+            let start = Barrier::new(4);
+            let (physical, advanced, closed) = std::thread::scope(|scope| {
+                let a = scope.spawn(|| { start.wait(); fence.retain_external(1) });
+                let b = scope.spawn(|| { start.wait(); fence.advance(1).unwrap() });
+                let c = scope.spawn(|| { start.wait(); fence.close() });
+                start.wait();
+                (a.join().unwrap(), b.join().unwrap(), c.join().unwrap())
+            });
+            assert!(closed);
+            assert!(!old.close() && fence.claim(&old).is_none());
+            assert!(!(advanced && physical.is_ok()));
+            assert_eq!(fence.counts(), (0, usize::from(physical.is_ok())));
+            assert_eq!(fence.retirement_ready(), physical.is_err());
+            if let Ok(lease) = physical {
+                assert_eq!(lease.generation(), 1);
+                drop(lease);
+            }
+            assert!(fence.retirement_ready());
+            assert!(matches!(fence.retain_external(if advanced { 2 } else { 1 }), Err(AdmissionError::Closed)));
+        }
+        println!("CRANELIFT_EXTERNAL_ADVANCE_STOP_PASS rounds=256");
     }
 
     #[test]

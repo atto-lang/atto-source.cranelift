@@ -1,0 +1,10 @@
+# atto-migration-phase-plan-v1; proposed instrumentation only
+# No command binding or execution evidence; all rows not_executed.
+mode	phase	boundary	status
+cranelift-jit	emit	compiler_artifact	not_executed
+cranelift-jit	initialize	guest_host	not_executed
+cranelift-jit	first_call	guest_host	not_executed
+cranelift-jit	steady_state	guest_host	not_executed
+cranelift-aot	emit_object	compiler_artifact	not_executed
+cranelift-aot	link	linker_process	not_executed
+cranelift-aot	guest_execute	guest_process	not_executed
