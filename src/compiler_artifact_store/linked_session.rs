@@ -33,6 +33,7 @@ fn ty(out: &mut Vec<u8>, t: ScalarType) {
     out.push(match t {
         ScalarType::Int => 0,
         ScalarType::Bool => 1,
+        ScalarType::Text => 2,
     });
 }
 fn strings(out: &mut Vec<u8>, items: &[String]) {
@@ -64,6 +65,21 @@ fn raw(out: &mut Vec<u8>, e: &Raw) {
         Raw::Bool(v) => {
             out.push(1);
             out.push(u8::from(*v));
+        }
+        Raw::Text(value) => {
+            out.push(26);
+            text(out, value);
+        }
+        Raw::Typed(t, value) => {
+            out.push(27);
+            ty(out, *t);
+            raw(out, value);
+        }
+        Raw::ReplaceLiteral(value, needle, replacement) => {
+            out.push(28);
+            raw(out, value);
+            raw(out, needle);
+            raw(out, replacement);
         }
         Raw::Not(v) => {
             out.push(2);
@@ -411,6 +427,26 @@ mod tests {
         sync::atomic::{AtomicUsize, Ordering},
     };
     static NEXT: AtomicUsize = AtomicUsize::new(0);
+    #[test]
+    fn text_ast_partition_tags_are_distinct_and_ordered() {
+        let encode_raw = |value: Raw| {
+            let mut bytes = Vec::new();
+            raw(&mut bytes, &value);
+            bytes
+        };
+        let t = |value: &str| Raw::Text(value.to_owned());
+        let replace = |needle: &str, replacement: &str| {
+            Raw::ReplaceLiteral(Box::new(t("ab")), Box::new(t(needle)), Box::new(t(replacement)))
+        };
+        let cases = [
+            t("ab"), t("a"), Raw::Name("ab".into()),
+            Raw::Typed(ScalarType::Text, Box::new(t("ab"))),
+            Raw::Typed(ScalarType::Int, Box::new(t("ab"))),
+            replace("a", "b"), replace("b", "a"),
+        ];
+        let encoded: std::collections::BTreeSet<_> = cases.into_iter().map(encode_raw).collect();
+        assert_eq!(encoded.len(), 7);
+    }
     const SCOPE: &str = "workspace:linked";
     const MASTER: [u8; 32] = [7; 32];
     const A: &str = "fnc f(int x): int {return x+39;} fnc g():int{return f(1)+1;} pub fnc main():int{return g()+1;}";

@@ -2,6 +2,11 @@
 use crate::backend::Compiled;
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{Linkage, default_libcall_names};
+#[path = "linked_text_runtime.rs"]
+mod text_runtime;
+
+const TEXT_CONCAT: &str = "atto_link_text_concat";
+const TEXT_REPLACE: &str = "atto_link_text_replace_literal";
 
 /// Complete graph validation precedes IR emission, including *dormant*
 /// helpers; rejected sources never allocate executable code or print CLIF.
@@ -14,12 +19,35 @@ struct Prepared {
     contexts: Vec<(FuncId, cranelift_codegen::Context)>,
     entry: FuncId,
     clif: String,
+    text_literals: Option<Vec<String>>,
 }
 
 fn prepare(program: &[ScalarFn]) -> Result<Prepared, String> {
-    validate(program)?;
-    let jit = JITBuilder::new(default_libcall_names()).map_err(|e| e.to_string())?;
+    let (_, uses_text) =
+        validate_linked_graph(program, false, crate::functional_pipelines::LINKED_MAX_ARITY)?;
+    let mut jit = JITBuilder::new(default_libcall_names()).map_err(|e| e.to_string())?;
+    if uses_text {
+        jit.symbol(TEXT_CONCAT, text_runtime::concat as *const u8);
+        jit.symbol(TEXT_REPLACE, text_runtime::replace as *const u8);
+    }
     let mut module = JITModule::new(jit);
+    let mut text_literals = TextLiterals::default();
+    let text_imports = if uses_text {
+        let mut declare = |name, arity| {
+            let mut sig = module.make_signature();
+            sig.params.resize(arity, AbiParam::new(types::I64));
+            sig.returns.push(AbiParam::new(types::I64));
+            module
+                .declare_function(name, Linkage::Import, &sig)
+                .map_err(|e| e.to_string())
+        };
+        Some(TextImports {
+            concat: declare(TEXT_CONCAT, 2)?,
+            replace: declare(TEXT_REPLACE, 3)?,
+        })
+    } else {
+        None
+    };
     let mut ids = HashMap::new();
     let mut signatures = HashMap::new();
     for (index, function) in program.iter().enumerate() {
@@ -48,8 +76,11 @@ fn prepare(program: &[ScalarFn]) -> Result<Prepared, String> {
     let mut clif = String::new();
 
     for function in program {
-        let id=ids[&function.name];
-        let ctx=prepare_function(&mut module,program,function,&ids,&signatures)?;
+        let id = ids[&function.name];
+        let text = text_imports
+            .as_ref()
+            .map(|imports| (imports, &mut text_literals));
+        let ctx = prepare_function(&mut module, program, function, &ids, &signatures, text)?;
         clif.push_str(&format!("; linked function {}\n", function.name));
         clif.push_str(&ctx.func.display().to_string());
         clif.push('\n');
@@ -60,6 +91,7 @@ fn prepare(program: &[ScalarFn]) -> Result<Prepared, String> {
         contexts,
         entry,
         clif,
+        text_literals: uses_text.then_some(text_literals.values),
     })
 }
 
@@ -68,12 +100,27 @@ pub fn render_ir(program: &[ScalarFn]) -> Result<String, String> {
     Ok(prepare(program)?.clif)
 }
 
-pub fn compile(program: &[ScalarFn]) -> Result<Compiled, String> {
+pub struct LinkedCompiled {
+    executable: Compiled,
+    text_literals: Option<Vec<String>>,
+}
+
+impl LinkedCompiled {
+    pub fn run(&self, args: &[i64]) -> Result<i64, String> {
+        match &self.text_literals {
+            Some(literals) => text_runtime::run(literals, || self.executable.run(args)),
+            None => self.executable.run(args),
+        }
+    }
+}
+
+pub fn compile(program: &[ScalarFn]) -> Result<LinkedCompiled, String> {
     let Prepared {
         mut module,
         contexts,
         entry,
         clif: _clif,
+        text_literals,
     } = prepare(program)?;
     for (id, mut context) in contexts {
         module
@@ -84,22 +131,31 @@ pub fn compile(program: &[ScalarFn]) -> Result<Compiled, String> {
     module
         .finalize_definitions()
         .map_err(|e| format!("E_LINK_NATIVE_FINALIZE {e}"))?;
-    Ok(Compiled {
+    let executable = Compiled {
         module,
         id: entry,
         arity: 0,
         #[cfg(test)]
         clif: _clif,
+    };
+    Ok(LinkedCompiled {
+        executable,
+        text_literals,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::functional_pipelines::parse_linked_native;
+    use crate::functional_pipelines::{LinkedImportKind, LinkedUnit, parse_linked_native};
 
     fn two_unit(source: &str, helper: &str) -> Vec<ScalarFn> {
-        parse_linked_native(source, &[("twice".into(), "twice".into(), helper.into())])
+        parse_linked_native(source, &[LinkedUnit {
+            kind: LinkedImportKind::Function,
+            exported_name: "twice".into(),
+            local_name: "twice".into(),
+            source: helper.into(),
+        }])
             .expect("parse declared helper graph")
     }
 
@@ -203,6 +259,35 @@ mod tests {
         assert_eq!(compile(&funcs).unwrap().run(&[]), Ok(42));
         let ir = render_ir(&funcs).unwrap();
         assert!(ir.contains("call "), "expected real CLIF call instruction");
+    }
+
+    #[test]
+    fn text_handles_have_content_equality_on_each_native_invocation() {
+        let entry = r#"
+            pub fnc main(): int {
+                val String value = twice("a\uD83D\uDE00", "\uD83D\uDE00");
+                if value != "att" do return 1; fi
+                return 42;
+            }
+        "#;
+        let module = r#"
+            pub fnc twice(String text, String needle): String {
+                return text.replace_literal(needle, "t" + "t");
+            }
+        "#;
+        let graph = parse_linked_native(
+            entry,
+            &[LinkedUnit {
+                kind: LinkedImportKind::Function,
+                exported_name: "twice".into(),
+                local_name: "twice".into(),
+                source: module.into(),
+            }],
+        )
+        .unwrap();
+        let native = compile(&graph).unwrap();
+        assert_eq!(native.run(&[]), Ok(42));
+        assert_eq!(native.run(&[]), Ok(42));
     }
 
     #[test]

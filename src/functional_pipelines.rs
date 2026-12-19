@@ -5,7 +5,6 @@
 //! and exact-once semantics for the admitted subset.
 
 use crate::frontend::{Expr, Program, validate_ast_depth};
-use std::collections::HashMap;
 
 /// Distinguish real tuple/named source syntax from synthetic binding IR.
 /// This wrapper belongs to the executable frontend, not the AOT library.
@@ -60,8 +59,8 @@ impl Raw {
     fn requires_tuple_lowering(&self) -> bool {
         match self {
             Self::Tuple(_) | Self::TuplePattern(_, _, _) | Self::NamedActual(_, _) => true,
-            Self::Literal(_) | Self::Bool(_) | Self::Name(_) => false,
-            Self::Not(v) => v.requires_tuple_lowering(),
+            Self::Literal(_) | Self::Bool(_) | Self::Name(_) | Self::Text(_) => false,
+            Self::Not(v) | Self::Typed(_, v) => v.requires_tuple_lowering(),
             Self::Add(a, b)
             | Self::Sub(a, b)
             | Self::Mul(a, b)
@@ -77,7 +76,7 @@ impl Raw {
             | Self::And(a, b)
             | Self::Or(a, b)
             | Self::Xor(a, b) => a.requires_tuple_lowering() || b.requires_tuple_lowering(),
-            Self::If(c, y, n) => {
+            Self::If(c, y, n) | Self::ReplaceLiteral(c, y, n) => {
                 c.requires_tuple_lowering()
                     || y.requires_tuple_lowering()
                     || n.requires_tuple_lowering()
@@ -98,8 +97,8 @@ impl Raw {
         match self {
             Self::Tuple(_) | Self::TuplePattern(_, _, _) => true,
             Self::NamedActual(_, v) => v.contains_tuple_for_aot(),
-            Self::Literal(_) | Self::Bool(_) | Self::Name(_) => false,
-            Self::Not(v) => v.contains_tuple_for_aot(),
+            Self::Literal(_) | Self::Bool(_) | Self::Name(_) | Self::Text(_) => false,
+            Self::Not(v) | Self::Typed(_, v) => v.contains_tuple_for_aot(),
             Self::Add(a, b)
             | Self::Sub(a, b)
             | Self::Mul(a, b)
@@ -115,7 +114,7 @@ impl Raw {
             | Self::And(a, b)
             | Self::Or(a, b)
             | Self::Xor(a, b) => a.contains_tuple_for_aot() || b.contains_tuple_for_aot(),
-            Self::If(c, y, n) => {
+            Self::If(c, y, n) | Self::ReplaceLiteral(c, y, n) => {
                 c.contains_tuple_for_aot()
                     || y.contains_tuple_for_aot()
                     || n.contains_tuple_for_aot()
@@ -137,7 +136,7 @@ fn has_named_boolean_call(expr: &Raw) -> bool {
         Raw::Call(name, args) => {
             matches!(name.as_str(), "And" | "Or" | "Xor") || args.iter().any(has_named_boolean_call)
         }
-        Raw::Not(v) | Raw::NamedActual(_, v) => has_named_boolean_call(v),
+        Raw::Not(v) | Raw::NamedActual(_, v) | Raw::Typed(_, v) => has_named_boolean_call(v),
         Raw::Add(a, b)
         | Raw::Sub(a, b)
         | Raw::Mul(a, b)
@@ -153,14 +152,14 @@ fn has_named_boolean_call(expr: &Raw) -> bool {
         | Raw::And(a, b)
         | Raw::Or(a, b)
         | Raw::Xor(a, b) => has_named_boolean_call(a) || has_named_boolean_call(b),
-        Raw::If(c, y, n) => {
+        Raw::If(c, y, n) | Raw::ReplaceLiteral(c, y, n) => {
             has_named_boolean_call(c) || has_named_boolean_call(y) || has_named_boolean_call(n)
         }
         Raw::Tuple(values) => values.iter().any(has_named_boolean_call),
         Raw::TuplePattern(values, _, body) => {
             values.iter().any(has_named_boolean_call) || has_named_boolean_call(body)
         }
-        Raw::Literal(_) | Raw::Bool(_) | Raw::Name(_) => false,
+        Raw::Literal(_) | Raw::Bool(_) | Raw::Name(_) | Raw::Text(_) => false,
     }
 }
 
@@ -176,7 +175,7 @@ fn has_named_integer_intrinsic(expr: &Raw) -> bool {
             matches!(name.as_str(), "Integer.rem" | "Integer.mod" | "Integer.bitXor")
                 || args.iter().any(has_named_integer_intrinsic)
         }
-        Raw::Not(v) | Raw::NamedActual(_, v) => has_named_integer_intrinsic(v),
+        Raw::Not(v) | Raw::NamedActual(_, v) | Raw::Typed(_, v) => has_named_integer_intrinsic(v),
         Raw::Add(a, b)
         | Raw::Sub(a, b)
         | Raw::Mul(a, b)
@@ -192,7 +191,7 @@ fn has_named_integer_intrinsic(expr: &Raw) -> bool {
         | Raw::And(a, b)
         | Raw::Or(a, b)
         | Raw::Xor(a, b) => has_named_integer_intrinsic(a) || has_named_integer_intrinsic(b),
-        Raw::If(c, y, n) => {
+        Raw::If(c, y, n) | Raw::ReplaceLiteral(c, y, n) => {
             has_named_integer_intrinsic(c)
                 || has_named_integer_intrinsic(y)
                 || has_named_integer_intrinsic(n)
@@ -201,7 +200,7 @@ fn has_named_integer_intrinsic(expr: &Raw) -> bool {
         Raw::TuplePattern(values, _, body) => {
             values.iter().any(has_named_integer_intrinsic) || has_named_integer_intrinsic(body)
         }
-        Raw::Literal(_) | Raw::Bool(_) | Raw::Name(_) => false,
+        Raw::Literal(_) | Raw::Bool(_) | Raw::Name(_) | Raw::Text(_) => false,
     }
 }
 
@@ -245,6 +244,9 @@ impl Lower<'_> {
                 return Err("E_PIPE_TUPLE_REQUIRES_LINKED_NATIVE".into());
             }
             Raw::Literal(v) => Expr::Literal(*v),
+            Raw::Text(_) | Raw::Typed(_, _) | Raw::ReplaceLiteral(..) => {
+                return Err("E_LINK_TEXT_HOST_REQUIRED".into());
+            }
             Raw::Bool(_)
             | Raw::Not(_)
             | Raw::Eq(_, _)
@@ -397,12 +399,7 @@ pub(crate) fn parse_generic_identity(source: &str) -> Result<Option<Program>, St
     {
         return Ok(None);
     }
-    let mut p = Parser {
-        tokens,
-        at: 0,
-        max_arity: 1,
-        source_tuple_or_named: false,
-    };
+    let mut p = Parser::from_tokens(tokens, 1);
     let mut functions = Vec::new();
     let mut formals = HashMap::<String, (String, String)>::new();
     loop {
@@ -458,12 +455,7 @@ pub(crate) fn parse_generic_identity(source: &str) -> Result<Option<Program>, St
             p.need("}")?;
             p.need("<eof>")?;
             normalized.push("<eof>".into());
-            let mut expression = Parser {
-                tokens: normalized,
-                at: 0,
-                max_arity: 1,
-                source_tuple_or_named: false,
-            };
+            let mut expression = Parser::from_tokens(normalized, 1);
             let result = expression.expr(0, 0, None)?;
             if expression.peek() != "<eof>" {
                 return Err("E_GENERIC_UNSUPPORTED: trailing expression tokens".into());
@@ -571,12 +563,7 @@ pub(crate) fn parse_named_recursive(source: &str) -> Result<Option<Vec<Fn>>, Str
     if !tokens.windows(2).any(|w| w[0] == "|>" && w[1] == "fnc") {
         return Ok(None);
     }
-    let mut p = Parser {
-        tokens,
-        at: 0,
-        max_arity: 1,
-        source_tuple_or_named: false,
-    };
+    let mut p = Parser::from_tokens(tokens, 1);
     p.need("pub")?;
     p.need("fnc")?;
     p.need("main")?;

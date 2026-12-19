@@ -18,7 +18,7 @@ fn rewrite(expr: &mut Raw, targets: &HashMap<String, String>, count: &mut usize)
                 *count += 1;
             }
         }
-        Raw::Not(a) | Raw::NamedActual(_, a) => rewrite(a, targets, count),
+        Raw::Not(a) | Raw::NamedActual(_, a) | Raw::Typed(_, a) => rewrite(a, targets, count),
         Raw::Eq(a, b)
         | Raw::Ne(a, b)
         | Raw::BitAnd(a, b)
@@ -37,7 +37,7 @@ fn rewrite(expr: &mut Raw, targets: &HashMap<String, String>, count: &mut usize)
             rewrite(a, targets, count);
             rewrite(b, targets, count);
         }
-        Raw::If(c, y, n) => {
+        Raw::If(c, y, n) | Raw::ReplaceLiteral(c, y, n) => {
             rewrite(c, targets, count);
             rewrite(y, targets, count);
             rewrite(n, targets, count);
@@ -53,7 +53,7 @@ fn rewrite(expr: &mut Raw, targets: &HashMap<String, String>, count: &mut usize)
             }
             rewrite(body, targets, count);
         }
-        Raw::Name(_) | Raw::Literal(_) | Raw::Bool(_) => {}
+        Raw::Name(_) | Raw::Literal(_) | Raw::Bool(_) | Raw::Text(_) => {}
     }
 }
 fn elide(program: &mut [ScalarFn]) -> Result<usize, String> {
@@ -131,6 +131,23 @@ mod tests {
     }
     const PREFIX: &str =
         "fnc target(int a,int b):int{return a-b;} fnc wrap(int x,int y):int{return target(x,y);}";
+    #[test]
+    fn rewrite_traverses_new_expression_children_without_touching_text() {
+        let call = || Raw::Call("wrap".into(), vec![Raw::Literal(42)]);
+        let mut expr = Raw::ReplaceLiteral(
+            Box::new(Raw::Text("wrap".into())),
+            Box::new(Raw::Typed(ScalarType::Int, Box::new(call()))),
+            Box::new(call()),
+        );
+        let targets = HashMap::from([("wrap".to_owned(), "target".to_owned())]);
+        let mut count = 0;
+        rewrite(&mut expr, &targets, &mut count);
+        assert_eq!(count, 2);
+        let Raw::ReplaceLiteral(value, needle, replacement) = expr else { panic!("shape changed") };
+        assert!(matches!(*value, Raw::Text(ref text) if text == "wrap"));
+        assert!(matches!(*needle, Raw::Typed(ScalarType::Int, inner) if matches!(*inner, Raw::Call(ref name, _) if name == "target")));
+        assert!(matches!(*replacement, Raw::Call(ref name, _) if name == "target"));
+    }
     #[test]
     fn identity_wrapper_edges_and_named_call_barrier() {
         let mut p = parse(&format!(
