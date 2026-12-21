@@ -2,13 +2,22 @@
 
 # atto-source.cranelift
 
+## Guest execution requirements
+
+[Atto execution policy](https://github.com/atto-lang/atto-spec/pull/951) requires **full guest AOT** even during development and debugging. OresVM dispatches compiled entries. No Atto interpreter, first-use compilation or fallback is permitted. Reject unsupported paths before emitting executable code.
+
+JIT may only optimize existing compiled paths or instrument authorized side effects such as logs and traces. Sealed images forbid both forms of JIT. Test the same artifact with JIT disabled first. Compare results, errors, application effects and cleanup after enabling and removing optional probes. Qualify guest and process zero-GC separately.
+
+The stage-0 scalar JIT below is an experiment outside the deployment contract. Require a linked AOT executable and compiler-free execution before claiming support. Object emission alone is insufficient.
+
+
 Cranelift-based code generation and native compilation backend for AttoLang.
 
 ## Native backend design role
 
 **Rapid native engine — Cranelift.** Motto: “Write, compile, execute.” Cranelift is the fast-iteration backend: prioritize compilation latency, compiler footprint and rapid dynamic execution over aggressive optimization or extensive adaptive runtime policy.
 
-Prefer compact core/alloc/std-lib implementations with predictable, lightweight defaults and explicit optional tuning. Incremental compilation, interactive tooling, embeddable execution, controlled hot-loading and JIT/AOT code generation are design priorities; sealed AOT must never fall back to runtime compilation.
+Prefer compact core/alloc/std-lib implementations with predictable, lightweight defaults and explicit optional tuning. Incremental compilation, interactive tooling, embeddable execution, precompiled hot-loading and AOT code generation with optional optimization are design priorities; sealed AOT must never fall back to runtime compilation.
 
 Forge is the opinionated adaptive production backend; LLVM is the precision and predictable-resource backend. See [Forge](https://github.com/atto-lang/atto-source.forge), [Cranelift](https://github.com/atto-lang/atto-source.cranelift), and [LLVM](https://github.com/atto-lang/atto-source.llvm).
 
