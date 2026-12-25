@@ -1,4 +1,6 @@
-// std.net.udp — independently maintained cranelift AttoLang datagram admission helpers.
+// Shared AttoLang std source: stdlib/std/net/udp.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+// std.net.udp — AttoLang datagram admission helpers.
 // RFC 768 UDP over IPv4/IPv6, without IPv6 jumbograms.
 // These pure functions do not open sockets, grant NETWORK permission, resolve
 // addresses, perform I/O, or establish the destination's identity.

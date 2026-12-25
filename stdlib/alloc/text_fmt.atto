@@ -1,3 +1,5 @@
+// Shared AttoLang alloc source: stdlib/alloc/text_fmt.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
 // Atto alloc/text_fmt: deterministic HEAP-BACKED text formatting.
 // Core scalar formatting is allocator-independent in core/fmt.
 // Each output string is an owned value. The compiler must prove no borrowed

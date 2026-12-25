@@ -1,3 +1,5 @@
+// Shared AttoLang std source: stdlib/std/collections.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
 // Atto std/collections v2: no mutation of borrowed inputs.
 // The compiler MUST prove shared loans cannot be upgraded to mutable loans,
 // cannot cross an independent task/suspension, and cannot escape in Result.

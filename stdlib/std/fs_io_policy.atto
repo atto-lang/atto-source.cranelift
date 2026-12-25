@@ -1,4 +1,6 @@
-// Compiler-local atto-source.cranelift Atto std.fs byte I/O policy. Not a grant.
+// Shared AttoLang std source: stdlib/std/fs_io_policy.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+// Atto std.fs byte I/O policy. Not a grant.
 // All units are BYTES. This pure module performs no file I/O or path resolution.
 // The broker must enforce independent READ/WRITE authority, rooted descriptor
 // resolution, actor incarnation, cancellation, quotas and race-safe cleanup.
