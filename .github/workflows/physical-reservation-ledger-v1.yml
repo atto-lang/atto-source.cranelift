@@ -16,7 +16,7 @@ jobs:
       - run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
-          test "$(git hash-object src/physical_reservation_ledger_v1.rs)" = 628f4dde9c71301a5e7ab829eadadc229b799784
+          test "$(git hash-object src/physical_reservation_ledger_v1.rs)" = ef3172974f85914397624f715fffcc42bed7b62f
           rustc --edition=2021 --test -O -D warnings src/physical_reservation_ledger_v1.rs -o "$RUNNER_TEMP/ledger"
           "$RUNNER_TEMP/ledger" --nocapture
           rustc --edition=2021 --test -C overflow-checks=yes -D warnings src/physical_reservation_ledger_v1.rs -o "$RUNNER_TEMP/checked"

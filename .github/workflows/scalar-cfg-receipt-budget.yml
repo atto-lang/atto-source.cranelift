@@ -25,7 +25,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           test -z "$(git status --porcelain --untracked-files=all)"
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
-          test "$(git hash-object src/index_scalar_cfg.rs)" = 90b9c1fdb79afb56349a89303d1acd2c031b4107
+          test "$(git hash-object src/index_scalar_cfg.rs)" = c2c992c40ae79ca30b09e5dedd5e740b3e6f969f
           test "$(git hash-object src/index_declarations_v1.rs)" = 003ad5a08c6a3581a13b46660a0e65f55e47aa1f
           test "$(git hash-object formal/quoted-cfg-receipt-budget.smt2)" = 269ad81bacb280d4846009a7bc71a571ffcf53ae
           sudo apt-get update -qq

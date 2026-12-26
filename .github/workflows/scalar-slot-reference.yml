@@ -22,7 +22,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
-          test "$(git hash-object tests/scalar_slot_reference.rs)" = a58827cc23d284a02826ccbbf8c9cffa25ff3315
+          test "$(git hash-object tests/scalar_slot_reference.rs)" = 2f7c363c1e10cd315722db05add8ab2eb336fe3b
           for opt in 0 3; do
             rustc --edition=2021 -D warnings -C opt-level="$opt" -C overflow-checks=yes tests/scalar_slot_reference.rs -o "$RUNNER_TEMP/slot"
             out=$(mktemp -d)
