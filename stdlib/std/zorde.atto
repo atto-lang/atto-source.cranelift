@@ -1,7 +1,5 @@
-// atto-source.cranelift backend-owned .atto stage for std/zorde.
-// This source is NOT registered/compiled by this backend until a real
-// compiler import/link/guest execution test proves it works. Do not
-// count source presence or another backend's CI as target parity.
+// Shared AttoLang std source: stdlib/std/zorde.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
 // std/zorde -- schema-identified, bounded deterministic binary envelope.
 // Not serde. AOT-friendly: explicit schema IDs and source-authored codecs;
 // no reflection, capability/actor/pointer serialization, host callbacks or I/O.

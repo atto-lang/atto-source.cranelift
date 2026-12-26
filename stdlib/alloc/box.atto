@@ -1,5 +1,6 @@
-// Compiler-local source candidate for atto-source.cranelift; no shared source dependency.
-// Backend-owned alloc/box module (AttoLang source, not a host-language Box).
+// Shared AttoLang alloc source: stdlib/alloc/box.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+// alloc/box module (AttoLang source, not a host-language Box).
 // OwnedBox<T> is a move-only, single-slot heap object.
 // The consuming generic parameter syntax is a TARGET contract; unsupported
 // compiler profiles must reject it before guest artifact emission. No implicit sharing,

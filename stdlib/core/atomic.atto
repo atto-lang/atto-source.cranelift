@@ -1,4 +1,6 @@
-// Cranelift-owned freestanding Atto atomic memory-order policy only.
+// Shared AttoLang core source: stdlib/core/atomic.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+// Freestanding Atto atomic memory-order policy only.
 // Integer codes: 0 relaxed, 1 acquire, 2 release, 3 acq_rel, 4 seq_cst.
 // Actual Atomic<T> storage, load/store/RMW, CAS and fences MUST be compiler/
 // runtime intrinsics with verified cross-thread semantics; never ordinary vars.

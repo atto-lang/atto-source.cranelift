@@ -1,4 +1,6 @@
-// Compiler-owned AttoLang performance hooks for CRANELIFT.
+// Shared AttoLang std source: stdlib/std/perf.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+// AttoLang performance hooks.
 // Source candidate: import/link, monotonic clock capability and guest AOT
 // evidence are NOT implied by checking in this file.
 // No ambient filesystem, wall-clock timestamp, I/O, cross-actor mutation,
