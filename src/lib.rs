@@ -4,6 +4,7 @@
 //! No guest access, automatic registry trust or default CLI cache activation.
 
 /// Pinned Rust host allocator substrate; not guest integration.
+pub mod actor_scalar_profile_v1;
 pub mod actor_slab_heap;
 pub mod actor_slab_temporal_heap;
 /// Trusted host terminal drain gate; not guest scheduling or release authority.
