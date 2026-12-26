@@ -1,0 +1,5 @@
+define struct Sensor as pub value: int; end
+impl Sensor as
+    pub mtd reading(): int { return self.value; }
+end
+pub fnc main(): int { val sensor = Sensor{value: 42}; return sensor.reading(); }
