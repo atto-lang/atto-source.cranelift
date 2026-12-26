@@ -144,6 +144,11 @@ fn is_java_v1_reserved_parameter_name(name: &str) -> bool {
         .is_ok()
 }
 
+// Compare only after integer_digits has validated and removed separators.
+fn is_i64_min_magnitude(digits: &str) -> bool {
+    digits.trim_start_matches('0') == "9223372036854775808"
+}
+
 fn integer_digits(token: &str) -> Result<String, String> {
     let bytes = token.as_bytes();
     for (i, byte) in bytes.iter().enumerate() {
@@ -424,7 +429,7 @@ pub(crate) fn skip_block_comment(bytes: &[u8], start: usize) -> Result<usize, St
         if bytes.get(index..index.saturating_add(2)) == Some(&b"/*"[..]) {
             depth += 1;
             if depth > 128 {
-                return Err(format!("block comment nesting limit at byte {index}"));
+                return Err(format!("block comment nesting exceeds 128 at byte {index}"));
             }
             index += 2;
         } else if bytes.get(index..index.saturating_add(2)) == Some(&b"*/"[..]) {
@@ -485,8 +490,8 @@ impl<'a> Parser<'a> {
         Ok(p)
     }
 
-    /// True when the next significant byte (after whitespace and line
-    /// comments) opens a block. Used for contextual `task`/`nb` blocks.
+    /// Peek past whitespace and comments without consuming the next token.
+    /// Leave malformed comment diagnostics to the consuming lexer.
     fn next_significant_offset(&self) -> Option<usize> {
         let b = self.input.as_bytes();
         let mut at = self.pos;
@@ -524,34 +529,10 @@ impl<'a> Parser<'a> {
     }
 
     fn next_significant_word_is(&self, expected: &str) -> bool {
-        let b = self.input.as_bytes();
-        let mut at = self.pos;
-        loop {
-            while at < b.len() {
-                let width = whitespace_width(b, at);
-                if width == 0 {
-                    break;
-                }
-                at += width;
-            }
-            if b.get(at..at.saturating_add(2)) == Some(&b"//"[..]) {
-                at += 2;
-                while at < b.len() && line_break_width(b, at) == 0 {
-                    at += 1;
-                }
-                continue;
-            }
-            if b.get(at..at.saturating_add(2)) == Some(&b"/*"[..]) {
-                at = match skip_block_comment(b, at) {
-                    Ok(end) => end,
-                    Err(_) => return false,
-                };
-                continue;
-            }
-            let word = expected.as_bytes();
-            return b.get(at..at.saturating_add(word.len())) == Some(word)
-                && identifier_part_width(self.input, at + word.len()) == 0;
-        }
+        self.next_significant_offset().is_some_and(|at| {
+            self.input[at..].starts_with(expected)
+                && identifier_part_width(self.input, at + expected.len()) == 0
+        })
     }
 
     pub(crate) fn next(&mut self) -> Result<(), String> {
@@ -1510,30 +1491,8 @@ impl<'a> Parser<'a> {
     // Recognize the contiguous separator using the real lexer cursor.
     // Trivia may precede :=, but never split the operator.
     fn pair_separator_ahead(&self) -> bool {
-        let bytes = self.input.as_bytes();
-        let mut at = self.pos;
-        loop {
-            let width = whitespace_width(bytes, at);
-            if width != 0 {
-                at += width;
-                continue;
-            }
-            if bytes.get(at..at.saturating_add(2)) == Some(&b"//"[..]) {
-                at += 2;
-                while at < bytes.len() && line_break_width(bytes, at) == 0 {
-                    at += 1;
-                }
-                continue;
-            }
-            if bytes.get(at..at.saturating_add(2)) == Some(&b"/*"[..]) {
-                at = match skip_block_comment(bytes, at) {
-                    Ok(end) => end,
-                    Err(_) => return false,
-                };
-                continue;
-            }
-            return bytes.get(at..at.saturating_add(2)) == Some(&b":="[..]);
-        }
+        self.next_significant_offset()
+            .is_some_and(|at| self.input[at..].starts_with(":="))
     }
 
     fn take_pair_separator(&mut self) -> Result<bool, String> {
@@ -2104,7 +2063,7 @@ impl<'a> Parser<'a> {
         if self.take(Token::Punct(b'-'))? {
             if let Token::Number(n) = self.current {
                 // Special-case the only negative literal outside positive i64.
-                if integer_digits(n)? == "9223372036854775808" {
+                if is_i64_min_magnitude(&integer_digits(n)?) {
                     self.next()?;
                     return self.node(Expr::Literal(i64::MIN));
                 }
@@ -2126,7 +2085,16 @@ impl<'a> Parser<'a> {
             if self.take(Token::Punct(b'>'))? {
                 return self.sequence(depth + 1, b')', true);
             }
-            let e = self.expr(0, depth + 1)?;
+            // Grouping inside a conditional return keeps its literal-Boolean
+            // ternary grammar. Other expressions retain their usual depth cost.
+            let e = if self.conditional_ternary
+                && matches!(self.current, Token::Word("true" | "false"))
+                && self.next_significant_is(b'?')
+            {
+                self.conditional_int_operand(depth + 1)?
+            } else {
+                self.expr(0, depth + 1)?
+            };
             self.expect(Token::Punct(b')'))?;
             return Ok(e);
         }
@@ -2830,7 +2798,13 @@ impl<'a> Parser<'a> {
         scan.ordinary_bool_profile = true;
         for _ in 0..MAX_DEPTH {
             if scan.current != Token::Punct(b'(') {
-                return matches!(scan.current, Token::Word("true" | "false") | Token::UnicodeNot);
+                // (true) ? a : b starts a Boolean condition, but
+                // (true ? a : b) is a grouped integer expression.
+                return match scan.current {
+                    Token::Word("true" | "false") => !scan.next_significant_is(b'?'),
+                    Token::UnicodeNot => true,
+                    _ => false,
+                };
             }
             if scan.next().is_err() {
                 return false;
@@ -3637,7 +3611,10 @@ impl<'a> Parser<'a> {
                     self.next()?;
                     self.sequence(0, b';', false)?
                 } else {
-                    self.expr(0, 0)?
+                    self.conditional_ternary = true;
+                    let parsed = self.expr(0, 0);
+                    self.conditional_ternary = false;
+                    parsed?
                 };
                 self.expect(Token::Punct(b';'))?;
                 value
@@ -5754,6 +5731,9 @@ fn preflight_execution_domains(text: &str) -> Result<(), String> {
         return Ok(());
     }
     let mut scan = Parser::new(text)?;
+    // This lexical pass checks domains only. Leave ternary syntax and
+    // operand types to the selected grammar, even after a domain hint in trivia.
+    scan.conditional_ternary = true;
     while scan.current != Token::End {
         scan.next()?;
     }
@@ -5839,10 +5819,9 @@ pub fn parse(text: &str) -> Result<Program, String> {
     // Only a complete, independently typed closed Option program can enter
     // the fused scalar lowering. Preserve all ordinary parser denials otherwise.
     if original.is_err()
-        && ((text.contains("trap!") && text.contains("match"))
-            || (text.contains("trap")
-                && text.contains("Option")
-                && (text.contains("is_ok") || text.contains("is_err"))))
+        && text.contains("trap")
+        && (text.contains("match")
+            || (text.contains("Option") && (text.contains("is_ok") || text.contains("is_err"))))
         && let Ok(program) = closed_option::parse(text)
     {
         return Ok(program);
@@ -6008,6 +5987,30 @@ mod tests {
     }
     use super::*;
     #[test]
+    fn comment_lookahead_preserves_cursor_and_token_boundaries() {
+        for end in ["\r", "\n", "\r\n", "\u{85}", "\u{2028}", "\u{2029}"] {
+            let prefix = format!("x // ignored{end}/* outer /* nested */ */ ");
+            for suffix in ["task", "taskβ", ":=", ": =", "{", ""] {
+                let input = format!("{prefix}{suffix}");
+                let parser = Parser::new(&input).unwrap();
+                assert_eq!(parser.next_significant_word_is("task"), suffix == "task");
+                assert_eq!(parser.pair_separator_ahead(), suffix == ":=");
+                assert_eq!(parser.next_opens_block(), suffix == "{");
+                assert_eq!(parser.pos, 1);
+            }
+        }
+    }
+
+    #[test]
+    fn lookahead_leaves_unterminated_comment_for_the_lexer() {
+        let mut parser = Parser::new("x /* unfinished").unwrap();
+        assert!(!parser.pair_separator_ahead());
+        assert!(!parser.next_significant_word_is("task"));
+        assert_eq!(parser.pos, 1);
+        assert_eq!(parser.next().unwrap_err(), "unterminated block comment at byte 2");
+    }
+
+    #[test]
     fn mutex_new_constructor_is_required_but_not_yet_runtime_supported() {
         for ty in ["int", "bool", "float", "Buffer", "Buffer<Envelope<int>>"] {
             let old = format!("pub fnc main():int {{ val counter = Mutex<{ty}>(0); return 0; }}");
@@ -6084,15 +6087,16 @@ end"#;
                     .contains("unterminated block comment")
             );
         }
-        let excessive = format!(
-            "{}fnc main():int{{return 42;}}{}",
-            "/*".repeat(129),
-            "*/".repeat(129)
-        );
+        let guest = "fnc main():int{return 42;}";
+        let comment = format!("{}{}", "/*".repeat(128), "*/".repeat(128));
+        let accepted = format!("{comment}{comment}{guest}");
+        assert_eq!(eval(&parse(&accepted).unwrap().result, &[]), Ok(42));
+
+        let excessive = format!("{}{}{guest}", "/*".repeat(129), "*/".repeat(129));
         assert!(
             parse(&excessive)
                 .unwrap_err()
-                .contains("block comment nesting limit")
+                .contains("block comment nesting exceeds 128 at byte 256")
         );
     }
 
@@ -6339,7 +6343,7 @@ end"#;
         assert!(
             quoted_source::scan_quoted(&nested_comments(129), 0)
                 .unwrap_err()
-                .contains("comment nesting limit")
+                .contains("block comment nesting exceeds 128 at byte 259")
         );
 
         // Next Line is Unicode whitespace: it cannot count as code.
@@ -6567,6 +6571,62 @@ end"#;
         );
     }
     #[test]
+    fn minimum_literal_in_specialized_scalar_profiles() {
+        fn profiles(n: &str) -> [Result<Program, String>; 4] {
+            let main = format!("pub fnc main(): int {{ return {n}; }}");
+            let option = |value: &str| format!(
+                "pub fnc main(): int {{ val Option<int> item = Some({value}); \
+                 return trap! item.unwrap() |> match<int> over \
+                 on Ok(x): int -> x, on Err(): int -> 0 end; }}"
+            );
+            let bounded = format!(
+                "declare type Bound = int where self >= {n} and self <= 0; {}",
+                option("0")
+            );
+            let attached = format!(
+                "type Point = struct {{ int x; }} with constructor(int x) {{ self.x = x; }} {main}"
+            );
+            [
+                closed_option::parse(&option(n)),
+                closed_option::parse(&bounded),
+                quantity_scalar::parse_mode(Parser::new(&main).unwrap(), false),
+                attached_scalar_values::parse(&attached),
+            ]
+        }
+        for n in ["-9223372036854775808", "-0_009_223_372_036_854_775_808"] {
+            for (index, program) in profiles(n).into_iter().enumerate() {
+                let program = program.unwrap_or_else(|e| panic!("profile {index}, {n}: {e}"));
+                let expected = if index == 1 { 0 } else { i64::MIN };
+                assert_eq!(eval(&program.result, &[]), Ok(expected), "profile {index}");
+            }
+        }
+        for n in ["09223372036854775808", "-09223372036854775809", "-0__9223372036854775808"] {
+            for (index, program) in profiles(n).into_iter().enumerate() {
+                assert!(program.is_err(), "profile {index} accepted {n}");
+            }
+        }
+    }
+
+    #[test]
+    fn decimal_minimum_allows_padding_after_separator_validation() {
+        for literal in ["-09223372036854775808", "-00_9_223_372_036_854_775_808"] {
+            let source = format!("pub fnc main(): int {{ return {literal}; }}");
+            let program = parse(&source).unwrap();
+            assert_eq!(eval(&program.result, &[]), Ok(i64::MIN), "{literal}");
+        }
+        for literal in [
+            "09223372036854775808",
+            "-09223372036854775809",
+            "-0__9223372036854775808",
+            "-09223372036854775808_",
+            "-(09223372036854775808)",
+        ] {
+            let source = format!("pub fnc main(): int {{ return {literal}; }}");
+            assert!(parse(&source).is_err(), "{literal}");
+        }
+    }
+
+    #[test]
     fn integer_edges() {
         let min = parse("fnc main():int{return -9223372036854775808;}").unwrap();
         assert_eq!(eval(&min.result, &[]), Ok(i64::MIN));
@@ -6574,6 +6634,69 @@ end"#;
         let under = parse("fnc main():int{return --9223372036854775808;}").unwrap();
         assert!(eval(&under.result, &[]).is_err());
     }
+    #[test]
+    fn ordinary_grouped_integer_ternaries() {
+        for (expr, expected) in [
+            ("-(true ? 1 : 2)", -1),
+            ("((false ? 1/0 : 42))", 42),
+            ("7 / (false ? 0 : 1)", 7),
+            ("(true /* task */ ? 6 : 0) * 7", 42),
+            ("(true) ? 42 : 0", 42),
+            ("((false)) ? 0 : 42", 42),
+        ] {
+            let source = format!("pub fnc main(): int {{ return {expr}; }}");
+            let program = parse(&source).unwrap();
+            assert_eq!(eval(&program.result, &[]), Ok(expected), "{source}");
+        }
+        for expr in ["(true)", "(1 ? 2 : 3)", "(false ? 1 : true)", "(true ? 1)"] {
+            let source = format!("pub fnc main(): int {{ return {expr}; }}");
+            assert!(parse(&source).is_err(), "{source}");
+        }
+    }
+
+    #[test]
+    fn grouped_conditional_return_operands() {
+        for marker in ["^?", "return?"] {
+            for (expr, expected) in [
+                ("-(true ? 1 : 2)", -1),
+                ("(false ? 1/0 : 0)", 0),
+                ("((false /* task */ ? 7 : 42))", 42),
+                ("(true ? 6 : 3) * 7", 42),
+                ("true ? -(false ? 1/0 : 7) : 2", -7),
+            ] {
+                let source = format!("pub fnc main(): int {{ {marker} {expr}; return 17; }}");
+                let program = parse(&source).unwrap();
+                let Expr::ScopedCall(args, _, _) = &program.result else {
+                    panic!("expected conditional return frame for {source}");
+                };
+                assert_eq!(eval(&args[0], &[]), Ok(expected), "{source}");
+            }
+            for expr in ["(true)", "(true ? 1)", "(false ? true : 1)", "(1 ? 2 : 3)"] {
+                let source = format!("pub fnc main(): int {{ {marker} {expr}; return 17; }}");
+                assert!(parse(&source).is_err(), "{source}");
+            }
+        }
+    }
+
+    #[test]
+    fn ordinary_ternaries_reach_the_scalar_parser() {
+        for (expr, expected) in [
+            ("true ? 42 : 7", 42),
+            ("true ? 0 : 42", 0),
+            ("false?1/0:42", 42),
+            ("true /* task */ ? 42 : 1/0", 42),
+            ("false // gpu\n ? 7 : true ? 42 : 0", 42),
+        ] {
+            let source = format!("pub fnc main(): int {{ return {expr}; }}");
+            let program = parse(&source).unwrap();
+            assert_eq!(eval(&program.result, &[]), Ok(expected), "{expr}");
+        }
+        for expr in ["true ? 42", "true ? 42 : false", "1 ? 42 : 7", "true ? 1 : gpu"] {
+            let source = format!("pub fnc main(): int {{ return {expr}; }}");
+            assert!(parse(&source).is_err(), "{expr}");
+        }
+    }
+
     #[test]
     fn native_bitwise_and_or_parser_and_reference_edges() {
         for (operation, left, right, expected) in [

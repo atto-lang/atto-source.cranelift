@@ -45,7 +45,7 @@ fn scalar(p: &mut Parser<'_>, min: u8, depth: usize) -> Result<Expr, String> {
     }
     let mut lhs = if p.take(Token::Punct(b'-'))? {
         if let Token::Number(n) = p.current {
-            if integer_digits(n)? == "9223372036854775808" {
+            if super::is_i64_min_magnitude(&integer_digits(n)?) {
                 p.next()?;
                 p.node(Expr::Literal(i64::MIN))?
             } else {
@@ -112,7 +112,7 @@ fn signed_bound(p: &mut Parser<'_>) -> Result<i64, String> {
         return Err("E_CLOSED_REFINEMENT_BOUND".into());
     };
     let digits = integer_digits(n)?;
-    let bound = if negative && digits == "9223372036854775808" {
+    let bound = if negative && super::is_i64_min_magnitude(&digits) {
         i64::MIN
     } else {
         let value = digits
@@ -379,7 +379,9 @@ pub(super) fn parse(text: &str) -> Result<Program, String> {
             trace_steps: vec![],
         });
     }
-    p.expect(Token::Word("trap!"))?;
+    if !p.take(Token::Word("trap"))? {
+        p.expect(Token::Word("trap!"))?;
+    }
     if p.name()? != binding {
         return Err("E_CLOSED_OPTION_SUBJECT".into());
     }
@@ -500,6 +502,28 @@ mod status_projection_tests {
                 .run(&[0])
                 .is_err()
         );
+    }
+
+    #[test]
+    fn closed_match_trap_alias_preserves_lowering() {
+        for (ty, init) in [
+            ("Option<int>", "Some(n)"),
+            ("Option<int>", "None"),
+            ("Result<int,int>", "Ok(n)"),
+            ("Result<int,int>", "Err(n + 1)"),
+        ] {
+            let source = format!(
+                "pub fnc main(int n):int {{ val {ty} item = {init}; \
+                 return trap! item.unwrap() |> match<int> over \
+                 on Ok(x):int -> x, on Err():int -> 7 end; }}"
+            );
+            let alias = source.replace("trap!", "trap");
+            let expected = crate::frontend::parse(&source).unwrap();
+            assert_eq!(crate::frontend::parse(&alias).unwrap(), expected);
+            for invalid in ["trap other", "trap ! item", "throw item", "trap!eq item"] {
+                assert!(crate::frontend::parse(&alias.replace("trap item", invalid)).is_err());
+            }
+        }
     }
 
     #[test]

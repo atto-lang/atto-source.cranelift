@@ -687,7 +687,7 @@ impl<'a> Quantities<'a> {
         }
         if self.p.take(Token::Punct(b'-'))? {
             if let Token::Number(n) = self.p.current
-                && integer_digits(n)? == "9223372036854775808"
+                && super::is_i64_min_magnitude(&integer_digits(n)?)
             {
                 let end = self.p.pos;
                 self.p.next()?;
