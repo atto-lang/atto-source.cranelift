@@ -74,15 +74,18 @@ pub(super) fn emit_closed_object_with_arity(
 
 // Explicit zero-argument provider calls use the existing checked linked scalar
 // graph. Signature-only synthetic functions are never emitted as definitions.
+#[allow(dead_code)] // used by the CLI and tests, not the library build
 pub(crate) fn emit_qualified_consumer(
     source: &str,
     bindings: &[String],
 ) -> Result<Vec<u8>, String> {
     emit_consumer_impl(source, bindings, false)
 }
+#[allow(dead_code)] // used by the CLI and tests, not the library build
 pub(crate) fn emit_portable_consumer(source: &str, bindings: &[String]) -> Result<Vec<u8>, String> {
     emit_consumer_impl(source, bindings, true)
 }
+#[allow(dead_code)] // used by the CLI and tests, not the library build
 fn emit_consumer_impl(
     source: &str,
     bindings: &[String],
