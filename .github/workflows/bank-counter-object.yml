@@ -1,0 +1,60 @@
+name: Restricted Cranelift bank guest object execution
+on:
+  pull_request:
+    paths:
+      - 'tests/bank-guest.mjs'
+      - '.github/workflows/bank-counter-object.yml'
+      - 'src/main.rs'
+      - 'src/backend/**'
+permissions:
+  contents: read
+jobs:
+  object:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Compile the exact PR compiler and execute both native objects
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha }}
+          CARGO_PROFILE_DEV_DEBUG: "0"
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          cargo build --locked --bin orescranelift
+          node --input-type=module <<'JS'
+          import {build,load} from './tests/bank-guest.mjs';
+          import assert from 'node:assert/strict';
+          import {mkdtempSync,writeFileSync,rmSync} from 'node:fs';
+          import {join} from 'node:path';
+          import {tmpdir} from 'node:os';
+          const dir=mkdtempSync(join(tmpdir(),'atto-bank-object-'));
+          try {
+            for(const field of ['count','balance']){
+              const source=`define durable actor Counter as
+                state ${field}: int = 0;
+                receive(ActorMail<int> mail) -> void {
+                  self.${field} = self.${field} + mail.value;
+                }
+              end`;
+              writeFileSync(join(dir,field+'.atto'),source);
+              writeFileSync(join(dir,field+'.invalid.atto'),source.replace('+','-'));
+            }
+            build(dir);
+            for(const field of ['count','balance']){
+              const step=load(dir,field);
+              for(const [s,op,d,want] of [
+                [0n,1n,1n,1n], [70n,1n,30n,100n], [70n,2n,0n,70n],
+                [999999999n,1n,1n,1000000000n], [1000000000n,1n,1n,-1n],
+                [-1n,1n,1n,-1n], [0n,1n,0n,-1n], [0n,3n,1n,-1n],
+                [0n,2n,1n,-1n], [0n,1n,9223372036854775807n,-1n]
+              ]) assert.equal(step(s,op,d),want);
+              assert.throws(()=>step(0,1n,1n),TypeError);
+              assert.throws(()=>step(1n<<63n,1n,1n),TypeError);
+            }
+            console.log('CRANELIFT_BANK_OBJECT_PASS fields=2 transitions=20 type_denials=4 invalid_sources=2 tcp=0');
+          } finally { rmSync(dir,{recursive:true,force:true}); }
+          JS
