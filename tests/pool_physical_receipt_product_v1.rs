@@ -3,6 +3,7 @@
 #[path = "../src/physical_receipt_registry_v1.rs"]
 mod physical_receipt_registry_v1;
 #[path = "../src/pool_retirement_registry_v1.rs"]
+#[allow(dead_code)] // each test binary exercises a subset of the shared module
 mod pool_retirement_registry_v1;
 use physical_receipt_registry_v1::PhysicalReceiptRegistry;
 use pool_retirement_registry_v1::{Error, Registry};

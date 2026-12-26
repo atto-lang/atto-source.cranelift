@@ -1,5 +1,6 @@
 //! HOST_ONLY: actual registry retirement observer races, shared Rust/Cranelift.
 #[path = "../src/pool_retirement_registry_v1.rs"]
+#[allow(dead_code)] // each test binary exercises a subset of the shared module
 mod registry;
 use registry::Registry;
 use std::sync::Barrier;

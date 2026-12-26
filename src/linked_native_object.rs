@@ -234,14 +234,16 @@ fn emit_consumer_impl(
         b.ins().stack_store(ptr, zero, slot, 0);
         let call = b.ins().call(callee, &[zero, zero, zero, zero, address]);
         let status = b.inst_results(call)[0];
-        let ok = b.ins().icmp_imm(IntCC::Equal, status, 0);
+        let ok = b.ins().icmp_imm_s(IntCC::Equal, status, 0);
         b.ins().brif(ok, success, &[], fail, &[]);
         b.switch_to_block(success);
         let value = b.ins().stack_load(ptr, types::I64, slot, 0);
         b.ins().return_(&[value, status]);
         b.switch_to_block(fail);
         let status = if portable {
-            let known = b.ins().icmp_imm(IntCC::UnsignedLessThanOrEqual, status, 2);
+            let known = b
+                .ins()
+                .icmp_imm_u(IntCC::UnsignedLessThanOrEqual, status, 2);
             let invalid = b.ins().iconst(types::I32, 3);
             b.ins().select(known, status, invalid)
         } else {
@@ -281,7 +283,7 @@ fn emit_consumer_impl(
     b.ins().stack_store(ptr, zero, slot, 0);
     let call = b.ins().call(callee, &[zero, zero, zero, zero, addr]);
     let status = b.inst_results(call)[0];
-    let valid = b.ins().icmp_imm(IntCC::Equal, status, 0);
+    let valid = b.ins().icmp_imm_s(IntCC::Equal, status, 0);
     b.ins().brif(valid, ok, &[], fail, &[]);
     b.switch_to_block(ok);
     let value = b.ins().stack_load(ptr, types::I64, slot, 0);
@@ -326,7 +328,7 @@ mod qualified_consumer_tests {
         ] {
             assert!(emit_qualified_consumer(&bad, &[a.clone(), b.clone()]).is_err());
         }
-        assert!(emit_qualified_consumer(source, &[a.clone()]).is_err());
+        assert!(emit_qualified_consumer(source, std::slice::from_ref(&a)).is_err());
         assert!(emit_qualified_consumer(source, &[a.clone(), a.clone()]).is_err());
         assert!(
             emit_qualified_consumer(source, &[a.clone(), b.replace("2.0.0", "1.0.0")]).is_err()
@@ -337,7 +339,7 @@ mod qualified_consumer_tests {
             portable,
             emit_portable_consumer(source, &[b.clone(), a.clone()]).unwrap()
         );
-        assert!(emit_portable_consumer(source, &[a.clone()]).is_err());
+        assert!(emit_portable_consumer(source, std::slice::from_ref(&a)).is_err());
         println!("CLIF_QUALIFIED_CONSUMER_PASS negatives=8");
         println!("CLIF_PORTABLE_CONSUMER_PASS");
     }

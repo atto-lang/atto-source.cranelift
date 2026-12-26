@@ -230,9 +230,9 @@ mod tests {
                             let mut s = b.state.lock().unwrap();
                             s.pending = pending;
                             s.used = used;
-                            for i in 0..4 {
+                            for (i, slot) in s.slots.iter_mut().enumerate() {
                                 if mask & (1 << i) != 0 {
-                                    s.slots[i] = Slot {
+                                    *slot = Slot {
                                         phase: Phase::Running,
                                         epoch: 1,
                                     };

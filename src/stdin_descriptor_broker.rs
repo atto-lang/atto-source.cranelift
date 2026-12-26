@@ -136,7 +136,7 @@ impl StdinDescriptorBroker {
             return self.publish(status);
         }
         let id = match NEXT_CHUNK
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
         {
             Ok(id) => id,
             Err(_) => return self.publish(F::Quota),
@@ -181,11 +181,11 @@ impl StdinDescriptorBroker {
         self.host.revoke();
         self.clear_tail();
         self.frame = None;
-        if self.chunk.is_none() {
-            if let Some(ticket) = self.physical {
-                self.host.complete(ticket, Err(()))?;
-                self.physical = None;
-            }
+        if self.chunk.is_none()
+            && let Some(ticket) = self.physical
+        {
+            self.host.complete(ticket, Err(()))?;
+            self.physical = None;
         }
         Ok(())
     }
@@ -382,7 +382,7 @@ impl StdinStreamContinuation {
         }
         let op = StreamOp(
             NEXT_STREAM_OP
-                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
                 .map_err(|_| Error::IdentityExhausted)?,
         );
         let lease = self.broker.claim(Kind::Read)?;
@@ -410,7 +410,7 @@ impl StdinStreamContinuation {
         }
         let op = StreamOp(
             NEXT_STREAM_OP
-                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
                 .map_err(|_| Error::IdentityExhausted)?,
         );
         self.broker.reserve(lease)?;
@@ -433,7 +433,7 @@ impl StdinStreamContinuation {
         }
         let op = StreamOp(
             NEXT_STREAM_OP
-                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
                 .map_err(|_| Error::IdentityExhausted)?,
         );
         match self.broker.request(lease) {
