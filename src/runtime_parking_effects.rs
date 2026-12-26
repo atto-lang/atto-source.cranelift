@@ -520,10 +520,7 @@ mod tests {
                         assert_eq!(actual[i].runtime_park, expected & 2 != 0);
                         assert_eq!(actual[i].unresolved, expected & 4 != 0);
                         assert_eq!(actual[i].requires_resumable_frame(), expected != 0);
-                        assert_eq!(
-                            actual[i].requires_suspend_annotation(),
-                            expected & 1 != 0
-                        );
+                        assert_eq!(actual[i].requires_suspend_annotation(), expected & 1 != 0);
                         assert_eq!(actual[i].safe_with_exclusive_loan(), expected == 0);
                         // Mutation control: dropping unresolved calls must be observable.
                         dropped_external_counterexamples += usize::from(expected & 4 != 0);

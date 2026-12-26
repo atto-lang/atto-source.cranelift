@@ -13,7 +13,10 @@ fn reference(cp: u32) -> ([u8; 4], usize) {
     } else if cp <= 0xffff {
         ([(0xe0 | (cp >> 12)) as u8, c(cp >> 6), c(cp), 0], 3)
     } else {
-        ([(0xf0 | (cp >> 18)) as u8, c(cp >> 12), c(cp >> 6), c(cp)], 4)
+        (
+            [(0xf0 | (cp >> 18)) as u8, c(cp >> 12), c(cp >> 6), c(cp)],
+            4,
+        )
     }
 }
 
@@ -62,5 +65,7 @@ fn every_unicode_scalar_name() {
     assert_eq!(rejected_controls, 33);
     assert_eq!(invalid_scalars, 2_048);
     assert_eq!(widths, [95, 1920, 61440, 1048576]);
-    println!("DECL_ID_UNICODE accepted={accepted} controls={rejected_controls} invalid_scalars={invalid_scalars} widths={widths:?}");
+    println!(
+        "DECL_ID_UNICODE accepted={accepted} controls={rejected_controls} invalid_scalars={invalid_scalars} widths={widths:?}"
+    );
 }

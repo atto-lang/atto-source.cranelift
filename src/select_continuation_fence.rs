@@ -269,20 +269,37 @@ mod tests {
                 entered.wait();
                 assert!(fence.close());
                 assert!(fence.claim(&ticket).is_none());
-                assert!(matches!(fence.retain_external(1), Err(AdmissionError::Closed)));
-                assert_eq!(fence.resource_snapshot(), ResourceSnapshot {
-                    generation: 1, pending: 0, executing: 2, available: 0,
-                    closed: true, retirement_ready: false,
-                });
+                assert!(matches!(
+                    fence.retain_external(1),
+                    Err(AdmissionError::Closed)
+                ));
+                assert_eq!(
+                    fence.resource_snapshot(),
+                    ResourceSnapshot {
+                        generation: 1,
+                        pending: 0,
+                        executing: 2,
+                        available: 0,
+                        closed: true,
+                        retirement_ready: false,
+                    }
+                );
                 drop(external);
                 assert_eq!(fence.resource_snapshot().executing, 1);
                 assert!(!fence.retirement_ready());
                 release.wait();
             });
-            assert_eq!(fence.resource_snapshot(), ResourceSnapshot {
-                generation: 1, pending: 0, executing: 0, available: 2,
-                closed: true, retirement_ready: true,
-            });
+            assert_eq!(
+                fence.resource_snapshot(),
+                ResourceSnapshot {
+                    generation: 1,
+                    pending: 0,
+                    executing: 0,
+                    available: 2,
+                    closed: true,
+                    retirement_ready: true,
+                }
+            );
         }
         println!("CRANELIFT_HELD_EXECUTION_STOP_PASS rounds=128");
     }
@@ -477,7 +494,10 @@ mod tests {
         assert_eq!(last.id, u64::MAX - 1);
         assert_eq!(fence.counts(), (1, 0));
         for _ in 0..3 {
-            assert!(matches!(fence.register(1), Err(AdmissionError::IdentityExhausted)));
+            assert!(matches!(
+                fence.register(1),
+                Err(AdmissionError::IdentityExhausted)
+            ));
             assert_eq!(fence.counts(), (1, 0));
         }
         let physical = fence.retain_external(1).unwrap();
@@ -492,7 +512,10 @@ mod tests {
         drop(physical);
         assert_eq!(fence.advance(1), Ok(true));
         // A generation advance must not reset an exhausted identity counter.
-        assert!(matches!(fence.register(2), Err(AdmissionError::IdentityExhausted)));
+        assert!(matches!(
+            fence.register(2),
+            Err(AdmissionError::IdentityExhausted)
+        ));
         assert_eq!(fence.counts(), (0, 0));
         assert!(fence.close() && fence.retirement_ready());
     }
@@ -523,8 +546,13 @@ mod tests {
             if let Err(err) = &registration {
                 assert_eq!(*err, AdmissionError::Capacity);
             }
-            assert_eq!(fence.counts(), (1 + usize::from(registration.is_ok()),
-                                        usize::from(physical.is_ok())));
+            assert_eq!(
+                fence.counts(),
+                (
+                    1 + usize::from(registration.is_ok()),
+                    usize::from(physical.is_ok())
+                )
+            );
             assert!(fence.close());
             assert!(!pending.close());
             if let Ok(ticket) = registration {
@@ -549,9 +577,18 @@ mod tests {
             let old = fence.register(1).unwrap();
             let start = Barrier::new(4);
             let (physical, advanced, closed) = std::thread::scope(|scope| {
-                let a = scope.spawn(|| { start.wait(); fence.retain_external(1) });
-                let b = scope.spawn(|| { start.wait(); fence.advance(1).unwrap() });
-                let c = scope.spawn(|| { start.wait(); fence.close() });
+                let a = scope.spawn(|| {
+                    start.wait();
+                    fence.retain_external(1)
+                });
+                let b = scope.spawn(|| {
+                    start.wait();
+                    fence.advance(1).unwrap()
+                });
+                let c = scope.spawn(|| {
+                    start.wait();
+                    fence.close()
+                });
                 start.wait();
                 (a.join().unwrap(), b.join().unwrap(), c.join().unwrap())
             });
@@ -565,7 +602,10 @@ mod tests {
                 drop(lease);
             }
             assert!(fence.retirement_ready());
-            assert!(matches!(fence.retain_external(if advanced { 2 } else { 1 }), Err(AdmissionError::Closed)));
+            assert!(matches!(
+                fence.retain_external(if advanced { 2 } else { 1 }),
+                Err(AdmissionError::Closed)
+            ));
         }
         println!("CRANELIFT_EXTERNAL_ADVANCE_STOP_PASS rounds=256");
     }

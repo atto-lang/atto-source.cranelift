@@ -66,7 +66,10 @@ int main(void) {
     }
     for (from, to) in [
         ("self.left = left; self.right = right;", "self.left = left;"),
-        ("self.left = left; self.right = right;", "self.left = left; self.left = right;"),
+        (
+            "self.left = left; self.right = right;",
+            "self.left = left; self.left = right;",
+        ),
         ("new Payload(20,11)", "new Payload(20)"),
         ("new Payload(20,11)", "new Payload(true,11)"),
         (

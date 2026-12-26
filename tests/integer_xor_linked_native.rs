@@ -37,12 +37,18 @@ fn run_ok(src: &str) -> String {
 
 fn run_err(src: &str) -> String {
     let out = execute("run", src);
-    assert!(!out.status.success(), "unexpected success: {}", String::from_utf8_lossy(&out.stdout));
+    assert!(
+        !out.status.success(),
+        "unexpected success: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
     String::from_utf8_lossy(&out.stderr).into_owned()
 }
 
 fn xor_program(a: &str, b: &str) -> String {
-    format!("fnc x(int a, int b) -> int {{\n  return a ^^ b;\n}}\n\npub fnc main() -> int {{\n  return x({a}, {b});\n}}\n")
+    format!(
+        "fnc x(int a, int b) -> int {{\n  return a ^^ b;\n}}\n\npub fnc main() -> int {{\n  return x({a}, {b});\n}}\n"
+    )
 }
 
 #[test]
@@ -66,33 +72,51 @@ fn integer_xor_executes_natively() {
 fn integer_xor_binds_below_arithmetic_and_above_logical_and() {
     // 5 ^^ (0 - 1) = -6, and the comparison applies to the XOR result.
     assert_eq!(
-        run_ok("fnc x(int a) -> int {\n  return a ^^ 0 - 1;\n}\n\npub fnc main() -> int {\n  return x(5);\n}\n"),
+        run_ok(
+            "fnc x(int a) -> int {\n  return a ^^ 0 - 1;\n}\n\npub fnc main() -> int {\n  return x(5);\n}\n"
+        ),
         "-6\n"
     );
     assert_eq!(
-        run_ok("fnc x(int a) -> bool {\n  return (a ^^ 3) == 6 && a > 0;\n}\n\npub fnc main() -> int {\n  return x(5) ? 1 : 0;\n}\n"),
+        run_ok(
+            "fnc x(int a) -> bool {\n  return (a ^^ 3) == 6 && a > 0;\n}\n\npub fnc main() -> int {\n  return x(5) ? 1 : 0;\n}\n"
+        ),
         "1\n"
     );
     // Spec precedence: equality binds tighter than ^^, so this is a ^^ (3 == 6),
     // a Boolean operand to integer XOR, and must be rejected.
-    let err = run_err("fnc x(int a) -> bool {\n  return a ^^ 3 == 6;\n}\n\npub fnc main() -> int {\n  return x(5) ? 1 : 0;\n}\n");
+    let err = run_err(
+        "fnc x(int a) -> bool {\n  return a ^^ 3 == 6;\n}\n\npub fnc main() -> int {\n  return x(5) ? 1 : 0;\n}\n",
+    );
     assert!(err.contains("E_LINK_INTEGER_OPERANDS"), "{err}");
 }
 
 #[test]
 fn boolean_xor_operator_is_rejected() {
-    let err = run_err("fnc x(bool a, bool b) -> bool {\n  return a ^^ b;\n}\n\npub fnc main() -> int {\n  return x(true, false) ? 1 : 0;\n}\n");
+    let err = run_err(
+        "fnc x(bool a, bool b) -> bool {\n  return a ^^ b;\n}\n\npub fnc main() -> int {\n  return x(true, false) ? 1 : 0;\n}\n",
+    );
     assert!(err.contains("E_LINK_INTEGER_OPERANDS"), "{err}");
 }
 
 fn locals_program(n: usize) -> String {
     let mut body = String::new();
     for i in 0..n {
-        let prev = if i == 0 { "a".to_string() } else { format!("v{}", i - 1) };
+        let prev = if i == 0 {
+            "a".to_string()
+        } else {
+            format!("v{}", i - 1)
+        };
         body.push_str(&format!("  val v{i} = {prev} + 1;\n"));
     }
-    let last = if n == 0 { "a".to_string() } else { format!("v{}", n - 1) };
-    format!("fnc f(int a) -> int {{\n{body}  return {last};\n}}\n\npub fnc main() -> int {{\n  return f(100);\n}}\n")
+    let last = if n == 0 {
+        "a".to_string()
+    } else {
+        format!("v{}", n - 1)
+    };
+    format!(
+        "fnc f(int a) -> int {{\n{body}  return {last};\n}}\n\npub fnc main() -> int {{\n  return f(100);\n}}\n"
+    )
 }
 
 #[test]
@@ -109,10 +133,15 @@ fn functions_program(helpers: usize) -> String {
     // Flat fan-out from main keeps the call depth at 1 while every helper is
     // a separate native function in the linked unit.
     for i in 0..helpers {
-        src.push_str(&format!("fnc h{i}(int a) -> int {{\n  return a + {i};\n}}\n\n"));
+        src.push_str(&format!(
+            "fnc h{i}(int a) -> int {{\n  return a + {i};\n}}\n\n"
+        ));
     }
     let sum: Vec<String> = (0..helpers).map(|i| format!("h{i}(0)")).collect();
-    src.push_str(&format!("pub fnc main() -> int {{\n  return {};\n}}\n", sum.join(" + ")));
+    src.push_str(&format!(
+        "pub fnc main() -> int {{\n  return {};\n}}\n",
+        sum.join(" + ")
+    ));
     src
 }
 
@@ -121,5 +150,8 @@ fn thirty_two_function_units_execute_and_thirty_three_reject() {
     // 31 helpers + main = 32 functions; sum of 0..31 = 465.
     assert_eq!(run_ok(&functions_program(31)), "465\n");
     let err = run_err(&functions_program(32));
-    assert!(err.contains("FUNCTION_LIMIT") || err.contains("E_LINK"), "{err}");
+    assert!(
+        err.contains("FUNCTION_LIMIT") || err.contains("E_LINK"),
+        "{err}"
+    );
 }

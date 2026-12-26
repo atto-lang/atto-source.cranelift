@@ -26,7 +26,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           test -z "$(git status --porcelain --untracked-files=all)"
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
-          test "$(git hash-object --no-filters tests/identity_unicode_census.rs)" = ea3db64ff21384cae2114f57a00e2a834a44be18
+          test "$(git hash-object --no-filters tests/identity_unicode_census.rs)" = 67ffeab0428b0341a64638b5d1666b5fffc8cee6
           git hash-object --no-filters src/incremental_declaration_id.rs
           rustc --version
           rustc --edition=2021 --test -O tests/identity_unicode_census.rs -o "$RUNNER_TEMP/identity_unicode_census"

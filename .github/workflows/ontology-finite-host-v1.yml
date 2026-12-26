@@ -22,7 +22,7 @@ jobs:
       - name: Verify public shared source and fixture blobs
         run: |
           set -euo pipefail
-          test "$(git hash-object src/finite_ontology_v1.rs)" = aa3c0a696c1f6c6822494bd37d44ac8d325a95b0
+          test "$(git hash-object src/finite_ontology_v1.rs)" = a45d512d5e58af9695e521bbce8b4f16f1cc1ea0
           test "$(git hash-object verification/ontology/js-trace-corpus-v1.txt)" = c88bafcfae2a759b1122771a549245dfc970e1e7
       - name: Execute independent finite replay oracle in pinned host module
         run: |
