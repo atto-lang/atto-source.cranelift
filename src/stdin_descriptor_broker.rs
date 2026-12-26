@@ -181,11 +181,13 @@ impl StdinDescriptorBroker {
         self.host.revoke();
         self.clear_tail();
         self.frame = None;
-        if self.chunk.is_none()
-            && let Some(ticket) = self.physical
-        {
-            self.host.complete(ticket, Err(()))?;
-            self.physical = None;
+        // Nested because verification/ also compiles this file as edition 2021.
+        #[allow(clippy::collapsible_if)]
+        if self.chunk.is_none() {
+            if let Some(ticket) = self.physical {
+                self.host.complete(ticket, Err(()))?;
+                self.physical = None;
+            }
         }
         Ok(())
     }
