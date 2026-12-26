@@ -212,11 +212,7 @@ fn ordinary_const_runtime_and_scalar_aliases_execute() {
     // Owner-approved local v2: val mut is the same fixed-root binding as
     // const mut, with exactly one redundancy warning rather than rejection.
     for extension in ["atto", "ores"] {
-        let out = guest(
-            "fnc main():int{val mut int a=42;return a;}",
-            extension,
-            &[],
-        );
+        let out = guest("fnc main():int{val mut int a=42;return a;}", extension, &[]);
         assert!(
             out.status.success(),
             "{}",

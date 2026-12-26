@@ -445,9 +445,11 @@ mod tests {
             assert_eq!(receipt, emit(CHAIN, &key).unwrap());
             assert_eq!(emit(CHAIN, &(key + "x")).unwrap_err(), "SSA text budget");
         }
-        for key in ["x".repeat(RECEIPT_BYTE_LIMIT + 1),
-                    "é".repeat(RECEIPT_BYTE_LIMIT / 2 + 1),
-                    "\"".repeat(RECEIPT_BYTE_LIMIT / 2)] {
+        for key in [
+            "x".repeat(RECEIPT_BYTE_LIMIT + 1),
+            "é".repeat(RECEIPT_BYTE_LIMIT / 2 + 1),
+            "\"".repeat(RECEIPT_BYTE_LIMIT / 2),
+        ] {
             assert!(crate::index_declarations_v1::logical_unit(&key));
             assert!(!fits_quoted_unit(&key));
             assert_eq!(emit(CHAIN, &key).unwrap_err(), "SSA text budget");

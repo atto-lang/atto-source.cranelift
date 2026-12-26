@@ -33,7 +33,11 @@ fn native_bitwise_and_or_compile_and_execute() {
         ("x & y", "3\n", "band"),
         ("x | y", "7\n", "bor"),
         ("Integer.bitOr(x | y,1)", "7\n", "bor"),
-        ("-1 & -9223372036854775808", "-9223372036854775808\n", "band"),
+        (
+            "-1 & -9223372036854775808",
+            "-9223372036854775808\n",
+            "band",
+        ),
         ("Integer.bitOr(x,y)", "7\n", "bor"),
         ("Integer.bitAnd(x+1,y*2)", "0\n", "band"),
         ("Integer.bitOr(x+1,y*2)", "14\n", "bor"),
