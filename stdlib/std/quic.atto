@@ -1,4 +1,5 @@
-// Backend-owned Atto source: cranelift; independent implementation lifecycle.
+// Shared AttoLang std source: stdlib/std/quic.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
 // std/quic: RFC 9000/9001 bounded wire, stream and flow-control helpers.
 // No packet protection, TLS 1.3, UDP transport, congestion controller or
 // connection handle is implicitly provided. All functions are Atto source.

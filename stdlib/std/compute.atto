@@ -1,4 +1,5 @@
-// Backend-owned Atto source: cranelift; independent implementation lifecycle.
+// Shared AttoLang std source: stdlib/std/compute.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
 // std/compute: source-native, checked SIMD/GPU descriptors and launch math.
 // This module never grants a device/driver handle or starts a GPU kernel.
 // Device, Buffer, Kernel and Fence are opaque runtime authorities, not source

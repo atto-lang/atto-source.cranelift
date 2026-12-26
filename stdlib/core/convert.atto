@@ -1,3 +1,5 @@
+// Shared AttoLang core source: stdlib/core/convert.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
 // Atto core/convert v2: allocator-free scalar conversions.
 // Integer error codes are an inline value protocol, not heap strings.
 // 1=bool-domain, 2=u8-range, 3=decimal digit, 4=hex digit,

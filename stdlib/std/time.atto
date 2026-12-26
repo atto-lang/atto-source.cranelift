@@ -1,4 +1,5 @@
-// Backend-owned Atto implementation: atto-source.cranelift
+// Shared AttoLang std source: stdlib/std/time.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
 // Native Atto std/time: checked duration values and deterministic timer policy.
 // Host clock access, actual scheduler wakeups and cancellation are NOT emulated.
 // A caller-supplied clock_id is comparison metadata, not a security capability.

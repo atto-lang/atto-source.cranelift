@@ -1,4 +1,6 @@
-// LLVM-local freestanding arena arithmetic. No memory authority or heap effects.
+// Shared AttoLang core source: stdlib/core/policy/arena_limits.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+// Freestanding arena arithmetic. No memory authority or heap effects.
 // Inclusive byte limit; -1 denotes invalid input or an impossible reservation.
 pub fnc arena_alignment_valid(int alignment) -> bool {
   if alignment <= 0 then return false; fi

@@ -1,7 +1,5 @@
-// atto-source.cranelift backend-owned .atto stage for std/json.
-// This source is NOT registered/compiled by this backend until a real
-// compiler import/link/guest execution test proves it works. Do not
-// count source presence or another backend's CI as target parity.
+// Shared AttoLang std source: stdlib/std/json.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
 // std/json -- strict, bounded JSON document admission in Atto source.
 // No Java/JS/C host JSON parser, reflection, network I/O or hidden GC.
 // Parses Unicode scalar text with RFC 8259 lexical rules, rejects duplicate

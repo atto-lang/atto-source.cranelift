@@ -16,6 +16,6 @@ permissions:
   contents: read
 jobs:
   audit:
-    uses: atto-lang/atto-common-source/.github/workflows/shared-stdlib-admission.yml@8e8b77f53b81b9bf45cd339c8822b196af4a34c1
+    uses: atto-lang/atto-common-source/.github/workflows/shared-stdlib-admission.yml@bd699a79bd4361c116df955ae46be293a7c0c407
     with:
-      tool_revision: '8e8b77f53b81b9bf45cd339c8822b196af4a34c1'
+      tool_revision: 'bd699a79bd4361c116df955ae46be293a7c0c407'

@@ -1,4 +1,6 @@
-// AttoLang std/task: backend-local, portable bounded task-group policy (cranelift).
+// Shared AttoLang alloc source: stdlib/alloc/task.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+// AttoLang std/task: portable bounded task-group policy.
 // Import via std/task (or ores.std/task). No host source or embedded JS/Java.
 // Task execution, Future<T> results, and cooperative cancellation MUST be
 // implemented and enforced by this backend compiler/runtime; not faked here.

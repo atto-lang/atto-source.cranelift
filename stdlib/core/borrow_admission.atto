@@ -1,4 +1,6 @@
-// Backend-owned core policy candidate: cranelift; NOT_EXECUTED by guest.
+// Shared AttoLang core source: stdlib/core/borrow_admission.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+// Core policy candidate; NOT_EXECUTED by guest.
 // Core-owned scalar loan-admission preflight for tracked unique owner slots.
 // This is NOT a compiler borrow checker, a borrow token, a runtime lock, or
 // authority to access any resource. Compiler-issued loan provenance, CFG/NLL,

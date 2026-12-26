@@ -1,7 +1,5 @@
-// atto-source.cranelift backend-owned .atto stage for std/metrics.
-// This source is NOT registered/compiled by this backend until a real
-// compiler import/link/guest execution test proves it works. Do not
-// count source presence or another backend's CI as target parity.
+// Shared AttoLang std source: stdlib/std/metrics.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
 // std/metrics -- bounded, actor-owned in-memory metric aggregation.
 // Source-only policy; no host telemetry API, time, I/O or background tasks.
 // Mutation requires one owner (e.g. a collector actor). No shared-state claim.
