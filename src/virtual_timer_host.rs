@@ -258,11 +258,7 @@ impl VirtualTimerHost {
     /// Consume exactly the next due receipt at an independently selected clock
     /// boundary. A mismatch leaves the clock and queue unchanged. No guest
     /// authority, replay-session authentication or physical dispatch is implied.
-    pub fn replay_one(
-        &mut self,
-        target: i64,
-        expected: Receipt,
-    ) -> Result<Receipt, ReplayDenied> {
+    pub fn replay_one(&mut self, target: i64, expected: Receipt) -> Result<Receipt, ReplayDenied> {
         let next = self.next_due_at(target).map_err(ReplayDenied::Clock)?;
         if next != Some(expected) {
             return Err(ReplayDenied::Mismatch);
@@ -311,9 +307,18 @@ mod replay_tests {
                                 assert_eq!(replay.next_due_at(target), Ok(Some(*expected)));
                                 let before = (replay.now_ns(), replay.pending());
                                 for wrong in [
-                                    Receipt { id: 99, ..*expected },
-                                    Receipt { deadline_ns: expected.deadline_ns + 1, ..*expected },
-                                    Receipt { observed_ns: expected.observed_ns + 1, ..*expected },
+                                    Receipt {
+                                        id: 99,
+                                        ..*expected
+                                    },
+                                    Receipt {
+                                        deadline_ns: expected.deadline_ns + 1,
+                                        ..*expected
+                                    },
+                                    Receipt {
+                                        observed_ns: expected.observed_ns + 1,
+                                        ..*expected
+                                    },
                                 ] {
                                     assert_eq!(
                                         replay.replay_one(target, wrong),

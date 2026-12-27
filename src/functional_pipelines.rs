@@ -173,8 +173,10 @@ pub(crate) fn requires_named_boolean_lowering(functions: &[Fn]) -> bool {
 fn has_named_integer_intrinsic(expr: &Raw) -> bool {
     match expr {
         Raw::Call(name, args) => {
-            matches!(name.as_str(), "Integer.rem" | "Integer.mod" | "Integer.bitXor")
-                || args.iter().any(has_named_integer_intrinsic)
+            matches!(
+                name.as_str(),
+                "Integer.rem" | "Integer.mod" | "Integer.bitXor"
+            ) || args.iter().any(has_named_integer_intrinsic)
         }
         Raw::Not(v) | Raw::NamedActual(_, v) => has_named_integer_intrinsic(v),
         Raw::Add(a, b)

@@ -695,7 +695,9 @@ impl<'a> Parser<'a> {
             // Look ahead with the existing trivia-aware cursor before the parser
             // can consume or reject the reserved rt token on its own.
             if self.current == Token::Word("rt") && self.next_significant_word_is("fail") {
-                return Err(format!("E_REMOVED_RT_FAIL: use typed throw! or raise! at byte {start}"));
+                return Err(format!(
+                    "E_REMOVED_RT_FAIL: use typed throw! or raise! at byte {start}"
+                ));
             }
             // Scalar stage-0 has no compiler-owned library linker.
             if self.current == Token::Word("import") {
@@ -980,9 +982,17 @@ impl<'a> Parser<'a> {
             );
         } else if first == b'!'
             && ((self.strict_fixed_arrays
-                && matches!(self.current, Token::Word("if") | Token::Punct(b'(' | b'&' | b'|') | Token::UnicodeNot))
+                && matches!(
+                    self.current,
+                    Token::Word("if") | Token::Punct(b'(' | b'&' | b'|') | Token::UnicodeNot
+                ))
                 || (self.ordinary_bool_profile
-                    && matches!(self.current, Token::Word("if" | "return") | Token::Punct(b'(' | b'&' | b'|' | b'=') | Token::UnicodeNot)))
+                    && matches!(
+                        self.current,
+                        Token::Word("if" | "return")
+                            | Token::Punct(b'(' | b'&' | b'|' | b'=')
+                            | Token::UnicodeNot
+                    )))
             && b.get(self.pos) != Some(&b'=')
             && !self.input[self.pos..].starts_with("eq")
         {
@@ -2251,7 +2261,11 @@ impl<'a> Parser<'a> {
                         && !self.point_placement_profile
                         && !self.finite_matcher_profile =>
                 {
-                    if op == b'&' { (2, 3, op) } else { (0, 1, op) }
+                    if op == b'&' {
+                        (2, 3, op)
+                    } else {
+                        (0, 1, op)
+                    }
                 }
                 Token::Punct(b'^') => {
                     return Err(format!("invalid character at byte {}", self.pos - 1));
@@ -2838,7 +2852,10 @@ impl<'a> Parser<'a> {
             lhs = self.node(Expr::Choose(Box::new(lhs), Box::new(one), Box::new(rhs)))?;
         }
         if self.current == Token::UnicodeNot {
-            return Err(format!("unexpected token at byte {}", self.pos - '¬'.len_utf8()));
+            return Err(format!(
+                "unexpected token at byte {}",
+                self.pos - '¬'.len_utf8()
+            ));
         }
         Ok(lhs)
     }
@@ -2889,7 +2906,10 @@ impl<'a> Parser<'a> {
             self.next()?;
             return self.node(Expr::Local(slot));
         }
-        Err(format!("expected typed bool expression at byte {}", self.pos))
+        Err(format!(
+            "expected typed bool expression at byte {}",
+            self.pos
+        ))
     }
 
     // Distinguish the existing braced scalar guard fixture profile from
@@ -2997,7 +3017,11 @@ impl<'a> Parser<'a> {
             let no = self.expr(0, 0)?;
             self.expect(Token::Punct(b';'))?;
             self.expect(Token::Word("fi"))?;
-            self.node(Expr::Choose(Box::new(condition), Box::new(yes), Box::new(no)))?
+            self.node(Expr::Choose(
+                Box::new(condition),
+                Box::new(yes),
+                Box::new(no),
+            ))?
         } else {
             self.expect(Token::Word("return"))?;
             let condition = self.ordinary_bool_expr(&locals, 0)?;
@@ -3006,7 +3030,11 @@ impl<'a> Parser<'a> {
             self.expect(Token::Punct(b':'))?;
             let no = self.expr(0, 0)?;
             self.expect(Token::Punct(b';'))?;
-            self.node(Expr::Choose(Box::new(condition), Box::new(yes), Box::new(no)))?
+            self.node(Expr::Choose(
+                Box::new(condition),
+                Box::new(yes),
+                Box::new(no),
+            ))?
         };
         self.ordinary_bool_profile = false;
         Ok(result)
@@ -3330,7 +3358,8 @@ impl<'a> Parser<'a> {
                 self.typed_local_pair_alias()?;
                 continue;
             }
-            if !sigil && kind == "const"
+            if !sigil
+                && kind == "const"
                 && (self.next_significant_word_is("Record")
                     || self.next_significant_word_is("Tuple")
                     || self.next_significant_word_is("struct"))
@@ -3346,9 +3375,15 @@ impl<'a> Parser<'a> {
             }
             if self.current == Token::Word("mut") {
                 if kind == "val" {
-                    eprintln!("warning[redundant_mut] byte={}: 'val' already implies mutable contents", self.pos - 3);
+                    eprintln!(
+                        "warning[redundant_mut] byte={}: 'val' already implies mutable contents",
+                        self.pos - 3
+                    );
                 } else if kind != "const" && !typed_sigil {
-                    return Err("E_MUT_BACKEND_UNSUPPORTED: duplicate or unsupported scalar qualifier".into());
+                    return Err(
+                        "E_MUT_BACKEND_UNSUPPORTED: duplicate or unsupported scalar qualifier"
+                            .into(),
+                    );
                 }
                 self.next()?;
                 kind = "val";
@@ -3380,7 +3415,8 @@ impl<'a> Parser<'a> {
                 return Err("local binding count exceeds 64".into());
             }
             self.expect(Token::Punct(b'='))?;
-            if !sigil && kind == "const"
+            if !sigil
+                && kind == "const"
                 && !typed
                 && matches!(self.current, Token::Word(_) | Token::Quoted(_))
                 && self.pair_separator_ahead()
@@ -3411,7 +3447,8 @@ impl<'a> Parser<'a> {
             // Only a complete empty literal in an untyped const binding
             // defaults to Tuple. Existing grouped scalar expressions, typed
             // scalar locals and other aggregate syntax keep their paths.
-            if !sigil && kind == "const"
+            if !sigil
+                && kind == "const"
                 && !typed
                 && self.current == Token::Punct(b'(')
                 && self.next_significant_word_is(")")
@@ -6008,7 +6045,10 @@ mod tests {
         assert!(!parser.pair_separator_ahead());
         assert!(!parser.next_significant_word_is("task"));
         assert_eq!(parser.pos, 1);
-        assert_eq!(parser.next().unwrap_err(), "unterminated block comment at byte 2");
+        assert_eq!(
+            parser.next().unwrap_err(),
+            "unterminated block comment at byte 2"
+        );
     }
 
     #[test]
@@ -6575,11 +6615,13 @@ end"#;
     fn minimum_literal_in_specialized_scalar_profiles() {
         fn profiles(n: &str) -> [Result<Program, String>; 4] {
             let main = format!("pub fnc main(): int {{ return {n}; }}");
-            let option = |value: &str| format!(
-                "pub fnc main(): int {{ val Option<int> item = Some({value}); \
+            let option = |value: &str| {
+                format!(
+                    "pub fnc main(): int {{ val Option<int> item = Some({value}); \
                  return trap! item.unwrap() |> match<int> over \
                  on Ok(x): int -> x, on Err(): int -> 0 end; }}"
-            );
+                )
+            };
             let bounded = format!(
                 "declare type Bound = int where self >= {n} and self <= 0; {}",
                 option("0")
@@ -6700,7 +6742,12 @@ end"#;
             let program = parse(&source).unwrap();
             assert_eq!(eval(&program.result, &[]), Ok(expected), "{expr}");
         }
-        for expr in ["true ? 42", "true ? 42 : false", "1 ? 42 : 7", "true ? 1 : gpu"] {
+        for expr in [
+            "true ? 42",
+            "true ? 42 : false",
+            "1 ? 42 : 7",
+            "true ? 1 : gpu",
+        ] {
             let source = format!("pub fnc main(): int {{ return {expr}; }}");
             assert!(parse(&source).is_err(), "{expr}");
         }
@@ -6745,7 +6792,9 @@ end"#;
             let program = parse(&source).unwrap();
             assert_eq!(eval(&program.result, &[]), Ok(expected), "{source}");
         }
-        for expr in ["1 || 2", "1 && 2", "1 ^ 2", "&1", "1 |", "1 & true", "true | 1", "1 |= 2", "1 & = 2"] {
+        for expr in [
+            "1 || 2", "1 && 2", "1 ^ 2", "&1", "1 |", "1 & true", "true | 1", "1 |= 2", "1 & = 2",
+        ] {
             let source = format!("fnc main():int{{return {expr};}}");
             assert!(parse(&source).is_err(), "{source}");
         }
@@ -7937,17 +7986,19 @@ pub(crate) fn hosted_stdio_plan(source: &str) -> Result<HostedStdioPlan, String>
     let mut endpoint_mode = false;
     while matches!(p.current, Token::Word("stdio" | "process")) {
         let process = p.take(Token::Word("process"))?;
-        if !process { expect(&mut p, Token::Word("stdio"))?; }
+        if !process {
+            expect(&mut p, Token::Word("stdio"))?;
+        }
         expect(&mut p, Token::Punct(b'.'))?;
         let endpoint = process || matches!(p.current, Token::Word("out" | "err" | "meta"));
         let sink;
         let (space, lf) = if endpoint {
-            sink = if p.take(Token::Word(if process {"stderr"} else {"err"}))? {
+            sink = if p.take(Token::Word(if process { "stderr" } else { "err" }))? {
                 1
-            } else if p.take(Token::Word(if process {"stdmeta"} else {"meta"}))? {
+            } else if p.take(Token::Word(if process { "stdmeta" } else { "meta" }))? {
                 2
             } else {
-                expect(&mut p, Token::Word(if process {"stdout"} else {"out"}))?;
+                expect(&mut p, Token::Word(if process { "stdout" } else { "out" }))?;
                 0
             };
             expect(&mut p, Token::Punct(b'.'))?;
@@ -7966,12 +8017,14 @@ pub(crate) fn hosted_stdio_plan(source: &str) -> Result<HostedStdioPlan, String>
             mode
         };
         expect(&mut p, Token::Punct(b'('))?;
-        if endpoint && !matches!(p.current, Token::Quoted(_)) { return Err(deny()); }
+        if endpoint && !matches!(p.current, Token::Quoted(_)) {
+            return Err(deny());
+        }
         let mut record = String::new();
         let mut count = 0;
         if !p.take(Token::Punct(b')'))? {
             loop {
-                if count == if endpoint {1} else {32} {
+                if count == if endpoint { 1 } else { 32 } {
                     return Err(deny());
                 }
                 if count > 0 && space {
@@ -7989,7 +8042,9 @@ pub(crate) fn hosted_stdio_plan(source: &str) -> Result<HostedStdioPlan, String>
         if lf {
             record.push('\n')
         }
-        if sink == 2 && record.len() > 256 { return Err(deny()); }
+        if sink == 2 && record.len() > 256 {
+            return Err(deny());
+        }
         total = total.checked_add(record.len()).ok_or_else(deny)?;
         if total > 16384 || records.len() >= 256 {
             return Err(deny());
@@ -8005,7 +8060,11 @@ pub(crate) fn hosted_stdio_plan(source: &str) -> Result<HostedStdioPlan, String>
     if p.current != Token::End || !(0..=63).contains(&result) {
         return Err(deny());
     }
-    Ok(HostedStdioPlan { records, result, endpoint_mode })
+    Ok(HostedStdioPlan {
+        records,
+        result,
+        endpoint_mode,
+    })
 }
 
 // Closed scalar diagnostic pilot: authenticate the entire original token
@@ -8131,14 +8190,30 @@ mod local_sigil_v2_tests {
     use super::*;
     #[test]
     fn aliases_are_fixed_and_scalar_only() {
-        for d in ["@x=42;", "@ x:int=42;", "@ int x=42;", "int @x=42;",
-                  "@mut x=42;", "@ mut x:int=42;", "int @ mut x=42;", "val mut x=42;"] {
-            assert!(parse(&format!("pub fnc main():int{{{d}return x;}}")).is_ok(), "{d}");
+        for d in [
+            "@x=42;",
+            "@ x:int=42;",
+            "@ int x=42;",
+            "int @x=42;",
+            "@mut x=42;",
+            "@ mut x:int=42;",
+            "int @ mut x=42;",
+            "val mut x=42;",
+        ] {
+            assert!(
+                parse(&format!("pub fnc main():int{{{d}return x;}}")).is_ok(),
+                "{d}"
+            );
         }
-        for d in ["@x=1;set x<-42;return x;", "val mut x=1;set x<-42;return x;",
-                  "int @ int x=42;return x;", "@ x=42;return @x;",
-                  "@ x=1;@ x=42;return x;", "val mut mut=42;return mut;",
-                  "@Inject x=42;return x;"] {
+        for d in [
+            "@x=1;set x<-42;return x;",
+            "val mut x=1;set x<-42;return x;",
+            "int @ int x=42;return x;",
+            "@ x=42;return @x;",
+            "@ x=1;@ x=42;return x;",
+            "val mut mut=42;return mut;",
+            "@Inject x=42;return x;",
+        ] {
             assert!(parse(&format!("pub fnc main():int{{{d}}}")).is_err(), "{d}");
         }
     }
@@ -8149,13 +8224,27 @@ mod removed_rt_fail_v1_tests {
     use super::*;
     #[test]
     fn removed_operation_before_scalar_lowering() {
-        for pair in ["rt fail", "rt\tfail", "rt\nfail", "rt /* outer /* nested */ */ fail", "rt // comment\n fail"] {
+        for pair in [
+            "rt fail",
+            "rt\tfail",
+            "rt\nfail",
+            "rt /* outer /* nested */ */ fail",
+            "rt // comment\n fail",
+        ] {
             let source = format!("fnc main():int{{{pair}(\"bad\"); return 42;}}");
             let err = parse(&source).unwrap_err();
             assert!(err.contains("E_REMOVED_RT_FAIL"), "{pair}: {err}");
-            assert!(Parser::new(pair).err().is_some_and(|e| e.contains("E_REMOVED_RT_FAIL")));
+            assert!(
+                Parser::new(pair)
+                    .err()
+                    .is_some_and(|e| e.contains("E_REMOVED_RT_FAIL"))
+            );
         }
-        for source in ["fnc main():int{/* rt fail /* nested */ */ return 42;}", "fnc main():int{return 42;} // rt fail", "fnc main(rt_failure:int):int{return rt_failure;}"] {
+        for source in [
+            "fnc main():int{/* rt fail /* nested */ */ return 42;}",
+            "fnc main():int{return 42;} // rt fail",
+            "fnc main(rt_failure:int):int{return rt_failure;}",
+        ] {
             assert!(parse(source).is_ok(), "{source}");
         }
     }

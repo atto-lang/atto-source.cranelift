@@ -17,7 +17,9 @@ std::thread_local! {
 pub(crate) fn with_exhausted_ids_for_test<T>(f: impl FnOnce() -> T) -> T {
     struct Reset;
     impl Drop for Reset {
-        fn drop(&mut self) { EXHAUSTED_TEST_IDS.with(|v| v.set(false)); }
+        fn drop(&mut self) {
+            EXHAUSTED_TEST_IDS.with(|v| v.set(false));
+        }
     }
     EXHAUSTED_TEST_IDS.with(|v| assert!(!v.replace(true)));
     let _reset = Reset;
@@ -37,13 +39,36 @@ pub struct Lease(u64);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Physical(u64);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind { Read, Stream }
+pub enum Kind {
+    Read,
+    Stream,
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Error { Quota, ConsumerBusy, ReadBusy, StaleLease, StalePhysical, Revoked, InvalidRecord, SourceFailure, IdentityExhausted }
+pub enum Error {
+    Quota,
+    ConsumerBusy,
+    ReadBusy,
+    StaleLease,
+    StalePhysical,
+    Revoked,
+    InvalidRecord,
+    SourceFailure,
+    IdentityExhausted,
+}
 #[derive(Debug, PartialEq, Eq)]
-pub enum Read { Pending, Record(Box<str>), Eof }
+pub enum Read {
+    Pending,
+    Record(Box<str>),
+    Eof,
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Accounting { pub lease: bool, pub pending: bool, pub physical: bool, pub staged_bytes: usize, pub staged: bool }
+pub struct Accounting {
+    pub lease: bool,
+    pub pending: bool,
+    pub physical: bool,
+    pub staged_bytes: usize,
+    pub staged: bool,
+}
 pub struct StdinLeaseHost {
     limit: usize,
     lease: Option<(Lease, Kind)>,
@@ -56,28 +81,52 @@ pub struct StdinLeaseHost {
 }
 impl StdinLeaseHost {
     pub fn new(limit: usize) -> Result<Self, Error> {
-        if !(1..=65536).contains(&limit) { return Err(Error::Quota); }
-        Ok(Self { limit, lease: None, pending: false, physical: None, staged: None,
-            eof: false, failure: None, revoked: false })
+        if !(1..=65536).contains(&limit) {
+            return Err(Error::Quota);
+        }
+        Ok(Self {
+            limit,
+            lease: None,
+            pending: false,
+            physical: None,
+            staged: None,
+            eof: false,
+            failure: None,
+            revoked: false,
+        })
     }
     pub fn accounting(&self) -> Accounting {
-        Accounting { lease: self.lease.is_some(), pending: self.pending, physical: self.physical.is_some(),
-            staged_bytes: self.staged.as_ref().map_or(0, |s| s.len()), staged: self.staged.is_some() }
+        Accounting {
+            lease: self.lease.is_some(),
+            pending: self.pending,
+            physical: self.physical.is_some(),
+            staged_bytes: self.staged.as_ref().map_or(0, |s| s.len()),
+            staged: self.staged.is_some(),
+        }
     }
     pub fn claim(&mut self, kind: Kind) -> Result<Lease, Error> {
-        if self.revoked { return Err(Error::Revoked); }
-        if self.lease.is_some() { return Err(Error::ConsumerBusy); }
+        if self.revoked {
+            return Err(Error::Revoked);
+        }
+        if self.lease.is_some() {
+            return Err(Error::ConsumerBusy);
+        }
         let lease = Lease(issue()?);
         self.lease = Some((lease, kind));
         Ok(lease)
     }
     fn kind(&self, lease: Lease) -> Result<Kind, Error> {
-        self.lease.filter(|(id, _)| *id == lease).map(|(_, kind)| kind).ok_or(Error::StaleLease)
+        self.lease
+            .filter(|(id, _)| *id == lease)
+            .map(|(_, kind)| kind)
+            .ok_or(Error::StaleLease)
     }
     /// Reserve without consuming even a staged record or terminal result.
     pub fn reserve(&mut self, lease: Lease) -> Result<(), Error> {
         self.kind(lease)?;
-        if self.pending { return Err(Error::ReadBusy); }
+        if self.pending {
+            return Err(Error::ReadBusy);
+        }
         self.pending = true;
         Ok(())
     }
@@ -89,40 +138,66 @@ impl StdinLeaseHost {
     /// Pending stays reserved until a record or terminal result is consumed.
     pub fn poll(&mut self, lease: Lease) -> Result<Read, Error> {
         let kind = self.kind(lease)?;
-        if !self.pending { return Err(Error::ReadBusy); }
+        if !self.pending {
+            return Err(Error::ReadBusy);
+        }
         let (result, terminal) = if let Some(record) = self.staged.take() {
             (Ok(Read::Record(record)), false)
         } else if let Some(error) = self.failure {
             (Err(error), true)
         } else if self.eof {
             (Ok(Read::Eof), true)
-        } else { return Ok(Read::Pending); };
+        } else {
+            return Ok(Read::Pending);
+        };
         self.pending = false;
-        if terminal || kind == Kind::Read { self.lease = None; }
+        if terminal || kind == Kind::Read {
+            self.lease = None;
+        }
         result
     }
     /// The trusted provider starts at most one physical read for current demand.
     /// No new ticket is issued while a cancelled read still owns the provider.
     pub fn start(&mut self) -> Result<Option<Physical>, Error> {
-        if self.revoked || !self.pending || self.physical.is_some() || self.staged.is_some()
-            || self.eof || self.failure.is_some() { return Ok(None); }
+        if self.revoked
+            || !self.pending
+            || self.physical.is_some()
+            || self.staged.is_some()
+            || self.eof
+            || self.failure.is_some()
+        {
+            return Ok(None);
+        }
         let ticket = match issue() {
             Ok(id) => Physical(id),
-            Err(error) => { self.failure = Some(error); return Err(error); }
+            Err(error) => {
+                self.failure = Some(error);
+                return Err(error);
+            }
         };
         self.physical = Some(ticket);
         Ok(Some(ticket))
     }
     /// Provider passes already-framed bytes; LF/CRLF framing is outside this API.
     /// Borrowed input means the descriptor never retains the provider allocation.
-    pub fn complete(&mut self, ticket: Physical, result: Result<Option<&[u8]>, ()>) -> Result<(), Error> {
-        if self.physical != Some(ticket) { return Err(Error::StalePhysical); }
+    pub fn complete(
+        &mut self,
+        ticket: Physical,
+        result: Result<Option<&[u8]>, ()>,
+    ) -> Result<(), Error> {
+        if self.physical != Some(ticket) {
+            return Err(Error::StalePhysical);
+        }
         self.physical = None;
-        if self.revoked { return Ok(()); }
+        if self.revoked {
+            return Ok(());
+        }
         match result {
             Err(()) => self.failure = Some(Error::SourceFailure),
             Ok(None) => self.eof = true,
-            Ok(Some(bytes)) if bytes.len() > self.limit => self.failure = Some(Error::InvalidRecord),
+            Ok(Some(bytes)) if bytes.len() > self.limit => {
+                self.failure = Some(Error::InvalidRecord)
+            }
             Ok(Some(bytes)) => match std::str::from_utf8(bytes) {
                 Ok(s) => self.staged = Some(s.into()),
                 Err(_) => self.failure = Some(Error::InvalidRecord),
@@ -132,16 +207,22 @@ impl StdinLeaseHost {
     }
     /// Non-consuming exact-demand readiness, including sticky outcomes.
     pub fn ready(&self, lease: Lease) -> bool {
-        self.kind(lease).is_ok() && self.pending && (self.staged.is_some() || self.eof || self.failure.is_some())
+        self.kind(lease).is_ok()
+            && self.pending
+            && (self.staged.is_some() || self.eof || self.failure.is_some())
     }
     /// Cancel one stream demand while preserving the lease and physical ticket.
     pub fn cancel_pending(&mut self, lease: Lease) -> bool {
-        if self.kind(lease) != Ok(Kind::Stream) || !self.pending { return false; }
+        if self.kind(lease) != Ok(Kind::Stream) || !self.pending {
+            return false;
+        }
         self.pending = false;
         true
     }
     pub fn cancel(&mut self, lease: Lease) -> bool {
-        if self.kind(lease).is_err() { return false; }
+        if self.kind(lease).is_err() {
+            return false;
+        }
         self.lease = None;
         self.pending = false;
         true
@@ -154,7 +235,9 @@ impl StdinLeaseHost {
         self.pending = false;
         self.staged = None;
     }
-    pub fn quiescent(&self) -> bool { self.revoked && self.physical.is_none() }
+    pub fn quiescent(&self) -> bool {
+        self.revoked && self.physical.is_none()
+    }
 }
 #[cfg(test)]
 mod tests {
@@ -211,9 +294,11 @@ mod tests {
     }
     #[test]
     fn malformed_oversize_and_provider_failure_are_sticky() {
-        for (record, error) in [(Ok(Some(&[0xff][..])), Error::InvalidRecord),
-                                (Ok(Some(&b"12345"[..])), Error::InvalidRecord),
-                                (Err(()), Error::SourceFailure)] {
+        for (record, error) in [
+            (Ok(Some(&[0xff][..])), Error::InvalidRecord),
+            (Ok(Some(&b"12345"[..])), Error::InvalidRecord),
+            (Err(()), Error::SourceFailure),
+        ] {
             let mut q = StdinLeaseHost::new(4).unwrap();
             let a = q.claim(Kind::Read).unwrap();
             q.request(a).unwrap();
