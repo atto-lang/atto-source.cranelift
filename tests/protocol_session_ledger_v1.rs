@@ -888,12 +888,12 @@ mod lifecycle_history {
             history.push(event);
         }
         // Ordered residual probes check actual returned terminal authority and all stale pending operations.
-        for i in 0..2 {
+        for (i, slot) in terminal.iter_mut().enumerate() {
             for op in [Admit, Commit, Wrong, Reply, Cancel, Complete, Complete] {
-                let (event, returned) = call(op, i, terminal[i].as_ref());
+                let (event, returned) = call(op, i, slot.as_ref());
                 if returned.is_some() {
-                    assert!(terminal[i].is_none());
-                    terminal[i] = returned;
+                    assert!(slot.is_none());
+                    *slot = returned;
                 }
                 history.push(event);
             }
@@ -902,6 +902,7 @@ mod lifecycle_history {
             accepts(&history, initial),
             "no legal lifecycle serialization: {history:?}"
         );
+        assert_eq!(l.outstanding(), Some(0));
         let a = l.open().unwrap();
         let b = l.open().unwrap();
         assert!(l.open().is_none() && l.abort(&a) && l.abort(&b));

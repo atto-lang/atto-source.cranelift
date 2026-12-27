@@ -389,7 +389,7 @@ fn owned_worker_blocks_drain_until_real_join() {
         let (release_tx, release_rx) = mpsc::channel();
         let WorkerBegin::Started { request, worker } = b
             .spawn_worker(&b.open().unwrap(), "Read", move |_| {
-                let data = vec![42u8; 8];
+                let data = [42u8; 8];
                 entered_tx.send(()).unwrap();
                 release_rx.recv_timeout(Duration::from_secs(5)).unwrap();
                 assert_eq!(data[0], 42);

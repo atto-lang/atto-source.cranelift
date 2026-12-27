@@ -3,6 +3,8 @@
 #[path = "../src/physical_receipt_registry_v1.rs"]
 mod physical_receipt_registry_v1;
 #[path = "../src/pool_retirement_registry_v1.rs"]
+#[allow(dead_code)]
+// This product exercises the logical registry with a separate physical receipt model.
 mod pool_retirement_registry_v1;
 use physical_receipt_registry_v1::PhysicalReceiptRegistry;
 use pool_retirement_registry_v1::{Error, Registry};

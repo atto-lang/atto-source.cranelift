@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 fn issue_from(ids: &AtomicU64) -> Result<u64, Error> {
-    ids.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+    ids.try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
         .map_err(|_| Error::IdentityExhausted)
 }
 #[cfg(test)]
@@ -14,6 +14,7 @@ std::thread_local! {
     static EXHAUSTED_TEST_IDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 #[cfg(test)]
+#[allow(dead_code)] // Used by the standalone verification/stdin_descriptor_broker.rs harness.
 pub(crate) fn with_exhausted_ids_for_test<T>(f: impl FnOnce() -> T) -> T {
     struct Reset;
     impl Drop for Reset {

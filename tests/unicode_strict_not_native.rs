@@ -1,4 +1,5 @@
 //! Strict typed predicate Unicode NOT, real object execution, no JIT.
+#[cfg(target_os = "linux")]
 use std::{fs, process::Command};
 #[cfg(target_os = "linux")]
 #[test]

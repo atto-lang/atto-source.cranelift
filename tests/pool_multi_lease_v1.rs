@@ -1,5 +1,6 @@
 // HOST_ONLY regression against the existing registry, not a second implementation.
 #[path = "../src/pool_retirement_registry_v1.rs"]
+#[allow(dead_code, reason = "This harness exercises logical leases only.")]
 mod registry;
 use registry::{Error, Registry};
 
