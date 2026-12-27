@@ -144,9 +144,10 @@ fn is_java_v1_reserved_parameter_name(name: &str) -> bool {
         .is_ok()
 }
 
-// Compare only after integer_digits has validated and removed separators.
+// The CLI accepts digit separators but rejects a padded magnitude for
+// the special negative literal whose magnitude exceeds i64::MAX.
 fn is_i64_min_magnitude(digits: &str) -> bool {
-    digits.trim_start_matches('0') == "9223372036854775808"
+    digits == "9223372036854775808"
 }
 
 fn integer_digits(token: &str) -> Result<String, String> {
@@ -6593,14 +6594,20 @@ end"#;
                 attached_scalar_values::parse(&attached),
             ]
         }
-        for n in ["-9223372036854775808", "-0_009_223_372_036_854_775_808"] {
+        for n in ["-9223372036854775808", "-9_223_372_036_854_775_808"] {
             for (index, program) in profiles(n).into_iter().enumerate() {
                 let program = program.unwrap_or_else(|e| panic!("profile {index}, {n}: {e}"));
                 let expected = if index == 1 { 0 } else { i64::MIN };
                 assert_eq!(eval(&program.result, &[]), Ok(expected), "profile {index}");
             }
         }
-        for n in ["09223372036854775808", "-09223372036854775809", "-0__9223372036854775808"] {
+        for n in [
+            "-09223372036854775808",
+            "-0_009_223_372_036_854_775_808",
+            "09223372036854775808",
+            "-09223372036854775809",
+            "-0__9223372036854775808",
+        ] {
             for (index, program) in profiles(n).into_iter().enumerate() {
                 assert!(program.is_err(), "profile {index} accepted {n}");
             }
@@ -6608,13 +6615,15 @@ end"#;
     }
 
     #[test]
-    fn decimal_minimum_allows_padding_after_separator_validation() {
-        for literal in ["-09223372036854775808", "-00_9_223_372_036_854_775_808"] {
+    fn decimal_minimum_accepts_separators_but_rejects_padding() {
+        for literal in ["-9223372036854775808", "-9_223_372_036_854_775_808"] {
             let source = format!("pub fnc main(): int {{ return {literal}; }}");
             let program = parse(&source).unwrap();
             assert_eq!(eval(&program.result, &[]), Ok(i64::MIN), "{literal}");
         }
         for literal in [
+            "-09223372036854775808",
+            "-00_9_223_372_036_854_775_808",
             "09223372036854775808",
             "-09223372036854775809",
             "-0__9223372036854775808",
