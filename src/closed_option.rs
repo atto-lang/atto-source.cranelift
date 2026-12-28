@@ -6,7 +6,7 @@ use super::{
     validate_ast_depth,
 };
 
-fn identifier(p: &mut Parser<'_>) -> Result<String, String> {
+pub(super) fn identifier(p: &mut Parser<'_>) -> Result<String, String> {
     let name = p.name()?;
     if is_java_v1_reserved_parameter_name(&name)
         || matches!(
@@ -106,7 +106,7 @@ fn scalar(p: &mut Parser<'_>, min: u8, depth: usize) -> Result<Expr, String> {
 
 // A single unused, declared scalar refinement is admitted structurally.
 // It has no runtime representation or authority in this closed profile.
-fn signed_bound(p: &mut Parser<'_>) -> Result<i64, String> {
+pub(super) fn signed_bound(p: &mut Parser<'_>) -> Result<i64, String> {
     let negative = p.take(Token::Punct(b'-'))?;
     let Token::Number(n) = p.current else {
         return Err("E_CLOSED_REFINEMENT_BOUND".into());
@@ -181,7 +181,7 @@ fn refinement(p: &mut Parser<'_>) -> Result<Option<String>, String> {
 }
 
 // Composite operators must be adjacent bytes, not separate tokens.
-fn adjacent_pair(p: &mut Parser<'_>, first: u8, second: u8) -> Result<(), String> {
+pub(super) fn adjacent_pair(p: &mut Parser<'_>, first: u8, second: u8) -> Result<(), String> {
     if p.current != Token::Punct(first) || p.input.as_bytes().get(p.pos) != Some(&second) {
         return Err("E_CLOSED_OPTION_OPERATOR_ADJACENCY".into());
     }

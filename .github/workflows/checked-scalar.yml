@@ -1,0 +1,16 @@
+name: Checked scalar roadmap
+on: [pull_request, merge_group, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  checked-scalar:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - run: git log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - name: Execute all scalar roadmap and binding cases
+        run: cargo test --locked --test local_const_semantics

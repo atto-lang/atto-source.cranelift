@@ -1,6 +1,8 @@
 // Fail-closed, bounded subset of Oreslang. Not a general Oreslang parser.
 #[path = "frontend/attached_scalar_values.rs"]
 pub(crate) mod attached_scalar_values;
+#[path = "closed_numeric.rs"]
+mod closed_numeric;
 #[path = "closed_option.rs"]
 mod closed_option;
 #[path = "ordered_scalar_helpers.rs"]
@@ -5835,6 +5837,13 @@ pub fn parse(text: &str) -> Result<Program, String> {
             }
             Err(_) => {}
         }
+    }
+    // Only complete, typed, nonescaping numeric programs qualify. Preserve
+    // existing diagnostics and admission for all other source shapes.
+    if (text.contains("float") || text.contains("trap"))
+        && let Ok(program) = closed_numeric::parse(text)
+    {
+        return Ok(program);
     }
     if let Some(result) = ordered_scalar_helpers::admit(text) {
         return result;
