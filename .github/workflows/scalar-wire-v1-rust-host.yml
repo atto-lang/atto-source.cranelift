@@ -21,7 +21,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
-          test "$(git hash-object tests/scalar_wire_v1_host.rs)" = f7f838d438e143538bd92ea34656cd56b841efc6
+          test "$(git hash-object tests/scalar_wire_v1_host.rs)" = 4d79eb8e0d60c0796a920357080434158dadf407
           for opt in 0 3; do
             rustc --edition=2021 -D warnings -C opt-level="$opt" -C overflow-checks=yes tests/scalar_wire_v1_host.rs -o "$RUNNER_TEMP/wire"
             "$RUNNER_TEMP/wire" "$RUNNER_TEMP/records" "$RUNNER_TEMP/outcomes"

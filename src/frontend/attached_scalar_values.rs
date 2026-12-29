@@ -503,7 +503,9 @@ impl<'a> Reader<'a> {
             return Ok(e);
         }
         if self.p(b'-')? {
-            if self.p.current == Token::Number("9223372036854775808") {
+            if let Token::Number(n) = self.p.current
+                && super::is_i64_min_magnitude(&integer_digits(n)?)
+            {
                 self.tick()?;
                 self.p.next()?;
                 return Ok(Scalar {

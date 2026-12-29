@@ -300,3 +300,119 @@ fn cross_backend_const_diagnostic_classes_are_stable() {
         }
     }
 }
+
+#[test]
+fn checked_scalar_roadmap() {
+    let mut failures = Vec::new();
+    let cases = include_str!("checked-scalar.tsv");
+    assert_eq!(cases.lines().count(), 15);
+    for line in cases.lines() {
+        let mut fields = line.splitn(3, '\t');
+        let id = fields.next().unwrap();
+        let expected = fields.next().unwrap();
+        let source = fields.next().unwrap();
+        let args = if id.starts_with("TYPE-") {
+            &["42"][..]
+        } else {
+            &[][..]
+        };
+        let out = guest("run", source, args);
+        let ok = if expected.parse::<i64>().is_ok() {
+            out.status.success() && out.stdout == format!("{expected}\n").as_bytes()
+        } else {
+            let message = match expected {
+                "zero" => "integer divisor zero",
+                "range" => "i64 literal out of range",
+                other => other,
+            };
+            out.status.code() == Some(1)
+                && out.stdout.is_empty()
+                && String::from_utf8_lossy(&out.stderr).contains(message)
+        };
+        if !ok {
+            failures.push(format!("{id} expected {expected}: {out:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn trapped_helper_preserves_payload_and_classifies_runtime_failures() {
+    for (body, input, expected) in [
+        ("84 / n", "0", "17"),
+        ("84 / n", "-2", "-42"),
+        ("-9223372036854775808 / n", "-1", "17"),
+        ("-9223372036854775808 / n", "1", "-9223372036854775808"),
+        ("9223372036854775807 + n", "1", "17"),
+        ("9223372036854775807 + n", "-1", "9223372036854775806"),
+        ("-1 + n", "-9223372036854775808", "17"),
+        ("-1 + n", "3", "2"),
+    ] {
+        let src = format!(
+            "pub fnc calculate(int n):int {{return {body};}}
+            pub fnc main(int x):int {{val answer = trap calculate(x);
+            return answer.is_err() ? 17 : answer.unwrap();}}"
+        );
+        let out = guest("run", &src, &[input]);
+        assert!(out.status.success(), "{src} {out:?}");
+        assert_eq!(out.stdout, format!("{expected}\n").as_bytes());
+    }
+    let ok = "pub fnc main(int x):int {val r = trap Ok(x);return r.is_ok() ? r.unwrap() : 0;}";
+    let out = guest("run", ok, &["73"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"73\n");
+    for invalid in [
+        ok.replace("is_ok", "is_err"),
+        ok.replace("Ok(x)", "missing(x)"),
+        ok.replace("r.unwrap", "other.unwrap"),
+    ] {
+        assert_eq!(guest("check", &invalid, &[]).status.code(), Some(1));
+    }
+}
+
+#[test]
+fn closed_float_predicates_preserve_precision_and_ordering() {
+    let prefix = "pub fnc main(): int {val float z = -0.0; val float nan = 0.0 / 0.0;
+        val int big = 9007199254740993; val float nearby = 9007199254740992.0;";
+    for (test, expected) in [
+        ("big > nearby && nearby < big && big neq nearby", "73"),
+        ("big eq nearby || nearby eq big", "19"),
+        (
+            "nan < z || nan <= z || nan > z || nan >= z || nan eq nan",
+            "19",
+        ),
+        ("z eq 0.0 && z <= 0.0 && z >= 0.0 && nan neq nan", "73"),
+        ("-1 > -1.5 && 1 < 1.5", "73"),
+        ("9223372036854775807 < 9223372036854775808.0", "73"),
+        ("-9223372036854775808 eq -9223372036854775808.0", "73"),
+        ("z eq 0 || z neq 0 && z eq 1", "73"),
+    ] {
+        let src = format!("{prefix} if {test} then return 73; fi return 19; }}");
+        let out = guest("run", &src, &[]);
+        assert!(out.status.success(), "{test} {out:?}");
+        assert_eq!(out.stdout, format!("{expected}\n").as_bytes());
+    }
+    for invalid in [
+        "z < = 1",
+        "z eq missing",
+        "z eq 1. 0",
+        "z eq 1 || missing eq 0",
+    ] {
+        let src = format!("{prefix} if {invalid} then return 73; fi return 19; }}");
+        assert_eq!(guest("check", &src, &[]).status.code(), Some(1), "{src}");
+    }
+}
+
+#[test]
+fn redundant_mut_does_not_allow_set_rebinding() {
+    for mode in ["check", "ir", "run"] {
+        let denied = guest(
+            mode,
+            "fnc main():int{val mut int x=1;set x=2;return x;}",
+            &[],
+        );
+        assert_eq!(denied.status.code(), Some(1));
+        assert!(denied.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&denied.stderr).contains("E_IMMUTABLE_REBIND"));
+    }
+}

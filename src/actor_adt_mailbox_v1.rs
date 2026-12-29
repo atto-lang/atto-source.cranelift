@@ -561,12 +561,18 @@ mod replay_tests {
                     assert_eq!(m.stats(), before);
                     assert_eq!(m.replay_head(), expected);
                 }
-                assert_eq!(m.replay_poll(expected), Ok(PollOutcome::Message(value.clone())));
+                assert_eq!(
+                    m.replay_poll(expected),
+                    Ok(PollOutcome::Message(value.clone()))
+                );
                 assert_eq!(m.stats().bytes, before.bytes - frame.len());
             }
             assert_eq!(m.replay_head(), ReplayHead::ClosedDrained);
             assert_eq!(m.replay_poll(ReplayHead::OpenEmpty), Err(ReplayMismatch));
-            assert_eq!(m.replay_poll(ReplayHead::ClosedDrained), Ok(PollOutcome::ClosedDrained));
+            assert_eq!(
+                m.replay_poll(ReplayHead::ClosedDrained),
+                Ok(PollOutcome::ClosedDrained)
+            );
         }
     }
 
@@ -601,7 +607,12 @@ pub struct LogicalSendId {
     pub receiver_incarnation: u64,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ScopedError { Mailbox, Identity, Budget, Replay }
+pub enum ScopedError {
+    Mailbox,
+    Identity,
+    Budget,
+    Replay,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LogicalHead<'a> {
     Message { id: LogicalSendId, value: &'a Value },
@@ -619,36 +630,67 @@ pub struct ScopedMailbox {
     active: BTreeMap<u64, (LogicalSendId, bool)>,
 }
 impl ScopedMailbox {
-    pub fn new(receiver: u64, incarnation: u64, slots: usize, capacity: usize, budget: usize)
-        -> Result<Self, ScopedError> {
+    pub fn new(
+        receiver: u64,
+        incarnation: u64,
+        slots: usize,
+        capacity: usize,
+        budget: usize,
+    ) -> Result<Self, ScopedError> {
         if receiver == 0 || incarnation == 0 || budget == 0 || budget > 65536 {
             return Err(ScopedError::Identity);
         }
-        Ok(Self { inner: Mailbox::new(slots, capacity).map_err(|_| ScopedError::Mailbox)?,
-            receiver, incarnation, budget, seen: Default::default(), active: Default::default() })
+        Ok(Self {
+            inner: Mailbox::new(slots, capacity).map_err(|_| ScopedError::Mailbox)?,
+            receiver,
+            incarnation,
+            budget,
+            seen: Default::default(),
+            active: Default::default(),
+        })
     }
-    pub fn stats(&self) -> Stats { self.inner.stats() }
+    pub fn stats(&self) -> Stats {
+        self.inner.stats()
+    }
     pub fn reserve(&mut self, id: LogicalSendId, frame: &[u8]) -> Result<Ticket, ScopedError> {
-        if id.sender == 0 || id.sender_incarnation == 0 || id.sequence == 0 ||
-            id.receiver != self.receiver || id.receiver_incarnation != self.incarnation ||
-            self.seen.contains(&id) {
+        if id.sender == 0
+            || id.sender_incarnation == 0
+            || id.sequence == 0
+            || id.receiver != self.receiver
+            || id.receiver_incarnation != self.incarnation
+            || self.seen.contains(&id)
+        {
             return Err(ScopedError::Identity);
         }
-        if self.seen.len() >= self.budget { return Err(ScopedError::Budget); }
-        let ticket = self.inner.reserve(frame).map_err(|_| ScopedError::Mailbox)?;
+        if self.seen.len() >= self.budget {
+            return Err(ScopedError::Budget);
+        }
+        let ticket = self
+            .inner
+            .reserve(frame)
+            .map_err(|_| ScopedError::Mailbox)?;
         self.seen.insert(id);
         self.active.insert(ticket.serial, (id, false));
         Ok(ticket)
     }
     pub fn commit(&mut self, ticket: &Ticket) -> Result<(), ScopedError> {
-        self.inner.verify(ticket).map_err(|_| ScopedError::Mailbox)?;
-        let entry = self.active.get_mut(&ticket.serial).ok_or(ScopedError::Identity)?;
-        self.inner.commit(ticket).map_err(|_| ScopedError::Mailbox)?;
+        self.inner
+            .verify(ticket)
+            .map_err(|_| ScopedError::Mailbox)?;
+        let entry = self
+            .active
+            .get_mut(&ticket.serial)
+            .ok_or(ScopedError::Identity)?;
+        self.inner
+            .commit(ticket)
+            .map_err(|_| ScopedError::Mailbox)?;
         entry.1 = true;
         Ok(())
     }
     pub fn rollback(&mut self, ticket: &Ticket) -> Result<(), ScopedError> {
-        self.inner.rollback(ticket).map_err(|_| ScopedError::Mailbox)?;
+        self.inner
+            .rollback(ticket)
+            .map_err(|_| ScopedError::Mailbox)?;
         self.active.remove(&ticket.serial);
         Ok(())
     }
@@ -656,7 +698,9 @@ impl ScopedMailbox {
         match self.inner.replay_head() {
             ReplayHead::Message { serial, value } => {
                 let (id, committed) = self.active.get(&serial).ok_or(ScopedError::Identity)?;
-                if !committed { return Err(ScopedError::Identity); }
+                if !committed {
+                    return Err(ScopedError::Identity);
+                }
                 Ok(LogicalHead::Message { id: *id, value })
             }
             ReplayHead::OpenEmpty => Ok(LogicalHead::OpenEmpty),
@@ -664,13 +708,17 @@ impl ScopedMailbox {
         }
     }
     pub fn replay_poll(&mut self, expected: LogicalHead<'_>) -> Result<PollOutcome, ScopedError> {
-        if self.replay_head()? != expected { return Err(ScopedError::Replay); }
+        if self.replay_head()? != expected {
+            return Err(ScopedError::Replay);
+        }
         let serial = match self.inner.replay_head() {
             ReplayHead::Message { serial, .. } => Some(serial),
             _ => None,
         };
         let outcome = self.inner.poll();
-        if let Some(serial) = serial { self.active.remove(&serial); }
+        if let Some(serial) = serial {
+            self.active.remove(&serial);
+        }
         Ok(outcome)
     }
     pub fn close(&mut self) {
@@ -688,8 +736,13 @@ mod scoped_replay_tests {
     use super::*;
     use crate::actor_adt_data_wire_v1::encode;
     fn id(sequence: u64) -> LogicalSendId {
-        LogicalSendId { sender: 1, sender_incarnation: 1, sequence,
-            receiver: 2, receiver_incarnation: 1 }
+        LogicalSendId {
+            sender: 1,
+            sender_incarnation: 1,
+            sequence,
+            receiver: 2,
+            receiver_incarnation: 1,
+        }
     }
     #[test]
     fn scoped_commit_order_and_full_identity() {
@@ -701,22 +754,55 @@ mod scoped_replay_tests {
         let c = m.reserve(id(3), &frame).unwrap();
         assert_eq!(m.replay_head(), Ok(LogicalHead::OpenEmpty));
         assert_eq!(m.reserve(id(1), &frame).unwrap_err(), ScopedError::Identity);
-        m.commit(&b).unwrap(); m.rollback(&c).unwrap(); m.commit(&a).unwrap();
+        m.commit(&b).unwrap();
+        m.rollback(&c).unwrap();
+        m.commit(&a).unwrap();
         let before = m.stats();
         for wrong in [
-            id(1), id(3),
+            id(1),
+            id(3),
             LogicalSendId { sender: 9, ..id(2) },
-            LogicalSendId { sender_incarnation: 9, ..id(2) },
-            LogicalSendId { receiver: 9, ..id(2) },
-            LogicalSendId { receiver_incarnation: 9, ..id(2) },
+            LogicalSendId {
+                sender_incarnation: 9,
+                ..id(2)
+            },
+            LogicalSendId {
+                receiver: 9,
+                ..id(2)
+            },
+            LogicalSendId {
+                receiver_incarnation: 9,
+                ..id(2)
+            },
         ] {
-            assert_eq!(m.replay_poll(LogicalHead::Message { id: wrong, value: &value }), Err(ScopedError::Replay));
+            assert_eq!(
+                m.replay_poll(LogicalHead::Message {
+                    id: wrong,
+                    value: &value
+                }),
+                Err(ScopedError::Replay)
+            );
             assert_eq!(m.stats(), before);
         }
-        assert_eq!(m.replay_poll(LogicalHead::Message { id: id(2), value: &Value::SomeOk(1) }), Err(ScopedError::Replay));
+        assert_eq!(
+            m.replay_poll(LogicalHead::Message {
+                id: id(2),
+                value: &Value::SomeOk(1)
+            }),
+            Err(ScopedError::Replay)
+        );
         for sequence in [2, 1] {
-            assert_eq!(m.replay_poll(LogicalHead::Message { id: id(sequence), value: &value }), Ok(PollOutcome::Message(value.clone())));
-            assert_eq!(m.reserve(id(sequence), &frame).unwrap_err(), ScopedError::Identity);
+            assert_eq!(
+                m.replay_poll(LogicalHead::Message {
+                    id: id(sequence),
+                    value: &value
+                }),
+                Ok(PollOutcome::Message(value.clone()))
+            );
+            assert_eq!(
+                m.reserve(id(sequence), &frame).unwrap_err(),
+                ScopedError::Identity
+            );
         }
         assert_eq!(m.reserve(id(3), &frame).unwrap_err(), ScopedError::Identity);
         assert!(m.active.is_empty());
@@ -736,13 +822,33 @@ mod scoped_replay_tests {
         assert!(m.active.is_empty());
         assert_eq!(m.replay_head(), Ok(LogicalHead::ClosedDrained));
         let mut replacement = ScopedMailbox::new(2, 2, 1, 7, 1).unwrap();
-        assert_eq!(replacement.reserve(id(1), &frame).unwrap_err(), ScopedError::Identity);
-        let fresh = LogicalSendId { receiver_incarnation: 2, ..id(1) };
+        assert_eq!(
+            replacement.reserve(id(1), &frame).unwrap_err(),
+            ScopedError::Identity
+        );
+        let fresh = LogicalSendId {
+            receiver_incarnation: 2,
+            ..id(1)
+        };
         let t = replacement.reserve(fresh, &frame).unwrap();
         assert_eq!(replacement.commit(&a), Err(ScopedError::Mailbox));
         replacement.rollback(&t).unwrap();
-        assert_eq!(replacement.reserve(fresh, &frame).unwrap_err(), ScopedError::Identity);
-        assert_eq!(replacement.reserve(LogicalSendId { sequence: 2, ..fresh }, &frame).unwrap_err(), ScopedError::Budget);
+        assert_eq!(
+            replacement.reserve(fresh, &frame).unwrap_err(),
+            ScopedError::Identity
+        );
+        assert_eq!(
+            replacement
+                .reserve(
+                    LogicalSendId {
+                        sequence: 2,
+                        ..fresh
+                    },
+                    &frame
+                )
+                .unwrap_err(),
+            ScopedError::Budget
+        );
         assert_eq!(replacement.stats().bytes, 0);
     }
     #[test]
@@ -755,7 +861,13 @@ mod scoped_replay_tests {
         m.rollback(&a).unwrap();
         let b = m.reserve(id(2), &frame).unwrap();
         m.commit(&b).unwrap();
-        assert_eq!(m.replay_head(), Ok(LogicalHead::Message { id: id(2), value: &Value::None }));
+        assert_eq!(
+            m.replay_head(),
+            Ok(LogicalHead::Message {
+                id: id(2),
+                value: &Value::None
+            })
+        );
     }
 }
 
@@ -844,7 +956,8 @@ impl ScopedReplayScheduler {
         if self.finished {
             return Err(ScheduleError::Finished);
         }
-        if ordinal != self.consumed || self.consumed >= self.expected_steps
+        if ordinal != self.consumed
+            || self.consumed >= self.expected_steps
             || expected_enabled.len() > self.mailboxes.len()
         {
             return self.fail();
@@ -856,12 +969,15 @@ impl ScopedReplayScheduler {
         if actual != expected_enabled || actual.binary_search(&chosen).is_err() {
             return self.fail();
         }
-        let Some(mailbox) = self.mailboxes.iter_mut().find(|m|
-            m.receiver == chosen.receiver && m.incarnation == chosen.receiver_incarnation)
-        else {
+        let Some(mailbox) = self.mailboxes.iter_mut().find(|m| {
+            m.receiver == chosen.receiver && m.incarnation == chosen.receiver_incarnation
+        }) else {
             return self.fail();
         };
-        match mailbox.replay_poll(LogicalHead::Message { id: chosen, value: expected_value }) {
+        match mailbox.replay_poll(LogicalHead::Message {
+            id: chosen,
+            value: expected_value,
+        }) {
             Ok(PollOutcome::Message(value)) => {
                 self.consumed += 1;
                 Ok(PollOutcome::Message(value))
@@ -879,10 +995,12 @@ impl ScopedReplayScheduler {
         if self.finished {
             return Err(ScheduleError::Finished);
         }
-        if self.consumed != self.expected_steps || self.mailboxes.iter().any(|m| {
-            let s = m.stats();
-            s.queued != 0 || s.reserved != 0 || s.bytes != 0
-        }) {
+        if self.consumed != self.expected_steps
+            || self.mailboxes.iter().any(|m| {
+                let s = m.stats();
+                s.queued != 0 || s.reserved != 0 || s.bytes != 0
+            })
+        {
             return self.fail();
         }
         self.finished = true;
@@ -897,15 +1015,22 @@ mod schedule_gate_tests {
 
     fn id(receiver: u64, sequence: u64) -> LogicalSendId {
         LogicalSendId {
-            sender: 1, sender_incarnation: 1, sequence,
-            receiver, receiver_incarnation: 1,
+            sender: 1,
+            sender_incarnation: 1,
+            sequence,
+            receiver,
+            receiver_incarnation: 1,
         }
     }
 
     fn mailbox(receiver: u64, sequence: u64, commit: bool) -> ScopedMailbox {
         let mut m = ScopedMailbox::new(receiver, 1, 2, 30, 4).unwrap();
-        let t = m.reserve(id(receiver, sequence), &encode(&Value::SomeOk(7)).unwrap()).unwrap();
-        if commit { m.commit(&t).unwrap(); }
+        let t = m
+            .reserve(id(receiver, sequence), &encode(&Value::SomeOk(7)).unwrap())
+            .unwrap();
+        if commit {
+            m.commit(&t).unwrap();
+        }
         m
     }
 
@@ -922,8 +1047,10 @@ mod schedule_gate_tests {
             assert_eq!(s.enabled(), Ok(vec![a, b]));
             for (i, choice) in order.into_iter().enumerate() {
                 let expected = if i == 0 { vec![a, b] } else { vec![choice] };
-                assert_eq!(s.step(i, &expected, choice, &Value::SomeOk(7)),
-                    Ok(PollOutcome::Message(Value::SomeOk(7))));
+                assert_eq!(
+                    s.step(i, &expected, choice, &Value::SomeOk(7)),
+                    Ok(PollOutcome::Message(Value::SomeOk(7)))
+                );
             }
             assert_eq!(s.enabled(), Ok(vec![]));
             assert_eq!(s.finish(), Ok(()));
@@ -940,36 +1067,53 @@ mod schedule_gate_tests {
             (0, vec![a], a, Value::SomeOk(7)),
             (0, vec![b, a], a, Value::SomeOk(7)),
             (0, vec![a, a], a, Value::SomeOk(7)),
-            (0, vec![a,b], id(3, 9), Value::SomeOk(7)),
-            (0, vec![a,b], a, Value::SomeOk(8)),
-            (1, vec![a,b], a, Value::SomeOk(7)),
+            (0, vec![a, b], id(3, 9), Value::SomeOk(7)),
+            (0, vec![a, b], a, Value::SomeOk(8)),
+            (1, vec![a, b], a, Value::SomeOk(7)),
         ] {
             let mut s = session();
             let before: Vec<_> = s.mailboxes.iter().map(|m| m.stats()).collect();
-            assert_eq!(s.step(ordinal, &set, chosen, &value), Err(ScheduleError::Diverged));
+            assert_eq!(
+                s.step(ordinal, &set, chosen, &value),
+                Err(ScheduleError::Diverged)
+            );
             assert_eq!(s.consumed(), 0);
-            assert_eq!(s.mailboxes.iter().map(|m| m.stats()).collect::<Vec<_>>(), before);
-            assert_eq!(s.step(0, &[a,b], a, &Value::SomeOk(7)), Err(ScheduleError::Poisoned));
+            assert_eq!(
+                s.mailboxes.iter().map(|m| m.stats()).collect::<Vec<_>>(),
+                before
+            );
+            assert_eq!(
+                s.step(0, &[a, b], a, &Value::SomeOk(7)),
+                Err(ScheduleError::Poisoned)
+            );
             assert_eq!(s.finish(), Err(ScheduleError::Poisoned));
         }
     }
 
     #[test]
     fn incomplete_or_overlong_trace_cannot_pass() {
-        let a = id(3,1);
-        let b = id(2,2);
+        let a = id(3, 1);
+        let b = id(2, 2);
         let mut s = session();
-        s.step(0, &[a,b], a, &Value::SomeOk(7)).unwrap();
+        s.step(0, &[a, b], a, &Value::SomeOk(7)).unwrap();
         assert_eq!(s.finish(), Err(ScheduleError::Diverged));
-        assert_eq!(s.step(1, &[b], b, &Value::SomeOk(7)), Err(ScheduleError::Poisoned));
-        let mut s = ScopedReplayScheduler::new(vec![mailbox(2,1,false)],0).unwrap();
+        assert_eq!(
+            s.step(1, &[b], b, &Value::SomeOk(7)),
+            Err(ScheduleError::Poisoned)
+        );
+        let mut s = ScopedReplayScheduler::new(vec![mailbox(2, 1, false)], 0).unwrap();
         assert_eq!(s.enabled(), Ok(vec![]));
         assert_eq!(s.finish(), Err(ScheduleError::Diverged));
-        let mut s = ScopedReplayScheduler::new(vec![mailbox(2,1,true)],0).unwrap();
-        assert_eq!(s.step(0, &[id(2,1)], id(2,1), &Value::SomeOk(7)), Err(ScheduleError::Diverged));
+        let mut s = ScopedReplayScheduler::new(vec![mailbox(2, 1, true)], 0).unwrap();
+        assert_eq!(
+            s.step(0, &[id(2, 1)], id(2, 1), &Value::SomeOk(7)),
+            Err(ScheduleError::Diverged)
+        );
         assert_eq!(s.consumed(), 0);
-        assert!(matches!(ScopedReplayScheduler::new(vec![mailbox(2,1,true),mailbox(2,2,true)],2),
-            Err(ScheduleError::Bounds)));
+        assert!(matches!(
+            ScopedReplayScheduler::new(vec![mailbox(2, 1, true), mailbox(2, 2, true)], 2),
+            Err(ScheduleError::Bounds)
+        ));
     }
 }
 
@@ -996,7 +1140,10 @@ impl HostSendIssuer {
         if !(1..=4096).contains(&max_streams) {
             return Err(IssueError::Bounds);
         }
-        Ok(Self { streams: BTreeMap::new(), max_streams })
+        Ok(Self {
+            streams: BTreeMap::new(),
+            max_streams,
+        })
     }
 
     pub fn register(&mut self, sender: u64, incarnation: u64) -> Result<(), IssueError> {
@@ -1018,15 +1165,23 @@ impl HostSendIssuer {
     /// Commit the sequence only after reservation succeeds. Rollback after
     /// successful reservation never rewinds the issuer. No wrap at u64::MAX.
     pub fn reserve(
-        &mut self, sender: u64, sender_incarnation: u64,
-        mailbox: &mut ScopedMailbox, frame: &[u8],
+        &mut self,
+        sender: u64,
+        sender_incarnation: u64,
+        mailbox: &mut ScopedMailbox,
+        frame: &[u8],
     ) -> Result<(LogicalSendId, Ticket), IssueError> {
-        let last = self.streams.get_mut(&(sender, sender_incarnation))
+        let last = self
+            .streams
+            .get_mut(&(sender, sender_incarnation))
             .ok_or(IssueError::UnknownSender)?;
         let sequence = last.checked_add(1).ok_or(IssueError::Exhausted)?;
         let id = LogicalSendId {
-            sender, sender_incarnation, sequence,
-            receiver: mailbox.receiver, receiver_incarnation: mailbox.incarnation,
+            sender,
+            sender_incarnation,
+            sequence,
+            receiver: mailbox.receiver,
+            receiver_incarnation: mailbox.incarnation,
         };
         let ticket = mailbox.reserve(id, frame).map_err(IssueError::Admission)?;
         *last = sequence;
@@ -1044,38 +1199,66 @@ mod issuer_tests {
         let frame = encode(&Value::None).unwrap();
         let mut issuer = HostSendIssuer::new(2).unwrap();
         issuer.register(9, 1).unwrap();
-        assert_eq!(issuer.register(9,1), Err(IssueError::Duplicate));
-        issuer.register(9,2).unwrap();
-        assert_eq!(issuer.register(9,3), Err(IssueError::Bounds));
-        let mut a = ScopedMailbox::new(2,1,1,7,4).unwrap();
-        let mut b = ScopedMailbox::new(3,7,1,7,4).unwrap();
-        let (first,t) = issuer.reserve(9,1,&mut a,&frame).unwrap();
-        assert_eq!((first.sequence,first.receiver,first.receiver_incarnation),(1,2,1));
-        assert!(matches!(issuer.reserve(9,1,&mut a,&frame),Err(IssueError::Admission(_))));
+        assert_eq!(issuer.register(9, 1), Err(IssueError::Duplicate));
+        issuer.register(9, 2).unwrap();
+        assert_eq!(issuer.register(9, 3), Err(IssueError::Bounds));
+        let mut a = ScopedMailbox::new(2, 1, 1, 7, 4).unwrap();
+        let mut b = ScopedMailbox::new(3, 7, 1, 7, 4).unwrap();
+        let (first, t) = issuer.reserve(9, 1, &mut a, &frame).unwrap();
+        assert_eq!(
+            (first.sequence, first.receiver, first.receiver_incarnation),
+            (1, 2, 1)
+        );
+        assert!(matches!(
+            issuer.reserve(9, 1, &mut a, &frame),
+            Err(IssueError::Admission(_))
+        ));
         a.rollback(&t).unwrap();
-        let (second,t) = issuer.reserve(9,1,&mut b,&frame).unwrap();
-        assert_eq!((second.sequence,second.receiver,second.receiver_incarnation),(2,3,7));
+        let (second, t) = issuer.reserve(9, 1, &mut b, &frame).unwrap();
+        assert_eq!(
+            (
+                second.sequence,
+                second.receiver,
+                second.receiver_incarnation
+            ),
+            (2, 3, 7)
+        );
         b.commit(&t).unwrap();
-        assert_eq!(b.replay_head(),Ok(LogicalHead::Message{id:second,value:&Value::None}));
-        let (replacement,t) = issuer.reserve(9,2,&mut a,&frame).unwrap();
-        assert_eq!((replacement.sender_incarnation,replacement.sequence),(2,1));
+        assert_eq!(
+            b.replay_head(),
+            Ok(LogicalHead::Message {
+                id: second,
+                value: &Value::None
+            })
+        );
+        let (replacement, t) = issuer.reserve(9, 2, &mut a, &frame).unwrap();
+        assert_eq!(
+            (replacement.sender_incarnation, replacement.sequence),
+            (2, 1)
+        );
         a.rollback(&t).unwrap();
-        assert!(matches!(issuer.reserve(8,1,&mut a,&frame),Err(IssueError::UnknownSender)));
+        assert!(matches!(
+            issuer.reserve(8, 1, &mut a, &frame),
+            Err(IssueError::UnknownSender)
+        ));
     }
 
     #[test]
     fn final_sequence_is_issued_once_then_exhaustion_stutters() {
         let mut issuer = HostSendIssuer::new(1).unwrap();
-        issuer.register(1,1).unwrap();
-        *issuer.streams.get_mut(&(1,1)).unwrap()=u64::MAX-1;
-        let mut a = ScopedMailbox::new(2,1,1,7,3).unwrap();
+        issuer.register(1, 1).unwrap();
+        *issuer.streams.get_mut(&(1, 1)).unwrap() = u64::MAX - 1;
+        let mut a = ScopedMailbox::new(2, 1, 1, 7, 3).unwrap();
         let frame = encode(&Value::None).unwrap();
-        let (last,ticket)=issuer.reserve(1,1,&mut a,&frame).unwrap();
-        assert_eq!(last.sequence,u64::MAX);
+        let (last, ticket) = issuer.reserve(1, 1, &mut a, &frame).unwrap();
+        assert_eq!(last.sequence, u64::MAX);
         a.rollback(&ticket).unwrap();
-        let before=a.stats();
-        assert!(matches!(issuer.reserve(1,1,&mut a,&frame),Err(IssueError::Exhausted)));
-        assert_eq!(a.stats(),before);
-        assert_eq!(issuer.streams[&(1,1)],u64::MAX);
+        let before = a.stats();
+        assert!(matches!(
+            issuer.reserve(1, 1, &mut a, &frame),
+            Err(IssueError::Exhausted)
+        ));
+        assert_eq!(a.stats(), before);
+        assert_eq!(issuer.streams[&(1, 1)], u64::MAX);
     }
 }

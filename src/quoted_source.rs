@@ -163,7 +163,7 @@ impl Scanner<'_> {
                     if self.bytes.get(i..i + 2) == Some(b"/*") {
                         nested += 1;
                         if nested > 128 {
-                            return Err(err("comment nesting limit", i));
+                            return Err(err("block comment nesting exceeds 128", i));
                         }
                         i += 2;
                     } else if self.bytes.get(i..i + 2) == Some(b"*/") {

@@ -19,7 +19,7 @@ jobs:
       - run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
-          rustc --edition=2021 --test -O -C panic=unwind -C overflow-checks=yes verification/actor-slab-temporal-standalone.rs -o "$RUNNER_TEMP/temporal"
+          rustc --edition=2024 --test -O -C panic=unwind -C overflow-checks=yes verification/actor-slab-temporal-standalone.rs -o "$RUNNER_TEMP/temporal"
           timeout 180 "$RUNNER_TEMP/temporal" --nocapture | tee "$RUNNER_TEMP/log"
           grep -Fx 'TEMPORAL_NATIVE_MATRIX_PASS cases=144 denied=84 unwind=30' "$RUNNER_TEMP/log"
           git diff --exit-code HEAD --

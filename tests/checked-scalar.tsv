@@ -1,0 +1,15 @@
+NUM-001	-9223372036854775808	pub fnc main(): int { return -9223372036854775808; }
+NUM-002	range	pub fnc main(): int { return -09223372036854775808; }
+NUM-003	zero	pub fnc main(): int { return 1 / 0; }
+NUM-004	-2	pub fnc main(): int { return -7 / 3; }
+LEX-001	42	/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/**/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/ pub fnc main(): int { return 42; }
+LEX-002	block comment nesting exceeds 128	/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/**/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/ pub fnc main(): int { return 42; }
+LEX-003	empty template interpolation	pub fnc main(): int { return `bad ${ }`; }
+EXPR-001	42	pub fnc main(): int { return false ? 1 / 0 : 42; }
+EXPR-001	zero	pub fnc main(): int { return true ? 1 / 0 : 42; }
+EXPR-002	42	pub fnc main(): int { return (2 + 3) > 4 ? (6 * 7) : 1; }
+TYPE-001	42	pub fnc main(int n):int { val Result<int,int> item = Ok(n); return trap item.unwrap() |> match<int> over on Ok(x):int -> x, on Err():int -> 7 end; }
+TYPE-002	42	pub fnc main(int n):int { val Option<int> item = Some(n); return trap item.unwrap() |> match<int> over on Ok(x):int -> x, on Err():int -> 7 end; }
+TYPE-002	7	pub fnc main(int n):int { val Option<int> item = None; return trap item.unwrap() |> match<int> over on Ok(x):int -> x, on Err():int -> 7 end; }
+FUNC-001	42	pub fnc main(): int { return inc(41); } fnc inc(int x): int { return x + 1; }
+FUNC-001	42	fnc inc(int x): int { return x + 1; } pub fnc main(): int { return inc(41); }

@@ -81,9 +81,14 @@ pub struct ShutdownDebt {
 }
 impl ShutdownDebt {
     pub fn can_complete(&self) -> bool {
-        self.phase == Phase::Quiescing && self.actors == 0 &&
-            self.pending_pins == 0 && self.ready_pins == 0 && self.claimed_pins == 0 &&
-            self.active_guest_calls == 0 && self.pending_terminals == 0 && self.ready_terminals == 0
+        self.phase == Phase::Quiescing
+            && self.actors == 0
+            && self.pending_pins == 0
+            && self.ready_pins == 0
+            && self.claimed_pins == 0
+            && self.active_guest_calls == 0
+            && self.pending_terminals == 0
+            && self.ready_terminals == 0
     }
 }
 struct ActorState {
@@ -153,12 +158,16 @@ fn check_actor<'a>(s: &'a Tenant, h: &ActorTicket) -> Result<&'a ActorState, &'s
 impl Tenant {
     fn shutdown_debt(&self) -> ShutdownDebt {
         let mut debt = ShutdownDebt {
-            phase: self.phase, generation: self.generation,
+            phase: self.phase,
+            generation: self.generation,
             actors: self.actors.len(),
             stopping_actors: self.actors.values().filter(|a| a.stopping).count(),
-            pending_pins: 0, ready_pins: 0, claimed_pins: 0,
+            pending_pins: 0,
+            ready_pins: 0,
+            claimed_pins: 0,
             active_guest_calls: self.active_guest_calls,
-            pending_terminals: 0, ready_terminals: 0,
+            pending_terminals: 0,
+            ready_terminals: 0,
         };
         for pin in self.pins.values() {
             match pin.phase {
@@ -168,8 +177,11 @@ impl Tenant {
             }
         }
         for terminal in self.supervisor_terminals.values() {
-            if terminal.settled.load(Ordering::Acquire) { debt.ready_terminals += 1; }
-            else { debt.pending_terminals += 1; }
+            if terminal.settled.load(Ordering::Acquire) {
+                debt.ready_terminals += 1;
+            } else {
+                debt.pending_terminals += 1;
+            }
         }
         debt
     }
@@ -698,34 +710,54 @@ mod tests {
 
     #[test]
     fn shutdown_debt_retains_claim_and_terminal_until_settlement() {
-        let vm=OresVM::new(1).unwrap();
-        let h=vm.create_isolate("debt",2,2).unwrap();vm.start(&h).unwrap();
-        let parent=vm.register_actor(&h,1).unwrap();
-        let child=vm.register_supervised_actor(&h,&parent,2).unwrap();
-        let pin=vm.pin_operation(&h,&child).unwrap();
-        assert_eq!(vm.snapshot_shutdown_debt(&h).unwrap().pending_pins,1);
-        vm.publish_actor_completion(&h,&child,&pin,41).unwrap();
-        assert_eq!(vm.snapshot_shutdown_debt(&h).unwrap().ready_pins,1);
-        let result=vm.invoke_actor_completion(&h,&child,&pin,|v|{
-            let receipt=vm.stop_actor(&h,&child).unwrap();
-            assert!(!receipt.is_settled());
-            vm.begin_shutdown(&h).unwrap();
-            let debt=vm.snapshot_shutdown_debt(&h).unwrap();
-            assert_eq!((debt.actors,debt.stopping_actors,debt.claimed_pins,debt.pending_terminals),(2,1,1,1));
-            assert!(!debt.can_complete());
-            assert!(vm.complete_shutdown(&h).is_err());
-            assert!(vm.retire_actor(&h,&parent).is_err());
-            assert_eq!(vm.snapshot_shutdown_debt(&h).unwrap(),debt);
-            v+1
-        }).unwrap();
-        assert_eq!(result,42);
-        let debt=vm.snapshot_shutdown_debt(&h).unwrap();
-        assert_eq!((debt.actors,debt.claimed_pins,debt.pending_terminals,debt.ready_terminals),(1,0,0,1));
+        let vm = OresVM::new(1).unwrap();
+        let h = vm.create_isolate("debt", 2, 2).unwrap();
+        vm.start(&h).unwrap();
+        let parent = vm.register_actor(&h, 1).unwrap();
+        let child = vm.register_supervised_actor(&h, &parent, 2).unwrap();
+        let pin = vm.pin_operation(&h, &child).unwrap();
+        assert_eq!(vm.snapshot_shutdown_debt(&h).unwrap().pending_pins, 1);
+        vm.publish_actor_completion(&h, &child, &pin, 41).unwrap();
+        assert_eq!(vm.snapshot_shutdown_debt(&h).unwrap().ready_pins, 1);
+        let result = vm
+            .invoke_actor_completion(&h, &child, &pin, |v| {
+                let receipt = vm.stop_actor(&h, &child).unwrap();
+                assert!(!receipt.is_settled());
+                vm.begin_shutdown(&h).unwrap();
+                let debt = vm.snapshot_shutdown_debt(&h).unwrap();
+                assert_eq!(
+                    (
+                        debt.actors,
+                        debt.stopping_actors,
+                        debt.claimed_pins,
+                        debt.pending_terminals
+                    ),
+                    (2, 1, 1, 1)
+                );
+                assert!(!debt.can_complete());
+                assert!(vm.complete_shutdown(&h).is_err());
+                assert!(vm.retire_actor(&h, &parent).is_err());
+                assert_eq!(vm.snapshot_shutdown_debt(&h).unwrap(), debt);
+                v + 1
+            })
+            .unwrap();
+        assert_eq!(result, 42);
+        let debt = vm.snapshot_shutdown_debt(&h).unwrap();
+        assert_eq!(
+            (
+                debt.actors,
+                debt.claimed_pins,
+                debt.pending_terminals,
+                debt.ready_terminals
+            ),
+            (1, 0, 0, 1)
+        );
         assert!(!debt.can_complete());
-        assert!(vm.take_supervisor_terminal(&h,&parent).unwrap().is_some());
-        vm.retire_actor(&h,&parent).unwrap();
+        assert!(vm.take_supervisor_terminal(&h, &parent).unwrap().is_some());
+        vm.retire_actor(&h, &parent).unwrap();
         assert!(vm.snapshot_shutdown_debt(&h).unwrap().can_complete());
-        vm.complete_shutdown(&h).unwrap();vm.destroy(&h).unwrap();
+        vm.complete_shutdown(&h).unwrap();
+        vm.destroy(&h).unwrap();
     }
 
     #[test]

@@ -6,7 +6,7 @@ use super::{
     validate_ast_depth,
 };
 
-fn identifier(p: &mut Parser<'_>) -> Result<String, String> {
+pub(super) fn identifier(p: &mut Parser<'_>) -> Result<String, String> {
     let name = p.name()?;
     if is_java_v1_reserved_parameter_name(&name)
         || matches!(
@@ -45,7 +45,7 @@ fn scalar(p: &mut Parser<'_>, min: u8, depth: usize) -> Result<Expr, String> {
     }
     let mut lhs = if p.take(Token::Punct(b'-'))? {
         if let Token::Number(n) = p.current {
-            if integer_digits(n)? == "9223372036854775808" {
+            if super::is_i64_min_magnitude(&integer_digits(n)?) {
                 p.next()?;
                 p.node(Expr::Literal(i64::MIN))?
             } else {
@@ -106,13 +106,13 @@ fn scalar(p: &mut Parser<'_>, min: u8, depth: usize) -> Result<Expr, String> {
 
 // A single unused, declared scalar refinement is admitted structurally.
 // It has no runtime representation or authority in this closed profile.
-fn signed_bound(p: &mut Parser<'_>) -> Result<i64, String> {
+pub(super) fn signed_bound(p: &mut Parser<'_>) -> Result<i64, String> {
     let negative = p.take(Token::Punct(b'-'))?;
     let Token::Number(n) = p.current else {
         return Err("E_CLOSED_REFINEMENT_BOUND".into());
     };
     let digits = integer_digits(n)?;
-    let bound = if negative && digits == "9223372036854775808" {
+    let bound = if negative && super::is_i64_min_magnitude(&digits) {
         i64::MIN
     } else {
         let value = digits
@@ -181,7 +181,7 @@ fn refinement(p: &mut Parser<'_>) -> Result<Option<String>, String> {
 }
 
 // Composite operators must be adjacent bytes, not separate tokens.
-fn adjacent_pair(p: &mut Parser<'_>, first: u8, second: u8) -> Result<(), String> {
+pub(super) fn adjacent_pair(p: &mut Parser<'_>, first: u8, second: u8) -> Result<(), String> {
     if p.current != Token::Punct(first) || p.input.as_bytes().get(p.pos) != Some(&second) {
         return Err("E_CLOSED_OPTION_OPERATOR_ADJACENCY".into());
     }
@@ -379,7 +379,9 @@ pub(super) fn parse(text: &str) -> Result<Program, String> {
             trace_steps: vec![],
         });
     }
-    p.expect(Token::Word("trap!"))?;
+    if !p.take(Token::Word("trap"))? {
+        p.expect(Token::Word("trap!"))?;
+    }
     if p.name()? != binding {
         return Err("E_CLOSED_OPTION_SUBJECT".into());
     }
@@ -500,6 +502,28 @@ mod status_projection_tests {
                 .run(&[0])
                 .is_err()
         );
+    }
+
+    #[test]
+    fn closed_match_trap_alias_preserves_lowering() {
+        for (ty, init) in [
+            ("Option<int>", "Some(n)"),
+            ("Option<int>", "None"),
+            ("Result<int,int>", "Ok(n)"),
+            ("Result<int,int>", "Err(n + 1)"),
+        ] {
+            let source = format!(
+                "pub fnc main(int n):int {{ val {ty} item = {init}; \
+                 return trap! item.unwrap() |> match<int> over \
+                 on Ok(x):int -> x, on Err():int -> 7 end; }}"
+            );
+            let alias = source.replace("trap!", "trap");
+            let expected = crate::frontend::parse(&source).unwrap();
+            assert_eq!(crate::frontend::parse(&alias).unwrap(), expected);
+            for invalid in ["trap other", "trap ! item", "throw item", "trap!eq item"] {
+                assert!(crate::frontend::parse(&alias.replace("trap item", invalid)).is_err());
+            }
+        }
     }
 
     #[test]

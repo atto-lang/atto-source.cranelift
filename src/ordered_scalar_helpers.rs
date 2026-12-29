@@ -73,11 +73,35 @@ fn scan(text: &str) -> Result<Option<BTreeMap<&str, Decl<'_>>>, String> {
         let mut calls = BTreeSet::new();
         let mut depth = 0usize;
         while p.current != Token::Punct(b';') {
+            // The ordinary return parser owns literal-Boolean ternaries.
+            // Do not lex '?' as part of a helper name or call.
+            if matches!(p.current, Token::Word("true" | "false")) && p.next_significant_is(b'?') {
+                return Ok(None);
+            }
             tokens += 1;
             if tokens > 4096 {
                 return Err("E_REFINEMENT_CALL: scalar inventory budget".into());
             }
             match p.current {
+                // These two builtins are not edges in the helper graph.
+                // Leave '(' for the ordinary depth accounting below.
+                Token::Word("Integer") => {
+                    if tokens > 4094 {
+                        return Err("E_REFINEMENT_CALL: scalar inventory budget".into());
+                    }
+                    tokens += 2;
+                    p.next()?;
+                    if !p.take(Token::Punct(b'.'))?
+                        || !matches!(p.current, Token::Word("rem" | "mod"))
+                    {
+                        return Ok(None);
+                    }
+                    p.next()?;
+                    if p.current != Token::Punct(b'(') {
+                        return Ok(None);
+                    }
+                    continue;
+                }
                 Token::Word(n) if name_ok(n) => {
                     p.next()?;
                     if p.current == Token::Punct(b'(') {
@@ -100,7 +124,7 @@ fn scan(text: &str) -> Result<Option<BTreeMap<&str, Decl<'_>>>, String> {
                     }
                     depth -= 1;
                 }
-                Token::Punct(b'+' | b'-' | b'*' | b',') => {}
+                Token::Punct(b'+' | b'-' | b'*' | b'/' | b',') => {}
                 _ => return Ok(None),
             }
             p.next()?;
@@ -338,5 +362,40 @@ mod production_order_five_vertices {
         println!(
             "PRODUCTION_ORDER_FIVE cases=1048576 admitted={admitted} fallback={fallback} denied={denied}"
         );
+    }
+}
+
+#[cfg(test)]
+mod numeric_helper_order {
+    use super::super::parse;
+
+    #[test]
+    fn order_preserves_checked_integer_operations() {
+        let entry = "pub fnc main():int{return calc(-7,3);}";
+        for expr in [
+            "x / y",
+            "Integer.rem(x,y)",
+            "Integer /* comment */ . mod(x,y)",
+            "Integer.rem(x / y, Integer.mod(y,2))",
+        ] {
+            let helper = format!("fnc calc(int x,int y):int{{return {expr};}}");
+            let direct = parse(&format!("{helper} {entry}")).unwrap();
+            assert_eq!(parse(&format!("{entry} {helper}")).unwrap(), direct);
+        }
+    }
+
+    #[test]
+    fn numeric_inventory_still_rejects_invalid_helpers() {
+        let entry = "pub fnc main():int{return calc(7);}";
+        for helper in [
+            "pub fnc calc(int x):int{return x / 3;}",
+            "fnc calc(int x):int{return Integer.rem(x);}",
+            "fnc calc(int x):int{return Integer.unknown(x,2);}",
+            "fnc calc(int x):int{return Integer.mod(missing(x),2);}",
+            "fnc calc(int x):int{return Integer.rem(calc(x),2);}",
+            "fnc calc(int x):int{return x / ;}",
+        ] {
+            assert!(parse(&format!("{entry} {helper}")).is_err(), "{helper}");
+        }
     }
 }

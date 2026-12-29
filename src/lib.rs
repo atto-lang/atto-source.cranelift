@@ -12,8 +12,6 @@ pub mod actor_terminal_drain;
 /// Trusted-host logical invocation admission, not guest scheduling.
 pub mod receive_admission_v1;
 pub mod backend;
-/// Pinned public Rust finite ontology host candidate; no guest lowering or authority.
-pub mod finite_ontology_v1;
 pub mod compiler_artifact_receipt;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod compiler_artifact_store;
@@ -24,6 +22,8 @@ mod compiler_cache_key_policy;
 mod compiler_cache_ledger;
 /// Bounded constructor rank planning; no native guest lowering yet.
 pub mod constructor_delegation_rank;
+/// Pinned public Rust finite ontology host candidate; no guest lowering or authority.
+pub mod finite_ontology_v1;
 #[path = "frontend_host.rs"]
 pub mod frontend;
 /// Host-only serialized task polling meter; no guest checkpoint lowering.
@@ -132,9 +132,9 @@ pub mod protocol_physical_bridge_v1;
 /// Trusted host-only CPU execution credit prototype.
 pub mod execution_credit_broker;
 
-/// Trusted owner-lane stdin descriptor lease; not native guest lowering.
-pub mod stdin_lease_host;
 /// Owner-lane bounded byte framing; not guest lowering.
 pub mod stdin_byte_framer;
 /// Serialized descriptor-local stdin broker, not guest lowering.
 pub mod stdin_descriptor_broker;
+/// Trusted owner-lane stdin descriptor lease; not native guest lowering.
+pub mod stdin_lease_host;
