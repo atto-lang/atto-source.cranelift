@@ -432,7 +432,9 @@ pub(crate) fn skip_block_comment(bytes: &[u8], start: usize) -> Result<usize, St
         if bytes.get(index..index.saturating_add(2)) == Some(&b"/*"[..]) {
             depth += 1;
             if depth > 128 {
-                return Err(format!("block comment nesting exceeds 128 at byte {index}"));
+                return Err(format!(
+                    "block comment nesting exceeds 128 at byte {index} (block comment nesting limit)"
+                ));
             }
             index += 2;
         } else if bytes.get(index..index.saturating_add(2)) == Some(&b"*/"[..]) {
