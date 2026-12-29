@@ -312,24 +312,16 @@ fn emit_consumer_impl(
 mod qualified_consumer_tests {
     use super::*;
     #[test]
-    fn exact_qualified_consumer() {
-        let source = "pub fnc main(): int { return pkg_a()+pkg_b(); }\n";
-        let a = "pkg_a:pkg:1.0.0:billing:value".to_owned();
-        let b = "pkg_b:pkg:2.0.0:billing:value".to_owned();
-        let obj = emit_qualified_consumer(source, &[a.clone(), b.clone()]).unwrap();
-        assert!(obj.starts_with(b"\x7fELF"));
-        assert_eq!(
-            obj,
-            emit_qualified_consumer(source, &[b.clone(), a.clone()]).unwrap()
-        );
-        for bad in [
-            source.replace("pkg_a()", "pkg_a(1)"),
-            source.replace("pkg_b()", "missing()"),
-            source.replace("pkg_b()", "1"),
-            source.replace("pkg_a()", "main()"),
-            source.replace("pkg_a()", "1/*2*/"),
-        ] {
-            assert!(emit_qualified_consumer(&bad, &[a.clone(), b.clone()]).is_err());
+    fn exact_qualified_consumer(){
+        let source="pub fnc main(): int { return pkg_a()+pkg_b(); }\n";
+        let a="pkg_a:pkg:1.0.0:billing:value".to_owned();
+        let b="pkg_b:pkg:2.0.0:billing:value".to_owned();
+        let obj=emit_qualified_consumer(source,&[a.clone(),b.clone()]).unwrap();
+        assert!(obj.starts_with(crate::namespace_provider::NATIVE_OBJECT_MAGIC));
+        assert_eq!(obj,emit_qualified_consumer(source,&[b.clone(),a.clone()]).unwrap());
+        for bad in [source.replace("pkg_a()","pkg_a(1)"),source.replace("pkg_b()","missing()"),
+            source.replace("pkg_b()","1"),source.replace("pkg_a()","main()"),source.replace("pkg_a()","1/*2*/")]{
+            assert!(emit_qualified_consumer(&bad,&[a.clone(),b.clone()]).is_err());
         }
         assert!(emit_qualified_consumer(source, std::slice::from_ref(&a)).is_err());
         assert!(emit_qualified_consumer(source, &[a.clone(), a.clone()]).is_err());

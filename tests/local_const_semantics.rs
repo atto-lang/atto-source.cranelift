@@ -174,20 +174,20 @@ fn runtime_const_and_type_first_bindings_are_eager() {
 }
 
 #[test]
-fn redundant_mut_warns_without_permitting_rebinding() {
-    let out = guest("run", "fnc main():int{val mut int x=1;return x;}", &[]);
-    assert!(out.status.success());
-    assert_eq!(out.stdout, b"1\n");
-    assert!(String::from_utf8_lossy(&out.stderr).contains("warning[redundant_mut]"));
+fn redundant_val_mut_warns_and_preserves_the_fixed_binding() {
     for mode in ["check", "ir", "run"] {
-        let denied = guest(
-            mode,
-            "fnc main():int{val mut int x=1;set x=2;return x;}",
-            &[],
-        );
-        assert_eq!(denied.status.code(), Some(1));
-        assert!(denied.stdout.is_empty());
-        assert!(String::from_utf8_lossy(&denied.stderr).contains("E_IMMUTABLE_REBIND"));
+        let source = "fnc main():int{val mut int x=1;return x;}";
+        let out = guest(mode, source, &[]);
+        let diag = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{mode}: {diag}");
+        assert!(diag.contains("warning[redundant_mut]"), "{mode}: {diag}");
+        if mode == "run" {
+            assert_eq!(out.stdout, b"1\n");
+        }
+        let bad = guest(mode, "fnc main():int{val mut int x=1;x=2;return x;}", &[]);
+        assert_eq!(bad.status.code(), Some(1));
+        assert!(bad.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&bad.stderr).contains("E_IMMUTABLE_REBIND"));
     }
 }
 
@@ -400,5 +400,19 @@ fn closed_float_predicates_preserve_precision_and_ordering() {
     ] {
         let src = format!("{prefix} if {invalid} then return 73; fi return 19; }}");
         assert_eq!(guest("check", &src, &[]).status.code(), Some(1), "{src}");
+    }
+}
+
+#[test]
+fn redundant_mut_does_not_allow_set_rebinding() {
+    for mode in ["check", "ir", "run"] {
+        let denied = guest(
+            mode,
+            "fnc main():int{val mut int x=1;set x=2;return x;}",
+            &[],
+        );
+        assert_eq!(denied.status.code(), Some(1));
+        assert!(denied.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&denied.stderr).contains("E_IMMUTABLE_REBIND"));
     }
 }

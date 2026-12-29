@@ -185,6 +185,14 @@ fn compile_selected(
         None => crate::backend::emit_object(&program),
     }
 }
+/// First bytes of a relocatable object for the host the tests run on.
+#[cfg(test)]
+pub(crate) const NATIVE_OBJECT_MAGIC: &[u8] = if cfg!(target_os = "macos") {
+    b"\xcf\xfa\xed\xfe" // 64-bit Mach-O
+} else {
+    b"\x7fELF"
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -237,7 +245,7 @@ mod tests {
         let portable = compile_portable(source, "pkg", "1.0.0", "billing", "value").unwrap();
         let legacy = compile_qualified(source, "pkg", "1.0.0", "billing", "value", 0).unwrap();
         assert_ne!(portable, legacy);
-        assert!(portable.starts_with(b"\x7fELF"));
+        assert!(portable.starts_with(NATIVE_OBJECT_MAGIC));
         assert_eq!(
             portable,
             compile_portable(source, "pkg", "1.0.0", "billing", "value").unwrap()
@@ -401,7 +409,7 @@ int main(void) {{
     fn checked_division_provider_admission() {
         let source = "namespace billing;\npub fnc value(int x, int y): int { return x/y; }\n";
         let object = compile_qualified(source, "pkg", "1.0.0", "billing", "value", 2).unwrap();
-        assert!(object.starts_with(b"\x7fELF"));
+        assert!(object.starts_with(NATIVE_OBJECT_MAGIC));
         assert_eq!(
             object,
             compile_qualified(source, "pkg", "1.0.0", "billing", "value", 2).unwrap()
@@ -419,7 +427,7 @@ int main(void) {{
     fn exact_admission_and_native_object() {
         let src = "namespace billing;\npub fnc function0(): int { return 42; }\n";
         let bytes = compile(src, "billing", "function0").unwrap();
-        assert!(bytes.starts_with(b"\x7fELF"));
+        assert!(bytes.starts_with(NATIVE_OBJECT_MAGIC));
         assert_eq!(bytes, compile(src, "billing", "function0").unwrap());
         assert!(
             compile(src, "identity", "function0")
