@@ -9,6 +9,10 @@ mod ordered_scalar_helpers;
 mod quantity_scalar;
 #[path = "quoted_source.rs"]
 mod quoted_source;
+// Generated subset of atto-common-source diagnostics.rs
+const E_BANG_KEYWORD_WHITESPACE: &str = "E_BANG_KEYWORD_WHITESPACE";
+const E_REMOVED_RT_FAIL: &str = "E_REMOVED_RT_FAIL";
+
 // Use the same line boundaries as the Java/Rust source lexer and the
 // quoted-template scanner. Keep byte offsets stable for all diagnostics.
 fn line_break_width(bytes: &[u8], at: usize) -> usize {
@@ -719,7 +723,9 @@ impl<'a> Parser<'a> {
             // Look ahead with the existing trivia-aware cursor before the parser
             // can consume or reject the reserved rt token on its own.
             if self.current == Token::Word("rt") && self.next_significant_word_is("fail") {
-                return Err(format!("E_REMOVED_RT_FAIL: use typed throw! or raise! at byte {start}"));
+                return Err(format!(
+                    "{E_REMOVED_RT_FAIL}: use typed throw! or raise! at byte {start}"
+                ));
             }
             // Scalar stage-0 has no compiler-owned library linker.
             if self.current == Token::Word("import") {
@@ -750,10 +756,9 @@ impl<'a> Parser<'a> {
                         .get(self.pos + 1)
                         .is_some_and(|c| b" \t\r\n\x0b\x0c".contains(c))
                     {
-                        return Err(
-                            "E_BANG_KEYWORD_WHITESPACE: whitespace required after bang keyword"
-                                .into(),
-                        );
+                        return Err(format!(
+                            "{E_BANG_KEYWORD_WHITESPACE}: whitespace required after bang keyword"
+                        ));
                     }
                     self.pos += 1;
                     self.current = Token::Word(op);
@@ -789,15 +794,18 @@ impl<'a> Parser<'a> {
                 && !comparison
             {
                 let after = self.pos
-                    + if self.current == Token::Word("copy") && b.get(self.pos + 1) == Some(&b'!') {
+                    + if matches!(
+                        (self.current, b.get(self.pos + 1)),
+                        (Token::Word("copy"), Some(b'!')) | (Token::Word("trap"), Some(b'?'))
+                    ) {
                         2
                     } else {
                         1
                     };
                 if !b.get(after).is_some_and(|c| b" \t\r\n\x0b\x0c".contains(c)) {
-                    return Err(
-                        "E_BANG_KEYWORD_WHITESPACE: whitespace required after bang keyword".into(),
-                    );
+                    return Err(format!(
+                        "{E_BANG_KEYWORD_WHITESPACE}: whitespace required after bang keyword"
+                    ));
                 }
             }
             if matches!(
@@ -850,10 +858,9 @@ impl<'a> Parser<'a> {
                         .get(at + 7)
                         .is_some_and(|c| b" \t\r\n\x0b\x0c".contains(c))
                     {
-                        return Err(
-                            "E_BANG_KEYWORD_WHITESPACE: whitespace required after bang keyword"
-                                .into(),
-                        );
+                        return Err(format!(
+                            "{E_BANG_KEYWORD_WHITESPACE}: whitespace required after bang keyword"
+                        ));
                     }
                     return Err("OWNERSHIP_BANG_BACKEND_UNSUPPORTED: typed ownership and native JIT lowering required".into());
                 }
