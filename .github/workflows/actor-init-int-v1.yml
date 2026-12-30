@@ -1,0 +1,35 @@
+name: Integer actor startup
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'src/actor_scalar_profile_v1.rs'
+      - 'tests/actor_scalar_profile_v1.rs'
+      - 'compiler/actor-init/**'
+      - 'Cargo.*'
+      - '.github/workflows/actor-init-int-v1.yml'
+permissions:
+  contents: read
+jobs:
+  startup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
+      - name: Check startup on the submitted revision
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          node compiler/actor-init/check.mjs
+          cargo test --locked --test actor_scalar_profile_v1

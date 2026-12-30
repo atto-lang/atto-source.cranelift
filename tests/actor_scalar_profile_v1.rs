@@ -239,3 +239,34 @@ fn the_profile_stays_closed() {
         "spawn refuses an uninitialized field"
     );
 }
+
+#[test]
+fn runtime_startup_snapshot_is_typed_and_private() {
+    let src = "define actor Work as init { int seed; int delta; } let int count;
+    on_start(): void {const data=self.take_init();self.count=data.seed-data.delta;return;}
+    receive(ActorMail<int> mail): void {self.send(self.count+mail.value);return;} end";
+    let code = ActorGenerationV1::compile(src).unwrap();
+    let mut args = [("delta", 2), ("seed", 44)];
+    let mut a = ScalarActorV1::spawn_with_init(code.clone(), &args).unwrap();
+    args[1].1 = 51;
+    let mut b = ScalarActorV1::spawn_with_init(code.clone(), &args).unwrap();
+    for (child, n) in [(&mut a, 42), (&mut b, 49)] {
+        child.send(0).unwrap();
+        assert!(child.dispatch_next().unwrap());
+        assert_eq!(child.take_output(), Some(n));
+    }
+    assert!(ScalarActorV1::spawn(code.clone()).is_err());
+    for key in ["extra", "seed"] {
+        args[0].0 = key;
+        assert!(ScalarActorV1::spawn_with_init(code.clone(), &args).is_err());
+    }
+    for (from, to) in [
+        ("const data", "let data"),
+        ("data.delta", "data.bad"),
+        ("int delta", "int seed"),
+        ("mail.value", "data.delta"),
+        ("self.count=", "const other=self.take_init();self.count="),
+    ] {
+        assert!(ActorGenerationV1::compile(&src.replace(from, to)).is_err());
+    }
+}

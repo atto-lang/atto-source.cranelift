@@ -6,8 +6,9 @@
 //!
 //! ```text
 //! define actor T as
+//!   [init { int seed; ... }]          // required, named i64 inputs
 //!   let int f [= <int literal>];          // 1..=3 int fields (let = mut, val = let)
-//!   [on_start(): void { self.f = <expr>; ... return; }]
+//!   [on_start(): void { [const data = self.take_init();] self.f = <expr>; ... return; }]
 //!   receive(ActorMail<int> mail): void {
 //!     self.f = <expr>; ...                // applied in order
 //!     [self.send(<expr>);]
@@ -61,11 +62,13 @@ struct FieldDecl {
 struct Assignment {
     field: usize,
     handler: Compiled,
+    projections: Vec<usize>,
 }
 
 /// One compiled generation of a scalar actor type.
 pub struct ActorGenerationV1 {
     actor_type: String,
+    inputs: Vec<String>,
     fields: Vec<FieldDecl>,
     start: Vec<Assignment>,
     receive: Vec<Assignment>,
@@ -81,9 +84,31 @@ impl ActorGenerationV1 {
         let compile_all = |list: Vec<(usize, Vec<Tok>)>| -> Result<Vec<Assignment>, String> {
             list.into_iter()
                 .map(|(field, expr)| {
+                    let mut projections = Vec::new();
+                    for token in &expr {
+                        if let Tok::Input(k) = token {
+                            if !projections.contains(k) {
+                                projections.push(*k);
+                            }
+                        }
+                    }
+                    // Keep the existing four-register scalar ABI. Startup
+                    // projections are never present in receive handlers.
+                    let handler = if projections.is_empty() {
+                        compile_handler(&params, &expr)?
+                    } else {
+                        if projections.len() > 4 {
+                            return Err(deny(
+                                "at most four distinct startup operands per expression",
+                            ));
+                        }
+                        let names: Vec<_> = projections.iter().map(|i| format!("arg{i}")).collect();
+                        compile_scalar(&names, &expr)?
+                    };
                     Ok(Assignment {
                         field,
-                        handler: compile_handler(&params, &expr)?,
+                        handler,
+                        projections,
                     })
                 })
                 .collect()
@@ -97,6 +122,7 @@ impl ActorGenerationV1 {
                 .map(|e| compile_handler(&params, &e))
                 .transpose()?,
             actor_type: decl.actor_type,
+            inputs: decl.inputs,
             fields: decl.fields,
         }))
     }
@@ -187,6 +213,30 @@ pub struct ScalarActorV1 {
 impl ScalarActorV1 {
     /// Spawn and run construction: constant initializers, then on_start.
     pub fn spawn(generation: Rc<ActorGenerationV1>) -> Result<Self, String> {
+        Self::spawn_with_init(generation, &[])
+    }
+
+    /// Validate and copy named values before any handler runs. Nothing in
+    /// the live actor retains this input or borrows the caller's storage.
+    pub fn spawn_with_init(
+        generation: Rc<ActorGenerationV1>,
+        args: &[(&str, i64)],
+    ) -> Result<Self, String> {
+        let mut values = vec![None; generation.inputs.len()];
+        for &(name, value) in args {
+            let slot = generation
+                .inputs
+                .iter()
+                .position(|n| n == name)
+                .ok_or_else(|| deny("E_INIT_UNKNOWN"))?;
+            if values[slot].replace(value).is_some() {
+                return Err(deny("E_SPAWN_OPTION_DUPLICATE"));
+            }
+        }
+        let values = values
+            .into_iter()
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| deny("E_INIT_MISSING"))?;
         // A fresh incarnation must initialize every field; an upgrade-only
         // candidate may leave carried fields to its predecessor.
         for (i, f) in generation.fields.iter().enumerate() {
@@ -199,7 +249,15 @@ impl ScalarActorV1 {
             .iter()
             .map(|f| f.constant_init.unwrap_or(0))
             .collect();
-        generation.apply(&generation.start, &mut state, 0)?;
+        for assignment in &generation.start {
+            let result = if assignment.projections.is_empty() {
+                run_handler(&assignment.handler, &state, 0)?
+            } else {
+                let args: Vec<_> = assignment.projections.iter().map(|&k| values[k]).collect();
+                assignment.handler.run(&args)?
+            };
+            state[assignment.field] = result;
+        }
         Ok(ScalarActorV1 {
             generation,
             state,
@@ -259,6 +317,9 @@ impl ScalarActorV1 {
             return refuse(UpgradeStatus::Retired, "actor retired");
         }
         let current = Rc::clone(&self.generation);
+        if candidate.inputs != current.inputs {
+            return refuse(UpgradeStatus::Identity, "startup schema changed");
+        }
         if candidate.actor_type != current.actor_type {
             return refuse(UpgradeStatus::Identity, "actor type changed");
         }
@@ -325,13 +386,21 @@ fn run_handler(handler: &Compiled, state: &[i64], value: i64) -> Result<i64, Str
 }
 
 fn compile_handler(params: &[String], expr: &[Tok]) -> Result<Compiled, String> {
-    let mut text = String::from("fnc main(");
-    for p in params {
-        text.push_str(&format!("{p}:int, "));
-    }
-    text.push_str("value:int):int{return ");
+    let mut names = params.to_vec();
+    names.push("value".into());
+    compile_scalar(&names, expr)
+}
+
+fn compile_scalar(params: &[String], expr: &[Tok]) -> Result<Compiled, String> {
+    let signature = params
+        .iter()
+        .map(|name| format!("{name}:int"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut text = format!("fnc main({signature}):int{{return ");
     for t in expr {
         match t {
+            Tok::Input(i) => text.push_str(&format!("arg{i}")),
             Tok::Field(f) => text.push_str(f),
             Tok::MailValue => text.push_str("value"),
             Tok::Word(w) | Tok::Number(w) => text.push_str(w),
@@ -347,6 +416,7 @@ fn compile_handler(params: &[String], expr: &[Tok]) -> Result<Compiled, String> 
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Tok {
+    Input(usize),
     Word(String),
     Number(String),
     Punct(u8),
@@ -421,6 +491,7 @@ fn lex(source: &str) -> Result<Vec<Tok>, String> {
 
 struct ActorDecl {
     actor_type: String,
+    inputs: Vec<String>,
     fields: Vec<FieldDecl>,
     start: Vec<(usize, Vec<Tok>)>,
     receive: Vec<(usize, Vec<Tok>)>,
@@ -529,6 +600,27 @@ fn parse_actor(source: &str) -> Result<ActorDecl, String> {
     c.expect_word("actor")?;
     let actor_type = c.ident()?;
     c.expect_word("as")?;
+    let mut inputs = Vec::new();
+    if c.word("init") {
+        c.expect_punct(b'{')?;
+        while !c.punct(b'}') {
+            if !c.word("int") {
+                return Err(deny("E_INIT_TYPE"));
+            }
+            let key = c.ident()?;
+            if inputs.contains(&key) {
+                return Err(deny("E_INIT_DUPLICATE"));
+            }
+            if inputs.len() == 256 {
+                return Err(deny("E_INIT_SCHEMA"));
+            }
+            inputs.push(key);
+            c.expect_punct(b';')?;
+        }
+        if inputs.is_empty() {
+            return Err(deny("E_INIT_SCHEMA"));
+        }
+    }
     let mut fields: Vec<FieldDecl> = Vec::new();
     loop {
         let mutable = if c.word("let") {
@@ -563,12 +655,55 @@ fn parse_actor(source: &str) -> Result<ActorDecl, String> {
     }
     let resolve = |name: &str| fields.iter().position(|f| f.name == name);
     let mut start = Vec::new();
+    if !inputs.is_empty() && !matches!(c.peek(),Some(Tok::Word(w)) if w=="on_start") {
+        return Err(deny("E_INIT_TAKE"));
+    }
     if c.word("on_start") {
         for p in *b"():" {
             c.expect_punct(p)?;
         }
         c.expect_word("void")?;
         c.expect_punct(b'{')?;
+        if !inputs.is_empty() {
+            if !(c.word("const") || c.word("val")) {
+                return Err(deny("E_INIT_TAKE"));
+            }
+            let binding = c.ident()?;
+            c.expect_punct(b'=')?;
+            if !matches!(c.peek(),Some(Tok::Field(name)) if name=="take_init") {
+                return Err(deny("E_INIT_TAKE"));
+            }
+            c.at += 1;
+            for ch in *b"();" {
+                if !c.punct(ch) {
+                    return Err(deny("E_INIT_TAKE"));
+                }
+            }
+            // Resolve projections only within this startup block. A bare
+            // identifier cannot name a generated scalar parameter.
+            let mut i = c.at;
+            while let Some(t) = c.toks.get(i) {
+                if t == &Tok::Punct(b'}') {
+                    break;
+                }
+                if let Tok::Word(w) = t {
+                    if w == &binding {
+                        let Some([Tok::Punct(b'.'), Tok::Word(k)]) = c.toks.get(i + 1..i + 3)
+                        else {
+                            return Err(deny("E_INIT_TAKE"));
+                        };
+                        let slot = inputs
+                            .iter()
+                            .position(|n| n == k)
+                            .ok_or_else(|| deny("E_INIT_UNKNOWN"))?;
+                        c.toks.splice(i..i + 3, [Tok::Input(slot)]);
+                    } else if w != "return" {
+                        return Err(deny("E_INIT_TAKE"));
+                    }
+                }
+                i += 1;
+            }
+        }
         while let Some(Tok::Field(_)) = c.peek() {
             start.push(assignment(&mut c, &fields, &resolve, false)?);
         }
@@ -635,6 +770,7 @@ fn parse_actor(source: &str) -> Result<ActorDecl, String> {
         }
     }
     Ok(ActorDecl {
+        inputs,
         actor_type,
         fields,
         start,
@@ -656,6 +792,15 @@ fn assignment(
     let field = resolve(&name).ok_or_else(|| deny(&format!("unknown field {name}")))?;
     c.expect_punct(b'=')?;
     let expr = c.expr_until_semicolon()?;
+    if expr.iter().any(|t| matches!(t, Tok::Input(_)))
+        && expr
+            .iter()
+            .any(|t| matches!(t, Tok::Word(_) | Tok::Field(_) | Tok::MailValue))
+    {
+        return Err(deny(
+            "startup inputs cannot be mixed with actor state in this ABI",
+        ));
+    }
     check_expr(&expr, fields, allow_mail)?;
     Ok((field, expr))
 }

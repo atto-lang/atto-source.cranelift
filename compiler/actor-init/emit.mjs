@@ -1,6 +1,6 @@
 import { startup } from './frontend.mjs';
 
-// Specialize only closed input slots. on_start and receive are compiled
+// Compile a single generation. on_start and receive are compiled
 // separately by ActorGenerationV1 and run under ScalarActorV1 dispatch.
 export function emit(p) {
   if (p.isolated) throw Error('E_UNSUPPORTED: isoactor scheduling');
@@ -8,36 +8,40 @@ export function emit(p) {
     'use orescranelift::actor_scalar_profile_v1::{ActorGenerationV1,ScalarActorV1};',
     'fn main() -> Result<(),String> {',
   ];
+  const expr = startup(
+    p,
+    (k) => 'data.slot' + k,
+    (op, a, b) => a + ' ' + op + ' ' + b,
+  );
+  const update = p.counter ? 'self.total = self.total + mail.value;' : '';
+  const schema = p.fields.map((_, k) => 'int slot' + k + ';').join(' ');
+  const guest =
+    'define actor Child as init { ' +
+    schema +
+    ' } let int total; on_start(): void { const data=self.take_init(); self.total = ' +
+    expr +
+    '; return; } receive(ActorMail<int> mail): void { ' +
+    update +
+    ' self.send(self.total); return; } end';
+  lines.push('let code=ActorGenerationV1::compile(' + JSON.stringify(guest) + ')?;');
   for (const [i, { args }] of p.instances.entries()) {
-    const values = [];
+    const pairs = [];
     for (const a of args) {
-      values[a.slot] = a.value;
+      pairs.push('("slot' + a.slot + '",' + a.value + 'i64)');
       if (a.trace) lines.push('print!("' + a.value + '");');
     }
-    if (p.guard && values[p.guard.slot] === p.guard.excluded)
+    if (p.guard && args.find((a) => a.slot === p.guard.slot).value === p.guard.excluded)
       lines.push('return Err("E_INIT_FAILURE".into());');
-    const expr = startup(
-      p,
-      (k) => '(' + values[k] + ')',
-      (op, a, b) => a + ' ' + op + ' ' + b,
-    );
-    const update = p.counter ? 'self.total = self.total + mail.value;' : '';
-    const guest =
-      'define actor Child as let int total; on_start(): void { self.total = ' +
-      expr +
-      '; return; } receive(ActorMail<int> mail): void { ' +
-      update +
-      ' self.send(self.total); return; } end';
     lines.push(
-      'let code' + i + '=ActorGenerationV1::compile(' + JSON.stringify(guest) + ')?;',
-      'let mut a' + i + '=ScalarActorV1::spawn(code' + i + '.clone())?;',
+      'let inputs' + i + '=[' + pairs.join(',') + '];',
+      'let mut a' + i + '=ScalarActorV1::spawn_with_init(code.clone(),&inputs' + i + ')?;',
     );
   }
   if (p.counter)
     lines.push(
       'for line in std::io::stdin().lines(){',
       ' let n:i64=line.unwrap().parse().unwrap();',
-      ' if n==0 { a0.retire(); a0=ScalarActorV1::spawn(code0.clone())?; continue; }',
+      ' if n==0 { a0.retire(); a0=ScalarActorV1::spawn_with_init(code.clone(),&inputs0)?; continue; }',
       ' a0.send(n)?; a0.dispatch_next()?; println!("{}",a0.take_output().unwrap());',
       '}',
     );
