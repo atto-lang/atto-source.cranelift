@@ -222,6 +222,11 @@ impl ScalarActorV1 {
         generation: Rc<ActorGenerationV1>,
         args: &[(&str, i64)],
     ) -> Result<Self, String> {
+        let values = Self::capture(&generation, args)?;
+        Self::initialize(generation, &values)
+    }
+
+    fn capture(generation: &ActorGenerationV1, args: &[(&str, i64)]) -> Result<Vec<i64>, String> {
         let mut values = vec![None; generation.inputs.len()];
         for &(name, value) in args {
             let slot = generation
@@ -237,6 +242,10 @@ impl ScalarActorV1 {
             .into_iter()
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| deny("E_INIT_MISSING"))?;
+        Ok(values)
+    }
+
+    fn initialize(generation: Rc<ActorGenerationV1>, values: &[i64]) -> Result<Self, String> {
         // A fresh incarnation must initialize every field; an upgrade-only
         // candidate may leave carried fields to its predecessor.
         for (i, f) in generation.fields.iter().enumerate() {
@@ -344,6 +353,55 @@ impl ScalarActorV1 {
             migrated,
             retired_image_id: current.image_id.clone(),
         })
+    }
+}
+
+/// Host-owned, serial supervision. A failed turn returns its original error.
+/// No mailbox, outputs or mutable state cross the incarnation boundary.
+pub struct SupervisedScalarV1 {
+    child: Option<ScalarActorV1>,
+    snapshot: Box<[i64]>,
+    remaining: u8,
+}
+
+impl SupervisedScalarV1 {
+    pub fn start(code: Rc<ActorGenerationV1>, args: &[(&str, i64)], limit: u8) -> Result<Self, String> {
+        if !(1..=128).contains(&limit) || code.inputs.is_empty() {
+            return Err(deny("E_INIT_SUPERVISOR"));
+        }
+        let snapshot = ScalarActorV1::capture(&code, args)?.into_boxed_slice();
+        let child = ScalarActorV1::initialize(code, &snapshot)?;
+        Ok(Self { child: Some(child), snapshot, remaining: limit })
+    }
+
+    pub fn retained_bytes(&self) -> usize {
+        std::mem::size_of_val(&*self.snapshot)
+    }
+
+    pub fn deliver(&mut self, value: i64) -> Result<Option<i64>, String> {
+        let mut child = self.child.take().ok_or("actor retired")?;
+        child.send(value)?;
+        match child.dispatch_next() {
+            Ok(_) => {
+                let result = child.take_output();
+                self.child = Some(child);
+                Ok(result)
+            }
+            Err(error) => {
+                child.retire();
+                if self.remaining > 0 && error == "i64 arithmetic overflow" {
+                    self.remaining -= 1;
+                    let next = ScalarActorV1::initialize(child.generation.clone(), &self.snapshot);
+                    if self.remaining == 0 || next.is_err() {
+                        self.snapshot = Box::default();
+                    }
+                    self.child = Some(next?);
+                } else {
+                    self.snapshot = Box::default();
+                }
+                Err(error)
+            }
+        }
     }
 }
 

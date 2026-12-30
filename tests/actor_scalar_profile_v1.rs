@@ -270,3 +270,25 @@ fn runtime_startup_snapshot_is_typed_and_private() {
         assert!(ActorGenerationV1::compile(&src.replace(from, to)).is_err());
     }
 }
+
+#[test]
+fn replay_binds_original_slots_and_releases_the_snapshot() {
+    use orescranelift::actor_scalar_profile_v1::SupervisedScalarV1;
+    let src = "define actor Work as init { int seed; int delta; } let int count;
+    on_start(): void {const data=self.take_init();self.count=data.seed-data.delta;return;}
+    receive(ActorMail<int> mail): void {self.count=self.count+mail.value;self.send(self.count);return;} end";
+    let code = ActorGenerationV1::compile(src).unwrap();
+    let mut args = [("delta", 2), ("seed", 44)];
+    let mut worker = SupervisedScalarV1::start(code.clone(), &args, 16).unwrap();
+    args[1].1 = i64::MIN;
+    assert!(SupervisedScalarV1::start(code, &args, 16).is_err());
+    assert_eq!(worker.deliver(4).unwrap(), Some(46));
+    for _ in 0..16 {
+        assert_eq!(worker.retained_bytes(), 16);
+        assert_eq!(worker.deliver(i64::MAX).unwrap_err(), "i64 arithmetic overflow");
+        assert_eq!(worker.deliver(2).unwrap(), Some(44));
+    }
+    assert_eq!(worker.retained_bytes(), 0);
+    assert!(worker.deliver(i64::MAX).is_err());
+    assert_eq!(worker.deliver(2).unwrap_err(), "actor retired");
+}

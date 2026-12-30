@@ -39,9 +39,9 @@ export function emit(p) {
   }
   if (p.counter)
     lines.push(
-      'for line in std::io::stdin().lines(){',
+      'let mut restarts=0;for line in std::io::stdin().lines(){',
       ' let n:i64=line.unwrap().parse().unwrap();',
-      ' if n==0 { a0.retire(); a0=ScalarActorV1::spawn_with_init(code.clone(),&inputs0)?; continue; }',
+      ' if n==0 { a0.retire(); if restarts==16 {return Err("E_RESTART_LIMIT".into());} restarts+=1; a0=ScalarActorV1::spawn_with_init(code.clone(),&inputs0)?; continue; }',
       ' a0.send(n)?; a0.dispatch_next()?; println!("{}",a0.take_output().unwrap());',
       '}',
     );
