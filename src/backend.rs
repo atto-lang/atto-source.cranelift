@@ -13,6 +13,7 @@ use cranelift_module::{DataDescription, Linkage, Module, default_libcall_names};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 
 mod telemetry;
+pub(crate) mod regex_guest;
 pub use crate::frontend::native_readonly::Plan as ReadonlyPlan;
 pub use crate::frontend::point_placement::Plan as PlacementPlan;
 pub use native_readonly::ReadonlyResourceReceipt;

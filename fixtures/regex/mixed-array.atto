@@ -1,0 +1,13 @@
+const Regex digits = Regex("[0-9]+");
+const Regex negative = Regex("-[0-9]+");
+const Pattern p = regex! negative;
+const Pattern[] ps = [on 5, is int, regex! digits];
+
+define pub fnc classify(int n): int {
+  const string s = @|${n}|;
+  return match<int> s over
+    ps[2] -> 42,
+    p -> 7,
+    _ -> 0
+  end;
+}
