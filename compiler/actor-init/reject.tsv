@@ -1,0 +1,13 @@
+step = step;		E_INIT_MISSING
+step = step;	other = 1;	E_INIT_UNKNOWN
+step = step;	step = true;	E_INIT_TYPE
+step = step;	seed = 1;	E_SPAWN_OPTION_DUPLICATE
+int step; }	int seed; }	E_INIT_DUPLICATE
+ with { init { step = step; seed = 40; } }		E_INIT_MISSING
+self.count =	const again = self.take_init(); self.count =	E_INIT_TAKE
+self.end();	const later = self.take_init(); self.end();	E_INIT_TAKE
+const data	let data	E_INIT_TAKE
+int seed; int step;	int seed; bool step;	E_INIT_TYPE
+step = step;	step = [1, 2];	E_INIT_TYPE
+const data = self.take_init();	const data = self.take_init(1);	E_INIT_TAKE
+on_start(): void {	take_init(): void { return; } on_start(): void {	E_INIT_TAKE
