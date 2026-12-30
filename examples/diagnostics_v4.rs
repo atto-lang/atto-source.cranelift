@@ -1,10 +1,6 @@
 //! cargo run --example diagnostics_v4 -- SHA < main.atto
 //! Exit 1 for supported scalar frontend rejections, 2 otherwise.
-#[allow(dead_code)]
-#[path = "../src/frontend.rs"]
-mod frontend;
-#[path = "../src/sha256.rs"]
-mod sha256;
+use orescranelift::{frontend, sha256};
 use std::{io::Read, process::ExitCode};
 
 fn report() -> Option<ExitCode> {

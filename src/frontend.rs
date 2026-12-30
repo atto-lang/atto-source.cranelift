@@ -450,8 +450,7 @@ type LexicalFailure = (&'static str, std::ops::Range<usize>);
 
 /// Only report a token when the ordinary scalar frontend rejects with the
 /// same failure. Never infer a position from prose or a later rejected token.
-#[allow(dead_code)]
-pub(crate) fn diagnostic_lexical_failure(input: &str) -> Option<LexicalFailure> {
+pub fn diagnostic_lexical_failure(input: &str) -> Option<(&'static str, std::ops::Range<usize>)> {
     let rejected = parse(input).err()?;
     let mut parser = Parser::before_first_token(input, false).ok()?;
     loop {
