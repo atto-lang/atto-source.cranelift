@@ -1,0 +1,1225 @@
+{
+  "schema": "atto-diagnostic-catalog-v1",
+  "owner": "cranelift",
+  "source_revision": "f5528d503645ce4b8033854c97bd5cacefbf7019",
+  "definitions": [
+    {
+      "code": "E_CRANELIFT_ACTOR_MEMORY_GUEST_UNSUPPORTED",
+      "title": "Actor memory guest unsupported",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_ACTOR_MEMORY_GUEST_UNSUPPORTED"
+    },
+    {
+      "code": "E_CRANELIFT_AGGREGATE_KIND",
+      "title": "Aggregate kind",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_AGGREGATE_KIND"
+    },
+    {
+      "code": "E_CRANELIFT_BINDING_REDECLARATION",
+      "title": "Binding redeclaration",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_BINDING_REDECLARATION"
+    },
+    {
+      "code": "E_CRANELIFT_BINDING_TRANSFER_PROFILE",
+      "title": "Binding transfer profile",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_BINDING_TRANSFER_PROFILE"
+    },
+    {
+      "code": "E_CRANELIFT_BORROW_MUT_REQUIRED",
+      "title": "Borrow mut required",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_BORROW_MUT_REQUIRED"
+    },
+    {
+      "code": "E_CRANELIFT_CALLABLE_MODIFIERS",
+      "title": "Callable modifiers",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_CALLABLE_MODIFIERS"
+    },
+    {
+      "code": "E_CRANELIFT_CALL_BACKEND_UNSUPPORTED",
+      "title": "Call backend unsupported",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_CALL_BACKEND_UNSUPPORTED"
+    },
+    {
+      "code": "E_CRANELIFT_CLOSED_OPTION_DEPTH",
+      "title": "Closed option depth",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_CLOSED_OPTION_DEPTH"
+    },
+    {
+      "code": "E_CRANELIFT_CLOSED_OPTION_LITERAL",
+      "title": "Closed option literal",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_CLOSED_OPTION_LITERAL"
+    },
+    {
+      "code": "E_CRANELIFT_CLOSED_OPTION_NAME",
+      "title": "Closed option name",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_CLOSED_OPTION_NAME"
+    },
+    {
+      "code": "E_CRANELIFT_CLOSED_OPTION_OPERATOR_ADJACENCY",
+      "title": "Closed option operator adjacency",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_CLOSED_OPTION_OPERATOR_ADJACENCY"
+    },
+    {
+      "code": "E_CRANELIFT_CLOSED_OPTION_PATTERN_SHADOW",
+      "title": "Closed option pattern shadow",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_CLOSED_OPTION_PATTERN_SHADOW"
+    },
+    {
+      "code": "E_CRANELIFT_CLOSED_OPTION_PAYLOAD",
+      "title": "Closed option payload",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_CLOSED_OPTION_PAYLOAD"
+    },
+    {
+      "code": "E_CRANELIFT_CLOSED_OPTION_SCALAR",
+      "title": "Closed option scalar",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_CLOSED_OPTION_SCALAR"
+    },
+    {
+      "code": "E_CRANELIFT_CLOSED_OPTION_SCALAR_NAME",
+      "title": "Closed option scalar name",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_CLOSED_OPTION_SCALAR_NAME"
+    },
+    {
+      "code": "E_CRANELIFT_CLOSED_OPTION_SHADOW",
+      "title": "Closed option shadow",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_CLOSED_OPTION_SHADOW"
+    },
+    {
+      "code": "E_CRANELIFT_CLOSED_OPTION_STATUS_KIND",
+      "title": "Closed option status kind",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_CLOSED_OPTION_STATUS_KIND"
+    },
+    {
+      "code": "E_CRANELIFT_CLOSED_OPTION_SUBJECT",
+      "title": "Closed option subject",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_CLOSED_OPTION_SUBJECT"
+    },
+    {
+      "code": "E_CRANELIFT_CLOSED_OPTION_TAGS",
+      "title": "Closed option tags",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_CLOSED_OPTION_TAGS"
+    },
+    {
+      "code": "E_CRANELIFT_CLOSED_REFINEMENT_BOUND",
+      "title": "Closed refinement bound",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_CLOSED_REFINEMENT_BOUND"
+    },
+    {
+      "code": "E_CRANELIFT_CLOSED_REFINEMENT_EMPTY",
+      "title": "Closed refinement empty",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_CLOSED_REFINEMENT_EMPTY"
+    },
+    {
+      "code": "E_CRANELIFT_CLOSED_REFINEMENT_LOWER",
+      "title": "Closed refinement lower",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_CLOSED_REFINEMENT_LOWER"
+    },
+    {
+      "code": "E_CRANELIFT_CLOSED_REFINEMENT_NAME",
+      "title": "Closed refinement name",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_CLOSED_REFINEMENT_NAME"
+    },
+    {
+      "code": "E_CRANELIFT_CLOSED_REFINEMENT_SHADOW",
+      "title": "Closed refinement shadow",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_CLOSED_REFINEMENT_SHADOW"
+    },
+    {
+      "code": "E_CRANELIFT_CLOSED_REFINEMENT_UPPER",
+      "title": "Closed refinement upper",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_CLOSED_REFINEMENT_UPPER"
+    },
+    {
+      "code": "E_CRANELIFT_CONDITIONAL_CAPTURE_LIMIT",
+      "title": "Conditional capture limit",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_CONDITIONAL_CAPTURE_LIMIT"
+    },
+    {
+      "code": "E_CRANELIFT_CONDITIONAL_LIMIT",
+      "title": "Conditional limit",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_CONDITIONAL_LIMIT"
+    },
+    {
+      "code": "E_CRANELIFT_CONDITIONAL_PROFILE",
+      "title": "Conditional profile",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_CONDITIONAL_PROFILE"
+    },
+    {
+      "code": "E_CRANELIFT_CONDITIONAL_SELECTOR",
+      "title": "Conditional selector",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_CONDITIONAL_SELECTOR"
+    },
+    {
+      "code": "E_CRANELIFT_CONST_DIVZERO",
+      "title": "Const divzero",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_CONST_DIVZERO"
+    },
+    {
+      "code": "E_CRANELIFT_CONST_OVERFLOW",
+      "title": "Const overflow",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_CONST_OVERFLOW"
+    },
+    {
+      "code": "E_CRANELIFT_CONTEXT_PROFILE",
+      "title": "Context profile",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_CONTEXT_PROFILE"
+    },
+    {
+      "code": "E_CRANELIFT_CRITICAL_UNSUPPORTED",
+      "title": "Critical unsupported",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_CRITICAL_UNSUPPORTED"
+    },
+    {
+      "code": "E_CRANELIFT_DENOTE_BINDING",
+      "title": "Denote binding",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_DENOTE_BINDING"
+    },
+    {
+      "code": "E_CRANELIFT_DENOTE_CYCLE",
+      "title": "Denote cycle",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_DENOTE_CYCLE"
+    },
+    {
+      "code": "E_CRANELIFT_DENOTE_DUPLICATE",
+      "title": "Denote duplicate",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_DENOTE_DUPLICATE"
+    },
+    {
+      "code": "E_CRANELIFT_DENOTE_LIMIT",
+      "title": "Denote limit",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_DENOTE_LIMIT"
+    },
+    {
+      "code": "E_CRANELIFT_DENOTE_NAME",
+      "title": "Denote name",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_DENOTE_NAME"
+    },
+    {
+      "code": "E_CRANELIFT_DENOTE_TYPE",
+      "title": "Denote type",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_DENOTE_TYPE"
+    },
+    {
+      "code": "E_CRANELIFT_DENOTE_UNKNOWN",
+      "title": "Denote unknown",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_DENOTE_UNKNOWN"
+    },
+    {
+      "code": "E_CRANELIFT_DUPLICATE_FIELD",
+      "title": "Duplicate field",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_DUPLICATE_FIELD"
+    },
+    {
+      "code": "E_CRANELIFT_DUPLICATE_TYPE",
+      "title": "Duplicate type",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_DUPLICATE_TYPE"
+    },
+    {
+      "code": "E_CRANELIFT_DURABLE_COUNTER_ACTOR_ABI",
+      "title": "Durable counter actor abi",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_DURABLE_COUNTER_ACTOR_ABI"
+    },
+    {
+      "code": "E_CRANELIFT_DURABLE_SCALAR_SCHEMA_V1",
+      "title": "Durable scalar schema v1",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_DURABLE_SCALAR_SCHEMA_V1"
+    },
+    {
+      "code": "E_CRANELIFT_EMPTY_AGGREGATE",
+      "title": "Empty aggregate",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_EMPTY_AGGREGATE"
+    },
+    {
+      "code": "E_CRANELIFT_ENTRY_ESCAPE_UNSUPPORTED",
+      "title": "Entry escape unsupported",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_ENTRY_ESCAPE_UNSUPPORTED"
+    },
+    {
+      "code": "E_CRANELIFT_ENTRY_PROJECTION_UNSUPPORTED",
+      "title": "Entry projection unsupported",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_ENTRY_PROJECTION_UNSUPPORTED"
+    },
+    {
+      "code": "E_CRANELIFT_ENTRY_SCOPE_UNSUPPORTED",
+      "title": "Entry scope unsupported",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_ENTRY_SCOPE_UNSUPPORTED"
+    },
+    {
+      "code": "E_CRANELIFT_ENTRY_VALUE_UNSUPPORTED",
+      "title": "Entry value unsupported",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_ENTRY_VALUE_UNSUPPORTED"
+    },
+    {
+      "code": "E_CRANELIFT_EXPLICIT_REBIND",
+      "title": "Explicit rebind",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_EXPLICIT_REBIND"
+    },
+    {
+      "code": "E_CRANELIFT_HOSTED_STDIO_PROFILE",
+      "title": "Hosted stdio profile",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_HOSTED_STDIO_PROFILE"
+    },
+    {
+      "code": "E_CRANELIFT_I32_OVERFLOW",
+      "title": "I32 overflow",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_I32_OVERFLOW"
+    },
+    {
+      "code": "E_CRANELIFT_I32_RANGE",
+      "title": "I32 range",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_I32_RANGE"
+    },
+    {
+      "code": "E_CRANELIFT_IMMUTABLE_REBIND",
+      "title": "Immutable rebind",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_IMMUTABLE_REBIND"
+    },
+    {
+      "code": "E_CRANELIFT_IMPL_NAME",
+      "title": "Impl name",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_IMPL_NAME"
+    },
+    {
+      "code": "E_CRANELIFT_IMPL_OWNER",
+      "title": "Impl owner",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_IMPL_OWNER"
+    },
+    {
+      "code": "E_CRANELIFT_INLINE_FACTORY_PROFILE",
+      "title": "Inline factory profile",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_INLINE_FACTORY_PROFILE"
+    },
+    {
+      "code": "E_CRANELIFT_LAYOUT_LIMIT",
+      "title": "Layout limit",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_LAYOUT_LIMIT"
+    },
+    {
+      "code": "E_CRANELIFT_LAYOUT_TARGET",
+      "title": "Layout target",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_LAYOUT_TARGET"
+    },
+    {
+      "code": "E_CRANELIFT_LEADING_LAMBDA_PROFILE",
+      "title": "Leading lambda profile",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_LEADING_LAMBDA_PROFILE"
+    },
+    {
+      "code": "E_CRANELIFT_LET_UNSUPPORTED",
+      "title": "Let unsupported",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_LET_UNSUPPORTED"
+    },
+    {
+      "code": "E_CRANELIFT_LIBRARY_ARITY",
+      "title": "Library arity",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_LIBRARY_ARITY"
+    },
+    {
+      "code": "E_CRANELIFT_LIBRARY_BOOL_TYPE",
+      "title": "Library bool type",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_LIBRARY_BOOL_TYPE"
+    },
+    {
+      "code": "E_CRANELIFT_LIBRARY_COMPARE_TYPE",
+      "title": "Library compare type",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_LIBRARY_COMPARE_TYPE"
+    },
+    {
+      "code": "E_CRANELIFT_LIBRARY_DEPTH",
+      "title": "Library depth",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_LIBRARY_DEPTH"
+    },
+    {
+      "code": "E_CRANELIFT_LIBRARY_DUP_OR_ENTRY",
+      "title": "Library dup or entry",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_LIBRARY_DUP_OR_ENTRY"
+    },
+    {
+      "code": "E_CRANELIFT_LIBRARY_DYNAMIC_ARITHMETIC_UNSUPPORTED",
+      "title": "Library dynamic arithmetic unsupported",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_LIBRARY_DYNAMIC_ARITHMETIC_UNSUPPORTED"
+    },
+    {
+      "code": "E_CRANELIFT_LIBRARY_EXPRESSION_BUDGET",
+      "title": "Library expression budget",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_LIBRARY_EXPRESSION_BUDGET"
+    },
+    {
+      "code": "E_CRANELIFT_LIBRARY_FUNCTION_BUDGET",
+      "title": "Library function budget",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_LIBRARY_FUNCTION_BUDGET"
+    },
+    {
+      "code": "E_CRANELIFT_LIBRARY_INT_RANGE",
+      "title": "Library int range",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_LIBRARY_INT_RANGE"
+    },
+    {
+      "code": "E_CRANELIFT_LIBRARY_PARAMETER_TYPE_OR_DUP",
+      "title": "Library parameter type or dup",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_LIBRARY_PARAMETER_TYPE_OR_DUP"
+    },
+    {
+      "code": "E_CRANELIFT_LIBRARY_PROFILE_UNSUPPORTED",
+      "title": "Library profile unsupported",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_LIBRARY_PROFILE_UNSUPPORTED"
+    },
+    {
+      "code": "E_CRANELIFT_LIBRARY_RETURN_TYPE",
+      "title": "Library return type",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_LIBRARY_RETURN_TYPE"
+    },
+    {
+      "code": "E_CRANELIFT_LIBRARY_TYPE",
+      "title": "Library type",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_LIBRARY_TYPE"
+    },
+    {
+      "code": "E_CRANELIFT_LIBRARY_UNBOUND",
+      "title": "Library unbound",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_LIBRARY_UNBOUND"
+    },
+    {
+      "code": "E_CRANELIFT_LITERAL_KIND",
+      "title": "Literal kind",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_LITERAL_KIND"
+    },
+    {
+      "code": "E_CRANELIFT_LOCK_UNSUPPORTED",
+      "title": "Lock unsupported",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_LOCK_UNSUPPORTED"
+    },
+    {
+      "code": "E_CRANELIFT_MISSING_INITIALIZER",
+      "title": "Missing initializer",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_MISSING_INITIALIZER"
+    },
+    {
+      "code": "E_CRANELIFT_MUT_BACKEND_UNSUPPORTED",
+      "title": "Mut backend unsupported",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_MUT_BACKEND_UNSUPPORTED"
+    },
+    {
+      "code": "E_CRANELIFT_MUT_QUALIFIER",
+      "title": "Mut qualifier",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_MUT_QUALIFIER"
+    },
+    {
+      "code": "E_CRANELIFT_NAMED_AGGREGATE_PROFILE",
+      "title": "Named aggregate profile",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_NAMED_AGGREGATE_PROFILE"
+    },
+    {
+      "code": "E_CRANELIFT_NATIVE_READONLY",
+      "title": "Native readonly",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_NATIVE_READONLY"
+    },
+    {
+      "code": "E_CRANELIFT_NEW_REQUIRED",
+      "title": "New required",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_NEW_REQUIRED"
+    },
+    {
+      "code": "E_CRANELIFT_NON_CONST_INITIALIZER",
+      "title": "Non const initializer",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_NON_CONST_INITIALIZER"
+    },
+    {
+      "code": "E_CRANELIFT_NO_FIELD",
+      "title": "No field",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_NO_FIELD"
+    },
+    {
+      "code": "E_CRANELIFT_NUMERIC_RESULT_PROFILE",
+      "title": "Numeric result profile",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_NUMERIC_RESULT_PROFILE"
+    },
+    {
+      "code": "E_CRANELIFT_PAIR_ESCAPE_UNSUPPORTED",
+      "title": "Pair escape unsupported",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_PAIR_ESCAPE_UNSUPPORTED"
+    },
+    {
+      "code": "E_CRANELIFT_PAIR_KEY_TYPE",
+      "title": "Pair key type",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_PAIR_KEY_TYPE"
+    },
+    {
+      "code": "E_CRANELIFT_PAIR_KEY_UNSUPPORTED",
+      "title": "Pair key unsupported",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_PAIR_KEY_UNSUPPORTED"
+    },
+    {
+      "code": "E_CRANELIFT_PAIR_PROJECTION_UNSUPPORTED",
+      "title": "Pair projection unsupported",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_PAIR_PROJECTION_UNSUPPORTED"
+    },
+    {
+      "code": "E_CRANELIFT_PAIR_SCOPE_UNSUPPORTED",
+      "title": "Pair scope unsupported",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_PAIR_SCOPE_UNSUPPORTED"
+    },
+    {
+      "code": "E_CRANELIFT_PAIR_SYNTAX",
+      "title": "Pair syntax",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_PAIR_SYNTAX"
+    },
+    {
+      "code": "E_CRANELIFT_PAIR_TYPE",
+      "title": "Pair type",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_PAIR_TYPE"
+    },
+    {
+      "code": "E_CRANELIFT_PAIR_VALUE_UNSUPPORTED",
+      "title": "Pair value unsupported",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_PAIR_VALUE_UNSUPPORTED"
+    },
+    {
+      "code": "E_CRANELIFT_PATTERN_DUPLICATE",
+      "title": "Pattern duplicate",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_PATTERN_DUPLICATE"
+    },
+    {
+      "code": "E_CRANELIFT_PATTERN_INDEX",
+      "title": "Pattern index",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_PATTERN_INDEX"
+    },
+    {
+      "code": "E_CRANELIFT_PATTERN_LIMIT",
+      "title": "Pattern limit",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_PATTERN_LIMIT"
+    },
+    {
+      "code": "E_CRANELIFT_PATTERN_NAME",
+      "title": "Pattern name",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_PATTERN_NAME"
+    },
+    {
+      "code": "E_CRANELIFT_PATTERN_SYNTAX",
+      "title": "Pattern syntax",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_PATTERN_SYNTAX"
+    },
+    {
+      "code": "E_CRANELIFT_PATTERN_TYPE",
+      "title": "Pattern type",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_PATTERN_TYPE"
+    },
+    {
+      "code": "E_CRANELIFT_PIPE_NAME",
+      "title": "Pipe name",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_PIPE_NAME"
+    },
+    {
+      "code": "E_CRANELIFT_POINTER_PLACEMENT",
+      "title": "Pointer placement",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_POINTER_PLACEMENT"
+    },
+    {
+      "code": "E_CRANELIFT_POINTER_SLOT_PROFILE",
+      "title": "Pointer slot profile",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_POINTER_SLOT_PROFILE"
+    },
+    {
+      "code": "E_CRANELIFT_PROTOCOL_RUNTIME_UNSUPPORTED",
+      "title": "Protocol runtime unsupported",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_PROTOCOL_RUNTIME_UNSUPPORTED"
+    },
+    {
+      "code": "E_CRANELIFT_RECORD_CAPTURE",
+      "title": "Record capture",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_RECORD_CAPTURE"
+    },
+    {
+      "code": "E_CRANELIFT_REFINEMENT_BINDING",
+      "title": "Refinement binding",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_REFINEMENT_BINDING"
+    },
+    {
+      "code": "E_CRANELIFT_REFINEMENT_BODY",
+      "title": "Refinement body",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_REFINEMENT_BODY"
+    },
+    {
+      "code": "E_CRANELIFT_REFINEMENT_BOUND",
+      "title": "Refinement bound",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_REFINEMENT_BOUND"
+    },
+    {
+      "code": "E_CRANELIFT_REFINEMENT_CALL",
+      "title": "Refinement call",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_REFINEMENT_CALL"
+    },
+    {
+      "code": "E_CRANELIFT_REFINEMENT_CAST",
+      "title": "Refinement cast",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_REFINEMENT_CAST"
+    },
+    {
+      "code": "E_CRANELIFT_REFINEMENT_CONTRACT",
+      "title": "Refinement contract",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_REFINEMENT_CONTRACT"
+    },
+    {
+      "code": "E_CRANELIFT_REFINEMENT_DUPLICATE",
+      "title": "Refinement duplicate",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_REFINEMENT_DUPLICATE"
+    },
+    {
+      "code": "E_CRANELIFT_REFINEMENT_EMPTY",
+      "title": "Refinement empty",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_REFINEMENT_EMPTY"
+    },
+    {
+      "code": "E_CRANELIFT_REFINEMENT_EXPORT",
+      "title": "Refinement export",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_REFINEMENT_EXPORT"
+    },
+    {
+      "code": "E_CRANELIFT_REFINEMENT_INTERVAL",
+      "title": "Refinement interval",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_REFINEMENT_INTERVAL"
+    },
+    {
+      "code": "E_CRANELIFT_REFINEMENT_LIMIT",
+      "title": "Refinement limit",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_REFINEMENT_LIMIT"
+    },
+    {
+      "code": "E_CRANELIFT_REFINEMENT_POSTCONDITION",
+      "title": "Refinement postcondition",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_REFINEMENT_POSTCONDITION"
+    },
+    {
+      "code": "E_CRANELIFT_REFINEMENT_PRECONDITION",
+      "title": "Refinement precondition",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_REFINEMENT_PRECONDITION"
+    },
+    {
+      "code": "E_CRANELIFT_REFINEMENT_RETURN",
+      "title": "Refinement return",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_REFINEMENT_RETURN"
+    },
+    {
+      "code": "E_CRANELIFT_REFINEMENT_VIOLATION",
+      "title": "Refinement violation",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_REFINEMENT_VIOLATION"
+    },
+    {
+      "code": "E_CRANELIFT_RESERVED",
+      "title": "Reserved",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_RESERVED"
+    },
+    {
+      "code": "E_CRANELIFT_RETURN_ANNOTATION",
+      "title": "Return annotation",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_RETURN_ANNOTATION"
+    },
+    {
+      "code": "E_CRANELIFT_SAFE_COLLECTION_ACCESS_UNSUPPORTED",
+      "title": "Safe collection access unsupported",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_SAFE_COLLECTION_ACCESS_UNSUPPORTED"
+    },
+    {
+      "code": "E_CRANELIFT_SCALAR_ALIAS_UNSUPPORTED",
+      "title": "Scalar alias unsupported",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_SCALAR_ALIAS_UNSUPPORTED"
+    },
+    {
+      "code": "E_CRANELIFT_SCALAR_GUARD",
+      "title": "Scalar guard",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_SCALAR_GUARD"
+    },
+    {
+      "code": "E_CRANELIFT_SCALAR_GUARD_LIMIT",
+      "title": "Scalar guard limit",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_SCALAR_GUARD_LIMIT"
+    },
+    {
+      "code": "E_CRANELIFT_SEQ_COMMA",
+      "title": "Seq comma",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_SEQ_COMMA"
+    },
+    {
+      "code": "E_CRANELIFT_SEQ_DELIMITER",
+      "title": "Seq delimiter",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_SEQ_DELIMITER"
+    },
+    {
+      "code": "E_CRANELIFT_SEQ_EMPTY",
+      "title": "Seq empty",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_SEQ_EMPTY"
+    },
+    {
+      "code": "E_CRANELIFT_SEQ_LIMIT",
+      "title": "Seq limit",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_SEQ_LIMIT"
+    },
+    {
+      "code": "E_CRANELIFT_SHIFT_DISTANCE",
+      "title": "Shift distance",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_SHIFT_DISTANCE"
+    },
+    {
+      "code": "E_CRANELIFT_SOURCE_LIMIT",
+      "title": "Source limit",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_SOURCE_LIMIT"
+    },
+    {
+      "code": "E_CRANELIFT_STACK",
+      "title": "Stack",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_STACK"
+    },
+    {
+      "code": "E_CRANELIFT_STDOUT_PROFILE_UNSUPPORTED",
+      "title": "Stdout profile unsupported",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_STDOUT_PROFILE_UNSUPPORTED"
+    },
+    {
+      "code": "E_CRANELIFT_STRUCT_INIT",
+      "title": "Struct init",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_STRUCT_INIT"
+    },
+    {
+      "code": "E_CRANELIFT_STRUCT_PROFILE",
+      "title": "Struct profile",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_STRUCT_PROFILE"
+    },
+    {
+      "code": "E_CRANELIFT_STRUCT_SYNTAX",
+      "title": "Struct syntax",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_STRUCT_SYNTAX"
+    },
+    {
+      "code": "E_CRANELIFT_STRUCT_WITH_DUPLICATE",
+      "title": "Struct with duplicate",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_STRUCT_WITH_DUPLICATE"
+    },
+    {
+      "code": "E_CRANELIFT_STRUCT_WITH_NATIVE_UNSUPPORTED",
+      "title": "Struct with native unsupported",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_STRUCT_WITH_NATIVE_UNSUPPORTED"
+    },
+    {
+      "code": "E_CRANELIFT_STRUCT_WITH_SYNTAX",
+      "title": "Struct with syntax",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_STRUCT_WITH_SYNTAX"
+    },
+    {
+      "code": "E_CRANELIFT_SUSPENDS_UNSUPPORTED",
+      "title": "Suspends unsupported",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_SUSPENDS_UNSUPPORTED"
+    },
+    {
+      "code": "E_CRANELIFT_SWITCH_DUPLICATE",
+      "title": "Switch duplicate",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_SWITCH_DUPLICATE"
+    },
+    {
+      "code": "E_CRANELIFT_SWITCH_LIMIT",
+      "title": "Switch limit",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_SWITCH_LIMIT"
+    },
+    {
+      "code": "E_CRANELIFT_SWITCH_SYNTAX",
+      "title": "Switch syntax",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_SWITCH_SYNTAX"
+    },
+    {
+      "code": "E_CRANELIFT_TASK_CAPTURE_LIMIT",
+      "title": "Task capture limit",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_TASK_CAPTURE_LIMIT"
+    },
+    {
+      "code": "E_CRANELIFT_TASK_LOCAL",
+      "title": "Task local",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_TASK_LOCAL"
+    },
+    {
+      "code": "E_CRANELIFT_TASK_RETURN_TYPE",
+      "title": "Task return type",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_TASK_RETURN_TYPE"
+    },
+    {
+      "code": "E_CRANELIFT_TASK_UNSUPPORTED",
+      "title": "Task unsupported",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_TASK_UNSUPPORTED"
+    },
+    {
+      "code": "E_CRANELIFT_TELEMETRY_ALIAS",
+      "title": "Telemetry alias",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_TELEMETRY_ALIAS"
+    },
+    {
+      "code": "E_CRANELIFT_TELEMETRY_NAME",
+      "title": "Telemetry name",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_TELEMETRY_NAME"
+    },
+    {
+      "code": "E_CRANELIFT_TELEMETRY_SCOPE",
+      "title": "Telemetry scope",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_TELEMETRY_SCOPE"
+    },
+    {
+      "code": "E_CRANELIFT_TYPE_INFER_AMBIGUOUS",
+      "title": "Type infer ambiguous",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_TYPE_INFER_AMBIGUOUS"
+    },
+    {
+      "code": "E_CRANELIFT_TYPE_MISMATCH",
+      "title": "Type mismatch",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_TYPE_MISMATCH"
+    },
+    {
+      "code": "E_CRANELIFT_TYPE_NAME",
+      "title": "Type name",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_TYPE_NAME"
+    },
+    {
+      "code": "E_CRANELIFT_UNBOUND_LOCAL",
+      "title": "Unbound local",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_UNBOUND_LOCAL"
+    },
+    {
+      "code": "E_CRANELIFT_UNIT_ATTACHMENT",
+      "title": "Unit attachment",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_UNIT_ATTACHMENT"
+    },
+    {
+      "code": "E_CRANELIFT_UNIT_BINDING",
+      "title": "Unit binding",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_UNIT_BINDING"
+    },
+    {
+      "code": "E_CRANELIFT_UNIT_CALL",
+      "title": "Unit call",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_UNIT_CALL"
+    },
+    {
+      "code": "E_CRANELIFT_UNIT_DIMENSION",
+      "title": "Unit dimension",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_UNIT_DIMENSION"
+    },
+    {
+      "code": "E_CRANELIFT_UNIT_DUPLICATE",
+      "title": "Unit duplicate",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_UNIT_DUPLICATE"
+    },
+    {
+      "code": "E_CRANELIFT_UNIT_ERASURE",
+      "title": "Unit erasure",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_UNIT_ERASURE"
+    },
+    {
+      "code": "E_CRANELIFT_UNIT_INEXACT",
+      "title": "Unit inexact",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_UNIT_INEXACT"
+    },
+    {
+      "code": "E_CRANELIFT_UNIT_LIMIT",
+      "title": "Unit limit",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_UNIT_LIMIT"
+    },
+    {
+      "code": "E_CRANELIFT_UNIT_NAME",
+      "title": "Unit name",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_UNIT_NAME"
+    },
+    {
+      "code": "E_CRANELIFT_UNIT_PROFILE",
+      "title": "Unit profile",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_UNIT_PROFILE"
+    },
+    {
+      "code": "E_CRANELIFT_UNIT_RANGE",
+      "title": "Unit range",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_UNIT_RANGE"
+    },
+    {
+      "code": "E_CRANELIFT_UNIT_SCALE",
+      "title": "Unit scale",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_UNIT_SCALE"
+    },
+    {
+      "code": "E_CRANELIFT_UNKNOWN_TYPE",
+      "title": "Unknown type",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_UNKNOWN_TYPE"
+    },
+    {
+      "code": "E_CRANELIFT_UNSAFE_UNSUPPORTED",
+      "title": "Unsafe unsupported",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_UNSAFE_UNSUPPORTED"
+    },
+    {
+      "code": "E_CRANELIFT_UNSUPPORTED_INDEX_WRITE",
+      "title": "Unsupported index write",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_UNSUPPORTED_INDEX_WRITE"
+    },
+    {
+      "code": "E_CRANELIFT_UNSUPPORTED_MAP_ENTRY",
+      "title": "Unsupported map entry",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_UNSUPPORTED_MAP_ENTRY"
+    },
+    {
+      "code": "E_CRANELIFT_VALUE_RECUR_PROFILE",
+      "title": "Value recur profile",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_VALUE_RECUR_PROFILE"
+    },
+    {
+      "code": "E_CRANELIFT_VERIFY_UNPROVEN",
+      "title": "Verify unproven",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_VERIFY_UNPROVEN"
+    },
+    {
+      "code": "E_CRANELIFT_VERIFY_UNSUPPORTED",
+      "title": "Verify unsupported",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_VERIFY_UNSUPPORTED"
+    }
+  ]
+}

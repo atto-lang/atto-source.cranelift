@@ -1,0 +1,14 @@
+[
+  "src/backend.rs",
+  "src/closed_option.rs",
+  "src/frontend.rs",
+  "src/frontend/attached_scalar_values.rs",
+  "src/frontend/native_readonly.rs",
+  "src/frontend/physical_layout.rs",
+  "src/frontend/point_placement.rs",
+  "src/frontend/scalar_denotation.rs",
+  "src/frontend/value_recur.rs",
+  "src/ordered_scalar_helpers.rs",
+  "src/quantity_scalar.rs",
+  "src/scalar_library.rs"
+]
