@@ -569,6 +569,35 @@ impl Lower<'_, '_> {
             ],
         ))
     }
+    pub(super) fn task_spawn_v3(
+        &mut self,
+        index: usize,
+        layout: &ActorValueLayout,
+        masks: [u64; 6],
+        captures: &[Guest],
+    ) -> Result<Value, String> {
+        let mut values = Vec::new();
+        for capture in captures {
+            values.push(self.expression(capture)?);
+        }
+        let (init, resume, retire) = *self.task_callbacks.get(&index).ok_or("E_TASK_CALLBACK")?;
+        let prepare = *self.task_v2_prepare.get(&index).ok_or("E_TASK_PREPARE")?;
+        let function = self.imports.nio.as_ref().ok_or("E_NIO_RUNTIME")?.task_spawn;
+        let prepare = self.builder.ins().func_addr(I64, prepare);
+        let init = self.builder.ins().func_addr(I64, init);
+        let resume = self.builder.ins().func_addr(I64, resume);
+        let retire = self.builder.ins().func_addr(I64, retire);
+        let capture = self.cli_stack_values(&values);
+        let count = constant(self.builder, values.len() as i64);
+        let mut args = vec![prepare, init, resume, retire, capture, count];
+        args.extend(
+            masks
+                .iter()
+                .map(|mask| constant(self.builder, *mask as i64)),
+        );
+        args.push(self.layout_pointer(layout)?);
+        Ok(self.http_out(function, args))
+    }
     pub(super) fn actor_v2_operation(
         &mut self,
         op: CliOp,

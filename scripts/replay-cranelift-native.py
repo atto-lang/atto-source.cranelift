@@ -44,14 +44,17 @@ clang = os.environ.get("CLANG", "clang")
 flags = ["-O1", "-g", "-fsanitize=address,undefined", "-fno-omit-frame-pointer"] if sanitize else ["-O2", "-g"]
 
 args = sys.argv[1:]
+separator = args.index("--") if "--" in args else len(args)
+guest_args = args[separator + 1:]
+args = args[:separator]
 check = "--check" in args
+build_only = "--build-only" in args
 paths = [arg for arg in args if not arg.startswith("--")]
-allowed_flags = {"--check", "--platform=server", "--allow-net=127.0.0.1:0"}
+allowed_flags = {"--check", "--build-only", "--platform=server", "--platform=cli", "--allow-net=127.0.0.1:0"}
 grant_flags = [arg for arg in args if arg.startswith(("--allow-net-listen=", "--allow-net-connect="))]
-if len(paths) != 1 or any(arg.startswith("--") and arg not in allowed_flags and arg not in grant_flags for arg in args):
-    sys.exit("usage: replay-cranelift-native.py [--check] --platform=server [directional network grants] source.atto")
-if grant_flags and not any(arg.startswith("--allow-net-listen=") for arg in grant_flags):
-    sys.exit("directional HTTP replay requires an explicit listener grant")
+read_flags = [arg for arg in args if arg.startswith("--allow-read=")]
+if check and build_only or len(paths) != 1 or any(arg.startswith("--") and arg not in allowed_flags and arg not in grant_flags and arg not in read_flags for arg in args):
+    sys.exit("usage: replay-cranelift-native.py [--check|--build-only] [--platform=server|cli] [scoped grants] source.atto [-- guest args]")
 source = Path(paths[0]).resolve(strict=True)
 if check:
     os.execv(compiler, [str(compiler), "check-nominal-source-v1", str(source)])
@@ -68,9 +71,13 @@ with (dest / "build.lock").open("w") as lock:
     obj = dest / "guest.o"
     obj.write_bytes(result.stdout)
     symbols = subprocess.check_output(["nm", "-g", obj], text=True)
-    hosted = "oreslang_source_http_main_init" in symbols
+    http_hosted = "oreslang_source_http_main_init" in symbols
+    cli_hosted = any(line.split()[-1].lstrip("_") == "oreslang_source_main_init" for line in symbols.splitlines() if line.split())
+    if http_hosted and cli_hosted:
+        sys.exit("ambiguous native source-runtime entrypoint")
+    hosted = http_hosted or cli_hosted
     if hosted:
-        executable = dest / "native-http-server"
+        executable = dest / ("native-http-server" if http_hosted else "native-cli")
         receipt_path = dest / "build-receipt.json"
         completed = False
         if executable.exists() and receipt_path.exists():
@@ -81,13 +88,22 @@ with (dest / "build.lock").open("w") as lock:
                          and receipt["binary_sha256"] == digest(executable))
         if not completed:
             env = dict(os.environ, SANITIZE="1" if sanitize else "0")
-            link = subprocess.run([runtime_root / "scripts/build-native-source-http.sh", obj, dest],
+            script = "build-native-source-http.sh" if http_hosted else "build-native-source-cli.sh"
+            link = subprocess.run([runtime_root / "scripts" / script, obj, dest],
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
             if link.returncode:
                 sys.stderr.buffer.write(link.stderr)
                 sys.exit(link.returncode)
-        exec_args = [str(executable), "0", "512", os.environ.get("ATTO_ROOT_CARRIERS", "4"), *grant_flags]
+        carriers = os.environ.get("ATTO_ROOT_CARRIERS", "4")
+        if http_hosted:
+            if read_flags or guest_args or grant_flags and not any(arg.startswith("--allow-net-listen=") for arg in grant_flags):
+                sys.exit("HTTP replay input requires explicit listener authority and no CLI arguments")
+            exec_args = [str(executable), "0", "512", carriers, *grant_flags]
+        else:
+            exec_args = [str(executable), "--carriers", carriers, *read_flags, *grant_flags, "--", *guest_args]
     else:
+        if guest_args or grant_flags or read_flags:
+            sys.exit("standalone source replay does not accept provider grants or arguments")
         executable = dest / "pure-guest"
         if not executable.exists():
             shared = cache / "pure-runtime"
@@ -95,7 +111,7 @@ with (dest / "build.lock").open("w") as lock:
             with (shared / "build.lock").open("w") as runtime_lock:
                 fcntl.flock(runtime_lock, fcntl.LOCK_EX)
                 objects = []
-                for name in ("NativeRecordRegion", "NativeIntArrayRegion", "NativeStringRegion", "NativeProcessValues"):
+                for name in ("NativeRecordRegion", "NativeIntArrayRegion", "NativeStringRegion", "NativeProcessValues", "NativeStringArrayCodec"):
                     compiled = shared / f"{name}.o"
                     if not compiled.exists():
                         temporary = shared / f"{name}.tmp"
@@ -124,10 +140,14 @@ with (dest / "build.lock").open("w") as lock:
     else:
         receipt["pure_runtime_source_sha256"] = {
             f"{name}.c": digest(runtime / f"{name}.c")
-            for name in ("NativeRecordRegion", "NativeIntArrayRegion", "NativeStringRegion", "NativeProcessValues")
+            for name in ("NativeRecordRegion", "NativeIntArrayRegion", "NativeStringRegion", "NativeProcessValues", "NativeStringArrayCodec")
         }
         receipt["clang"] = subprocess.check_output([clang, "--version"], text=True).splitlines()[0]
     (dest / "source-receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
-    with (cache / "executed-source-objects.jsonl").open("a") as receipts:
-        receipts.write(json.dumps(receipt, separators=(",", ":")) + "\n")
-os.execv(executable, exec_args)
+    if not build_only:
+        with (cache / "executed-source-objects.jsonl").open("a") as receipts:
+            receipts.write(json.dumps(receipt, separators=(",", ":")) + "\n")
+if build_only:
+    print(executable)
+else:
+    os.execv(executable, exec_args)

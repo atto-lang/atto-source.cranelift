@@ -381,6 +381,29 @@ impl Lower<'_, '_> {
         for operand in operands {
             args.push(self.expression(operand)?);
         }
+        if let CliOp::ByteOptionNew(schema)
+        | CliOp::ByteOptionTake(schema)
+        | CliOp::ByteOptionSet(schema) = op
+        {
+            return self.byte_option_operation(op, schema, args);
+        }
+        if op == CliOp::TaskDiscard {
+            let function = self
+                .imports
+                .nio
+                .as_ref()
+                .ok_or("E_NIO_RUNTIME")?
+                .task_discard;
+            let status = call(self.builder, function, &args);
+            self.cli_success(status);
+            return Ok(constant(self.builder, 0));
+        }
+        if let CliOp::Bytes(op, release) = op {
+            return self.bytes_operation(op, release, args);
+        }
+        if let CliOp::Nio(op) = op {
+            return self.nio_operation(op, args);
+        }
         if let CliOp::TryRead(result, option, outer) = op {
             let [stream] = args.as_slice() else {
                 return Err("E_CLI_TRY_READ_ARITY".into());
@@ -514,7 +537,12 @@ impl Lower<'_, '_> {
                 self.cli_success(status);
                 return Ok(constant(self.builder, 0));
             }
-            CliOp::Read(..)
+            CliOp::ByteOptionNew(_)
+            | CliOp::ByteOptionTake(_)
+            | CliOp::ByteOptionSet(_)
+            | CliOp::Bytes(..)
+            | CliOp::Nio(..)
+            | CliOp::Read(..)
             | CliOp::Select(..)
             | CliOp::Write(..)
             | CliOp::ActorAwaitRequest(_)
@@ -526,6 +554,7 @@ impl Lower<'_, '_> {
             | CliOp::ActorAwaitRequestV2(_)
             | CliOp::ActorStageReplyV2(_)
             | CliOp::TaskCancel
+            | CliOp::TaskDiscard
             | CliOp::ActorStateGet(..)
             | CliOp::ActorStateSet(..)
             | CliOp::ActorScalarStateSet(_)

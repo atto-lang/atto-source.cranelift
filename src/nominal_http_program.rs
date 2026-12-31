@@ -2,7 +2,7 @@
 //! shared transport runtime alone owns socket readiness and wake admission.
 //! Root and actor continuation PCs represent compiled guest control flow.
 use super::*;
-use crate::nominal_frontend::{ActorSignature, CliOp, HttpOp, SELECT_RESULT_SCHEMA};
+use crate::nominal_frontend::{ActorSignature, CliOp, HttpOp, NioOp, SELECT_RESULT_SCHEMA};
 
 const ROOT_FAILED: i64 = 0;
 const ROOT_SUSPENDED: i64 = 1;
@@ -379,6 +379,9 @@ impl RootLower<'_, '_, '_> {
         }
 
         let (pc, resume) = self.resumes.add(self.lower.builder)?;
+        if let Guest::Cli(CliOp::Nio(op), args) = expression {
+            return self.nio_await_operation(*op, args, pc, resume, None);
+        }
         if let Guest::Cli(op @ (CliOp::PipeEmit | CliOp::PipeAwaitDone(_)), args) = expression {
             let mut values = vec![];
             for arg in args {
@@ -930,10 +933,97 @@ impl RootLower<'_, '_, '_> {
         self.lower.http_status(status);
         Ok(())
     }
+    fn nio_await_operation(
+        &mut self,
+        op: NioOp,
+        args: &[Guest],
+        pc: i64,
+        resume: Block,
+        trap_schema: Option<i64>,
+    ) -> Result<Value, String> {
+        let mut values = Vec::new();
+        for arg in args {
+            values.push(self.lower.expression(arg)?);
+        }
+        values.push(constant(self.lower.builder, pc));
+        let imports = self.lower.imports.nio.as_ref().ok_or("E_NIO_RUNTIME")?;
+        let (begin, result, has_out) = match op {
+            NioOp::Listen => (imports.listen, imports.listen_result, true),
+            NioOp::LocalPort => (imports.local_port, imports.local_port_result, true),
+            NioOp::Accept => (imports.accept, imports.accept_result, true),
+            NioOp::Read => (imports.read, imports.read_result, true),
+            NioOp::Write => (imports.write, imports.write_result, false),
+            NioOp::Close => (imports.close, imports.close_result, false),
+            NioOp::Sleep => (imports.sleep, imports.sleep_result, false),
+            NioOp::Split => return Err("E_NIO_SPLIT_IS_SYNCHRONOUS".into()),
+        };
+        let status = call(self.lower.builder, begin, &values);
+        self.await_stage(status, resume);
+        if let Some(schema) = trap_schema {
+            return self.lower.cli_checked(
+                result,
+                vec![],
+                schema,
+                crate::nominal_frontend::ERROR_SCHEMA,
+                has_out,
+            );
+        }
+        let error = self.lower.cli_stack(2);
+        if has_out {
+            let out = self.lower.cli_stack(1);
+            let status = call(self.lower.builder, result, &[out, error]);
+            self.lower.http_status(status);
+            return Ok(self
+                .lower
+                .builder
+                .ins()
+                .load(I64, MemFlagsData::new(), out, 0));
+        }
+        let status = call(self.lower.builder, result, &[error]);
+        self.lower.http_status(status);
+        Ok(constant(self.lower.builder, 0))
+    }
     fn trap_task(&mut self, schema: i64, awaited: &Guest) -> Result<Value, String> {
         let Guest::Await(_, pending) = awaited else {
             return Err("E_TRAP_AWAIT_PROFILE".into());
         };
+        if let Guest::Cli(CliOp::Nio(op), args) = pending.as_ref() {
+            let (pc, resume) = self.resumes.add(self.lower.builder)?;
+            return self.nio_await_operation(*op, args, pc, resume, Some(schema));
+        }
+        if let Guest::Cli(op @ (CliOp::ChannelRead | CliOp::ChannelWrite), args) = pending.as_ref()
+            && let Some(probe) = self.lower.imports.channel_probe
+        {
+            let (pc, resume) = self.resumes.add(self.lower.builder)?;
+            let mut values = Vec::new();
+            for arg in args {
+                values.push(self.lower.expression(arg)?);
+            }
+            if *op == CliOp::ChannelWrite {
+                values.push(self.lower.value_access()?);
+            }
+            values.push(constant(self.lower.builder, pc));
+            let runtime = self.lower.imports.v2.as_ref().ok_or("E_V2_RUNTIME")?;
+            let (begin, done, has_out) = if *op == CliOp::ChannelRead {
+                (runtime.channel_read, probe.read_result, true)
+            } else {
+                (runtime.channel_write, probe.write_result, false)
+            };
+            let status = call(self.lower.builder, begin, &values);
+            self.await_stage(status, resume);
+            let args = if has_out {
+                vec![self.lower.value_access()?]
+            } else {
+                vec![]
+            };
+            return self.lower.cli_checked(
+                done,
+                args,
+                schema,
+                crate::nominal_frontend::ERROR_SCHEMA,
+                has_out,
+            );
+        }
         let Guest::Cli(CliOp::TaskAwait, args) = pending.as_ref() else {
             let outer_exception = self.lower.exception;
             let thrown = self.lower.builder.create_block();
@@ -2248,6 +2338,7 @@ fn local_reads(expression: &Guest, reads: &mut BTreeSet<usize>) {
             }
         }
         Guest::SuspCall(_, args)
+        | Guest::TaskSpawnV3(_, _, _, _, _, _, args)
         | Guest::TaskSpawnV2(_, _, _, _, _, args)
         | Guest::TaskSpawn(_, _, _, _, args)
         | Guest::Cli(_, args)
@@ -3672,6 +3763,7 @@ fn http_expression_ops(value: &Guest, ops: &mut BTreeSet<HttpOp>) {
             }
         }
         Guest::SuspCall(_, args)
+        | Guest::TaskSpawnV3(_, _, _, _, _, _, args)
         | Guest::TaskSpawnV2(_, _, _, _, _, args)
         | Guest::TaskSpawn(_, _, _, _, args)
         | Guest::Cli(_, args)

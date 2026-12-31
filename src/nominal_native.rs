@@ -22,6 +22,9 @@ use http::HttpImports;
 #[path = "nominal_cli_native.rs"]
 mod cli;
 use cli::CliImports;
+#[path = "nominal_nio_native.rs"]
+mod nio;
+use nio::NioImports;
 #[path = "nominal_actor_native.rs"]
 mod generic_actor;
 use generic_actor::{GenericActorImports, TaskImports};
@@ -163,6 +166,7 @@ struct Imports<T> {
     v2: Option<V2Imports<T>>,
     pipe: Option<PipeImports<T>>,
     channel_probe: Option<ChannelProbeImports<T>>,
+    nio: Option<NioImports<T>>,
 }
 impl Imports<FuncId> {
     fn declare(
@@ -247,6 +251,10 @@ impl Imports<FuncId> {
         let channel_probe = program
             .uses_channel_probe
             .then(|| ChannelProbeImports::declare(module))
+            .transpose()?;
+        let nio = program
+            .uses_nio
+            .then(|| NioImports::declare(module))
             .transpose()?;
         let task = (!program.tasks.is_empty())
             .then(|| TaskImports::declare(module))
@@ -345,6 +353,7 @@ impl Imports<FuncId> {
             v2,
             pipe,
             channel_probe,
+            nio,
         })
     }
     fn references(
@@ -364,6 +373,7 @@ impl Imports<FuncId> {
         let channel_probe = self
             .channel_probe
             .map(|probe| probe.references(module, ctx));
+        let nio = self.nio.as_ref().map(|nio| nio.references(module, ctx));
         let mut reference = |id| module.declare_func_in_func(id, &mut ctx.func);
         Imports {
             http,
@@ -373,6 +383,7 @@ impl Imports<FuncId> {
             v2,
             pipe,
             channel_probe,
+            nio,
             begin: reference(self.begin),
             end: reference(self.end),
             new: reference(self.new),
@@ -1223,7 +1234,7 @@ impl Lower<'_, '_> {
             Guest::FlatArraySet(shape, array, index, element) => {
                 self.flat_array_write(*shape, array, Some(index), element)?
             }
-            Guest::ArraySet(array, index, element, scalar) => {
+            Guest::ArraySet(array, index, element, ty) => {
                 let array = self.expression(array)?;
                 let index = self.expression(index)?;
                 let element = self.expression(element)?;
@@ -1233,7 +1244,13 @@ impl Lower<'_, '_> {
                     .ins()
                     .icmp(IntCC::UnsignedLessThan, index, count);
                 guard(self.builder, valid, self.fail);
-                let (region, token) = self.writable_array_typed(array, *scalar)?;
+                let (region, token) =
+                    self.writable_array_typed(array, ty.persistent_array_element())?;
+                let old = if *ty == Ty::Bytes {
+                    Some(self.array_read(array, index)?)
+                } else {
+                    None
+                };
                 let set = self
                     .imports
                     .arrays
@@ -1243,6 +1260,16 @@ impl Lower<'_, '_> {
                 self.builder
                     .ins()
                     .call(set, &[region, token, index, element]);
+                if let Some(old) = old {
+                    let close = self
+                        .imports
+                        .nio
+                        .as_ref()
+                        .ok_or("E_NIO_RUNTIME")?
+                        .close_bytes;
+                    let status = call(self.builder, close, &[old]);
+                    self.cli_success(status);
+                }
                 constant(self.builder, 0)
             }
             Guest::ArrayPop(schema, array) => {
@@ -1280,6 +1307,13 @@ impl Lower<'_, '_> {
             Guest::TaskSpawnV2(index, layout, actor, text, channel, captures) => {
                 self.task_spawn_v2(*index, layout, *actor, *text, *channel, captures)?
             }
+            Guest::TaskSpawnV3(index, layout, actor, text, channel, nio, captures) => self
+                .task_spawn_v3(
+                    *index,
+                    layout,
+                    [*actor, *text, *channel, nio[0], nio[1], nio[2]],
+                    captures,
+                )?,
             Guest::ChannelNew(layout, capacity) => self.channel_new(layout, capacity)?,
             Guest::PipeOpen(source, actors, capacities, schema) => {
                 self.pipe_open(source, actors, capacities, *schema)?
@@ -1831,7 +1865,8 @@ fn collect_expr(expr: &Guest, texts: &mut BTreeMap<String, ()>, calls: &mut Vec<
                 collect_expr(value, texts, calls);
             }
         }
-        Guest::TaskSpawnV2(_, _, _, _, _, args)
+        Guest::TaskSpawnV3(_, _, _, _, _, _, args)
+        | Guest::TaskSpawnV2(_, _, _, _, _, args)
         | Guest::TaskSpawn(_, _, _, _, args)
         | Guest::Cli(_, args)
         | Guest::Http(_, args) => {

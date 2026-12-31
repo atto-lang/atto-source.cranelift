@@ -10,7 +10,10 @@ mod http;
 pub(crate) use http::HttpOp;
 #[path = "nominal_cli.rs"]
 mod cli;
+#[path = "nominal_nio.rs"]
+mod nio;
 pub(crate) use cli::{CliOp, DB_ERROR_SCHEMA, IO_ERROR_SCHEMA, SELECT_RESULT_SCHEMA};
+pub(crate) use nio::{BytesOp, NIO_PAIR_SCHEMA, NioOp};
 #[path = "nominal_actor.rs"]
 mod generic_actor;
 #[path = "nominal_stream.rs"]
@@ -247,6 +250,7 @@ impl BindingFlavor {
 #[derive(Clone, Debug)]
 enum Stmt {
     Let(String, Option<TypeSyntax>, Expr, BindingFlavor),
+    TupleLet(Vec<String>, Expr, BindingFlavor),
     Set(Expr, Expr),
     InitField(String, Expr),
     For(Box<Stmt>, Expr, Box<Stmt>, Vec<Stmt>),
@@ -902,6 +906,15 @@ impl Parser {
                 BindingFlavor::Read
             }
         };
+        if self.eat("(") {
+            let mut names = vec![self.name()?];
+            while self.eat(",") {
+                names.push(self.name()?);
+            }
+            self.need(")")?;
+            self.need("=")?;
+            return Ok(Stmt::TupleLet(names, self.expr(0, 0)?, flavor));
+        }
         let annotation = self.tokens.get(self.at + 1).map(String::as_str);
         let (name, ty) = match annotation {
             Some("=") => (self.name()?, None),
@@ -1029,6 +1042,12 @@ impl Parser {
                 self.need(";")?;
                 Stmt::WriteChannel(channel, value)
             } else if self.eat("do") {
+                if self.peek() == "task" {
+                    let task = self.expr(0, depth + 1)?;
+                    self.need(";")?;
+                    body.push(Stmt::Eval(task));
+                    continue;
+                }
                 self.need("match")?;
                 if self.eat("<") {
                     self.need("void")?;
@@ -1535,7 +1554,13 @@ impl Parser {
         Ok((read, write))
     }
     fn unit(mut self, module: bool, allow_library: bool) -> Result<RawUnit, String> {
-        let namespace = if self.eat("namespace") {
+        let namespace_header = if self.eat("use") {
+            self.need("namespace")?;
+            true
+        } else {
+            self.eat("namespace")
+        };
+        let namespace = if namespace_header {
             let value = self.path()?.join(".");
             self.need(";")?;
             Some(value)
@@ -1703,6 +1728,13 @@ pub(crate) enum Ty {
     Int,
     Bool,
     Text,
+    Bytes,
+    NioListener,
+    NioConnection,
+    NioReader,
+    NioWriter,
+    NioPair,
+    NioFuture(NioOp),
     Void,
     Class(usize),
     Interface(usize),
@@ -1761,10 +1793,23 @@ pub(crate) enum Ty {
 pub(crate) const ERROR_SCHEMA: i64 = 1 << 25;
 
 impl Ty {
+    pub(crate) fn persistent_array_element(self) -> bool {
+        matches!(
+            self,
+            Self::Int | Self::Bool | Self::Bytes | Self::Channel(_)
+        )
+    }
     fn owner(self) -> bool {
         matches!(
             self,
-            Self::Class(_)
+            Self::Bytes
+                | Self::NioListener
+                | Self::NioConnection
+                | Self::NioReader
+                | Self::NioWriter
+                | Self::NioPair
+                | Self::NioFuture(_)
+                | Self::Class(_)
                 | Self::Interface(_)
                 | Self::Shared(_)
                 | Self::Array(_)
@@ -1876,7 +1921,7 @@ pub(crate) enum Value {
     ArrayGet(Box<Value>, Box<Value>),
     ArrayGetCopy(i64, Box<Value>, Box<Value>),
     ArrayAdd(Box<Value>, Box<Value>, bool),
-    ArraySet(Box<Value>, Box<Value>, Box<Value>, bool),
+    ArraySet(Box<Value>, Box<Value>, Box<Value>, Ty),
     FlatArrayAdd(FlatShape, Box<Value>, Box<Value>),
     FlatArraySet(FlatShape, Box<Value>, Box<Value>, Box<Value>),
     Sum(i64, i64, Option<Box<Value>>),
@@ -1893,6 +1938,7 @@ pub(crate) enum Value {
     CliStaticSelect(i64, i64, Vec<Value>, Vec<(usize, Value)>),
     TaskSpawn(usize, ActorValueShape, u64, u64, Vec<Value>),
     TaskSpawnV2(usize, ActorValueLayout, u64, u64, u64, Vec<Value>),
+    TaskSpawnV3(usize, ActorValueLayout, u64, u64, u64, [u64; 3], Vec<Value>),
     ChannelNew(ActorValueLayout, Box<Value>),
     CliMixedSelect(Vec<(i64, Value)>, Vec<(usize, Value)>, i64, i64),
     SuspCall(usize, Vec<Value>),
@@ -1969,6 +2015,7 @@ pub(crate) struct Program {
     pub(crate) uses_http: bool,
     pub(crate) uses_cli: bool,
     pub(crate) uses_channel_probe: bool,
+    pub(crate) uses_nio: bool,
     pub(crate) uses_pop: bool,
     pub(crate) uses_codepoints: bool,
     pub(crate) uses_array_set: bool,
@@ -2208,6 +2255,13 @@ impl Declarations {
             _ => None,
         }
     }
+    fn byte_option_schema(&self, ty: Ty) -> Option<i64> {
+        if matches!(ty, Ty::Option(index) if self.option_types.borrow()[index] == Ty::Bytes) {
+            Self::sum_schema(ty)
+        } else {
+            None
+        }
+    }
     fn sum_payload(&self, ty: Ty, success: bool) -> Result<Ty, String> {
         match ty {
             Ty::Option(index) if success => Ok(self.option_types.borrow()[index]),
@@ -2348,6 +2402,11 @@ impl Declarations {
                     "bool" | "boolean" => Some(Ty::Bool),
                     "String" | "string" => Some(Ty::Text),
                     "void" => Some(Ty::Void),
+                    "Bytes" => Some(Ty::Bytes),
+                    "NioListener" => Some(Ty::NioListener),
+                    "NioConnection" => Some(Ty::NioConnection),
+                    "NioReader" => Some(Ty::NioReader),
+                    "NioWriter" => Some(Ty::NioWriter),
                     "HttpExchange" => Some(Ty::HttpExchange),
                     "HttpHandler" => Some(Ty::HttpHandler),
                     "HttpServer" => Some(Ty::HttpServer),
@@ -2422,6 +2481,13 @@ impl Declarations {
                         }
                         Ty::Int | Ty::Bool | Ty::Text | Ty::Product(_) => true,
                         Ty::Void
+                        | Ty::Bytes
+                        | Ty::NioListener
+                        | Ty::NioConnection
+                        | Ty::NioReader
+                        | Ty::NioWriter
+                        | Ty::NioPair
+                        | Ty::NioFuture(_)
                         | Ty::Array(_)
                         | Ty::Option(_)
                         | Ty::Result(_)
@@ -2518,6 +2584,7 @@ impl Declarations {
         for param in function.params {
             let ty = self.resolve_type(unit, &param.ty)?;
             if ty == Ty::Void
+                || (ty.nio_capability() && param.loan != Loan::Take)
                 || (param.loan == Loan::BorrowMut
                     && !matches!(
                         ty,
@@ -2675,6 +2742,7 @@ impl Declarations {
                             parameter.loan
                         };
                         if !ty.owner() && loan != Loan::Default
+                            || (ty.nio_capability() && loan != Loan::Take)
                             || (loan == Loan::BorrowMut && matches!(ty, Ty::Shared(_)))
                         {
                             return Err(error("invalid interface loan"));
@@ -2738,6 +2806,9 @@ impl Declarations {
                         }
                         Expr::Bool(_) => Ty::Bool,
                         Expr::Text(_) => Ty::Text,
+                        Expr::ChannelNew(ty, capacity) if matches!(capacity.as_ref(), Expr::Int(value) if *value > 0) => {
+                            result.resolve_type(class.unit, ty)?
+                        }
                         Expr::New(ty, args) if args.is_empty() => {
                             let ty = result.resolve_type(class.unit, ty)?;
                             if !matches!(ty, Ty::Array(_)) {
@@ -3198,6 +3269,7 @@ struct Checker<'a> {
     uses_http: bool,
     uses_cli: bool,
     uses_channel_probe: bool,
+    uses_nio: bool,
     tail_initial_reads: usize,
     channel_reads: usize,
     tasks: Vec<TaskSignature>,
@@ -3310,7 +3382,7 @@ impl Checker<'_> {
         }
         Ok(binding)
     }
-    fn consume(&self, scope: &mut Scope, name: &str) -> Result<TypedValue, String> {
+    fn consume(&mut self, scope: &mut Scope, name: &str) -> Result<TypedValue, String> {
         let binding = Self::local(scope, name)?.clone();
         if !binding.ty.owner()
             || binding.access != Access::Own
@@ -3327,8 +3399,21 @@ impl Checker<'_> {
         {
             return Err(error("take requires an owner"));
         }
+        if self
+            .capture_limit
+            .is_some_and(|limit| binding.index < limit)
+        {
+            self.external_reads.insert(binding.index);
+        }
         scope.get_mut(name).expect("checked binding").moved = true;
-        Ok(TypedValue::owned(binding.ty, Value::Local(binding.index)))
+        let value = Value::Local(binding.index);
+        if binding.flavor.rebinds()
+            && let Some(schema) = self.declarations.byte_option_schema(binding.ty)
+        {
+            self.uses_nio = true;
+            return Ok(self.cli_value(binding.ty, CliOp::ByteOptionTake(schema), vec![value]));
+        }
+        Ok(TypedValue::owned(binding.ty, value))
     }
     fn acquire_write(
         &mut self,
@@ -3974,7 +4059,7 @@ impl Checker<'_> {
                                 self.uses_arrays = true;
                                 TypedValue::owned(field.ty, Value::ArrayNew(Vec::new()))
                             }
-                            Expr::Int(_) | Expr::Bool(_) | Expr::Text(_) => {
+                            Expr::Int(_) | Expr::Bool(_) | Expr::Text(_) | Expr::ChannelNew(..) => {
                                 self.expression(scope, &initial)?
                             }
                             Expr::Prefix(ref op, ref operand)
@@ -4033,6 +4118,10 @@ impl Checker<'_> {
                             HttpOp::ClientTakeBodyResult(Declarations::sum_schema(ty).unwrap()),
                             args,
                         ));
+                    }
+                    if matches!(&value.value, Value::Await(_, pending) if matches!(pending.as_ref(), Value::Cli(CliOp::ChannelRead | CliOp::ChannelWrite, _)))
+                    {
+                        self.uses_channel_probe = true;
                     }
                     if !matches!(value.value, Value::Await(..)) {
                         return Err(error("trap! requires awaited result"));
@@ -4440,6 +4529,9 @@ impl Checker<'_> {
         {
             return self.actor_member_call(scope, name, args);
         }
+        if let Some(value) = self.nio_global(scope, callee, args)? {
+            return Ok(value);
+        }
         if let Some(value) = self.cli_global(scope, callee, args)? {
             return Ok(value);
         }
@@ -4623,7 +4715,19 @@ impl Checker<'_> {
                     index
                 } else {
                     let previous_reads = self.temporary_loans.clone();
-                    let mut receiver = self.expression(scope, receiver)?;
+                    let mut receiver = if let Expr::Name(local) = receiver.as_ref()
+                        && scope
+                            .get(local)
+                            .is_some_and(|binding| binding.ty.nio_receiver())
+                        && matches!(name.as_str(), "split" | "close" | "close_async" | "take")
+                    {
+                        self.consume(scope, local)?
+                    } else {
+                        self.expression(scope, receiver)?
+                    };
+                    if receiver.ty.nio_receiver() {
+                        return self.nio_method(scope, receiver, name, args);
+                    }
                     if receiver.ty.http_receiver() {
                         return self.http_method(scope, receiver, name, args, &previous_reads);
                     }
@@ -4845,7 +4949,7 @@ impl Checker<'_> {
                                             Box::new(receiver.value),
                                             Box::new(index),
                                             Box::new(element),
-                                            matches!(element_type, Ty::Int | Ty::Bool),
+                                            element_type,
                                         )
                                     },
                                 ))
@@ -4874,7 +4978,7 @@ impl Checker<'_> {
                                         Value::ArrayAdd(
                                             Box::new(receiver.value),
                                             Box::new(element),
-                                            matches!(element_type, Ty::Int | Ty::Bool),
+                                            element_type.persistent_array_element(),
                                         )
                                     },
                                 ))
@@ -5012,26 +5116,32 @@ impl Checker<'_> {
         }
     }
     fn can_scope_channel_loop(
+        &self,
         scope: &Scope,
         body: &[Instruction],
         start: usize,
         types: &[Ty],
     ) -> bool {
-        // Do not rewind a turn holding an outer writable aggregate or a
-        // String that is rebound by the loop. Borrowed persistent data,
-        // scalars and opaque task/channel/actor capabilities are safe.
-        !scope.values().any(|b| {
-            !b.moved
-                && matches!(
-                    b.ty,
-                    Ty::Class(_)
-                        | Ty::Array(_)
-                        | Ty::Interface(_)
-                        | Ty::Shared(_)
-                        | Ty::Option(_)
-                        | Ty::Result(_)
-                )
-                && (b.access == Access::Write || (b.access == Access::Own && b.flavor.writable()))
+        // The independent byte registry and scalar/opaque-capability arrays
+        // retain their owner across scratch retirement. Record fields must
+        // themselves be stable, and only Copy scalar fields may be rebound.
+        let stable = |ty| {
+            match ty {
+            Ty::Array(id) => self.declarations.array_element(id).persistent_array_element(),
+            Ty::Class(id) => self.declarations.classes[id].fields.iter().all(|field| {
+                matches!(field.ty, Ty::Int | Ty::Bool)
+                    || (!field.mutable && (matches!(field.ty, Ty::Channel(_)) || matches!(field.ty, Ty::Array(array) if self.declarations.array_element(array).persistent_array_element())))
+            }),
+            Ty::Option(_) => self.declarations.byte_option_schema(ty).is_some(),
+            Ty::Interface(_) | Ty::Shared(_) | Ty::Result(_) => false,
+            _ => true,
+        }
+        };
+        !scope.values().any(|binding| {
+            !binding.moved
+                && !stable(binding.ty)
+                && (binding.access == Access::Write
+                    || (binding.access == Access::Own && binding.flavor.writable()))
         }) && !cli::rebinds_outer_text(body, start, types)
     }
     fn require_consumed_try_writes(scope: &Scope, minimum: usize) -> Result<(), String> {
@@ -5123,6 +5233,9 @@ impl Checker<'_> {
                 return Err(error("unreachable statement"));
             }
             match statement {
+                Stmt::TupleLet(names, value, flavor) => {
+                    result.extend(self.nio_destructure(scope, names, value, *flavor)?)
+                }
                 Stmt::Let(name, annotation, expression, flavor) => {
                     let projected = matches!(expression, Expr::Member(..) | Expr::Index(..))
                         || matches!(expression, Expr::Call(callee, _) if matches!(callee.as_ref(), Expr::Member(_, method) if method == "get" || method == "unwrap"));
@@ -5135,7 +5248,10 @@ impl Checker<'_> {
                     if ty == Ty::Void {
                         return Err(error("void binding"));
                     }
-                    if matches!(ty, Ty::PipePlan(_) | Ty::PipeEmitFuture) {
+                    if matches!(
+                        ty,
+                        Ty::PipePlan(_) | Ty::PipeEmitFuture | Ty::NioFuture(_) | Ty::NioPair
+                    ) {
                         return Err(error(
                             "incomplete pipe or deferred emit is outside the connected profile",
                         ));
@@ -5160,14 +5276,80 @@ impl Checker<'_> {
                             "local object binding requires an owner or an admitted scoped loan",
                         ));
                     };
-                    let expression = self.hoist_numeric_continuations(value.value, &mut result)?;
+                    let mut expression =
+                        self.hoist_numeric_continuations(value.value, &mut result)?;
+                    if flavor.rebinds()
+                        && access == Access::Own
+                        && let Some(schema) = self.declarations.byte_option_schema(ty)
+                    {
+                        self.uses_nio = true;
+                        self.uses_cli = true;
+                        expression = Value::Cli(CliOp::ByteOptionNew(schema), vec![expression]);
+                    }
                     let index = self.bind(scope, name.clone(), ty, access, *flavor, root)?;
                     result.push(Instruction::Let(index, expression));
                 }
                 Stmt::Set(target, value) => match target {
                     Expr::Name(name) => {
-                        let binding = Self::local(scope, name)?.clone();
-                        if !binding.flavor.rebinds() || binding.ty.owner() {
+                        let binding = scope
+                            .get(name)
+                            .ok_or_else(|| error(format!("unbound name {name}")))?
+                            .clone();
+                        if binding.flavor.rebinds()
+                            && binding.access == Access::Own
+                            && let Some(schema) = self.declarations.byte_option_schema(binding.ty)
+                        {
+                            if scope
+                                .values()
+                                .any(|other| other.loan_root == Some(binding.index))
+                            {
+                                return Err(error("byte option rebind conflicts with live loan"));
+                            }
+                            let rhs = self
+                                .expression_expected(scope, value, Some(binding.ty))?
+                                .expect(binding.ty, true)?;
+                            result.push(Instruction::Eval(Value::Cli(
+                                CliOp::ByteOptionSet(schema),
+                                vec![Value::Local(binding.index), rhs],
+                            )));
+                            scope.get_mut(name).unwrap().moved = false;
+                            self.uses_nio = true;
+                            self.uses_cli = true;
+                            continue;
+                        }
+                        if binding.ty == Ty::Bytes
+                            && binding.flavor.rebinds()
+                            && binding.access == Access::Own
+                        {
+                            if scope
+                                .values()
+                                .any(|other| other.loan_root == Some(binding.index))
+                            {
+                                return Err(error("byte owner rebind conflicts with live loan"));
+                            }
+                            let rhs = self
+                                .expression_expected(scope, value, Some(Ty::Bytes))?
+                                .expect(Ty::Bytes, true)?;
+                            if self.locals >= MAX_LOCALS {
+                                return Err(error("byte rebind local limit"));
+                            }
+                            let temp = self.locals;
+                            self.locals += 1;
+                            self.local_types.push(Ty::Bytes);
+                            result.push(Instruction::Let(temp, rhs));
+                            if !scope[name].moved {
+                                result.push(Instruction::Eval(Value::Cli(
+                                    CliOp::Bytes(BytesOp::Close, 0),
+                                    vec![Value::Local(binding.index)],
+                                )));
+                            }
+                            result.push(Instruction::Set(binding.index, Value::Local(temp)));
+                            scope.get_mut(name).unwrap().moved = false;
+                            self.uses_nio = true;
+                            self.uses_cli = true;
+                            continue;
+                        }
+                        if binding.moved || !binding.flavor.rebinds() || binding.ty.owner() {
                             return Err(error("set requires a rebindable scalar"));
                         }
                         let value = self.expression(scope, value)?.expect(binding.ty, false)?;
@@ -5244,7 +5426,7 @@ impl Checker<'_> {
                         LoopScratch::Tail
                     } else if self.channel_reads != channel_reads_before
                         && matches!(self.signature.result, Ty::Void | Ty::Int | Ty::Bool)
-                        && Self::can_scope_channel_loop(
+                        && self.can_scope_channel_loop(
                             &before,
                             &body,
                             body_local_start,
@@ -5353,7 +5535,7 @@ impl Checker<'_> {
                     returned = statement_index + 1 == statement_count && !loop_can_exit(&body);
                     let scoped = self.channel_reads != channel_reads_before
                         && matches!(self.signature.result, Ty::Void | Ty::Int | Ty::Bool)
-                        && Self::can_scope_channel_loop(
+                        && self.can_scope_channel_loop(
                             scope,
                             &body,
                             body_local_start,
@@ -5507,6 +5689,17 @@ impl Checker<'_> {
                     let value = self.expression(scope, value)?;
                     if matches!(value.ty, Ty::TryWrite(_)) {
                         return Err(error("discarded immediate write outcome"));
+                    }
+                    if matches!(value.ty, Ty::NioFuture(_)) {
+                        return Err(error("unawaited TCP operation"));
+                    }
+                    if matches!(value.ty, Ty::TaskFuture(_)) {
+                        self.uses_nio = true;
+                        result.push(Instruction::Eval(Value::Cli(
+                            CliOp::TaskDiscard,
+                            vec![value.value],
+                        )));
+                        continue;
                     }
                     if matches!(value.ty, Ty::Future(_)) {
                         result.push(Instruction::Eval(
@@ -5696,6 +5889,7 @@ fn checked(
     let mut uses_http = false;
     let mut uses_cli = false;
     let mut uses_channel_probe = false;
+    let mut uses_nio = false;
     let mut tasks = Vec::new();
     let mut uses_pop = false;
     let mut uses_codepoints = false;
@@ -5714,6 +5908,7 @@ fn checked(
             uses_http: false,
             uses_cli: false,
             uses_channel_probe: false,
+            uses_nio: false,
             tail_initial_reads: 0,
             channel_reads: 0,
             tasks: Vec::new(),
@@ -5800,6 +5995,7 @@ fn checked(
         uses_http |= checker.uses_http;
         uses_cli |= checker.uses_cli;
         uses_channel_probe |= checker.uses_channel_probe;
+        uses_nio |= checker.uses_nio;
         tasks.extend(checker.tasks);
         uses_pop |= checker.uses_pop;
         uses_codepoints |= checker.uses_codepoints;
@@ -5826,6 +6022,7 @@ fn checked(
         uses_http,
         uses_cli,
         uses_channel_probe,
+        uses_nio,
         uses_pop,
         uses_codepoints,
         uses_array_set,
@@ -5852,6 +6049,24 @@ mod library_checks {
       }
     end"#;
 
+    #[test]
+    fn explicit_use_namespace_retains_the_file_namespace() {
+        let canonical = "use namespace nats.core; pub fnc main(): int { return 0; }";
+        let alternate = "namespace nats.core; pub fnc main(): int { return 0; }";
+        for source in [canonical, alternate] {
+            let unit = Parser::new(source).unwrap().unit(false, false).unwrap();
+            assert_eq!(unit.namespace.as_deref(), Some("nats.core"));
+            assert!(check(source, &[]).is_ok());
+        }
+        assert!(check("use module nats; pub fnc main(): int { return 0; }", &[]).is_err());
+        assert!(
+            check(
+                "use namespace nats; namespace other; pub fnc main(): int { return 0; }",
+                &[]
+            )
+            .is_err()
+        );
+    }
     #[test]
     fn check_library_validates_actor_without_fabricating_entry() {
         assert!(check(ACTOR, &[]).is_ok());
@@ -5914,6 +6129,78 @@ mod library_checks {
         assert!(check(&source("take! item", missing), &[]).is_err());
         let duplicated = exhaustive.replace("on Closed(owner)", "on Full(owner)");
         assert!(check(&source("take! item", &duplicated), &[]).is_err());
+    }
+    #[test]
+    fn byte_option_rebind_requires_move_and_independent_slot() {
+        let source = r#"pub susp fnc main(): int {
+          let Option<Bytes> carry = None;
+          set carry <- Some(Bytes.from_list([42]));
+          val held = take! carry;
+          set carry <- None;
+          val original = (take! held).unwrap();
+          if original.byte_at(0) != 42 do return 1; fi
+          original.close();
+          return 0;
+        }"#;
+        assert!(check(source, &[]).is_ok(), "{:?}", check(source, &[]));
+        assert!(
+            check(
+                &source.replace("set carry <- None;", "carry.is_some();"),
+                &[]
+            )
+            .is_err()
+        );
+        assert!(
+            check(
+                &source.replace("let Option<Bytes>", "val Option<Bytes>"),
+                &[]
+            )
+            .is_err()
+        );
+    }
+    #[test]
+    fn byte_owners_and_socket_halves_do_not_alias() {
+        let source = |body: &str| format!(r#"pub susp fnc main(): int {{ {body} return 0; }}"#);
+        assert!(check(&source("val bytes = Bytes.from_list([0, 255]); val copy = bytes.copy(); bytes.close(); copy.close();"), &[]).is_ok());
+        assert!(check(&source("val bytes = Bytes.empty(); val moved = bytes.take(); bytes.size(); moved.close();"), &[]).is_err());
+        assert!(
+            check(
+                &source("val bytes = Bytes.empty(); bytes.close(); bytes.close();"),
+                &[]
+            )
+            .is_err()
+        );
+        let split = r#"val listener = await network.listen_async("127.0.0.1", 0);
+            val socket = await listener.accept_async();
+            val (input, output) = socket.split();"#;
+        let valid = format!(
+            "{split} val read = task<int> {{ await input.close_async(); return 0; }}; await output.close_async(); await read;"
+        );
+        assert!(
+            check(&source(&valid), &[]).is_ok(),
+            "{:?}",
+            check(&source(&valid), &[])
+        );
+        for invalid in [
+            format!("{split} await socket.close_async();"),
+            format!("{split} await input.write_owned_bytes_async(Bytes.empty());"),
+            format!(
+                "{split} val read = task<int> {{ await input.close_async(); return 0; }}; await input.close_async();"
+            ),
+            format!(
+                "{split} val first = task<int> {{ await input.close_async(); return 0; }}; val second = task<int> {{ await input.close_async(); return 0; }};"
+            ),
+            "network.listen_async(\"127.0.0.1\", 0);".into(),
+        ] {
+            assert!(check(&source(&invalid), &[]).is_err(), "{invalid}");
+        }
+        assert!(
+            check(
+                "susp fnc bad(borrow! NioReader input): void { await input.close_async(); }",
+                &[]
+            )
+            .is_err()
+        );
     }
     #[test]
     fn partial_move_does_not_bypass_persistent_projection_loan() {

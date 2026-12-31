@@ -85,6 +85,8 @@ impl Declarations {
                 Ty::Int => (1, 0, vec![], 0),
                 Ty::Bool => (2, 0, vec![], 0),
                 Ty::Text => (3, 0, vec![], 0),
+                Ty::Bytes => (9, 0, vec![], 0),
+                Ty::Channel(id) => (10, 0, vec![d.channel_types.borrow()[id]], 0),
                 Ty::Void => (5, 0, vec![], 0),
                 Ty::Class(id) => {
                     let fields = &d.classes[id].fields;
@@ -590,7 +592,7 @@ impl Checker<'_> {
     }
     pub(super) fn generic_task(
         &mut self,
-        scope: &Scope,
+        scope: &mut Scope,
         ty: &TypeSyntax,
         body: &[Stmt],
     ) -> Result<TypedValue, String> {
@@ -617,14 +619,20 @@ impl Checker<'_> {
             .iter()
             .filter(|(_, binding)| {
                 !binding.moved
-                    && matches!(
+                    && (matches!(
                         binding.ty,
                         Ty::Int | Ty::Bool | Ty::Text | Ty::ActorRef(_) | Ty::Channel(_)
-                    )
+                    ) || (binding.ty.nio_capability()
+                        && binding.access == Access::Own
+                        && binding.loan_root.is_none()))
             })
             .map(|(name, binding)| {
                 let mut binding = binding.clone();
-                binding.flavor = BindingFlavor::Read;
+                binding.flavor = if binding.ty.nio_capability() {
+                    BindingFlavor::MutableValue
+                } else {
+                    BindingFlavor::Read
+                };
                 binding.loan_root = None;
                 (name.clone(), binding)
             })
@@ -641,6 +649,7 @@ impl Checker<'_> {
             uses_http: false,
             uses_cli: true,
             uses_channel_probe: false,
+            uses_nio: false,
             tail_initial_reads: 0,
             channel_reads: 0,
             tasks: Vec::new(),
@@ -687,6 +696,7 @@ impl Checker<'_> {
         let mut actor_mask = 0u64;
         let mut text_mask = 0u64;
         let mut channel_mask = 0u64;
+        let mut nio_masks = [0u64; 3];
         for (bit, (index, ty)) in captures.iter().enumerate() {
             if matches!(ty, Ty::ActorRef(_)) {
                 actor_mask |= 1 << bit;
@@ -695,6 +705,21 @@ impl Checker<'_> {
             } else if matches!(ty, Ty::Channel(_)) {
                 channel_mask |= 1 << bit;
             }
+            if ty.nio_capability() {
+                let direction = match ty {
+                    Ty::NioConnection => 0,
+                    Ty::NioReader => 1,
+                    Ty::NioWriter => 2,
+                    _ => unreachable!(),
+                };
+                nio_masks[direction] |= 1 << bit;
+                let name = scope
+                    .iter()
+                    .find(|(_, b)| b.index == *index)
+                    .map(|(name, _)| name.clone())
+                    .ok_or_else(|| error("NIO task capture owner"))?;
+                self.consume(scope, &name)?;
+            }
             if self.capture_limit.is_some_and(|limit| *index < limit) {
                 self.external_reads.insert(*index);
             }
@@ -702,6 +727,7 @@ impl Checker<'_> {
         self.uses_text |= inner.uses_text;
         self.uses_arrays |= inner.uses_arrays;
         self.uses_channel_probe |= inner.uses_channel_probe;
+        self.uses_nio |= inner.uses_nio;
         self.uses_stdout |= inner.uses_stdout;
         self.uses_process |= inner.uses_process;
         self.uses_cli = true;
@@ -722,7 +748,9 @@ impl Checker<'_> {
             local_types: inner.local_types,
             body: instructions,
         };
-        let v2 = shape.is_none()
+        let v3 = nio_masks != [0; 3];
+        let v2 = v3
+            || shape.is_none()
             || channel_mask != 0
             || self
                 .declarations
@@ -739,7 +767,17 @@ impl Checker<'_> {
         };
         Ok(TypedValue::owned(
             Ty::TaskFuture(payload),
-            if v2 {
+            if v3 {
+                Value::TaskSpawnV3(
+                    index,
+                    layout,
+                    actor_mask,
+                    text_mask,
+                    channel_mask,
+                    nio_masks,
+                    indexes.into_iter().map(Value::Local).collect(),
+                )
+            } else if v2 {
                 Value::TaskSpawnV2(
                     index,
                     layout,

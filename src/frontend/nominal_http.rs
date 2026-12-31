@@ -471,6 +471,9 @@ impl Checker<'_> {
         } else {
             self.expression(scope, expression)?
         };
+        if matches!(value.ty, Ty::NioFuture(_)) {
+            return self.nio_await(value);
+        }
         if matches!(
             value.ty,
             Ty::SpawnFuture(_)
