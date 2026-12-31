@@ -684,6 +684,7 @@ impl Checker<'_> {
             routine: false,
             suspends: true,
             actor: None,
+            implicit_receiver: false,
             params: vec![],
             result,
             named_lifetime: None,
@@ -751,6 +752,7 @@ impl Checker<'_> {
             temporary_exclusive: HashSet::new(),
             suspension_count: 0,
             audit: None,
+            receiver_effects: None,
         };
         let (mut instructions, returned) = inner.statements(&mut task_scope, body)?;
         if !returned {
