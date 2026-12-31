@@ -994,13 +994,40 @@ impl Lower<'_, '_> {
                         value
                     }
                     Binary::BitAnd => self.builder.ins().band(lhs, rhs),
-                    Binary::LogicalShiftRight => {
+                    Binary::BitXor => self.builder.ins().bxor(lhs, rhs),
+                    Binary::Rem | Binary::Mod => {
+                        one_guard(self.builder, rhs, self.fail);
+                        // MIN rem -1 is 0, but a native remainder may trap on
+                        // it. Every value rem 1 is 0 too, so divide by 1.
+                        let negative_one = self.builder.ins().icmp_imm_s(IntCC::Equal, rhs, -1);
+                        let one = constant(self.builder, 1);
+                        let divisor = self.builder.ins().select(negative_one, one, rhs);
+                        let rest = self.builder.ins().srem(lhs, divisor);
+                        if *op == Binary::Rem {
+                            rest
+                        } else {
+                            let size = self.builder.ins().iabs(rhs);
+                            let raised = self.builder.ins().iadd(rest, size);
+                            let negative =
+                                self.builder
+                                    .ins()
+                                    .icmp_imm_s(IntCC::SignedLessThan, rest, 0);
+                            self.builder.ins().select(negative, raised, rest)
+                        }
+                    }
+                    Binary::ShiftLeft
+                    | Binary::LogicalShiftRight
+                    | Binary::ArithmeticShiftRight => {
                         let valid =
                             self.builder
                                 .ins()
                                 .icmp_imm_s(IntCC::UnsignedLessThanOrEqual, rhs, 63);
                         guard(self.builder, valid, self.fail);
-                        self.builder.ins().ushr(lhs, rhs)
+                        match op {
+                            Binary::ShiftLeft => self.builder.ins().ishl(lhs, rhs),
+                            Binary::LogicalShiftRight => self.builder.ins().ushr(lhs, rhs),
+                            _ => self.builder.ins().sshr(lhs, rhs),
+                        }
                     }
                     Binary::Div => {
                         one_guard(self.builder, rhs, self.fail);
