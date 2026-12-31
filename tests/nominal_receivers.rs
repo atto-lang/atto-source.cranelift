@@ -215,6 +215,30 @@ fn a_receiver_is_written_once() {
 }
 
 #[test]
+fn a_receiver_is_written_once() {
+    for lists in [
+        "(mut self)(mut self)",
+        "(self)(self)",
+        "(self)(mut self)",
+        "(mut this)(mut self)",
+        "(mut self)(mut this)",
+        "(mut self)(mut self)(int by)",
+        "(mut self)(mut self, int by)",
+        "(mut self, mut self)",
+        "(mut self, mut self, int by)",
+    ] {
+        assert!(
+            compile(&format!(
+                "define class Counter as pub bump{lists}: void {{ return; }} end
+                 pub fnc main(): int {{ return 0; }}"
+            ))
+            .is_err(),
+            "{lists}"
+        );
+    }
+}
+
+#[test]
 fn the_receiver_itself_cannot_be_assigned() {
     rejected(
         &counter("pub bump(int by): void { set self <- new Counter(); return; }"),
