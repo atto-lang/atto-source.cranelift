@@ -637,7 +637,9 @@ impl Parser {
     }
     fn parse(mut self) -> R<Program> {
         self.eat("pub");
-        self.need("suspends")?;
+        if !self.eat("async") {
+            self.need("suspends")?;
+        }
         self.need("fnc")?;
         self.need("main")?;
         self.need("(")?;

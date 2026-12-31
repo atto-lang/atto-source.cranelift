@@ -419,6 +419,14 @@ impl Parser {
             false
         }
     }
+    /// `susp`, `suspends`, or `async` directly before `fnc`: one effect.
+    fn eat_suspends(&mut self) -> bool {
+        self.eat("susp")
+            || self.eat("suspends")
+            || self.peek() == "async"
+                && self.tokens.get(self.at + 1).is_some_and(|t| t == "fnc")
+                && self.eat("async")
+    }
     fn need(&mut self, token: &str) -> Result<(), String> {
         if self.eat(token) {
             Ok(())
@@ -1656,7 +1664,7 @@ impl Parser {
                     body,
                 });
             } else {
-                let suspends = self.eat("susp") || self.eat("suspends");
+                let suspends = self.eat_suspends();
                 let static_method = self.eat("static");
                 if static_method {
                     self.need("fnc")?;
@@ -1807,7 +1815,7 @@ impl Parser {
                 continue;
             }
             let private = self.eat("private");
-            let suspends = self.eat("susp") || self.eat("suspends");
+            let suspends = self.eat_suspends();
             let hook = match self.peek() {
                 hook @ ("receive" | "init" | "on_start" | "tear_down") => hook.to_owned(),
                 _ => String::new(),
@@ -2010,7 +2018,7 @@ impl Parser {
             } else if self.eat("class") {
                 classes.push(self.class(public)?);
             } else {
-                let suspends = self.eat("susp");
+                let suspends = self.eat_suspends();
                 let routine = !self.eat("fnc");
                 if routine {
                     self.need("routine")?;

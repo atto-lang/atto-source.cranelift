@@ -3531,18 +3531,22 @@ impl<'a> Parser<'a> {
         // Stage-0 only compiles synchronous scalar main. These precise
         // modifier checks reject unsupported concurrency before native JIT
         // emission; an arbitrary parser error must not prove effect parity.
-        if self.take(Token::Word("async"))? {
-            return Err("E_CALLABLE_MODIFIERS: async fnc removed; use suspends".into());
+        // `async fnc` is another spelling of `suspends fnc`. `async gen*` is an
+        // iterator marker, so it never takes this path.
+        if self.current == Token::Word("async")
+            && !(self.next_significant_word_is("fnc") || self.next_significant_word_is("critical"))
+        {
+            return Err("E_CALLABLE_MODIFIERS: async applies to fnc and gen* only".into());
         }
         if self.take(Token::Word("critical"))? {
-            if self.current == Token::Word("suspends") {
+            if matches!(self.current, Token::Word("suspends" | "async")) {
                 return Err("E_CALLABLE_MODIFIERS: critical suspends fnc is forbidden".into());
             }
             return Err(
                 "E_CRITICAL_UNSUPPORTED: stage-0 lacks owned critical guard lowering".into(),
             );
         }
-        if self.take(Token::Word("suspends"))? {
+        if self.take(Token::Word("suspends"))? || self.take(Token::Word("async"))? {
             if self.current == Token::Word("critical") {
                 return Err("E_CALLABLE_MODIFIERS: suspends critical fnc is forbidden".into());
             }
@@ -7282,7 +7286,7 @@ end"#;
     #[test]
     fn critical_suspend_modifiers_fail_closed_with_owned_diagnostics() {
         for (source, expected) in [
-            ("async fnc main():int{return 1;}", "E_CALLABLE_MODIFIERS"),
+            ("async fnc main():int{return 1;}", "E_SUSPENDS_UNSUPPORTED"),
             (
                 "critical suspends fnc main():int{return 1;}",
                 "E_CALLABLE_MODIFIERS",
@@ -7357,7 +7361,7 @@ end"#;
     #[test]
     fn critical_suspends_v1_fails_closed_without_runtime_lowering() {
         for (source, expected) in [
-            ("async fnc main():int{return 1;}", "E_CALLABLE_MODIFIERS"),
+            ("async fnc main():int{return 1;}", "E_SUSPENDS_UNSUPPORTED"),
             (
                 "suspends fnc main():int{return 1;}",
                 "E_SUSPENDS_UNSUPPORTED",

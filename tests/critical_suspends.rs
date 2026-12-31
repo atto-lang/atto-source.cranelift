@@ -21,7 +21,7 @@ fn cli(source: &str, mode: &str) -> std::process::Output {
 #[test]
 fn modifier_rejections_have_specific_diagnostics_and_no_ir_or_guest_output() {
     for (source, diagnostic) in [
-        ("async fnc main():int{return 42;}", "E_CALLABLE_MODIFIERS"),
+        ("async fnc main():int{return 42;}", "E_SUSPENDS_UNSUPPORTED"),
         (
             "critical suspends fnc main():int{return 42;}",
             "E_CALLABLE_MODIFIERS",
@@ -78,7 +78,7 @@ fn comments_cannot_inject_rejected_modifiers_and_scalar_guest_still_executes() {
 
 #[test]
 fn every_suspension_alias_fails_closed_without_continuation_lowering() {
-    for spelling in ["suspends", "susp", "⧖", "∂"] {
+    for spelling in ["suspends", "susp", "⧖", "∂", "async"] {
         for (source, diagnostic) in [
             (
                 format!("define pub {spelling} fnc main():int{{return 42;}}"),
