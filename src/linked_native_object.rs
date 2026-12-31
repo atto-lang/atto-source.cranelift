@@ -2,17 +2,33 @@
 //! No JIT allocation, cache activation, external linker or source fallback.
 use super::*;
 use cranelift_codegen::settings::{self, Configurable};
-use cranelift_module::{Linkage, default_libcall_names};
+use cranelift_module::{DataDescription, Linkage, default_libcall_names};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 
 pub(crate) fn emit_closed_object(program: &[ScalarFn]) -> Result<Vec<u8>, String> {
     emit_closed_object_with_arity(program, crate::functional_pipelines::LINKED_MAX_ARITY)
 }
 
+/// Exported counter block: one zeroed native-endian i64 per site, in map order.
+pub(crate) const COVERAGE_COUNTERS: &str = "atto_cov_counters_v1";
+
+/// The ordinary closed object plus a counter block that every probe updates.
+#[allow(dead_code)] // used by the CLI, not the library build
+pub(crate) fn emit_coverage_object(program: &[ScalarFn], sites: usize) -> Result<Vec<u8>, String> {
+    if sites == 0 {
+        return Err("E_COVERAGE_UNSUPPORTED: the program has no coverage sites".into());
+    }
+    emit_object(program, crate::functional_pipelines::LINKED_MAX_ARITY, sites)
+}
+
 pub(super) fn emit_closed_object_with_arity(
     program: &[ScalarFn],
     cap: usize,
 ) -> Result<Vec<u8>, String> {
+    emit_object(program, cap, 0)
+}
+
+fn emit_object(program: &[ScalarFn], cap: usize, sites: usize) -> Result<Vec<u8>, String> {
     // Complete graph, return type, dependency and expression validation
     // precedes target setup and emission, including unreachable helpers.
     // The fixed native object ABI has four i64 argument slots. The JIT
@@ -60,8 +76,24 @@ pub(super) fn emit_closed_object_with_arity(
         ids.insert(function.name.clone(), id);
         signatures.insert(function.name.clone(), sig);
     }
+    let counters = if sites == 0 {
+        None
+    } else {
+        let data = module
+            .declare_data(COVERAGE_COUNTERS, Linkage::Export, true, false)
+            .map_err(|e| format!("E_LINK_AOT_DECLARE {e}"))?;
+        let mut zeroed = DataDescription::new();
+        zeroed.define_zeroinit(sites * 8);
+        zeroed.set_align(8);
+        module
+            .define_data(data, &zeroed)
+            .map_err(|e| format!("E_LINK_AOT_DEFINE {e}"))?;
+        Some(data)
+    };
     for function in program {
-        let mut ctx = prepare_function(&mut module, program, function, &ids, &signatures, None)?;
+        let mut ctx = prepare_function_with_counters(
+            &mut module, program, function, &ids, &signatures, None, counters,
+        )?;
         module
             .define_function(ids[&function.name], &mut ctx)
             .map_err(|e| format!("E_LINK_AOT_DEFINE {e}"))?;

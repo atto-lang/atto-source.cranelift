@@ -1,6 +1,6 @@
 // Host-side candidate evidence only. A trusted runner must genuinely compile
 // and execute the guest. Independent compiler/job/artifact provenance required.
-// Linux; launch this Node process from a trusted clean parent.
+// Needs O_NOFOLLOW (Linux, macOS); launch this Node process from a trusted clean parent.
 import {openSync,closeSync,fstatSync,lstatSync,readSync,constants} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
@@ -50,7 +50,7 @@ function bounded(p,limit,collect,exec=false){
 function text(b){return new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(b);}
 function run(){
   const [runner,pin,...extra]=process.argv.slice(2);
-  require(process.platform==='linux'&&constants.O_NOFOLLOW&&constants.O_NONBLOCK,'Linux no-follow support required');
+  require(constants.O_NOFOLLOW&&constants.O_NONBLOCK,'no-follow open support required');
   require(extra.length===0&&runner&&/^[0-9a-f]{64}$/.test(pin??''),'absolute trusted runner and SHA256 required');
   const checkRunner=()=>{const b=bounded(runner,512*1024*1024,false,true);require(b.hash===pin,'runner digest mismatch');return b.stamp;};
   const identity=checkRunner();

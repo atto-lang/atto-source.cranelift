@@ -12,7 +12,7 @@ include!("linked_native_jit.rs");
 
 #[path = "linked_native_object.rs"]
 mod closed_object;
-pub(crate) use closed_object::emit_closed_object;
+pub(crate) use closed_object::{emit_closed_object, emit_coverage_object};
 #[path = "linked_native_text_object.rs"]
 mod hosted_text_object;
 pub(crate) use hosted_text_object::emit_hosted_text_object;

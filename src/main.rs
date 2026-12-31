@@ -9,6 +9,7 @@ mod backend;
 mod callable_metadata_plan_v1;
 mod closed_metadata_scalar_v1;
 mod counted_static_ready;
+mod coverage_v1;
 pub mod critical_gate;
 mod frontend;
 mod guarded_i32;
@@ -117,6 +118,31 @@ fn open_source_file(path: &std::path::Path) -> Result<std::fs::File, String> {
         return Err("source must be a regular file".into());
     }
     Ok(file)
+}
+
+fn has_pure_lane_syntax(source: &str) -> bool {
+    source.contains("|>") || source.contains("<|") || source.contains(": int ->")
+}
+
+// Which completely parsed .atto sources use the linked scalar graph rather
+// than the legacy single-function lane. Coverage applies the same choice.
+fn selects_linked_lane(
+    source: &str,
+    functions: &[functional_pipelines::Fn],
+    source_tuple_or_named: bool,
+) -> bool {
+    (source_tuple_or_named && functional_pipelines::requires_tuple_lowering(functions))
+        || (!has_pure_lane_syntax(source)
+            && (functions.len() > 1
+                || functional_pipelines::requires_named_boolean_lowering(functions)
+                // Keep the ordinary standalone scalar ABI and depth contract.
+                // The alternate typed lane is needed only for forms outside
+                // that grammar, not for a standalone depth-budget denial.
+                || (functions.first().is_some_and(|f| f.params.is_empty())
+                    && functional_pipelines::requires_named_integer_intrinsic_lowering(functions)
+                    && frontend::parse(source)
+                        .is_err_and(|error| error != "expression depth budget exceeded"))
+                || functional_pipelines::requires_closed_conditional_lowering(functions)))
 }
 
 // Only trusted native scalar programs enter this ABI. Imported modules and
@@ -243,6 +269,51 @@ fn run() -> Result<(), String> {
         writeln!(out, "atto-compiler-facts-v1\nbackend=cranelift\nversion={}\ncompiler_host_arch={}\ncompiler_host_os={}\noutput_family=scalar-jit-and-object-subset\nsource_commit=unverified\nartifact_sha256=unverified\nruntime_abi=unverified\nmemory_abi=unverified\nmemory_enforcement=unverified\nguest_aot=unverified\nguest_zero_gc=unverified\ncompiler_execution=not-authorized",
             env!("CARGO_PKG_VERSION"), std::env::consts::ARCH, std::env::consts::OS).and_then(|_| out.flush()).map_err(|e| e.to_string())?;
         return Ok(());
+    }
+    if mode == "--instrument-capabilities" {
+        if argv.next().is_some() {
+            return Err("--instrument-capabilities must be used alone".into());
+        }
+        return std::io::stdout()
+            .lock()
+            .write_all(coverage_v1::capabilities().as_bytes())
+            .map_err(|e| e.to_string());
+    }
+    if mode == "emit-coverage-object-v1" {
+        let usage = "emit-coverage-object-v1 <source.atto> <logical-unit> <new-map.json>";
+        let path = std::path::PathBuf::from(argv.next().ok_or(usage)?);
+        let unit = argv.next().ok_or(usage)?.into_string().map_err(|_| usage)?;
+        let map_path = std::path::PathBuf::from(argv.next().ok_or(usage)?);
+        if argv.next().is_some() || path.extension().is_none_or(|ext| ext != "atto") {
+            return Err(usage.into());
+        }
+        let mut source = String::new();
+        open_source_file(&path)?
+            .take(65537)
+            .read_to_string(&mut source)
+            .map_err(|e| e.to_string())?;
+        if source.len() > 65536 {
+            return Err("source exceeds 64 KiB limit".into());
+        }
+        if module_link::source_with_import_header(&source)?.is_some() {
+            return Err("E_COVERAGE_UNSUPPORTED: imported modules are not instrumented".into());
+        }
+        let (object, map) = coverage_v1::emit(&source, &unit, |functions, named| {
+            if selects_linked_lane(&source, functions, named) {
+                return Ok(());
+            }
+            match frontend::parse(&source) {
+                Err(_) if has_pure_lane_syntax(&source) => {
+                    functional_pipelines::parse(&source).map(drop)
+                }
+                parsed => parsed.map(drop),
+            }
+        })?;
+        // Never overwrite: a map belongs to exactly one object.
+        std::fs::File::create_new(&map_path)
+            .and_then(|mut file| file.write_all(map.as_bytes()))
+            .map_err(|e| format!("{}: {e}", map_path.display()))?;
+        return std::io::stdout().lock().write_all(&object).map_err(|e| e.to_string());
     }
     // Host-only declaration facts use the same bounded file admission as the
     // ordinary compiler, without creating executable code.
@@ -856,22 +927,7 @@ fn run() -> Result<(), String> {
                     standalone_budget_error = Some(reason.clone());
                 }
             })
-        && ((source_tuple_or_named && functional_pipelines::requires_tuple_lowering(&functions))
-            || (!source.contains("|>")
-                && !source.contains("<|")
-                && !source.contains(": int ->")
-                && (functions.len() > 1
-                    || functional_pipelines::requires_named_boolean_lowering(&functions)
-                    // Keep the ordinary standalone scalar ABI and depth contract.
-                    // The alternate typed lane is needed only for forms outside
-                    // that grammar, not for a standalone depth-budget denial.
-                    || (functions.first().is_some_and(|f| f.params.is_empty())
-                        && functional_pipelines::requires_named_integer_intrinsic_lowering(
-                            &functions,
-                        )
-                        && frontend::parse(source)
-                            .is_err_and(|error| error != "expression depth budget exceeded"))
-                    || functional_pipelines::requires_closed_conditional_lowering(&functions))))
+        && selects_linked_lane(source, &functions, source_tuple_or_named)
     {
         // Closed standalone graphs may use the same fully validated object
         // emitter as conditional-return graphs.
@@ -916,9 +972,7 @@ fn run() -> Result<(), String> {
         match frontend::parse(source) {
             Ok(program) => program,
             Err(original)
-                if source.contains("|>")
-                    || source.contains("<|")
-                    || source.contains(": int ->") =>
+                if has_pure_lane_syntax(source) =>
             {
                 // The independent pure parser must share the outer admission gates.
                 frontend::validate_source_envelope(source)?;

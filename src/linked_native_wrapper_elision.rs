@@ -18,7 +18,7 @@ fn rewrite(expr: &mut Raw, targets: &HashMap<String, String>, count: &mut usize)
                 *count += 1;
             }
         }
-        Raw::Not(a) | Raw::NamedActual(_, a) | Raw::Typed(_, a) => rewrite(a, targets, count),
+        Raw::Not(a) | Raw::NamedActual(_, a) | Raw::Typed(_, a) | Raw::Cover(_, a) => rewrite(a, targets, count),
         Raw::Eq(a, b)
         | Raw::Ne(a, b)
         | Raw::BitAnd(a, b)

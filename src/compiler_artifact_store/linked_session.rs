@@ -85,6 +85,11 @@ fn raw(out: &mut Vec<u8>, e: &Raw) {
             out.push(2);
             raw(out, v);
         }
+        Raw::Cover(site, v) => {
+            out.push(29);
+            out.extend_from_slice(&site.to_be_bytes());
+            raw(out, v);
+        }
         Raw::Eq(a, b) => binary(out, 3, a, b),
         Raw::Ne(a, b) => binary(out, 4, a, b),
         Raw::BitAnd(a, b) => binary(out, 5, a, b),
@@ -450,9 +455,11 @@ mod tests {
             Raw::Typed(ScalarType::Int, Box::new(t("ab"))),
             replace("a", "b"),
             replace("b", "a"),
+            Raw::Cover(0, Box::new(t("ab"))),
+            Raw::Cover(1, Box::new(t("ab"))),
         ];
         let encoded: std::collections::BTreeSet<_> = cases.into_iter().map(encode_raw).collect();
-        assert_eq!(encoded.len(), 7);
+        assert_eq!(encoded.len(), 9);
     }
     const SCOPE: &str = "workspace:linked";
     const MASTER: [u8; 32] = [7; 32];

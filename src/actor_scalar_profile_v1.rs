@@ -19,9 +19,14 @@
 //!
 //! Each right-hand side is rewritten (`self.f` -> parameter `f`,
 //! `mail.value` -> parameter `value`) into an ordinary scalar function
-//! `fnc main(<fields>, value:int):int { return <expr>; }` and compiled by the
-//! existing frontend and Cranelift JIT, so the scalar profile alone decides
-//! which expressions are legal. No new code generation.
+//! `fnc main(<fields>, value:int):int { return <expr>; }` for the existing
+//! frontend, so the scalar profile alone decides which expressions are legal.
+//!
+//! [`emit_image`] compiles an actor ahead of time to position-independent
+//! objects and a manifest. The program links them, or loads them as a module
+//! linked beforehand (atto-spec ch. 24, governed precompiled modules), and
+//! [`ActorGenerationV1::from_image`] runs them without any compiler. The JIT
+//! path exists only to cross-check that code.
 //!
 //! Hot upgrade replaces the generation between two dispatches; identities and
 //! the derived migration rule are those of LLVM AttoActorCodeImageV1.hpp and
@@ -29,6 +34,7 @@
 //! initializers, refuse removal, rename and retype). Status codes are the
 //! shared AttoActorHeapUpgradeStatus 0..6.
 
+use std::any::Any;
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -50,9 +56,22 @@ struct FieldDecl {
     constant_init: Option<i64>,
 }
 
+/// Native code for one handler. All share the scalar entry ABI.
+enum Handler {
+    /// Cranelift JIT. For experiments only: a deployment must not need a JIT.
+    Jit(Box<Compiled>),
+    /// Code compiled ahead of time, from an image the caller keeps mapped.
+    Linked {
+        entry: ScalarEntry,
+        _image: Rc<dyn Any>,
+    },
+}
+
+type ScalarEntry = unsafe extern "C" fn(i64, i64, i64, i64, *mut i64) -> i32;
+
 struct Assignment {
     field: usize,
-    handler: Compiled,
+    handler: Handler,
 }
 
 /// One compiled generation of a scalar actor type.
@@ -61,13 +80,15 @@ pub struct ActorGenerationV1 {
     fields: Vec<FieldDecl>,
     start: Vec<Assignment>,
     receive: Vec<Assignment>,
-    send: Option<Compiled>,
+    send: Option<Handler>,
     image_id: String,
 }
 
 impl ActorGenerationV1 {
-    /// Parse and compile one actor source in the restricted profile.
-    pub fn compile(source: &str) -> Result<Rc<Self>, String> {
+    /// Parse and compile one actor source with the in-process JIT. For
+    /// experiments and differential tests: deployments use [`emit_image`] and
+    /// [`ActorGenerationV1::from_image`], which need no compiler at run time.
+    pub fn compile_jit(source: &str) -> Result<Rc<Self>, String> {
         let decl = parse_actor(source)?;
         let params: Vec<String> = decl.fields.iter().map(|f| f.name.clone()).collect();
         let compile_all = |list: Vec<(usize, Vec<Tok>)>| -> Result<Vec<Assignment>, String> {
@@ -75,7 +96,7 @@ impl ActorGenerationV1 {
                 .map(|(field, expr)| {
                     Ok(Assignment {
                         field,
-                        handler: compile_handler(&params, &expr)?,
+                        handler: jit_handler(&params, &expr)?,
                     })
                 })
                 .collect()
@@ -84,10 +105,7 @@ impl ActorGenerationV1 {
             image_id: crate::sha256::hex_digest(source.as_bytes()),
             start: compile_all(decl.start)?,
             receive: compile_all(decl.receive)?,
-            send: decl
-                .send
-                .map(|e| compile_handler(&params, &e))
-                .transpose()?,
+            send: decl.send.map(|e| jit_handler(&params, &e)).transpose()?,
             actor_type: decl.actor_type,
             fields: decl.fields,
         }))
@@ -157,6 +175,270 @@ pub fn fnv1a64(canonical: &str) -> u64 {
         h = h.wrapping_mul(0x0000_0100_0000_01b3);
     }
     h
+}
+
+const IMAGE_FORMAT: &str = "atto.cranelift.actor.image.v1";
+
+/// One actor version compiled ahead of time: relocatable objects to link into
+/// the program or a shared module, and the manifest that describes them.
+pub struct ActorImageV1 {
+    pub manifest: String,
+    pub objects: Vec<Vec<u8>>,
+}
+
+fn target() -> String {
+    format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS)
+}
+
+fn handler_symbol(image_id: &str, index: usize) -> String {
+    format!("atto_actor_{image_id}_h{index}")
+}
+
+/// Compile one actor source to position-independent objects. No JIT is used.
+pub fn emit_image(source: &str) -> Result<ActorImageV1, String> {
+    emit_declaration(source, parse_actor(source)?)
+}
+
+/// [`emit_image`], but only if a live actor of an older version can be upgraded
+/// to this one (atto-cbc21 HU02, HU03). `older_manifest` is the manifest of the
+/// deployed image. A refusal gives every reason and compiles nothing. It
+/// applies the rule [`ScalarActorV1::upgrade`] applies, which still runs then.
+///
+/// Rebuilding the deployed version itself is accepted, so a repeated build does
+/// not fail. The live upgrade refuses that image, because it is installed.
+pub fn emit_upgrade_image(source: &str, older_manifest: &str) -> Result<ActorImageV1, String> {
+    let decl = parse_actor(source)?;
+    let older = parse_manifest(older_manifest)
+        .map_err(|why| format!("E_UPGRADE_MANIFEST_INVALID: {why}"))?;
+    let name = &older.actor_type;
+    if decl.actor_type != *name {
+        return Err(format!(
+            "E_UPGRADE_ACTOR_REMOVED: actor {name}: not defined by this version"
+        ));
+    }
+    // Message protocol and supervisor contract follow from the actor type here.
+    if let Err(refusals) = plan_migration(&older.fields, &decl.fields) {
+        let reasons: Vec<String> = refusals
+            .iter()
+            .map(|refusal| match refusal {
+                Refusal::Removed(field) => format!(
+                    "E_UPGRADE_MIGRATE_MISSING: actor {name}: field '{field}' was removed or renamed, which needs an explicit migrator"
+                ),
+                Refusal::Unsourced(field) => format!(
+                    "E_UPGRADE_FIELD_UNSOURCED: actor {name}: new field '{field}' has no literal initializer to start from"
+                ),
+            })
+            .collect();
+        return Err(reasons.join("\n"));
+    }
+    emit_declaration(source, decl)
+}
+
+fn emit_declaration(source: &str, decl: ActorDecl) -> Result<ActorImageV1, String> {
+    let image_id = crate::sha256::hex_digest(source.as_bytes());
+    let params: Vec<String> = decl.fields.iter().map(|f| f.name.clone()).collect();
+    let mut manifest = format!(
+        "{IMAGE_FORMAT}\ntarget\t{}\nimage\t{image_id}\nactor\t{}\n",
+        target(),
+        decl.actor_type
+    );
+    for f in &decl.fields {
+        let init = f.constant_init.map_or("-".to_owned(), |v| v.to_string());
+        manifest.push_str(&format!(
+            "field\t{}\t{}\t{init}\n",
+            f.name,
+            if f.mutable { "mut" } else { "let" }
+        ));
+    }
+    let handlers = decl
+        .start
+        .iter()
+        .map(|(field, expr)| ("start", field.to_string(), expr))
+        .chain(
+            decl.receive
+                .iter()
+                .map(|(field, expr)| ("receive", field.to_string(), expr)),
+        )
+        .chain(decl.send.iter().map(|expr| ("send", "-".to_owned(), expr)));
+    let mut objects = Vec::new();
+    for (index, (role, field, expr)) in handlers.enumerate() {
+        let symbol = handler_symbol(&image_id, index);
+        let object = backend::emit_qualified_provider(&handler_program(&params, expr)?, &symbol)?;
+        manifest.push_str(&format!(
+            "handler\t{role}\t{field}\t{}\n",
+            crate::sha256::hex_digest(&object)
+        ));
+        objects.push(object);
+    }
+    manifest.push_str("end\n");
+    Ok(ActorImageV1 { manifest, objects })
+}
+
+impl ActorGenerationV1 {
+    /// Build a generation from code that is already compiled and linked, either
+    /// into this program or into a loaded module. Nothing is compiled here.
+    /// `lookup` resolves a symbol; `image` keeps the code mapped for as long as
+    /// any generation, and so any actor, still uses it.
+    ///
+    /// # Safety
+    /// The manifest and code must come from the same [`emit_image`] call by a
+    /// trusted compiler, and every address `lookup` returns must stay valid
+    /// while `image` is alive. The manifest is checked for consistency and
+    /// target, but it is not a signature: authenticate the image first.
+    pub unsafe fn from_image(
+        manifest: &str,
+        lookup: &dyn Fn(&str) -> Option<*const ()>,
+        image: Rc<dyn Any>,
+    ) -> Result<Rc<Self>, String> {
+        let ManifestV1 {
+            actor_type,
+            fields,
+            image_id,
+            handlers,
+        } = parse_manifest(manifest)?;
+        let mut generation = ActorGenerationV1 {
+            actor_type,
+            fields,
+            start: Vec::new(),
+            receive: Vec::new(),
+            send: None,
+            image_id,
+        };
+        for (index, role) in handlers.into_iter().enumerate() {
+            let symbol = handler_symbol(&generation.image_id, index);
+            let address = lookup(&symbol)
+                .filter(|p| !p.is_null())
+                .ok_or_else(|| bad_manifest(&format!("missing symbol {symbol}")))?;
+            let handler = Handler::Linked {
+                // SAFETY: the caller guarantees this is `emit_image` code.
+                entry: unsafe { std::mem::transmute::<*const (), ScalarEntry>(address) },
+                _image: Rc::clone(&image),
+            };
+            match role {
+                Role::Start(field) => generation.start.push(Assignment { field, handler }),
+                Role::Receive(field) => generation.receive.push(Assignment { field, handler }),
+                Role::Send => generation.send = Some(handler),
+            }
+        }
+        Ok(Rc::new(generation))
+    }
+}
+
+/// What a handler's result is for.
+enum Role {
+    Start(usize),
+    Receive(usize),
+    Send,
+}
+
+/// A checked image manifest, before any code is resolved.
+struct ManifestV1 {
+    actor_type: String,
+    fields: Vec<FieldDecl>,
+    image_id: String,
+    handlers: Vec<Role>,
+}
+
+fn bad_manifest(why: &str) -> String {
+    deny(&format!("actor image manifest: {why}"))
+}
+
+fn parse_manifest(manifest: &str) -> Result<ManifestV1, String> {
+    let bad = bad_manifest;
+    let body = manifest
+        .strip_suffix("end\n")
+        .ok_or_else(|| bad("truncated"))?;
+    let mut lines = body.lines();
+    let mut header = |key: &str| {
+        lines
+            .next()
+            .and_then(|l| l.strip_prefix(key))
+            .map(str::to_owned)
+            .ok_or_else(|| bad(&format!("expected `{}`", key.trim_end())))
+    };
+    if !header(IMAGE_FORMAT)?.is_empty() {
+        return Err(bad("unknown format"));
+    }
+    let built_for = header("target\t")?;
+    if built_for != target() {
+        return Err(bad(&format!(
+            "the image was built for {built_for}, this compiler builds for {}",
+            target()
+        )));
+    }
+    let image_id = header("image\t")?;
+    let hex = |s: &str| s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    if !hex(&image_id) {
+        return Err(bad("malformed image id"));
+    }
+    let actor_type = header("actor\t")?;
+    let ident = |s: &str| {
+        !is_keyword(s)
+            && s.bytes()
+                .next()
+                .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+            && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    };
+    if !ident(&actor_type) {
+        return Err(bad("malformed actor type"));
+    }
+    let mut fields: Vec<FieldDecl> = Vec::new();
+    let mut handlers = Vec::new();
+    for line in lines {
+        let columns: Vec<&str> = line.split('\t').collect();
+        match columns[..] {
+            ["field", name, mutability, init] if handlers.is_empty() => {
+                if !ident(name) || fields.iter().any(|f| f.name == name) {
+                    return Err(bad("malformed or repeated field"));
+                }
+                fields.push(FieldDecl {
+                    name: name.to_owned(),
+                    mutable: match mutability {
+                        "mut" => true,
+                        "let" => false,
+                        _ => return Err(bad("unknown mutability")),
+                    },
+                    constant_init: match init {
+                        "-" => None,
+                        v => Some(v.parse().map_err(|_| bad("malformed initializer"))?),
+                    },
+                });
+            }
+            ["handler", role, field, digest] if hex(digest) => {
+                let index = || {
+                    field
+                        .parse::<usize>()
+                        .ok()
+                        .filter(|i| *i < fields.len())
+                        .ok_or_else(|| bad("handler names an unknown field"))
+                };
+                handlers.push(match (role, handlers.last()) {
+                    ("start", None | Some(Role::Start(_))) => Role::Start(index()?),
+                    ("receive", None | Some(Role::Start(_) | Role::Receive(_))) => {
+                        let field = index()?;
+                        if !fields[field].mutable {
+                            return Err(bad("receive assigns a val field"));
+                        }
+                        Role::Receive(field)
+                    }
+                    ("send", None | Some(Role::Start(_) | Role::Receive(_))) if field == "-" => {
+                        Role::Send
+                    }
+                    _ => return Err(bad("handler out of order")),
+                });
+            }
+            _ => return Err(bad("unknown line")),
+        }
+    }
+    if fields.is_empty() || fields.len() > MAX_FIELDS {
+        return Err(bad("an actor needs 1..=3 fields"));
+    }
+    Ok(ManifestV1 {
+        actor_type,
+        fields,
+        image_id,
+        handlers,
+    })
 }
 
 /// Result of a committed upgrade.
@@ -314,7 +596,8 @@ impl ScalarActorV1 {
         let migrated = candidate.state_canonical() != current.state_canonical();
         // Plan first, so rule refusals happen while the arena is untouched.
         let plan = if migrated {
-            plan_migration(&current.fields, &candidate.fields)?
+            plan_migration(&current.fields, &candidate.fields)
+                .map_err(|refusals| (UpgradeStatus::Shape, refusals[0].to_string()))?
         } else {
             Vec::new()
         };
@@ -380,44 +663,74 @@ enum Step {
     Initialize(i64),
 }
 
-/// Derived migration: carry same name (all fields are int), initialize a new
-/// field from its constant initializer, refuse an implicit removal. Removal is
-/// reported before a missing initializer, so a rename names its removed field.
-fn plan_migration(
-    old: &[FieldDecl],
-    new: &[FieldDecl],
-) -> Result<Vec<Step>, (UpgradeStatus, String)> {
-    for o in old {
-        if !new.iter().any(|n| n.name == o.name) {
-            return Err((
-                UpgradeStatus::Shape,
-                format!("removed field {} needs an explicit drop", o.name),
-            ));
+/// Why one field cannot take part in a derived migration.
+enum Refusal {
+    Removed(String),
+    Unsourced(String),
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Refusal::Removed(name) => write!(f, "removed field {name} needs an explicit drop"),
+            Refusal::Unsourced(name) => write!(
+                f,
+                "new field {name} has no compile-time constant initializer"
+            ),
         }
     }
-    new.iter()
-        .map(|n| match old.iter().position(|o| o.name == n.name) {
-            Some(i) => Ok(Step::Carry(i)),
-            None => n.constant_init.map(Step::Initialize).ok_or_else(|| {
-                (
-                    UpgradeStatus::Shape,
-                    format!(
-                        "new field {} has no compile-time constant initializer",
-                        n.name
-                    ),
-                )
-            }),
-        })
-        .collect()
 }
 
-fn run_handler(handler: &Compiled, state: &[i64], value: i64) -> Result<i64, String> {
-    let mut args = state.to_vec();
-    args.push(value);
-    handler.run(&args)
+/// Derived migration: carry same name (all fields are int), initialize a new
+/// field from its constant initializer, refuse an implicit removal. Every
+/// refusal is reported, removals first, so a rename names its removed field.
+fn plan_migration(old: &[FieldDecl], new: &[FieldDecl]) -> Result<Vec<Step>, Vec<Refusal>> {
+    let mut refusals: Vec<Refusal> = old
+        .iter()
+        .filter(|o| !new.iter().any(|n| n.name == o.name))
+        .map(|o| Refusal::Removed(o.name.clone()))
+        .collect();
+    let mut steps = Vec::new();
+    for n in new {
+        match (old.iter().position(|o| o.name == n.name), n.constant_init) {
+            (Some(from), _) => steps.push(Step::Carry(from)),
+            (None, Some(word)) => steps.push(Step::Initialize(word)),
+            (None, None) => refusals.push(Refusal::Unsourced(n.name.clone())),
+        }
+    }
+    if refusals.is_empty() {
+        Ok(steps)
+    } else {
+        Err(refusals)
+    }
 }
 
-fn compile_handler(params: &[String], expr: &[Tok]) -> Result<Compiled, String> {
+fn run_handler(handler: &Handler, state: &[i64], value: i64) -> Result<i64, String> {
+    match handler {
+        Handler::Jit(code) => {
+            let mut args = state.to_vec();
+            args.push(value);
+            code.run(&args)
+        }
+        Handler::Linked { entry, .. } => {
+            let mut args = [0_i64; MAX_FIELDS + 1];
+            args[..state.len()].copy_from_slice(state);
+            args[state.len()] = value;
+            let mut out = 0_i64;
+            // SAFETY: `from_image` requires every symbol to be code emitted by
+            // `emit_image`, which has exactly this signature, and `_image`
+            // keeps it mapped. `out` is valid for the call.
+            let status = unsafe { entry(args[0], args[1], args[2], args[3], &mut out) };
+            backend::scalar_entry_result(status, out)
+        }
+    }
+}
+
+fn jit_handler(params: &[String], expr: &[Tok]) -> Result<Handler, String> {
+    backend::compile(&handler_program(params, expr)?).map(|code| Handler::Jit(Box::new(code)))
+}
+
+fn handler_program(params: &[String], expr: &[Tok]) -> Result<frontend::Program, String> {
     let mut text = String::from("fnc main(");
     for p in params {
         text.push_str(&format!("{p}:int, "));
@@ -433,7 +746,7 @@ fn compile_handler(params: &[String], expr: &[Tok]) -> Result<Compiled, String> 
         text.push(' ');
     }
     text.push_str(";}");
-    backend::compile(&frontend::parse(&text)?)
+    frontend::parse(&text)
 }
 
 // ---- restricted lexer and parser ----

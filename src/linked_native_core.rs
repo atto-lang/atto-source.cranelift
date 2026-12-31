@@ -3,9 +3,9 @@ use crate::backend::TEXT_RUNTIME_FAILURE;
 use crate::functional_pipelines::{Fn as ScalarFn, NAMED_STAGE, OVERFLOW_REGION, Raw, ScalarType, ShiftOp};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::instructions::BlockArg;
-use cranelift_codegen::ir::{AbiParam, Block, FuncRef, InstBuilder, MemFlagsData, Value, types};
+use cranelift_codegen::ir::{AbiParam, AtomicRmwOp, Block, FuncRef, InstBuilder, MemFlagsData, Value, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
-use cranelift_module::{FuncId, Module};
+use cranelift_module::{DataId, FuncId, Module};
 use std::collections::HashMap;
 
 const MAX_FUNCTIONS: usize = crate::functional_pipelines::LINKED_MAX_FUNCTIONS;
@@ -15,6 +15,8 @@ const MAX_EXPR_NODES: usize = 4096;
 const MAX_LOCALS: usize = crate::functional_pipelines::FUNCTION_LOCAL_LIMIT;
 const NAMED_DEPTH: &str = "$named_depth";
 const MAX_NAMED_EDGES: i64 = 1024;
+/// Counters stop here (docs/TOOL_HOOKS_V1.md section 5).
+const COVERAGE_MAX: i64 = u32::MAX as i64;
 
 #[derive(Clone, Copy)]
 struct BoundValue {
@@ -59,6 +61,8 @@ struct TextLowering<'a> {
 
 struct EmitBindings<'a> {
     calls: HashMap<String, Callee>,
+    /// Address of the coverage counter block, only in coverage objects.
+    counters: Option<Value>,
     text: Option<TextLowering<'a>>,
 }
 
@@ -71,6 +75,7 @@ fn emit_type(
     match expr {
         Raw::Text(_) | Raw::ReplaceLiteral(..) => Ok(Text),
         Raw::Typed(ty, _) => Ok(*ty),
+        Raw::Cover(_, value) => emit_type(value, scope, refs),
         Raw::Name(name) => scope
             .get(name)
             .map(|binding| binding.ty)
@@ -168,6 +173,10 @@ fn inspect_expression(
     budget: &mut InspectionBudget,
     depth: usize,
 ) -> Result<ScalarType, String> {
+    // A probe has the type of its value and spends no expression budget.
+    if let Raw::Cover(_, inner) = expr {
+        return inspect_expression(inner, scope, functions, program, dependencies, budget, depth);
+    }
     if depth > MAX_EXPR_DEPTH {
         return Err("E_LINK_EXPR_DEPTH".into());
     }
@@ -192,6 +201,7 @@ fn inspect_expression(
         )
     };
     match expr {
+        Raw::Cover(_, _) => unreachable!("handled above"),
         Raw::NamedActual(_, _) => Err("E_LINK_NAMED_CONTEXT".into()),
         Raw::Tuple(_) => Err("E_LINK_UNSUPPORTED_TUPLE_VALUE".into()),
         Raw::TuplePattern(values, bindings, body) => {
@@ -594,6 +604,20 @@ fn emit_expr(
         return Err("E_LINK_EXPR_DEPTH".into());
     }
     match expr {
+        Raw::Cover(site, inner) => {
+            // Only coverage objects have counters. Any other lane fails here
+            // instead of dropping the probe.
+            let base = refs.counters.ok_or("E_COVERAGE_UNSUPPORTED")?;
+            let address = builder.ins().iadd_imm_s(base, i64::from(*site) * 8);
+            let flags = MemFlagsData::trusted();
+            // Atomic, because a host may run the guest on several threads.
+            // Adding 0 at the limit saturates without a branch.
+            let count = builder.ins().atomic_load(types::I64, flags, address);
+            let below = builder.ins().icmp_imm_u(IntCC::UnsignedLessThan, count, COVERAGE_MAX);
+            let step = builder.ins().uextend(types::I64, below);
+            builder.ins().atomic_rmw(types::I64, flags, AtomicRmwOp::Add, address, step);
+            emit_expr(inner, builder, scope, refs, failure, depth)
+        }
         Raw::NamedActual(_, _) => Err("E_LINK_NAMED_CONTEXT".into()),
         Raw::Tuple(_) => Err("E_LINK_UNSUPPORTED_TUPLE_VALUE".into()),
         Raw::TuplePattern(values, bindings, body) => {
@@ -966,6 +990,16 @@ fn prepare_function(
     signatures: &HashMap<String,cranelift_codegen::ir::Signature>,
     text: Option<(&TextImports, &mut TextLiterals)>,
 ) -> Result<cranelift_codegen::Context, String> {
+    prepare_function_with_counters(module, program, function, ids, signatures, text, None)
+}
+
+fn prepare_function_with_counters(
+    module: &mut impl Module, program: &[ScalarFn], function: &ScalarFn,
+    ids: &HashMap<String,FuncId>,
+    signatures: &HashMap<String,cranelift_codegen::ir::Signature>,
+    text: Option<(&TextImports, &mut TextLiterals)>,
+    counters: Option<DataId>,
+) -> Result<cranelift_codegen::Context, String> {
     let is_entry = function.name == "main";
     let mut ctx = module.make_context();
     ctx.func.signature = signatures[&function.name].clone();
@@ -973,6 +1007,7 @@ fn prepare_function(
     // call-graph forward references and the separately validated named self edge.
     let mut refs = EmitBindings {
         calls: HashMap::new(),
+        counters: None,
         text: text.map(|(imports, literals)| TextLowering {
             concat: module.declare_func_in_func(imports.concat, &mut ctx.func),
             replace: module.declare_func_in_func(imports.replace, &mut ctx.func),
@@ -1013,6 +1048,10 @@ fn prepare_function(
                 ty: function.param_types[position],
             },
         );
+    }
+    if let Some(data) = counters {
+        let global = module.declare_data_in_func(data, b.func);
+        refs.counters = Some(b.ins().symbol_value(module.target_config().pointer_type(), global));
     }
     if function.name == NAMED_STAGE {
         scope.insert(

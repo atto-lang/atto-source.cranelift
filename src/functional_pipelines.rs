@@ -6,6 +6,12 @@
 
 use crate::frontend::{Expr, Program, validate_ast_depth};
 
+/// The instrumented scalar graph and its sites (atto.tool-hooks.v1).
+pub(crate) fn parse_coverage_native(source: &str) -> Result<(Vec<Fn>, Vec<CoverSite>), String> {
+    validate_source_envelope(source)?;
+    Parser::new(source, LINKED_MAX_ARITY)?.parse_with_coverage()
+}
+
 /// Distinguish real tuple/named source syntax from synthetic binding IR.
 /// This wrapper belongs to the executable frontend, not the AOT library.
 pub(crate) fn parse_cli_linked_native(source: &str) -> Result<(Vec<Fn>, bool), String> {
@@ -65,7 +71,7 @@ impl Raw {
         match self {
             Self::Tuple(_) | Self::TuplePattern(_, _, _) | Self::NamedActual(_, _) => true,
             Self::Literal(_) | Self::Bool(_) | Self::Name(_) | Self::Text(_) => false,
-            Self::Not(v) | Self::Typed(_, v) => v.requires_tuple_lowering(),
+            Self::Not(v) | Self::Typed(_, v) | Self::Cover(_, v) => v.requires_tuple_lowering(),
             Self::Add(a, b)
             | Self::Sub(a, b)
             | Self::Mul(a, b)
@@ -103,7 +109,7 @@ impl Raw {
             Self::Tuple(_) | Self::TuplePattern(_, _, _) => true,
             Self::NamedActual(_, v) => v.contains_tuple_for_aot(),
             Self::Literal(_) | Self::Bool(_) | Self::Name(_) | Self::Text(_) => false,
-            Self::Not(v) | Self::Typed(_, v) => v.contains_tuple_for_aot(),
+            Self::Not(v) | Self::Typed(_, v) | Self::Cover(_, v) => v.contains_tuple_for_aot(),
             Self::Add(a, b)
             | Self::Sub(a, b)
             | Self::Mul(a, b)
@@ -141,7 +147,7 @@ fn has_named_boolean_call(expr: &Raw) -> bool {
         Raw::Call(name, args) => {
             matches!(name.as_str(), "And" | "Or" | "Xor") || args.iter().any(has_named_boolean_call)
         }
-        Raw::Not(v) | Raw::NamedActual(_, v) | Raw::Typed(_, v) => has_named_boolean_call(v),
+        Raw::Not(v) | Raw::NamedActual(_, v) | Raw::Typed(_, v) | Raw::Cover(_, v) => has_named_boolean_call(v),
         Raw::Add(a, b)
         | Raw::Sub(a, b)
         | Raw::Mul(a, b)
@@ -182,7 +188,7 @@ fn has_named_integer_intrinsic(expr: &Raw) -> bool {
                 "Integer.rem" | "Integer.mod" | "Integer.bitXor"
             ) || args.iter().any(has_named_integer_intrinsic)
         }
-        Raw::Not(v) | Raw::NamedActual(_, v) | Raw::Typed(_, v) => has_named_integer_intrinsic(v),
+        Raw::Not(v) | Raw::NamedActual(_, v) | Raw::Typed(_, v) | Raw::Cover(_, v) => has_named_integer_intrinsic(v),
         Raw::Add(a, b)
         | Raw::Sub(a, b)
         | Raw::Mul(a, b)
@@ -250,6 +256,8 @@ impl Lower<'_> {
             Raw::Tuple(_) | Raw::TuplePattern(_, _, _) => {
                 return Err("E_PIPE_TUPLE_REQUIRES_LINKED_NATIVE".into());
             }
+            // Never lower a probe to nothing on a path without counters.
+            Raw::Cover(_, _) => return Err("E_COVERAGE_UNSUPPORTED".into()),
             Raw::Literal(v) => Expr::Literal(*v),
             Raw::Text(_) | Raw::Typed(_, _) | Raw::ReplaceLiteral(..) => {
                 return Err("E_LINK_TEXT_HOST_REQUIRED".into());

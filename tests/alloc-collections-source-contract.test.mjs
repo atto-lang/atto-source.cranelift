@@ -96,10 +96,11 @@ test('owned storage and UTF-8 loop state explicitly declare mutability',()=>{
  assert.doesNotMatch(b,/\blet Option<T> slot = None;/);
  // The canonical spelling makes a plain `let` scalar reassignable; `val` is not.
  for(const [name,count] of [['i',3],['count',1],['width',1]]) {
-  const mutable=new RegExp('\\blet int '+name+' = [01];','g');
+  // `let` alone is reassignable; `val` is the immutable spelling.
+  const mutable=new RegExp('\\blet (?:mut )?int '+name+' = [01];','g');
   const immutable=new RegExp('\\bval int '+name+' = [01];','g');
   assert.match(s,new RegExp('\\bset '+name+' <- '),name+' is reassigned');
-  assert.equal([...s.matchAll(mutable)].length,count,name+' mutable declaration count');
+  assert.equal([...s.matchAll(mutable)].length,count,name+' reassignable declaration count');
   assert.equal([...s.matchAll(immutable)].length,0,name+' must not be immutable');
  }
 });

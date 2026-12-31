@@ -1270,27 +1270,23 @@ impl Compiled {
         let function: Entry = unsafe { std::mem::transmute(code) };
         let mut out = 0_i64;
         let status = unsafe { function(padded[0], padded[1], padded[2], padded[3], &mut out) };
-        if status == 0 {
-            Ok(out)
-        } else if status == 1 {
-            Err("i64 arithmetic overflow".into())
-        } else if status == 2 {
-            Err("integer divisor zero".into())
-        } else if status == 3 {
-            Err("negative integer exponent".into())
-        } else if status == 6 {
-            Err("E_STACK".into())
-        } else if status == 7 {
-            Err("E_REFINEMENT_VIOLATION".into())
-        } else if status == 8 {
-            Err("E_I32_OVERFLOW".into())
-        } else if status == 9 {
-            Err("E_SHIFT_DISTANCE".into())
-        } else if status == TEXT_RUNTIME_FAILURE {
-            Err("E_LINK_TEXT_OPERATION".into())
-        } else {
-            Err("invalid generated native status".into())
-        }
+        scalar_entry_result(status, out)
+    }
+}
+
+/// Decode the scalar entry ABI's status. JIT and linked code share it.
+pub(crate) fn scalar_entry_result(status: i32, out: i64) -> Result<i64, String> {
+    match status {
+        0 => Ok(out),
+        1 => Err("i64 arithmetic overflow".into()),
+        2 => Err("integer divisor zero".into()),
+        3 => Err("negative integer exponent".into()),
+        6 => Err("E_STACK".into()),
+        7 => Err("E_REFINEMENT_VIOLATION".into()),
+        8 => Err("E_I32_OVERFLOW".into()),
+        9 => Err("E_SHIFT_DISTANCE".into()),
+        TEXT_RUNTIME_FAILURE => Err("E_LINK_TEXT_OPERATION".into()),
+        _ => Err("invalid generated native status".into()),
     }
 }
 
