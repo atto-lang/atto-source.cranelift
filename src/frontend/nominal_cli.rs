@@ -65,8 +65,14 @@ pub(crate) enum CliOp {
     TaskCancel,
     ActorStateGet(usize, i64, bool),
     ActorStateSet(usize, i64),
+    ActorScalarStateSet(usize),
     ChannelRead,
     ChannelWrite,
+    ChannelTryWrite(i64),
+    ChannelTryRead(i64),
+    ChannelTryReadResult(i64, i64),
+    ChannelDepth,
+    ChannelClose,
     StreamSubscribe,
     StreamRequest(i64),
     StreamNext(i64, i64),
@@ -84,6 +90,147 @@ impl Ty {
     }
 }
 impl Checker<'_> {
+    pub(super) fn lower_try_write_match(
+        &mut self,
+        scope: &mut Scope,
+        target: &Expr,
+        arms: &[(i64, Option<String>, Vec<Stmt>)],
+    ) -> Result<(Vec<Instruction>, bool), String> {
+        let receipt = if let Expr::Name(name) = target {
+            self.consume(scope, name)?
+        } else {
+            self.expression(scope, target)?
+        };
+        let Ty::TryWrite(id) = receipt.ty else {
+            return Err(error("immediate write match requires TryWriteResult"));
+        };
+        if receipt.access != Access::Own || arms.len() != 3 {
+            return Err(error(
+                "immediate write result needs exhaustive owning match",
+            ));
+        }
+        if self.locals >= MAX_LOCALS {
+            return Err(error("immediate write result local limit"));
+        }
+        let local = self.locals;
+        self.locals += 1;
+        self.local_types.push(receipt.ty);
+        let class = (Declarations::try_write_schema(id) - 1) as usize;
+        let payload_ty = self.declarations.channel_types.borrow()[id];
+        let mut code = vec![Instruction::Let(local, receipt.value)];
+        let mut chain = vec![Instruction::Panic(Value::Text(
+            "invalid immediate write outcome".into(),
+        ))];
+        let mut seen = HashSet::new();
+        let mut all_terminate = true;
+        let mut continuing: Option<Scope> = None;
+        let reply_before = self.claimed_http;
+        let mut continuing_reply = false;
+        for (tag, payload, body) in arms.iter().rev() {
+            if !matches!(tag, 1..=3) || !seen.insert(*tag) || (*tag == 1) != payload.is_none() {
+                return Err(error("duplicate or malformed immediate write result arm"));
+            }
+            self.claimed_http = reply_before;
+            let mut arm_scope = scope.clone();
+            let mut selected = vec![];
+            if let Some(name) = payload
+                && name != "_"
+            {
+                let index = self.bind(
+                    &mut arm_scope,
+                    name.clone(),
+                    payload_ty,
+                    if payload_ty.owner() {
+                        Access::Own
+                    } else {
+                        Access::Copy
+                    },
+                    BindingFlavor::MutableValue,
+                    None,
+                )?;
+                selected.push(Instruction::Let(
+                    index,
+                    Value::Field(class, 1, Box::new(Value::Local(local))),
+                ));
+            }
+            let (body, returned) = self.statements(&mut arm_scope, body)?;
+            selected.extend(body);
+            all_terminate &= returned;
+            if !returned {
+                continuing_reply |= self.claimed_http;
+                if let Some(previous) = &mut continuing {
+                    for (name, binding) in scope.iter() {
+                        if matches!(binding.ty, Ty::TryWrite(_))
+                            && previous[name].moved != arm_scope[name].moved
+                        {
+                            return Err(error(
+                                "immediate write outcomes must be consumed on each continuing match arm",
+                            ));
+                        }
+                    }
+                    Self::merge_moves(previous, &arm_scope);
+                } else {
+                    continuing = Some(arm_scope);
+                }
+            }
+            let selected_tag = Value::Binary(
+                Binary::Eq,
+                Box::new(Value::Field(class, 0, Box::new(Value::Local(local)))),
+                Box::new(Value::Int(*tag)),
+            );
+            chain = vec![Instruction::If(selected_tag, selected, chain)];
+        }
+        self.claimed_http = continuing_reply;
+        if let Some(continuing) = &continuing {
+            Self::merge_moves(scope, continuing);
+        }
+        code.extend(chain);
+        Ok((code, all_terminate))
+    }
+    pub(super) fn cli_try_channel_write(
+        &mut self,
+        scope: &mut Scope,
+        channel: &Expr,
+        payload: &Expr,
+    ) -> Result<TypedValue, String> {
+        if self.state_guard.is_some() {
+            return Err(error("immediate write outside critical guard"));
+        }
+        let channel = self.expression(scope, channel)?;
+        let Ty::Channel(id) = channel.ty else {
+            return Err(error("try writech requires Channel"));
+        };
+        let ty = self.declarations.channel_types.borrow()[id];
+        let payload = self
+            .expression_expected(scope, payload, Some(ty))?
+            .expect(ty, ty.owner())?;
+        self.uses_channel_probe = true;
+        Ok(self.cli_value(
+            Ty::TryWrite(id),
+            CliOp::ChannelTryWrite(Declarations::try_write_schema(id)),
+            vec![channel.value, payload],
+        ))
+    }
+    pub(super) fn cli_channel_depth(&mut self, channel: TypedValue) -> Result<TypedValue, String> {
+        if self.state_guard.is_some() {
+            return Err(error("channel depth outside critical guard"));
+        }
+        self.uses_channel_probe = true;
+        Ok(self.cli_value(Ty::Int, CliOp::ChannelDepth, vec![channel.value]))
+    }
+    pub(super) fn cli_channel_close(
+        &mut self,
+        channel: TypedValue,
+        args: &[Expr],
+    ) -> Result<TypedValue, String> {
+        if self.state_guard.is_some() || !args.is_empty() {
+            return Err(error(
+                "Channel.close requires no arguments outside critical guard",
+            ));
+        }
+        self.uses_channel_probe = true;
+        Ok(self.cli_value(Ty::Void, CliOp::ChannelClose, vec![channel.value]))
+    }
     pub(super) fn cli_value(&mut self, ty: Ty, op: CliOp, args: Vec<Value>) -> TypedValue {
         self.uses_cli = true;
         self.uses_text = true;
@@ -190,7 +337,22 @@ impl Checker<'_> {
         if self.state_guard.is_some() {
             return Err(error("checked read outside critical guard"));
         }
-        let stream = self.cli_stream(scope, stream)?;
+        let stream = self.expression(scope, stream)?;
+        if let Ty::Channel(id) = stream.ty {
+            let ty = self
+                .declarations
+                .option_type(self.declarations.channel_types.borrow()[id]);
+            self.uses_channel_probe = true;
+            return Ok(self.cli_value(
+                ty,
+                CliOp::ChannelTryRead(Declarations::sum_schema(ty).unwrap()),
+                vec![stream.value],
+            ));
+        }
+        if !matches!(stream.ty, Ty::LineStream | Ty::TextTail) {
+            return Err(error("try readch requires stream or channel"));
+        }
+        let stream = stream.value;
         let (line, result, option) = self.cli_line_type();
         let ty = self.declarations.option_type(line);
         let outer = Declarations::sum_schema(ty).unwrap();
@@ -206,6 +368,7 @@ impl Checker<'_> {
         }
         let stream = self.expression(scope, stream)?;
         if let Ty::Channel(id) = stream.ty {
+            self.channel_reads += 1;
             let ty = self.declarations.channel_types.borrow()[id];
             let value = self.cli_value(ty, CliOp::ChannelRead, vec![stream.value]);
             let awaited = Value::Await(ty, Box::new(value.value));
@@ -496,7 +659,7 @@ pub(super) fn rebinds_outer_text(
                 || rebinds_outer_text(step, local_start, local_types)
                 || rebinds_outer_text(body, local_start, local_types)
         }
-        Instruction::ForEach(_, _, _, _, body) | Instruction::Loop(body) => {
+        Instruction::ForEach(_, _, _, _, body) | Instruction::Loop(body, _) => {
             rebinds_outer_text(body, local_start, local_types)
         }
         _ => false,

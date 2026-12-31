@@ -219,6 +219,7 @@ enum Expr {
     SelectPlan(Box<Expr>),
     SelectStatic(TypeSyntax, Vec<SelectArmSyntax>),
     ChannelNew(TypeSyntax, Box<Expr>),
+    TryChannelWrite(Box<Expr>, Box<Expr>),
 }
 #[derive(Clone, Debug)]
 struct SelectArmSyntax {
@@ -256,6 +257,7 @@ enum Stmt {
     Panic(Expr),
     Throw(Expr),
     ActorMatch(Expr, Vec<(TypeSyntax, String, Vec<Stmt>)>),
+    TryWriteMatch(Expr, Vec<(i64, Option<String>, Vec<Stmt>)>),
     WriteChannel(Expr, Expr),
     Cooperate,
     Try(Vec<Stmt>, String, Vec<Stmt>),
@@ -704,8 +706,15 @@ impl Parser {
             self.need("}")?;
             Expr::Task(result, body)
         } else if self.eat("try") {
-            self.need("readch")?;
-            Expr::Prefix("try readch".into(), Box::new(self.expr(8, depth + 1)?))
+            if self.eat("writech") {
+                let channel = self.expr(0, depth + 1)?;
+                self.need(",")?;
+                let value = self.expr(0, depth + 1)?;
+                Expr::TryChannelWrite(Box::new(channel), Box::new(value))
+            } else {
+                self.need("readch")?;
+                Expr::Prefix("try readch".into(), Box::new(self.expr(8, depth + 1)?))
+            }
         } else if self.eat("spawn") {
             let actor = self.ty(0)?;
             let args = self.arguments(depth + 1)?;
@@ -1021,11 +1030,45 @@ impl Parser {
                 Stmt::WriteChannel(channel, value)
             } else if self.eat("do") {
                 self.need("match")?;
-                self.need("<")?;
-                self.need("void")?;
-                self.need(">")?;
+                if self.eat("<") {
+                    self.need("void")?;
+                    self.need(">")?;
+                }
                 let target = self.expr(0, 0)?;
                 self.need("over")?;
+                if self.peek() == "on" {
+                    let mut arms = Vec::new();
+                    while !self.eat("end") {
+                        self.need("on")?;
+                        let tag = match self.peek() {
+                            "Accepted" => 1,
+                            "Full" => 2,
+                            "Closed" => 3,
+                            _ => return Err(error("unknown immediate write outcome arm")),
+                        };
+                        self.at += 1;
+                        let binding = if tag != 1 {
+                            self.need("(")?;
+                            let name = self.name()?;
+                            self.need(")")?;
+                            Some(name)
+                        } else {
+                            None
+                        };
+                        self.need("->")?;
+                        self.need("{")?;
+                        let body = self.statements(&["}"], depth + 1)?;
+                        self.need("}")?;
+                        self.eat(",");
+                        arms.push((tag, binding, body));
+                        if arms.len() > 3 {
+                            return Err(error("immediate write match arm count"));
+                        }
+                    }
+                    self.eat(";");
+                    body.push(Stmt::TryWriteMatch(target, arms));
+                    continue;
+                }
                 let mut arms = Vec::new();
                 while !self.eat("end") {
                     self.need("is")?;
@@ -1700,6 +1743,7 @@ pub(crate) enum Ty {
     TaskReady(usize),
     CallFuture(usize),
     Channel(usize),
+    TryWrite(usize),
     StreamPlan(usize),
     FlowSource,
     FlowSubscription,
@@ -1759,6 +1803,7 @@ impl Ty {
                 | Self::PipeEmitFuture
                 | Self::PipeError
                 | Self::CallFuture(_)
+                | Self::TryWrite(_)
                 | Self::RequestError
                 | Self::ReplyError
         )
@@ -1830,8 +1875,8 @@ pub(crate) enum Value {
     ArraySize(Box<Value>),
     ArrayGet(Box<Value>, Box<Value>),
     ArrayGetCopy(i64, Box<Value>, Box<Value>),
-    ArrayAdd(Box<Value>, Box<Value>),
-    ArraySet(Box<Value>, Box<Value>, Box<Value>),
+    ArrayAdd(Box<Value>, Box<Value>, bool),
+    ArraySet(Box<Value>, Box<Value>, Box<Value>, bool),
     FlatArrayAdd(FlatShape, Box<Value>, Box<Value>),
     FlatArraySet(FlatShape, Box<Value>, Box<Value>, Box<Value>),
     Sum(i64, i64, Option<Box<Value>>),
@@ -1860,6 +1905,12 @@ pub(crate) enum Value {
     ActorInline(Vec<Instruction>, Box<Value>),
     ArrayPop(i64, Box<Value>),
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LoopScratch {
+    None,
+    Tail,
+    Channel,
+}
 pub(crate) enum Instruction {
     Let(usize, Value),
     Set(usize, Value),
@@ -1869,10 +1920,10 @@ pub(crate) enum Instruction {
         Value,
         Vec<Instruction>,
         Vec<Instruction>,
-        bool,
+        LoopScratch,
     ),
     ForEach(usize, usize, usize, Value, Vec<Instruction>),
-    Loop(Vec<Instruction>),
+    Loop(Vec<Instruction>, bool),
     Break,
     Continue,
     Panic(Value),
@@ -1917,6 +1968,7 @@ pub(crate) struct Program {
     pub(crate) root_suspends: bool,
     pub(crate) uses_http: bool,
     pub(crate) uses_cli: bool,
+    pub(crate) uses_channel_probe: bool,
     pub(crate) uses_pop: bool,
     pub(crate) uses_codepoints: bool,
     pub(crate) uses_array_set: bool,
@@ -2145,6 +2197,9 @@ impl Declarations {
     fn product_schema(index: usize) -> i64 {
         (1 << 24) + index as i64
     }
+    fn try_write_schema(index: usize) -> i64 {
+        (1 << 22) + index as i64
+    }
     fn sum_schema(ty: Ty) -> Option<i64> {
         // Distinct nominal record schema spaces, independent of class IDs.
         match ty {
@@ -2213,6 +2268,15 @@ impl Declarations {
                 };
                 let payload = self.resolve_type(unit, payload)?;
                 return Ok(self.channel_type(payload));
+            }
+            if name == "TryWriteResult" {
+                let [payload] = ty.args.as_slice() else {
+                    return Err(error("TryWriteResult requires one payload type"));
+                };
+                let Ty::Channel(id) = self.channel_type(self.resolve_type(unit, payload)?) else {
+                    unreachable!()
+                };
+                return Ok(Ty::TryWrite(id));
             }
             if name == "Future" {
                 let [payload] = ty.args.as_slice() else {
@@ -2389,6 +2453,7 @@ impl Declarations {
                         | Ty::TaskReady(_)
                         | Ty::CallFuture(_)
                         | Ty::Channel(_)
+                        | Ty::TryWrite(_)
                         | Ty::StreamPlan(_)
                         | Ty::FlowSource
                         | Ty::FlowSubscription
@@ -2930,10 +2995,18 @@ impl Declarations {
                         {
                             Value::Int(0)
                         }
-                        (Ty::Int | Ty::Bool | Ty::Text | Ty::ActorRef(_) | Ty::Class(_), None)
-                            if pipe.is_some()
-                                || (matches!(ty, Ty::Class(_))
-                                    && generic.as_ref().is_some_and(|g| g.v2)) =>
+                        (
+                            Ty::Int
+                            | Ty::Bool
+                            | Ty::Text
+                            | Ty::ActorRef(_)
+                            | Ty::Class(_)
+                            | Ty::Array(_),
+                            None,
+                        ) if pipe.is_some()
+                            || (matches!(ty, Ty::Class(_) | Ty::Array(_) | Ty::Int | Ty::Bool)
+                                && generic.as_ref().is_some_and(|g| g.v2)
+                                && actor.init.is_some()) =>
                         {
                             Value::Int(0)
                         }
@@ -3031,6 +3104,20 @@ impl Declarations {
                 });
             }
         }
+        // A native root publishes one request-actor descriptor inventory. V2
+        // also represents flat stateless protocols, so use it consistently
+        // when any actor requires recursive or stateful transfer.
+        if result
+            .actors
+            .iter()
+            .any(|actor| actor.generic.as_ref().is_some_and(|g| g.v2))
+        {
+            for actor in &mut result.actors {
+                if let Some(generic) = &mut actor.generic {
+                    generic.v2 = true;
+                }
+            }
+        }
         for unit in 0..result.units.len() {
             for class in result.units[unit].classes.clone() {
                 let id = result.class_names[&(unit, class.name)];
@@ -3110,7 +3197,9 @@ struct Checker<'a> {
     uses_process: bool,
     uses_http: bool,
     uses_cli: bool,
+    uses_channel_probe: bool,
     tail_initial_reads: usize,
+    channel_reads: usize,
     tasks: Vec<TaskSignature>,
     stream_plans: Vec<Option<stream::StreamPlan>>,
     pipe_plans: Vec<Option<stream::PipePlan>>,
@@ -3182,7 +3271,7 @@ impl Checker<'_> {
         });
         if matches!(
             name.as_str(),
-            "Option" | "Result" | "Some" | "None" | "Ok" | "Err" | "Array"
+            "Option" | "Result" | "Some" | "None" | "Ok" | "Err" | "Array" | "TryWriteResult"
         ) {
             return Err(error("prelude name cannot be shadowed"));
         }
@@ -3581,6 +3670,9 @@ impl Checker<'_> {
             }
             Expr::Task(ty, body) => return self.generic_task(scope, ty, body),
             Expr::ChannelNew(ty, capacity) => return self.cli_channel_new(scope, ty, capacity),
+            Expr::TryChannelWrite(channel, value) => {
+                return self.cli_try_channel_write(scope, channel, value);
+            }
             Expr::List(_) => return Err(error("contextual descriptor list required")),
             Expr::Lambda(..) | Expr::NamedArg(..) | Expr::Symbol(..) => {
                 return Err(error("contextual stream factory argument required"));
@@ -3727,6 +3819,9 @@ impl Checker<'_> {
                         Ty::Int,
                         Value::TextLength(Box::new(receiver.value)),
                     ));
+                }
+                if matches!(receiver.ty, Ty::Channel(_)) && name == "depth" {
+                    return self.cli_channel_depth(receiver);
                 }
                 if matches!(receiver.ty, Ty::Array(_)) && name == "size" {
                     self.uses_arrays = true;
@@ -3920,6 +4015,17 @@ impl Checker<'_> {
                 "stop!" => return self.generic_stop(scope, operand),
                 "trap!" => {
                     let value = self.expression(scope, operand)?;
+                    if let Value::Cli(CliOp::ChannelTryRead(option), args) = value.value {
+                        let ty = self.declarations.result_type(value.ty, Ty::Error);
+                        return Ok(self.cli_value(
+                            ty,
+                            CliOp::ChannelTryReadResult(
+                                option,
+                                Declarations::sum_schema(ty).unwrap(),
+                            ),
+                            args,
+                        ));
+                    }
                     if let Value::Http(HttpOp::ClientTakeBody, args) = value.value {
                         let ty = self.declarations.result_type(Ty::HttpClientBody, Ty::Error);
                         return Ok(self.http_value(
@@ -4596,6 +4702,9 @@ impl Checker<'_> {
                     if receiver.ty.cli_receiver() {
                         return self.cli_method(scope, receiver, name, args, &previous_reads);
                     }
+                    if matches!(receiver.ty, Ty::Channel(_)) && name == "close" {
+                        return self.cli_channel_close(receiver, args);
+                    }
                     if let Some(schema) = Declarations::sum_schema(receiver.ty) {
                         if name == "unwrap_or" && matches!(receiver.ty, Ty::Option(_)) {
                             let [fallback] = args else {
@@ -4736,6 +4845,7 @@ impl Checker<'_> {
                                             Box::new(receiver.value),
                                             Box::new(index),
                                             Box::new(element),
+                                            matches!(element_type, Ty::Int | Ty::Bool),
                                         )
                                     },
                                 ))
@@ -4761,7 +4871,11 @@ impl Checker<'_> {
                                             Box::new(element),
                                         )
                                     } else {
-                                        Value::ArrayAdd(Box::new(receiver.value), Box::new(element))
+                                        Value::ArrayAdd(
+                                            Box::new(receiver.value),
+                                            Box::new(element),
+                                            matches!(element_type, Ty::Int | Ty::Bool),
+                                        )
                                     },
                                 ))
                             }
@@ -4897,11 +5011,107 @@ impl Checker<'_> {
             }
         }
     }
+    fn can_scope_channel_loop(
+        scope: &Scope,
+        body: &[Instruction],
+        start: usize,
+        types: &[Ty],
+    ) -> bool {
+        // Do not rewind a turn holding an outer writable aggregate or a
+        // String that is rebound by the loop. Borrowed persistent data,
+        // scalars and opaque task/channel/actor capabilities are safe.
+        !scope.values().any(|b| {
+            !b.moved
+                && matches!(
+                    b.ty,
+                    Ty::Class(_)
+                        | Ty::Array(_)
+                        | Ty::Interface(_)
+                        | Ty::Shared(_)
+                        | Ty::Option(_)
+                        | Ty::Result(_)
+                )
+                && (b.access == Access::Write || (b.access == Access::Own && b.flavor.writable()))
+        }) && !cli::rebinds_outer_text(body, start, types)
+    }
+    fn require_consumed_try_writes(scope: &Scope, minimum: usize) -> Result<(), String> {
+        if scope.values().any(|binding| {
+            binding.index >= minimum
+                && matches!(binding.ty, Ty::TryWrite(_))
+                && binding.access == Access::Own
+                && !binding.moved
+        }) {
+            return Err(error(
+                "immediate write outcome owner must be matched or explicitly transferred before scope exits",
+            ));
+        }
+        Ok(())
+    }
+    fn numeric_continuation_operand(value: &Value) -> bool {
+        match value {
+            Value::Await(ty, _) => matches!(ty, Ty::Int | Ty::Bool),
+            Value::Binary(
+                Binary::Add
+                | Binary::Sub
+                | Binary::Mul
+                | Binary::Div
+                | Binary::BitAnd
+                | Binary::LogicalShiftRight
+                | Binary::Eq
+                | Binary::Ne
+                | Binary::Lt
+                | Binary::Le
+                | Binary::Gt
+                | Binary::Ge,
+                left,
+                right,
+            ) => {
+                Self::numeric_continuation_operand(left)
+                    || Self::numeric_continuation_operand(right)
+            }
+            _ => false,
+        }
+    }
+    fn hoist_numeric_continuations(
+        &mut self,
+        value: Value,
+        prefix: &mut Vec<Instruction>,
+    ) -> Result<Value, String> {
+        if !Self::numeric_continuation_operand(&value) {
+            return Ok(value);
+        }
+        let Value::Binary(op, left, right) = value else {
+            return Ok(value);
+        };
+        let left = self.hoist_numeric_continuations(*left, prefix)?;
+        if self.locals + 2 > MAX_LOCALS {
+            return Err(error("nested continuation local limit"));
+        }
+        // Capture the LHS before entering any right-hand suspension.
+        let lhs = self.locals;
+        self.locals += 1;
+        self.local_types.push(Ty::Int);
+        prefix.push(Instruction::Let(lhs, left));
+        let right = self.hoist_numeric_continuations(*right, prefix)?;
+        if self.locals >= MAX_LOCALS {
+            return Err(error("nested continuation local limit"));
+        }
+        let rhs = self.locals;
+        self.locals += 1;
+        self.local_types.push(Ty::Int);
+        prefix.push(Instruction::Let(rhs, right));
+        Ok(Value::Binary(
+            op,
+            Box::new(Value::Local(lhs)),
+            Box::new(Value::Local(rhs)),
+        ))
+    }
     fn statements(
         &mut self,
         scope: &mut Scope,
         body: &[Stmt],
     ) -> Result<(Vec<Instruction>, bool), String> {
+        let block_local_start = self.locals;
         let mut result = Vec::new();
         let mut returned = false;
         let statement_count = body.len();
@@ -4950,7 +5160,7 @@ impl Checker<'_> {
                             "local object binding requires an owner or an admitted scoped loan",
                         ));
                     };
-                    let expression = value.value;
+                    let expression = self.hoist_numeric_continuations(value.value, &mut result)?;
                     let index = self.bind(scope, name.clone(), ty, access, *flavor, root)?;
                     result.push(Instruction::Let(index, expression));
                 }
@@ -4961,6 +5171,7 @@ impl Checker<'_> {
                             return Err(error("set requires a rebindable scalar"));
                         }
                         let value = self.expression(scope, value)?.expect(binding.ty, false)?;
+                        let value = self.hoist_numeric_continuations(value, &mut result)?;
                         result.push(Instruction::Set(binding.index, value));
                     }
                     Expr::Member(receiver, name) => {
@@ -5024,12 +5235,27 @@ impl Checker<'_> {
                         .expect(Ty::Bool, false)?;
                     let mut body_scope = loop_scope.clone();
                     let reads_before = self.tail_initial_reads;
+                    let channel_reads_before = self.channel_reads;
                     let body_local_start = self.locals;
                     self.loop_depth += 1;
                     let (body, _) = self.statements(&mut body_scope, body)?;
                     self.loop_depth -= 1;
-                    let scoped_ingress = self.tail_initial_reads != reads_before;
-                    if scoped_ingress
+                    let scoped_ingress = if self.tail_initial_reads != reads_before {
+                        LoopScratch::Tail
+                    } else if self.channel_reads != channel_reads_before
+                        && matches!(self.signature.result, Ty::Void | Ty::Int | Ty::Bool)
+                        && Self::can_scope_channel_loop(
+                            &before,
+                            &body,
+                            body_local_start,
+                            &self.local_types,
+                        )
+                    {
+                        LoopScratch::Channel
+                    } else {
+                        LoopScratch::None
+                    };
+                    if scoped_ingress != LoopScratch::None
                         && cli::rebinds_outer_text(&body, body_local_start, &self.local_types)
                     {
                         return Err(error(
@@ -5111,6 +5337,8 @@ impl Checker<'_> {
                 }
                 Stmt::Loop(body) => {
                     let mut inner = scope.clone();
+                    let channel_reads_before = self.channel_reads;
+                    let body_local_start = self.locals;
                     self.loop_depth += 1;
                     let (body, _) = self.statements(&mut inner, body)?;
                     self.loop_depth -= 1;
@@ -5123,7 +5351,15 @@ impl Checker<'_> {
                         }
                     }
                     returned = statement_index + 1 == statement_count && !loop_can_exit(&body);
-                    result.push(Instruction::Loop(body));
+                    let scoped = self.channel_reads != channel_reads_before
+                        && matches!(self.signature.result, Ty::Void | Ty::Int | Ty::Bool)
+                        && Self::can_scope_channel_loop(
+                            scope,
+                            &body,
+                            body_local_start,
+                            &self.local_types,
+                        );
+                    result.push(Instruction::Loop(body, scoped));
                 }
                 Stmt::Continue => {
                     if self.loop_depth == 0 {
@@ -5134,6 +5370,11 @@ impl Checker<'_> {
                 }
                 Stmt::ActorMatch(target, arms) => {
                     let (code, terminates) = self.lower_actor_match(scope, target, arms)?;
+                    result.extend(code);
+                    returned = terminates;
+                }
+                Stmt::TryWriteMatch(target, arms) => {
+                    let (code, terminates) = self.lower_try_write_match(scope, target, arms)?;
                     result.extend(code);
                     returned = terminates;
                 }
@@ -5215,11 +5456,16 @@ impl Checker<'_> {
                         None if self.signature.result == Ty::Void => None,
                         None => return Err(error("missing return value")),
                     };
+                    let expression = expression
+                        .map(|value| self.hoist_numeric_continuations(value, &mut result))
+                        .transpose()?;
                     result.push(Instruction::Return(expression));
+                    Self::require_consumed_try_writes(scope, 0)?;
                     returned = true;
                 }
                 Stmt::If(condition, yes, no) => {
                     let condition = self.expression(scope, condition)?.expect(Ty::Bool, false)?;
+                    let condition = self.hoist_numeric_continuations(condition, &mut result)?;
                     let mut yes_scope = scope.clone();
                     let mut no_scope = scope.clone();
                     let reply_before = self.claimed_http;
@@ -5230,6 +5476,15 @@ impl Checker<'_> {
                     self.claimed_http =
                         (!yes_returns && yes_claimed) || (!no_returns && self.claimed_http);
                     for (name, binding) in scope.iter_mut() {
+                        if matches!(binding.ty, Ty::TryWrite(_))
+                            && !yes_returns
+                            && !no_returns
+                            && yes_scope[name].moved != no_scope[name].moved
+                        {
+                            return Err(error(
+                                "immediate write outcome owner must be consumed on both continuing branches",
+                            ));
+                        }
                         if !yes_returns {
                             binding.moved |= yes_scope[name].moved;
                             binding
@@ -5250,6 +5505,9 @@ impl Checker<'_> {
                 }
                 Stmt::Eval(value) => {
                     let value = self.expression(scope, value)?;
+                    if matches!(value.ty, Ty::TryWrite(_)) {
+                        return Err(error("discarded immediate write outcome"));
+                    }
                     if matches!(value.ty, Ty::Future(_)) {
                         result.push(Instruction::Eval(
                             self.http_value(Ty::Void, HttpOp::FutureDiscard, vec![value.value])
@@ -5261,6 +5519,7 @@ impl Checker<'_> {
                 }
             }
         }
+        Self::require_consumed_try_writes(scope, block_local_start)?;
         Ok((result, returned))
     }
     fn constructor_body(
@@ -5436,6 +5695,7 @@ fn checked(
     let mut uses_process = false;
     let mut uses_http = false;
     let mut uses_cli = false;
+    let mut uses_channel_probe = false;
     let mut tasks = Vec::new();
     let mut uses_pop = false;
     let mut uses_codepoints = false;
@@ -5453,7 +5713,9 @@ fn checked(
             uses_process: false,
             uses_http: false,
             uses_cli: false,
+            uses_channel_probe: false,
             tail_initial_reads: 0,
+            channel_reads: 0,
             tasks: Vec::new(),
             stream_plans: vec![],
             pipe_plans: vec![],
@@ -5519,6 +5781,7 @@ fn checked(
             }
             body.push(Instruction::Return(None));
         }
+        Checker::require_consumed_try_writes(&scope, 0)?;
         functions.push(Function {
             routine: signature.routine,
             suspends: signature.suspends,
@@ -5536,6 +5799,7 @@ fn checked(
         uses_process |= checker.uses_process;
         uses_http |= checker.uses_http;
         uses_cli |= checker.uses_cli;
+        uses_channel_probe |= checker.uses_channel_probe;
         tasks.extend(checker.tasks);
         uses_pop |= checker.uses_pop;
         uses_codepoints |= checker.uses_codepoints;
@@ -5561,6 +5825,7 @@ fn checked(
         root_suspends,
         uses_http,
         uses_cli,
+        uses_channel_probe,
         uses_pop,
         uses_codepoints,
         uses_array_set,
@@ -5622,6 +5887,33 @@ mod library_checks {
         ] {
             assert!(check(&source(body), &[]).is_err(), "{body}");
         }
+    }
+    #[test]
+    fn immediate_channel_write_is_an_exhaustive_affine_outcome() {
+        let source = |payload: &str, action: &str| {
+            format!(
+                r#"pub susp fnc main(): int {{
+                    val channel = Channel<Array<int>>.bounded(1);
+                    val item = Array.of(42);
+                    val receipt = try writech channel, {payload};
+                    {action}
+                    return 0;
+                }}"#
+            )
+        };
+        let exhaustive = r#"do match<void> receipt over
+            on Accepted -> {},
+            on Full(owner) -> { writech channel, take! owner; },
+            on Closed(owner) -> { if owner.get(0) != 42 do return 1; fi }
+        end"#;
+        assert!(check(&source("take! item", exhaustive), &[]).is_ok());
+        assert!(check(&source("item", exhaustive), &[]).is_err());
+        assert!(check(&source("take! item", ""), &[]).is_err());
+        assert!(check(&source("take! item", "return item.get(0);"), &[]).is_err());
+        let missing = "do match<void> receipt over on Accepted -> {} end";
+        assert!(check(&source("take! item", missing), &[]).is_err());
+        let duplicated = exhaustive.replace("on Closed(owner)", "on Full(owner)");
+        assert!(check(&source("take! item", &duplicated), &[]).is_err());
     }
     #[test]
     fn partial_move_does_not_bypass_persistent_projection_loan() {

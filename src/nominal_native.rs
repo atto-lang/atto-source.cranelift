@@ -2,7 +2,7 @@
 //! Checked record/String ABI operations are shared with native runtimes; the
 //! application control flow, typed calls and constructor values are CLIF.
 use crate::nominal_frontend::{
-    Binary, FlatShape, Function, HttpOp, Instruction, ProcessOp, Program, Ty, Unary,
+    Binary, FlatShape, Function, HttpOp, Instruction, LoopScratch, ProcessOp, Program, Ty, Unary,
     Value as Guest, loop_can_exit,
 };
 use cranelift_codegen::ir::{
@@ -28,7 +28,7 @@ use generic_actor::{GenericActorImports, TaskImports};
 #[path = "nominal_actor_v2_native.rs"]
 mod actor_v2;
 use crate::nominal_frontend::ActorValueLayout;
-use actor_v2::{AccessIds, LayoutData, PipeImports, V2Imports};
+use actor_v2::{AccessIds, ChannelProbeImports, LayoutData, PipeImports, V2Imports};
 
 const I64: cranelift_codegen::ir::Type = types::I64;
 const I32: cranelift_codegen::ir::Type = types::I32;
@@ -162,6 +162,7 @@ struct Imports<T> {
     task: Option<TaskImports<T>>,
     v2: Option<V2Imports<T>>,
     pipe: Option<PipeImports<T>>,
+    channel_probe: Option<ChannelProbeImports<T>>,
 }
 impl Imports<FuncId> {
     fn declare(
@@ -242,6 +243,10 @@ impl Imports<FuncId> {
             .iter()
             .any(|actor| actor.pipe.is_some())
             .then(|| PipeImports::declare(module))
+            .transpose()?;
+        let channel_probe = program
+            .uses_channel_probe
+            .then(|| ChannelProbeImports::declare(module))
             .transpose()?;
         let task = (!program.tasks.is_empty())
             .then(|| TaskImports::declare(module))
@@ -339,6 +344,7 @@ impl Imports<FuncId> {
             task,
             v2,
             pipe,
+            channel_probe,
         })
     }
     fn references(
@@ -355,6 +361,9 @@ impl Imports<FuncId> {
         let task = self.task.as_ref().map(|task| task.references(module, ctx));
         let v2 = self.v2.as_ref().map(|v2| v2.references(module, ctx));
         let pipe = self.pipe.as_ref().map(|pipe| pipe.references(module, ctx));
+        let channel_probe = self
+            .channel_probe
+            .map(|probe| probe.references(module, ctx));
         let mut reference = |id| module.declare_func_in_func(id, &mut ctx.func);
         Imports {
             http,
@@ -363,6 +372,7 @@ impl Imports<FuncId> {
             task,
             v2,
             pipe,
+            channel_probe,
             begin: reference(self.begin),
             end: reference(self.end),
             new: reference(self.new),
@@ -617,7 +627,20 @@ impl Lower<'_, '_> {
         Ok((region, token))
     }
     fn writable_array(&mut self, array: Value) -> Result<(Value, Value), String> {
+        self.writable_array_typed(array, false)
+    }
+    fn writable_array_typed(
+        &mut self,
+        array: Value,
+        scalar: bool,
+    ) -> Result<(Value, Value), String> {
         let (region, token) = self.array_handle(array)?;
+        // A checked mutable loan may write Int/Bool into a persistent owner
+        // during a CLI scratch turn. Scalar elements cannot retain a scratch
+        // reference; owning/reference elements still require current generation.
+        if scalar && self.imports.cli.is_some() {
+            return Ok((region, token));
+        }
         let context = self.array_context.ok_or("E_NOMINAL_ARRAY_CONTEXT")?;
         let scratch =
             self.builder
@@ -1185,10 +1208,10 @@ impl Lower<'_, '_> {
                 let index = self.expression(index)?;
                 self.array_read(token, index)?
             }
-            Guest::ArrayAdd(array, element) => {
+            Guest::ArrayAdd(array, element, scalar) => {
                 let token = self.expression(array)?;
                 let value = self.expression(element)?;
-                let (region, token) = self.writable_array(token)?;
+                let (region, token) = self.writable_array_typed(token, *scalar)?;
                 let arrays = self.imports.arrays.as_ref().ok_or("E_NOMINAL_ARRAY_ABI")?;
                 let status = call(self.builder, arrays.add, &[region, token, value]);
                 zero_guard(self.builder, status, self.fail);
@@ -1200,7 +1223,7 @@ impl Lower<'_, '_> {
             Guest::FlatArraySet(shape, array, index, element) => {
                 self.flat_array_write(*shape, array, Some(index), element)?
             }
-            Guest::ArraySet(array, index, element) => {
+            Guest::ArraySet(array, index, element, scalar) => {
                 let array = self.expression(array)?;
                 let index = self.expression(index)?;
                 let element = self.expression(element)?;
@@ -1210,7 +1233,7 @@ impl Lower<'_, '_> {
                     .ins()
                     .icmp(IntCC::UnsignedLessThan, index, count);
                 guard(self.builder, valid, self.fail);
-                let (region, token) = self.writable_array(array)?;
+                let (region, token) = self.writable_array_typed(array, *scalar)?;
                 let set = self
                     .imports
                     .arrays
@@ -1484,7 +1507,7 @@ impl Lower<'_, '_> {
                         .brif(condition, loop_body, &[], exit, &[]);
                     self.builder.switch_to_block(loop_body);
                     self.builder.seal_block(loop_body);
-                    let scoped = if *scoped_ingress {
+                    let scoped = if *scoped_ingress != LoopScratch::None {
                         Some(self.begin_cli_iteration()?)
                     } else {
                         None
@@ -1557,7 +1580,7 @@ impl Lower<'_, '_> {
                     self.builder.switch_to_block(exit);
                     self.builder.seal_block(exit);
                 }
-                Instruction::Loop(body) => {
+                Instruction::Loop(body, _) => {
                     let header = self.builder.create_block();
                     let exit = self.builder.create_block();
                     self.builder.ins().jump(header, &[]);
@@ -1741,7 +1764,7 @@ fn collect_expr(expr: &Guest, texts: &mut BTreeMap<String, ()>, calls: &mut Vec<
         | Guest::ArrayGetCopy(_, left, right)
         | Guest::ProductIndex(_, _, left, right)
         | Guest::SumUnwrapOr(_, left, right)
-        | Guest::ArrayAdd(left, right)
+        | Guest::ArrayAdd(left, right, _)
         | Guest::FlatArrayAdd(_, left, right)
         | Guest::StartsWith(left, right) => {
             collect_expr(left, texts, calls);
@@ -1753,7 +1776,7 @@ fn collect_expr(expr: &Guest, texts: &mut BTreeMap<String, ()>, calls: &mut Vec<
         }
         Guest::Choose(condition, yes, no)
         | Guest::Replace(condition, yes, no)
-        | Guest::ArraySet(condition, yes, no)
+        | Guest::ArraySet(condition, yes, no, _)
         | Guest::FlatArraySet(_, condition, yes, no) => {
             collect_expr(condition, texts, calls);
             collect_expr(yes, texts, calls);
@@ -1856,7 +1879,7 @@ fn collect_code(code: &[Instruction], texts: &mut BTreeMap<String, ()>, calls: &
                 collect_code(yes, texts, calls);
                 collect_code(no, texts, calls);
             }
-            Instruction::Loop(body) => collect_code(body, texts, calls),
+            Instruction::Loop(body, _) => collect_code(body, texts, calls),
             Instruction::Break | Instruction::Continue => {}
             Instruction::Try(body, _failure_slot, catch) => {
                 collect_code(body, texts, calls);
@@ -2197,7 +2220,7 @@ fn direct_output(code: &[Instruction]) -> bool {
         Instruction::For(init, _, step, body, _) => {
             direct_output(init) || direct_output(step) || direct_output(body)
         }
-        Instruction::ForEach(_, _, _, _, body) | Instruction::Loop(body) => direct_output(body),
+        Instruction::ForEach(_, _, _, _, body) | Instruction::Loop(body, _) => direct_output(body),
         _ => false,
     })
 }

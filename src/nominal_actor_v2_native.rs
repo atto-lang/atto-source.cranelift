@@ -48,6 +48,43 @@ pub(super) struct PipeImports<T> {
     pub(super) emit: T,
     pub(super) emit_result: T,
 }
+#[derive(Clone, Copy)]
+pub(super) struct ChannelProbeImports<T> {
+    pub(super) try_write: T,
+    pub(super) try_read: T,
+    pub(super) depth: T,
+    pub(super) close: T,
+    pub(super) read_result: T,
+    pub(super) write_result: T,
+}
+impl ChannelProbeImports<FuncId> {
+    pub(super) fn declare(module: &mut ObjectModule) -> Result<Self, String> {
+        let mut import = |name, count| declare(module, name, Linkage::Import, count, &[I32]);
+        Ok(Self {
+            try_write: import("ores_source_cli_channel_try_write_v2", 4)?,
+            try_read: import("ores_source_cli_channel_try_read_v2", 5)?,
+            depth: import("ores_source_cli_channel_depth_v2", 2)?,
+            close: import("ores_source_cli_channel_close_v2", 1)?,
+            read_result: import("ores_source_cli_channel_read_checked_result_v2", 3)?,
+            write_result: import("ores_source_cli_channel_write_checked_result_v2", 1)?,
+        })
+    }
+    pub(super) fn references(
+        self,
+        module: &mut ObjectModule,
+        ctx: &mut cranelift_codegen::Context,
+    ) -> ChannelProbeImports<FuncRef> {
+        let mut r = |id| module.declare_func_in_func(id, &mut ctx.func);
+        ChannelProbeImports {
+            try_write: r(self.try_write),
+            try_read: r(self.try_read),
+            depth: r(self.depth),
+            close: r(self.close),
+            read_result: r(self.read_result),
+            write_result: r(self.write_result),
+        }
+    }
+}
 impl PipeImports<FuncId> {
     pub(super) fn declare(module: &mut ObjectModule) -> Result<Self, String> {
         let mut import = |name, count| declare(module, name, Linkage::Import, count, &[I32]);
@@ -319,6 +356,111 @@ impl AccessIds<FuncRef> {
     }
 }
 impl Lower<'_, '_> {
+    pub(super) fn channel_probe_operation(
+        &mut self,
+        op: CliOp,
+        args: Vec<Value>,
+    ) -> Result<Value, String> {
+        let runtime = self
+            .imports
+            .channel_probe
+            .ok_or("E_CHANNEL_PROBE_RUNTIME")?;
+        match op {
+            CliOp::ChannelTryWrite(schema) => {
+                let [channel, payload] = args.as_slice() else {
+                    return Err("E_CHANNEL_PROBE_WRITE_ARITY".into());
+                };
+                let access = self.value_access()?;
+                let outcome = self.http_out(runtime.try_write, vec![*channel, *payload, access]);
+                let valid =
+                    self.builder
+                        .ins()
+                        .icmp_imm_s(IntCC::UnsignedLessThanOrEqual, outcome, 3);
+                let nonzero = self.builder.ins().icmp_imm_s(IntCC::NotEqual, outcome, 0);
+                let valid = self.builder.ins().band(valid, nonzero);
+                guard(self.builder, valid, self.fail);
+                let accepted = self.builder.ins().icmp_imm_s(IntCC::Equal, outcome, 1);
+                let absent = constant(self.builder, 0);
+                // A failed atomic probe retains exactly the already-evaluated sender owner.
+                let returned = self.builder.ins().select(accepted, absent, *payload);
+                self.allocate_record(schema, 0, &[outcome, returned])
+            }
+            CliOp::ChannelTryRead(schema) | CliOp::ChannelTryReadResult(schema, _) => {
+                let [channel] = args.as_slice() else {
+                    return Err("E_CHANNEL_PROBE_READ_ARITY".into());
+                };
+                let access = self.value_access()?;
+                let ready = self.cli_stack(1);
+                let out = self.cli_stack(1);
+                let error = self.cli_stack(2);
+                let status = call(
+                    self.builder,
+                    runtime.try_read,
+                    &[*channel, access, ready, out, error],
+                );
+                let trapped = if let CliOp::ChannelTryReadResult(_, result) = op {
+                    Some(result)
+                } else {
+                    None
+                };
+                let branches = if trapped.is_some() {
+                    let yes = self.builder.create_block();
+                    let no = self.builder.create_block();
+                    let join = self.builder.create_block();
+                    self.builder.append_block_param(join, I64);
+                    let success = self.builder.ins().icmp_imm_s(IntCC::Equal, status, 1);
+                    self.builder.ins().brif(success, yes, &[], no, &[]);
+                    self.builder.switch_to_block(yes);
+                    self.builder.seal_block(yes);
+                    Some((no, join))
+                } else {
+                    self.http_status(status);
+                    None
+                };
+                let tag = self.builder.ins().load(I64, MemFlagsData::new(), ready, 0);
+                let valid = self
+                    .builder
+                    .ins()
+                    .icmp_imm_s(IntCC::UnsignedLessThanOrEqual, tag, 1);
+                guard(self.builder, valid, self.fail);
+                let value = self.builder.ins().load(I64, MemFlagsData::new(), out, 0);
+                let zero = constant(self.builder, 0);
+                let value = self.builder.ins().select(tag, value, zero);
+                let option = self.allocate_record(schema, 0, &[tag, value])?;
+                if let (Some(result_schema), Some((no, join))) = (trapped, branches) {
+                    let tag = constant(self.builder, 1);
+                    let result = self.allocate_record(result_schema, 0, &[tag, option])?;
+                    self.builder.ins().jump(join, &[BlockArg::Value(result)]);
+                    self.builder.switch_to_block(no);
+                    self.builder.seal_block(no);
+                    let ordinary = self.builder.ins().icmp_imm_s(IntCC::Equal, status, 2);
+                    guard(self.builder, ordinary, self.fail);
+                    let code = self.builder.ins().load(I64, MemFlagsData::new(), error, 0);
+                    let message = self.builder.ins().load(I64, MemFlagsData::new(), error, 8);
+                    let error = self.allocate_record(
+                        crate::nominal_frontend::ERROR_SCHEMA,
+                        0,
+                        &[code, message],
+                    )?;
+                    let tag = constant(self.builder, 0);
+                    let result = self.allocate_record(result_schema, 0, &[tag, error])?;
+                    self.builder.ins().jump(join, &[BlockArg::Value(result)]);
+                    self.builder.switch_to_block(join);
+                    self.builder.seal_block(join);
+                    Ok(self.builder.block_params(join)[0])
+                } else {
+                    Ok(option)
+                }
+            }
+            CliOp::ChannelDepth => Ok(self.http_out(runtime.depth, args)),
+            CliOp::ChannelClose => {
+                let status = call(self.builder, runtime.close, &args);
+                self.http_status(status);
+                Ok(constant(self.builder, 0))
+            }
+            _ => Err("E_CHANNEL_PROBE_OPERATION".into()),
+        }
+    }
     pub(super) fn pipe_spawn(
         &mut self,
         index: usize,
@@ -434,6 +576,16 @@ impl Lower<'_, '_> {
     ) -> Result<Value, String> {
         match op {
             CliOp::ActorStateGet(index, schema, take) => self.actor_state_get(index, schema, take),
+            CliOp::ActorScalarStateSet(index) => {
+                let [value] = args.as_slice() else {
+                    return Err("E_STATE_SET_ARITY".into());
+                };
+                let slot = self.actor_state_slot(index)?;
+                self.builder
+                    .ins()
+                    .store(MemFlagsData::new(), *value, slot, 0);
+                Ok(constant(self.builder, 0))
+            }
             CliOp::ActorStateSet(index, schema) => {
                 let [value] = args.as_slice() else {
                     return Err("E_STATE_SET_ARITY".into());

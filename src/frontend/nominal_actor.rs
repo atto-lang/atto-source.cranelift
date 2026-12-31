@@ -286,6 +286,9 @@ impl Checker<'_> {
             ));
         }
         self.state_taken.remove(&index);
+        if matches!(ty, Ty::Int | Ty::Bool) {
+            return Ok(self.cli_value(Ty::Void, CliOp::ActorScalarStateSet(index), vec![value]));
+        }
         Ok(self.cli_value(Ty::Void, CliOp::ActorStateSet(index, schema), vec![value]))
     }
     pub(super) fn lower_actor_match(
@@ -637,7 +640,9 @@ impl Checker<'_> {
             uses_process: false,
             uses_http: false,
             uses_cli: true,
+            uses_channel_probe: false,
             tail_initial_reads: 0,
+            channel_reads: 0,
             tasks: Vec::new(),
             stream_plans: vec![],
             pipe_plans: vec![],
@@ -696,6 +701,7 @@ impl Checker<'_> {
         }
         self.uses_text |= inner.uses_text;
         self.uses_arrays |= inner.uses_arrays;
+        self.uses_channel_probe |= inner.uses_channel_probe;
         self.uses_stdout |= inner.uses_stdout;
         self.uses_process |= inner.uses_process;
         self.uses_cli = true;

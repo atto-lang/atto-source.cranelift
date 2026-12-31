@@ -421,6 +421,16 @@ impl Lower<'_, '_> {
         }
         if matches!(
             op,
+            CliOp::ChannelTryWrite(_)
+                | CliOp::ChannelTryRead(_)
+                | CliOp::ChannelTryReadResult(..)
+                | CliOp::ChannelDepth
+                | CliOp::ChannelClose
+        ) {
+            return self.channel_probe_operation(op, args);
+        }
+        if matches!(
+            op,
             CliOp::ActorSpawn(_)
                 | CliOp::ActorRequest
                 | CliOp::ActorStageReply(_)
@@ -435,6 +445,7 @@ impl Lower<'_, '_> {
                 | CliOp::ActorStageReplyV2(_)
                 | CliOp::ActorStateGet(..)
                 | CliOp::ActorStateSet(..)
+                | CliOp::ActorScalarStateSet(_)
                 | CliOp::TaskCancel
         ) {
             return self.actor_v2_operation(op, args);
@@ -517,6 +528,7 @@ impl Lower<'_, '_> {
             | CliOp::TaskCancel
             | CliOp::ActorStateGet(..)
             | CliOp::ActorStateSet(..)
+            | CliOp::ActorScalarStateSet(_)
             | CliOp::ChannelRead
             | CliOp::ChannelWrite
             | CliOp::PipeAwaitDone(_)
@@ -531,6 +543,11 @@ impl Lower<'_, '_> {
             | CliOp::StreamSubscribe
             | CliOp::StreamRequest(_)
             | CliOp::StreamClose
+            | CliOp::ChannelTryWrite(_)
+            | CliOp::ChannelTryRead(_)
+            | CliOp::ChannelTryReadResult(..)
+            | CliOp::ChannelDepth
+            | CliOp::ChannelClose
             | CliOp::PipeSpawn(..) => unreachable!(),
             CliOp::StreamNext(..) => return Err("E_STREAM_NEXT_REQUIRES_CONTINUATION".into()),
         };
