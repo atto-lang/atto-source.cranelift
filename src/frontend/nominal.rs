@@ -6404,18 +6404,19 @@ impl<'d> Checker<'d> {
                             .declarations
                             .implements
                             .iter()
-                            .filter_map(|(class, implemented)| {
-                                if *implemented == interface {
-                                    Some((
-                                        *class,
-                                        self.declarations.method_names
-                                            [&(*class, name.clone(), args.len())],
-                                    ))
-                                } else {
-                                    None
-                                }
+                            .filter(|(_, implemented)| *implemented == interface)
+                            .map(|(class, _)| {
+                                // Bodies are read once before the check that
+                                // every class has every method.
+                                self.declarations
+                                    .method_names
+                                    .get(&(*class, name.clone(), args.len()))
+                                    .map(|function| (*class, *function))
+                                    .ok_or_else(|| {
+                                        error(format!("missing interface implementation {name}"))
+                                    })
                             })
-                            .collect::<Vec<_>>();
+                            .collect::<Result<Vec<_>, _>>()?;
                         targets.sort_unstable();
                         let ty = contract.result;
                         let value = Value::InterfaceCall(

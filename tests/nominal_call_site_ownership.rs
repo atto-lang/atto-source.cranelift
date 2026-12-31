@@ -279,6 +279,18 @@ fn a_body_that_fails_both_ways_reports_its_own_error() {
 }
 
 #[test]
+fn a_missing_method_is_reported_when_a_body_calls_it() {
+    refuses(
+        "define class Item as pub let int x; end
+         define interface Sink as accept(mut Item item): int; end
+         define class Empty implements Sink as pub let int n; end
+         fnc send(mut Sink sink, mut Item item): int { return sink.accept(take! item); }
+         pub fnc main(): int { return 0; }",
+        "missing interface implementation accept",
+    );
+}
+
+#[test]
 fn the_old_spelling_still_compiles_during_migration() {
     let source = "define class Item as pub let int x; end
          fnc give(take! Item item): Item { return take! item; }
