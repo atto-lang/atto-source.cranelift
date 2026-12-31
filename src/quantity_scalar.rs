@@ -753,7 +753,7 @@ impl<'a> Quantities<'a> {
             self.p.next()?;
             self.p.expect(Token::Punct(b'.'))?;
             let operation = self.p.name()?;
-            if !matches!(operation.as_str(), "rem" | "mod") {
+            if !matches!(operation.as_str(), "rem" | "mod" | "div_trunc") {
                 return Err(format!(
                     "unsupported Integer operation in plain helper: {operation}"
                 ));
@@ -768,19 +768,24 @@ impl<'a> Quantities<'a> {
             if self.strict && rhs.range.has(0) {
                 return Err("E_VERIFY_UNPROVEN: named integer divisor may be zero".into());
             }
-            let range = if operation == "mod" {
-                Range {
+            if self.strict && operation == "div_trunc" && !lhs.range.proves(rhs.range, b'/') {
+                return Err("E_VERIFY_UNPROVEN: named integer division may overflow".into());
+            }
+            let range = match operation.as_str() {
+                "mod" => Range {
                     lo: 0,
                     hi: i64::MAX,
                     holes: 0,
-                }
-            } else {
-                Range::FULL
+                },
+                "div_trunc" => lhs.range.binary(rhs.range, b'/'),
+                _ => Range::FULL,
             };
-            let expr = self.p.node(if operation == "rem" {
-                Expr::NamedRem(Box::new(lhs.expr), Box::new(rhs.expr))
-            } else {
-                Expr::NamedMod(Box::new(lhs.expr), Box::new(rhs.expr))
+            let left = Box::new(lhs.expr);
+            let right = Box::new(rhs.expr);
+            let expr = self.p.node(match operation.as_str() {
+                "rem" => Expr::NamedRem(left, right),
+                "mod" => Expr::NamedMod(left, right),
+                _ => Expr::Div(left, right),
             })?;
             return self.postfix(
                 Typed {
