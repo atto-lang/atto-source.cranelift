@@ -47,8 +47,11 @@ args = sys.argv[1:]
 check = "--check" in args
 paths = [arg for arg in args if not arg.startswith("--")]
 allowed_flags = {"--check", "--platform=server", "--allow-net=127.0.0.1:0"}
-if len(paths) != 1 or any(arg.startswith("--") and arg not in allowed_flags for arg in args):
-    sys.exit("usage: replay-cranelift-native.py [--check] --platform=server source.atto")
+grant_flags = [arg for arg in args if arg.startswith(("--allow-net-listen=", "--allow-net-connect="))]
+if len(paths) != 1 or any(arg.startswith("--") and arg not in allowed_flags and arg not in grant_flags for arg in args):
+    sys.exit("usage: replay-cranelift-native.py [--check] --platform=server [directional network grants] source.atto")
+if grant_flags and not any(arg.startswith("--allow-net-listen=") for arg in grant_flags):
+    sys.exit("directional HTTP replay requires an explicit listener grant")
 source = Path(paths[0]).resolve(strict=True)
 if check:
     os.execv(compiler, [str(compiler), "check-nominal-source-v1", str(source)])
@@ -83,7 +86,7 @@ with (dest / "build.lock").open("w") as lock:
             if link.returncode:
                 sys.stderr.buffer.write(link.stderr)
                 sys.exit(link.returncode)
-        exec_args = [str(executable), "0", "512", os.environ.get("ATTO_ROOT_CARRIERS", "4")]
+        exec_args = [str(executable), "0", "512", os.environ.get("ATTO_ROOT_CARRIERS", "4"), *grant_flags]
     else:
         executable = dest / "pure-guest"
         if not executable.exists():

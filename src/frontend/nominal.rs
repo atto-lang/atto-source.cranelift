@@ -390,6 +390,25 @@ impl Parser {
         if depth > MAX_DEPTH {
             return Err(error("type nesting limit"));
         }
+        if self.eat("(") {
+            let mut elements = vec![self.ty(depth + 1)?];
+            while self.eat(",") {
+                if elements.len() == MAX_FIELDS {
+                    return Err(error("tuple type arity limit"));
+                }
+                elements.push(self.ty(depth + 1)?);
+            }
+            self.need(")")?;
+            if elements.len() < 2 {
+                return Err(error(
+                    "tuple type needs at least two elements in this profile",
+                ));
+            }
+            return Ok(TypeSyntax {
+                name: vec!["$product".into()],
+                args: elements,
+            });
+        }
         let name = self.path()?;
         let mut args = Vec::new();
         if self.eat("<") {
@@ -1579,6 +1598,7 @@ impl ModuleGraph {
             let mut parsed = Parser::new(&unit.source)?.unit(true, false)?;
             parsed.provider = match unit.exported_name.as_str() {
                 "fs" => Some(cli::Provider::Fs),
+                "http" => Some(cli::Provider::HttpClient),
                 "sqlite" => Some(cli::Provider::Sqlite),
                 "stream" => Some(cli::Provider::Stream),
                 "rx" => Some(cli::Provider::Rx),
@@ -1654,6 +1674,8 @@ pub(crate) enum Ty {
     HttpServer,
     HttpRequest,
     HttpResponse,
+    HttpClientResponse,
+    HttpClientBody,
     ActorMailString,
     ActorMailHttpRequest,
     Error,
@@ -1709,6 +1731,8 @@ impl Ty {
                 | Self::HttpHandler
                 | Self::HttpServer
                 | Self::HttpResponse
+                | Self::HttpClientResponse
+                | Self::HttpClientBody
                 | Self::Error
                 | Self::IoError
                 | Self::DbError
@@ -2150,6 +2174,22 @@ impl Declarations {
     }
     fn resolve_type(&self, unit: usize, ty: &TypeSyntax) -> Result<Ty, String> {
         if let [name] = ty.name.as_slice() {
+            if name == "$product" {
+                let elements = ty
+                    .args
+                    .iter()
+                    .map(|ty| self.resolve_type(unit, ty))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let first = *elements.first().ok_or_else(|| error("empty tuple type"))?;
+                if !matches!(first, Ty::Text | Ty::Int | Ty::Bool)
+                    || elements.iter().any(|ty| *ty != first)
+                {
+                    return Err(error(
+                        "native dynamic tuple profile requires homogeneous Copy scalars",
+                    ));
+                }
+                return Ok(self.product_type(first, elements.len()));
+            }
             if name == "$union" {
                 let mut members = Vec::new();
                 for member in &ty.args {
@@ -2328,6 +2368,8 @@ impl Declarations {
                         | Ty::HttpServer
                         | Ty::HttpRequest
                         | Ty::HttpResponse
+                        | Ty::HttpClientResponse
+                        | Ty::HttpClientBody
                         | Ty::ActorMailString
                         | Ty::ActorMailHttpRequest
                         | Ty::Error
@@ -3878,6 +3920,14 @@ impl Checker<'_> {
                 "stop!" => return self.generic_stop(scope, operand),
                 "trap!" => {
                     let value = self.expression(scope, operand)?;
+                    if let Value::Http(HttpOp::ClientTakeBody, args) = value.value {
+                        let ty = self.declarations.result_type(Ty::HttpClientBody, Ty::Error);
+                        return Ok(self.http_value(
+                            ty,
+                            HttpOp::ClientTakeBodyResult(Declarations::sum_schema(ty).unwrap()),
+                            args,
+                        ));
+                    }
                     if !matches!(value.value, Value::Await(..)) {
                         return Err(error("trap! requires awaited result"));
                     }
@@ -4287,7 +4337,9 @@ impl Checker<'_> {
         if let Some(value) = self.cli_global(scope, callee, args)? {
             return Ok(value);
         }
-        if matches!(callee, Expr::Name(name) if name == "tuple") {
+        if matches!(callee, Expr::Name(name) if name == "tuple")
+            || matches!(callee, Expr::Member(root,method) if matches!(root.as_ref(),Expr::Name(name) if name=="Tuple") && method=="of")
+        {
             if args.is_empty() || args.len() > MAX_FIELDS {
                 return Err(error("native Copy tuple arity"));
             }
@@ -4359,6 +4411,10 @@ impl Checker<'_> {
                     self.uses_process = true;
                     self.uses_text |= ty == Ty::Text;
                     return Ok(TypedValue::plain(ty, Value::Process(op)));
+                }
+                if matches!(receiver.as_ref(), Expr::Name(alias) if self.declarations.units[unit].imports.get(alias).is_some_and(|id|self.declarations.units[*id].provider == Some(cli::Provider::HttpClient)))
+                {
+                    return self.http_client_global(scope, name, args);
                 }
                 if matches!(receiver.as_ref(), Expr::Name(alias) if alias == "http") {
                     return self.http_global(scope, name, args);

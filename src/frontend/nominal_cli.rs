@@ -9,6 +9,7 @@ pub(crate) const SELECT_RESULT_SCHEMA: i64 = (1 << 25) + 3;
 pub(super) enum Provider {
     Fs,
     Sqlite,
+    HttpClient,
     Stream,
     Rx,
     Flow,
@@ -17,6 +18,8 @@ impl Provider {
     pub(super) fn ty(self, name: &str) -> Option<Ty> {
         match (self, name) {
             (Self::Fs, "TextTail") => Some(Ty::TextTail),
+            (Self::HttpClient, "HttpResponse") => Some(Ty::HttpClientResponse),
+            (Self::HttpClient, "HttpBodyStream") => Some(Ty::HttpClientBody),
             (Self::Sqlite, "Connection") => Some(Ty::SqliteConnection),
             (Self::Sqlite, "Statement") => Some(Ty::SqliteStatement),
             (Self::Sqlite, "DbError") => Some(Ty::DbError),
@@ -375,7 +378,10 @@ impl Checker<'_> {
                 }
                 return Ok(Some(self.cli_value(Ty::SelectPlan, CliOp::Plan, cases_out)));
             }
-            if let Some(provider) = self.cli_provider(alias) {
+            if let Some(provider) = self
+                .cli_provider(alias)
+                .filter(|provider| *provider != Provider::HttpClient)
+            {
                 let (ty, op, params): (_, _, &[_]) = match (provider, name.as_str()) {
                     (Provider::Fs, "open_text_tail") => {
                         let (ty, schema) = self.result(Ty::TextTail, Ty::IoError);

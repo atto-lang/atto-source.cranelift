@@ -2,6 +2,7 @@
 use super::*;
 use crate::nominal_frontend::HttpOp;
 use std::collections::{BTreeMap, BTreeSet};
+const CLIENT_HEADER_LIMIT: i64 = 128;
 
 #[derive(Clone, Copy)]
 struct Binding<T> {
@@ -10,6 +11,7 @@ struct Binding<T> {
 }
 pub(super) struct HttpImports<T> {
     operations: BTreeMap<HttpOp, Binding<T>>,
+    pub(super) client: Option<ClientImports<T>>,
     pub(super) root_storage: T,
     pub(super) root_parent_storage: T,
     pub(super) set_exit_code: T,
@@ -43,6 +45,14 @@ pub(super) struct HttpImports<T> {
     pub(super) cooperate_suspend: T,
     pub(super) state_init_scalar: T,
     pub(super) state_init_text: T,
+}
+#[derive(Clone, Copy)]
+pub(super) struct ClientImports<T> {
+    pub(super) invocation_storage: T,
+    pub(super) byte_buffer: T,
+    pub(super) result_status: T,
+    pub(super) take_error: T,
+    pub(super) take_response: T,
 }
 
 fn operation_spec(op: HttpOp) -> Option<(&'static str, usize, bool)> {
@@ -92,6 +102,18 @@ fn operation_spec(op: HttpOp) -> Option<(&'static str, usize, bool)> {
         AddParam => ("ores_source_http_exchange_add_param", 3, false),
         SetHeader => ("ores_source_http_exchange_set_header", 3, false),
         Respond => ("ores_source_http_exchange_respond", 4, true),
+        RespondBytes => ("ores_source_http_exchange_respond_bytes", 5, true),
+        ClientConfigurePool(_) => ("ores_source_http_client_configure_pool", 8, false),
+        ClientRequest(_) => ("ores_source_http_client_request", 4, true),
+        ClientStatus => ("ores_source_http_client_response_status", 1, true),
+        ClientHeaderValues => ("ores_source_http_client_response_header_count", 2, true),
+        ClientHeaderValueAt => ("ores_source_http_client_response_header_at", 3, true),
+        ClientTakeBody | ClientTakeBodyResult(_) => {
+            ("ores_source_http_client_response_take_body", 4, false)
+        }
+        ClientReadChunk => ("ores_source_http_client_body_read_chunk", 2, true),
+        ClientBodyClose => ("ores_source_http_client_body_close", 1, true),
+        ClientResponseClose => ("ores_source_http_client_response_close", 1, true),
         BodyText => ("ores_source_http_exchange_body_text", 1, true),
         Start => ("ores_source_http_exchange_start", 3, true),
         ReadChunk => ("ores_source_http_exchange_read_chunk", 2, true),
@@ -130,7 +152,38 @@ impl HttpImports<FuncId> {
             .map_err(|error| error.to_string())?;
         let mut import = |name, count| super::declare(module, name, Linkage::Import, count, &[I32]);
         let mut operations = BTreeMap::new();
-        for op in used {
+        let mut used = used.clone();
+        if used.contains(&HttpOp::ClientHeaderValues) {
+            used.insert(HttpOp::ClientHeaderValueAt);
+        }
+        let client = used
+            .iter()
+            .any(|op| {
+                matches!(
+                    op,
+                    HttpOp::ClientRequest(_)
+                        | HttpOp::ClientConfigurePool(_)
+                        | HttpOp::ClientStatus
+                        | HttpOp::ClientHeaderValues
+                        | HttpOp::ClientTakeBody
+                        | HttpOp::ClientTakeBodyResult(_)
+                        | HttpOp::ClientReadChunk
+                        | HttpOp::ClientBodyClose
+                        | HttpOp::ClientResponseClose
+                        | HttpOp::RespondBytes
+                )
+            })
+            .then(|| -> Result<ClientImports<FuncId>, String> {
+                Ok(ClientImports {
+                    invocation_storage: import("ores_source_http_actor_invocation_storage", 4)?,
+                    byte_buffer: import("ores_source_http_actor_byte_buffer", 2)?,
+                    result_status: import("ores_source_http_future_result_status", 1)?,
+                    take_error: import("ores_source_http_future_take_error", 3)?,
+                    take_response: import("ores_source_http_future_take_client_response", 2)?,
+                })
+            })
+            .transpose()?;
+        for op in &used {
             if let Some((name, arity, output)) = operation_spec(*op) {
                 operations.insert(
                     *op,
@@ -143,6 +196,7 @@ impl HttpImports<FuncId> {
         }
         Ok(Self {
             operations,
+            client,
             root_storage: import("ores_source_http_root_storage", 4)?,
             root_parent_storage: import("ores_source_http_root_parent_storage", 4)?,
             set_exit_code: import("ores_source_http_root_set_exit_code", 1)?,
@@ -185,6 +239,13 @@ impl HttpImports<FuncId> {
     ) -> HttpImports<FuncRef> {
         let mut reference = |id| module.declare_func_in_func(id, &mut ctx.func);
         HttpImports {
+            client: self.client.map(|client| ClientImports {
+                invocation_storage: reference(client.invocation_storage),
+                byte_buffer: reference(client.byte_buffer),
+                result_status: reference(client.result_status),
+                take_error: reference(client.take_error),
+                take_response: reference(client.take_response),
+            }),
             operations: self
                 .operations
                 .iter()
@@ -235,6 +296,162 @@ impl HttpImports<FuncId> {
     }
 }
 impl Lower<'_, '_> {
+    fn client_header_values(
+        &mut self,
+        count_function: FuncRef,
+        args: Vec<Value>,
+    ) -> Result<Value, String> {
+        let [response, name] = args.as_slice() else {
+            return Err("E_HTTP_CLIENT_HEADER_ARITY".into());
+        };
+        let count = self.http_out(count_function, args.clone());
+        let admitted = self.builder.ins().icmp_imm_s(
+            IntCC::UnsignedLessThanOrEqual,
+            count,
+            CLIENT_HEADER_LIMIT,
+        );
+        guard(self.builder, admitted, self.fail);
+        let at = self
+            .imports
+            .http
+            .as_ref()
+            .and_then(|runtime| runtime.operations.get(&HttpOp::ClientHeaderValueAt))
+            .ok_or("E_HTTP_CLIENT_HEADER_AT")?
+            .function;
+        let array = self.array_allocate(&[])?;
+        let (region, token) = self.writable_array(array)?;
+        let add = self
+            .imports
+            .arrays
+            .as_ref()
+            .ok_or("E_NOMINAL_ARRAY_ABI")?
+            .add;
+        let header = self.builder.create_block();
+        let body = self.builder.create_block();
+        let done = self.builder.create_block();
+        self.builder.append_block_param(header, I64);
+        let zero = constant(self.builder, 0);
+        self.builder.ins().jump(header, &[BlockArg::Value(zero)]);
+        self.builder.switch_to_block(header);
+        let index = self.builder.block_params(header)[0];
+        let remaining = self
+            .builder
+            .ins()
+            .icmp(IntCC::UnsignedLessThan, index, count);
+        self.builder.ins().brif(remaining, body, &[], done, &[]);
+        self.builder.switch_to_block(body);
+        self.builder.seal_block(body);
+        let value = self.http_out(at, vec![*response, *name, index]);
+        let status = call(self.builder, add, &[region, token, value]);
+        zero_guard(self.builder, status, self.fail);
+        let next = self.builder.ins().iadd_imm_s(index, 1);
+        self.builder.ins().jump(header, &[BlockArg::Value(next)]);
+        self.builder.seal_block(header);
+        self.builder.switch_to_block(done);
+        self.builder.seal_block(done);
+        Ok(array)
+    }
+    fn client_header_pairs(&mut self, array: Value, schema: i64) -> Result<(Value, Value), String> {
+        let count = self.array_size(array)?;
+        let admitted = self.builder.ins().icmp_imm_s(
+            IntCC::UnsignedLessThanOrEqual,
+            count,
+            CLIENT_HEADER_LIMIT,
+        );
+        guard(self.builder, admitted, self.fail);
+        let buffer = self.cli_stack((CLIENT_HEADER_LIMIT * 2) as usize);
+        let header = self.builder.create_block();
+        let body = self.builder.create_block();
+        let done = self.builder.create_block();
+        self.builder.append_block_param(header, I64);
+        let zero = constant(self.builder, 0);
+        self.builder.ins().jump(header, &[BlockArg::Value(zero)]);
+        self.builder.switch_to_block(header);
+        let index = self.builder.block_params(header)[0];
+        let remaining = self
+            .builder
+            .ins()
+            .icmp(IntCC::UnsignedLessThan, index, count);
+        self.builder.ins().brif(remaining, body, &[], done, &[]);
+        self.builder.switch_to_block(body);
+        self.builder.seal_block(body);
+        let tuple = self.array_read(array, index)?;
+        let schema = constant(self.builder, schema);
+        let fields = constant(self.builder, 2);
+        let checked = call(
+            self.builder,
+            self.imports.check_shape,
+            &[tuple, schema, fields],
+        );
+        zero_guard(self.builder, checked, self.fail);
+        let name = constant(self.builder, 0);
+        let name = call(self.builder, self.imports.get, &[tuple, schema, name]);
+        let value = constant(self.builder, 1);
+        let value = call(self.builder, self.imports.get, &[tuple, schema, value]);
+        let offset = self.builder.ins().imul_imm_s(index, 16);
+        let address = self.builder.ins().iadd(buffer, offset);
+        self.builder
+            .ins()
+            .store(MemFlagsData::new(), name, address, 0);
+        self.builder
+            .ins()
+            .store(MemFlagsData::new(), value, address, 8);
+        let next = self.builder.ins().iadd_imm_s(index, 1);
+        self.builder.ins().jump(header, &[BlockArg::Value(next)]);
+        self.builder.seal_block(header);
+        self.builder.switch_to_block(done);
+        self.builder.seal_block(done);
+        Ok((buffer, count))
+    }
+    fn client_checked_receipt(
+        &mut self,
+        function: FuncRef,
+        mut args: Vec<Value>,
+        schema: i64,
+        has_value: bool,
+    ) -> Result<Value, String> {
+        let code = self.cli_stack(1);
+        let message = self.cli_stack(1);
+        let out = self.cli_stack(1);
+        if has_value {
+            args.push(out);
+        }
+        args.extend([code, message]);
+        let status = call(self.builder, function, &args);
+        let yes = self.builder.create_block();
+        let no = self.builder.create_block();
+        let join = self.builder.create_block();
+        self.builder.append_block_param(join, I64);
+        let success = self.builder.ins().icmp_imm_s(IntCC::Equal, status, 1);
+        self.builder.ins().brif(success, yes, &[], no, &[]);
+        self.builder.switch_to_block(yes);
+        self.builder.seal_block(yes);
+        let tag = constant(self.builder, 1);
+        let value = if has_value {
+            self.builder.ins().load(I64, MemFlagsData::new(), out, 0)
+        } else {
+            constant(self.builder, 0)
+        };
+        let result = self.allocate_record(schema, 0, &[tag, value])?;
+        self.builder.ins().jump(join, &[BlockArg::Value(result)]);
+        self.builder.switch_to_block(no);
+        self.builder.seal_block(no);
+        let error = self.builder.ins().icmp_imm_s(IntCC::Equal, status, 2);
+        guard(self.builder, error, self.fail);
+        let code = self.builder.ins().load(I64, MemFlagsData::new(), code, 0);
+        let message = self
+            .builder
+            .ins()
+            .load(I64, MemFlagsData::new(), message, 0);
+        let error =
+            self.allocate_record(crate::nominal_frontend::ERROR_SCHEMA, 0, &[code, message])?;
+        let tag = constant(self.builder, 0);
+        let result = self.allocate_record(schema, 0, &[tag, error])?;
+        self.builder.ins().jump(join, &[BlockArg::Value(result)]);
+        self.builder.switch_to_block(join);
+        self.builder.seal_block(join);
+        Ok(self.builder.block_params(join)[0])
+    }
     pub(super) fn http_status(&mut self, status: Value) {
         // Shared ABI: 2 is a recoverable provider exception; 1 success;
         // authority/cancellation/invariant rejection follows the failure path.
@@ -281,9 +498,25 @@ impl Lower<'_, '_> {
         self.builder.ins().stack_addr(I64, slot, 0)
     }
 
-    fn http_byte_buffer(&mut self, array: Value) -> Result<(Value, Value), String> {
+    fn http_byte_buffer(&mut self, array: Value, wide: bool) -> Result<(Value, Value), String> {
         let count = self.array_size(array)?;
-        let buffer = self.byte_buffer(count);
+        let buffer = if wide {
+            let function = self
+                .imports
+                .http
+                .as_ref()
+                .and_then(|http| http.client)
+                .ok_or("E_HTTP_CLIENT_RUNTIME")?
+                .byte_buffer;
+            let admitted =
+                self.builder
+                    .ins()
+                    .icmp_imm_s(IntCC::UnsignedLessThanOrEqual, count, 1048576);
+            guard(self.builder, admitted, self.fail);
+            self.http_out(function, vec![count])
+        } else {
+            self.byte_buffer(count)
+        };
         let header = self.builder.create_block();
         let body = self.builder.create_block();
         let done = self.builder.create_block();
@@ -398,8 +631,22 @@ impl Lower<'_, '_> {
             let [exchange, array] = args.as_slice() else {
                 return Err("E_HTTP_WRITE_BYTES_ARITY".into());
             };
-            let (buffer, count) = self.http_byte_buffer(*array)?;
+            let (buffer, count) = self.http_byte_buffer(*array, false)?;
             args = vec![*exchange, buffer, count];
+        }
+        if op == HttpOp::RespondBytes {
+            let [exchange, status, media, array] = args.as_slice() else {
+                return Err("E_HTTP_RESPOND_BYTES_ARITY".into());
+            };
+            let (buffer, count) = self.http_byte_buffer(*array, true)?;
+            args = vec![*exchange, *status, *media, buffer, count];
+        }
+        if let HttpOp::ClientRequest(schema) = op {
+            let [method, url, headers] = args.as_slice() else {
+                return Err("E_HTTP_CLIENT_REQUEST_ARITY".into());
+            };
+            let (pairs, count) = self.client_header_pairs(*headers, schema)?;
+            args = vec![*method, *url, pairs, count];
         }
         let binding = self
             .imports
@@ -408,6 +655,26 @@ impl Lower<'_, '_> {
             .and_then(|http| http.operations.get(&op))
             .copied()
             .ok_or_else(|| format!("E_HTTP_OPERATION_REQUIRES_CONTINUATION {op:?}"))?;
+        if let HttpOp::ClientConfigurePool(schema) | HttpOp::ClientTakeBodyResult(schema) = op {
+            return self.client_checked_receipt(
+                binding.function,
+                args,
+                schema,
+                matches!(op, HttpOp::ClientTakeBodyResult(_)),
+            );
+        }
+        if op == HttpOp::ClientHeaderValues {
+            return self.client_header_values(binding.function, args);
+        }
+        if op == HttpOp::ClientTakeBody {
+            let out = self.cli_stack(1);
+            let code = self.cli_stack(1);
+            let message = self.cli_stack(1);
+            args.extend([out, code, message]);
+            let status = call(self.builder, binding.function, &args);
+            self.http_status(status);
+            return Ok(self.builder.ins().load(I64, MemFlagsData::new(), out, 0));
+        }
         if binding.output {
             Ok(self.http_out(binding.function, args))
         } else {

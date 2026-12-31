@@ -24,6 +24,17 @@ pub(crate) enum HttpOp {
     Claim,
     UnaryResponse,
     ActorEnd,
+    ClientConfigurePool(i64),
+    ClientRequest(i64),
+    ClientStatus,
+    ClientHeaderValues,
+    ClientHeaderValueAt,
+    ClientTakeBody,
+    ClientTakeBodyResult(i64),
+    ClientReadChunk,
+    ClientBodyClose,
+    ClientResponseClose,
+    RespondBytes,
     StateReadScalar,
     StateReadText,
     StateWriteScalar,
@@ -72,6 +83,8 @@ impl Ty {
                 | Ty::HttpHandler
                 | Ty::HttpServer
                 | Ty::HttpRequest
+                | Ty::HttpClientResponse
+                | Ty::HttpClientBody
                 | Ty::ActorMailString
                 | Ty::ActorMailHttpRequest
         )
@@ -170,6 +183,62 @@ impl Checker<'_> {
             _ => Err(error(format!("unknown global HTTP operation {name}"))),
         }
     }
+    pub(super) fn http_client_global(
+        &mut self,
+        scope: &mut Scope,
+        name: &str,
+        args: &[Expr],
+    ) -> Result<TypedValue, String> {
+        if self.state_guard.is_some() {
+            return Err(error("HTTP client capability outside critical state loan"));
+        }
+        match name {
+            "configure_pool" => {
+                if !self.signature.suspends || self.signature.actor.is_some() {
+                    return Err(error("HTTP pool configuration requires root supervisor"));
+                }
+                let values = self.http_args(
+                    scope,
+                    args,
+                    &[Ty::Text, Ty::Int, Ty::Int, Ty::Int, Ty::Int, Ty::Int],
+                )?;
+                let result = self.declarations.result_type(Ty::Void, Ty::Error);
+                Ok(self.http_value(
+                    result,
+                    HttpOp::ClientConfigurePool(Declarations::sum_schema(result).unwrap()),
+                    values,
+                ))
+            }
+            "request" => {
+                if !self.can_suspend()
+                    || !self.signature.actor.is_some_and(|id| {
+                        self.declarations.actors[id].generic.is_none()
+                            && self.declarations.actors[id].pipe.is_none()
+                    })
+                {
+                    return Err(error(
+                        "HTTP client request requires an admitted suspendable HTTP actor in this native profile",
+                    ));
+                }
+                let tuple = self.declarations.product_type(Ty::Text, 2);
+                let Ty::Product(product) = tuple else {
+                    unreachable!()
+                };
+                let headers = self.declarations.array_type(tuple);
+                let values = self.http_args(scope, args, &[Ty::Text, Ty::Text, headers])?;
+                self.uses_arrays = true;
+                let future = self.declarations.future_type(Ty::HttpClientResponse);
+                Ok(self.http_value(
+                    future,
+                    HttpOp::ClientRequest(Declarations::product_schema(product)),
+                    values,
+                ))
+            }
+            _ => Err(error(format!(
+                "unknown imported HTTP client operation {name}"
+            ))),
+        }
+    }
     pub(super) fn actor_end(&mut self, args: &[Expr]) -> Result<TypedValue, String> {
         let actor = self
             .signature
@@ -187,6 +256,7 @@ impl Checker<'_> {
     ) -> Result<TypedValue, String> {
         let (op, ty) = match (receiver.ty, name) {
             (Ty::ActorMailString, "value") => (HttpOp::MailValue, Ty::Text),
+            (Ty::HttpClientResponse, "status") => (HttpOp::ClientStatus, Ty::Int),
             (Ty::ActorMailHttpRequest, "value") => (HttpOp::MailValue, Ty::HttpRequest),
             (Ty::HttpHandler, "isolated") => (HttpOp::HandlerIsolated, Ty::Bool),
             (Ty::HttpHandler, "created") => (HttpOp::HandlerCreated, Ty::Int),
@@ -271,12 +341,14 @@ impl Checker<'_> {
             };
             let before = self.temporary_loans.clone();
             let mut exchange = self.expression_expected(scope, arg, Some(Ty::HttpExchange))?;
-            if exchange.access != Access::Write {
+            if !matches!(exchange.access, Access::Write | Access::Own) {
                 if matches!(arg, Expr::Name(name) if Self::local(scope, name)?.access == Access::Write)
                 {
                     exchange = self.acquire_write(scope, exchange, &before)?;
                 } else {
-                    return Err(error("handler.dispatch requires exclusive exchange loan"));
+                    return Err(error(
+                        "handler.dispatch requires owned exchange or exclusive loan",
+                    ));
                 }
             }
             return Ok(self.http_value(
@@ -299,6 +371,7 @@ impl Checker<'_> {
         let future_exchange = self.declarations.future_type(Ty::HttpExchange);
         let bytes = self.declarations.array_type(Ty::Int);
         let future_bytes = self.declarations.future_type(bytes);
+        let text_array = self.declarations.array_type(Ty::Text);
         let (op, result, formals, write): (HttpOp, Ty, &[Ty], bool) = match (receiver.ty, name) {
             (Ty::HttpServer, "accept") => (HttpOp::Accept, future_exchange, &[], false),
             (Ty::HttpServer, "shutdown") => (HttpOp::Shutdown, future_void, &[Ty::Int], false),
@@ -331,6 +404,25 @@ impl Checker<'_> {
             (Ty::HttpExchange, "set_header") => {
                 (HttpOp::SetHeader, Ty::Void, &[Ty::Text, Ty::Text], true)
             }
+            (Ty::HttpClientResponse, "header_values") => {
+                (HttpOp::ClientHeaderValues, text_array, &[Ty::Text], false)
+            }
+            (Ty::HttpClientResponse, "take_body") => {
+                (HttpOp::ClientTakeBody, Ty::HttpClientBody, &[], true)
+            }
+            (Ty::HttpClientResponse, "close") => {
+                (HttpOp::ClientResponseClose, future_void, &[], true)
+            }
+            (Ty::HttpClientBody, "read_chunk") => {
+                (HttpOp::ClientReadChunk, future_bytes, &[Ty::Int], true)
+            }
+            (Ty::HttpClientBody, "close") => (HttpOp::ClientBodyClose, future_void, &[], true),
+            (Ty::HttpExchange, "respond_bytes") => (
+                HttpOp::RespondBytes,
+                future_void,
+                &[Ty::Int, Ty::Text, bytes],
+                true,
+            ),
             (Ty::HttpExchange, "respond") => (
                 HttpOp::Respond,
                 future_void,

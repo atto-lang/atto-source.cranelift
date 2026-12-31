@@ -44,6 +44,7 @@ fn library_source(specifier: &str) -> Option<&'static str> {
         // These compiler-owned namespace interfaces carry only a trusted
         // typed provider binding. Their operations require native admission.
         "std/fs" => Some("define pub module fs as end"),
+        "std/http" => Some("define pub module http as end"),
         "std/stream"=>Some("define pub module stream as end"),
         "std/rx"=>Some("define pub module rx as end"),
         "std/flow"=>Some("define pub module flow as end"),
@@ -66,8 +67,10 @@ fn valid_identifier(text: &str) -> bool {
 fn parse_import_line(line: &str) -> Result<NamedImport, String> {
     let line = line.trim();
     let remainder = line.strip_prefix("import ").ok_or("E_LINK_IMPORT_SYNTAX")?;
-    let namespace = remainder.starts_with("namespace ");
-    let remainder = remainder.strip_prefix("namespace ").unwrap_or(remainder);
+    let namespace_prefix = remainder.strip_prefix("namespace ").or_else(||remainder.strip_prefix("ns "));
+    let builtin_selector = remainder.split_once(" from ").map(|(_,path)|path.trim_end_matches(';').trim_matches(['\'', '"'])).is_some_and(|path|["core.","alloc.","std."].iter().any(|prefix|path.starts_with(prefix)));
+    let namespace = namespace_prefix.is_some() || (builtin_selector && !remainder.starts_with("module ") && !remainder.starts_with("fnc "));
+    let remainder = namespace_prefix.unwrap_or(remainder);
     let (kind, remainder) = match remainder.strip_prefix("module ") {
         Some(selector) => (LinkedImportKind::Module, selector),
         None if namespace => (LinkedImportKind::Module, remainder),
@@ -116,9 +119,11 @@ fn parse_import_line(line: &str) -> Result<NamedImport, String> {
     let canonical;
     let raw = if namespace {
         let (layer, unit) = raw.split_once('.').ok_or("E_LIBRARY_PROFILE_UNSUPPORTED")?;
-        if !matches!(layer, "core" | "alloc" | "std") || !unit.split('.').all(valid_identifier) || unit.rsplit('.').next() != Some(exported_name) {
+        if !matches!(layer, "core" | "alloc" | "std") || !unit.split('.').all(valid_identifier) {
             return Err("E_LIBRARY_PROFILE_UNSUPPORTED: namespace must match its compiler-owned library unit".into());
         }
+        let unit_name=unit.rsplit('.').next().ok_or("E_LIBRARY_PROFILE_UNSUPPORTED")?;
+        if unit_name!=exported_name{return Err("E_LIBRARY_PROFILE_UNSUPPORTED: namespace selector does not match its compiler-owned unit".into());}
         canonical = format!("atto.{layer}/{}", unit.replace('.', "/"));
         &canonical
     } else {
@@ -885,7 +890,7 @@ impl SourceGraph<'_> {
                 return Err("E_LINK_SOURCE_GRAPH_LIMIT".into());
             }
             if let Some(text) = import.library_source {
-                if self.module_bytes == MAX_MODULE_BYTES && (import.specifier.contains("alloc/string") || import.specifier.contains("std/json_text_object") || import.specifier.ends_with("std/fs") || import.specifier.ends_with("std/db/sqlite") || import.specifier.ends_with("std/stream") || import.specifier.ends_with("std/rx") || import.specifier.ends_with("std/flow")) {
+                if self.module_bytes == MAX_MODULE_BYTES && (import.specifier.contains("alloc/string") || import.specifier.contains("std/json_text_object") || import.specifier.ends_with("std/fs") || import.specifier.ends_with("std/http") || import.specifier.ends_with("std/db/sqlite") || import.specifier.ends_with("std/stream") || import.specifier.ends_with("std/rx") || import.specifier.ends_with("std/flow")) {
                     return Err("E_LIBRARY_PROFILE_UNSUPPORTED: compiler-owned nominal module requires typed nominal lowering".into());
                 }
                 units.push(LinkedUnit {
@@ -943,6 +948,18 @@ impl SourceGraph<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hosted_http_namespace_alias_resolves_verified_unit() {
+        for spelling in ["import namespace http as client from std.http;", "import ns http as client from std.http;", "import http as client from std.http;"] {
+            let import=parse_import_line(spelling).expect("canonical namespace alias");
+            assert_eq!(import.exported_name,"http");
+            assert_eq!(import.local_name,"client");
+            assert!(import.library_source.is_some());
+        }
+        assert!(parse_import_line("import namespace fs as client from std.http;").is_err());
+        assert!(parse_import_line("import namespace client from std.http;").is_err());
+        assert!(parse_import_line("import namespace client from std.unregistered;").is_err());
+    }
     #[test]
     fn wildcard_routes_do_not_open_comments() {
         let header = "import a from \"./a.atto\";\n";

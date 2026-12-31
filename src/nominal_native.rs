@@ -286,7 +286,7 @@ impl Imports<FuncId> {
         let arrays = if let Some((drop, end)) = array_void {
             Some(ArrayImports {
                 begin: import(
-                    if uses_cli {
+                    if uses_cli || http.as_ref().is_some_and(|http| http.client.is_some()) {
                         "oreslang_int_array_try_region_open_cli"
                     } else {
                         "oreslang_int_array_try_region_open"
