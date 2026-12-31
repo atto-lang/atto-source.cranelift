@@ -315,7 +315,7 @@ impl Checker<'_> {
                 || signature.params.len() != 2
                 || signature.params[0].loan != Loan::Borrow
                 || signature.params[1].ty != Ty::HttpExchange
-                || signature.params[1].loan != Loan::Take
+                || !(signature.params[1].loan == Loan::Take || signature.params[1].transfer)
             {
                 return Err(error(
                     "HttpServer.serve requires public suspending read receiver and consuming exchange callback",
