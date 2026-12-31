@@ -360,14 +360,42 @@ impl Checker<'_> {
         scope: &mut Scope,
         expression: &Expr,
     ) -> Result<TypedValue, String> {
-        if !self.can_suspend() {
-            return Err(error("await in nonsuspending callable"));
+        if !self.can_suspend() || self.state_guard.is_some() {
+            return Err(error(
+                "await requires suspendable callable outside a critical state loan",
+            ));
         }
         let value = if let Expr::Name(name) = expression {
-            self.consume(scope, name)?
+            if let Ty::TaskFuture(payload) = Self::local(scope, name)?.ty {
+                let owner = scope.get_mut(name).unwrap();
+                if owner.task_result_consumed || owner.access != Access::Own {
+                    return Err(error("task result already consumed"));
+                }
+                owner.task_result_consumed = true;
+                TypedValue::owned(Ty::TaskReady(payload), Value::Local(owner.index))
+            } else {
+                self.consume(scope, name)?
+            }
         } else {
             self.expression(scope, expression)?
         };
+        if matches!(
+            value.ty,
+            Ty::SpawnFuture(_)
+                | Ty::RequestFuture(_)
+                | Ty::RequestFutureV2(_)
+                | Ty::DoneFuture
+                | Ty::TaskFuture(_)
+                | Ty::TaskReady(_)
+                | Ty::CallFuture(_)
+                | Ty::StreamFuture(_)
+                | Ty::StreamCloseFuture
+                | Ty::StreamSinkFuture
+                | Ty::PipeDoneFuture(_)
+                | Ty::PipeEmitFuture
+        ) {
+            return self.generic_await(value);
+        }
         let Ty::Future(index) = value.ty else {
             return Err(error("await requires Future<T>"));
         };
@@ -375,6 +403,23 @@ impl Checker<'_> {
             return Err(error("await requires owned future"));
         }
         let result = self.declarations.future_types.borrow()[index];
+        if self
+            .declarations
+            .actors
+            .iter()
+            .any(|actor| actor.generic.is_some())
+            || self.uses_cli
+        {
+            let value = Value::Await(
+                result,
+                Box::new(Value::Cli(CliOp::TaskAwait, vec![value.value])),
+            );
+            return Ok(if result.owner() {
+                TypedValue::owned(result, value)
+            } else {
+                TypedValue::plain(result, value)
+            });
+        }
         self.uses_http = true;
         if result == Ty::Text {
             self.uses_text = true;

@@ -1,0 +1,190 @@
+// Strict JSON objects whose keys and values are strings. This typed subset
+// preserves decoded Unicode scalars and rejects duplicates, extra grammar,
+// invalid escapes and unpaired surrogates before exposing any field.
+define pub module json_text_object as
+  pub define class Entry as
+    pub val String key;
+    pub val String value;
+  end
+
+  pub define class TextObject as
+    val Array<Entry> entries;
+
+    pub size() -> int { return self.entries.size; }
+
+    pub get(String key) -> Option<String> {
+      for (const entry of self.entries) {
+        if entry.key eq key do return Some(entry.value); fi
+      }
+      return None;
+    }
+  end
+
+  fnc hex_digit(int scalar) -> int {
+    if scalar >= 48 && scalar <= 57 do return scalar - 48; fi
+    if scalar >= 65 && scalar <= 70 do return scalar - 55; fi
+    if scalar >= 97 && scalar <= 102 do return scalar - 87; fi
+    return -1;
+  }
+
+  fnc is_scalar(int scalar) -> bool {
+    return scalar >= 0 && scalar <= 1114111 && (scalar < 55296 || scalar > 57343);
+  }
+
+  // This is shared by typed text decoders that enforce a byte limit before
+  // allocating a field. Return -1 for invalid scalar values.
+  pub fnc utf8_width(int scalar) -> int {
+    if !is_scalar(scalar) do return -1; fi
+    if scalar <= 127 do return 1; fi
+    if scalar <= 2047 do return 2; fi
+    if scalar <= 65535 do return 3; fi
+    return 4;
+  }
+
+  define class Scanner as
+    val Array<int> source;
+    let int cursor = 0;
+
+    peek() -> int {
+      if self.cursor >= self.source.size do return -1; fi
+      return self.source.get(self.cursor);
+    }
+
+    advance(mut self)() -> int {
+      val int scalar = self.peek();
+      if scalar >= 0 do set self.cursor <- self.cursor + 1; fi
+      return scalar;
+    }
+
+    skip_space(mut self)() -> void {
+      loop {
+        val int scalar = self.peek();
+        if scalar != 32 && scalar != 9 && scalar != 10 && scalar != 13 do return; fi
+        set self.cursor <- self.cursor + 1;
+      }
+    }
+
+    hex4(mut self)() -> int {
+      let int scalar = 0;
+      for (let int i = 0; i < 4; set i <- i + 1) {
+        val int digit = hex_digit(self.advance());
+        if digit < 0 do return -1; fi
+        set scalar <- scalar * 16 + digit;
+      }
+      return scalar;
+    }
+
+    // Decode exactly one quoted JSON string, including surrogate pairs.
+    read_string(mut self)() -> Result<String, String> {
+      if self.advance() != 34 do return Err("expected quoted JSON string"); fi
+      val mut Array<int> decoded = new Array<int>();
+      let int bytes = 0;
+      loop {
+        let int scalar = self.advance();
+        if scalar == 34 do return Ok(String.from_codepoints(borrow! decoded).unwrap()); fi
+        if scalar < 32 do return Err("invalid JSON string"); fi
+        if scalar == 92 do
+          val int escaped = self.advance();
+          if escaped == 34 || escaped == 92 || escaped == 47 do
+            set scalar <- escaped;
+          elif escaped == 98 do set scalar <- 8;
+          elif escaped == 102 do set scalar <- 12;
+          elif escaped == 110 do set scalar <- 10;
+          elif escaped == 114 do set scalar <- 13;
+          elif escaped == 116 do set scalar <- 9;
+          elif escaped == 117 do
+            set scalar <- self.hex4();
+            if scalar >= 55296 && scalar <= 56319 do
+              if self.advance() != 92 || self.advance() != 117 do return Err("missing low surrogate"); fi
+              val int low = self.hex4();
+              if low < 56320 || low > 57343 do return Err("invalid low surrogate"); fi
+              set scalar <- 65536 + (scalar - 55296) * 1024 + low - 56320;
+            fi
+          else
+            return Err("invalid JSON escape");
+          fi
+        fi
+        val int width = utf8_width(scalar);
+        if width < 0 || bytes > 65536 - width do return Err("invalid or oversized JSON string"); fi
+        decoded.add(scalar);
+        set bytes <- bytes + width;
+      }
+      return Err("unterminated JSON string");
+    }
+
+    pub read_object(mut self)() -> Result<TextObject, String> {
+      self.skip_space();
+      if self.advance() != 123 do return Err("expected JSON object"); fi
+      self.skip_space();
+      val mut Array<Entry> entries = new Array<Entry>();
+      if self.peek() == 125 do
+        self.advance();
+      else
+        loop {
+          if entries.size >= 128 do return Err("too many JSON fields"); fi
+          self.skip_space();
+          val key_result = self.read_string();
+          if key_result.is_err() do return Err("invalid JSON object key"); fi
+          val String key = key_result.unwrap();
+          if key.length > 256 do return Err("oversized JSON key"); fi
+          for (const existing of entries) {
+            if existing.key eq key do return Err("duplicate JSON key"); fi
+          }
+          self.skip_space();
+          if self.advance() != 58 do return Err("missing JSON colon"); fi
+          self.skip_space();
+          val value_result = self.read_string();
+          if value_result.is_err() do return Err("invalid JSON field value"); fi
+          entries.add(new Entry(key, value_result.unwrap()));
+          self.skip_space();
+          val int next = self.advance();
+          if next == 125 do break; fi
+          if next != 44 do return Err("expected JSON object delimiter"); fi
+        }
+      fi
+      self.skip_space();
+      if self.peek() != -1 do return Err("trailing JSON data"); fi
+      return Ok(new TextObject(take! entries));
+    }
+  end
+
+  pub fnc decode(String text) -> Result<TextObject, String> {
+    val points = text.codepoints();
+    let int bytes = 0;
+    for (const scalar of points) {
+      val int width = utf8_width(scalar);
+      if width < 0 || bytes > 65536 - width do return Err("invalid or oversized JSON object"); fi
+      set bytes <- bytes + width;
+    }
+    val scanner = new Scanner(take! points);
+    return scanner.read_object();
+  }
+
+  fnc hex_char(int value) -> int {
+    if value < 10 do return 48 + value; fi
+    return 87 + value;
+  }
+
+  // Append one RFC 8259 string value to a scalar buffer. The caller owns
+  // the buffer and the aggregate-output budget. No machine-specific encoding.
+  pub fnc append_quoted(borrow! mut Array<int> output, String text) -> void {
+    output.add(34);
+    val points = text.codepoints();
+    for (const scalar of points) {
+      if scalar == 34 || scalar == 92 do
+        output.add(92);
+        output.add(scalar);
+      elif scalar < 32 do
+        output.add(92);
+        output.add(117);
+        output.add(48);
+        output.add(48);
+        output.add(hex_char(scalar / 16));
+        output.add(hex_char(scalar - (scalar / 16) * 16));
+      else
+        output.add(scalar);
+      fi
+    }
+    output.add(34);
+  }
+end

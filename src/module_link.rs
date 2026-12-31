@@ -14,6 +14,7 @@ const MAX_IMPORTS: usize = 8;
 const MAX_MODULE_BYTES: u64 = 16 * 1024;
 const MAX_NOMINAL_MODULE_BYTES: u64 = 64 * 1024;
 const MAX_SOURCE_GRAPH_EDGES: usize = 32;
+const MAX_EXPANDED_SOURCE_GRAPH_EDGES:usize=512;
 const MAX_SOURCE_GRAPH_DEPTH: usize = 16;
 const MAX_MANIFEST_BYTES: u64 = 4096;
 const MAX_SPECIFIER_BYTES: usize = 256;
@@ -40,6 +41,14 @@ fn library_source(specifier: &str) -> Option<&'static str> {
         "core/html_text_width_v1" | "std/html_text_width_v1" =>
             Some(include_str!("../stdlib/core/html_text_width_v1.atto")),
         "core/utf8_width_v1" => Some(include_str!("../stdlib/core/utf8_width_v1.atto")),
+        // These compiler-owned namespace interfaces carry only a trusted
+        // typed provider binding. Their operations require native admission.
+        "std/fs" => Some("define pub module fs as end"),
+        "std/stream"=>Some("define pub module stream as end"),
+        "std/rx"=>Some("define pub module rx as end"),
+        "std/flow"=>Some("define pub module flow as end"),
+        "std/db/sqlite" => Some("define pub module sqlite as end"),
+        "std/json_text_object" => Some(include_str!("../stdlib/std/json_text_object.atto")),
         "alloc/string" => Some(include_str!("../stdlib/alloc/string.atto")),
         _ => None,
     }
@@ -107,10 +116,10 @@ fn parse_import_line(line: &str) -> Result<NamedImport, String> {
     let canonical;
     let raw = if namespace {
         let (layer, unit) = raw.split_once('.').ok_or("E_LIBRARY_PROFILE_UNSUPPORTED")?;
-        if !matches!(layer, "core" | "alloc" | "std") || unit != exported_name {
+        if !matches!(layer, "core" | "alloc" | "std") || !unit.split('.').all(valid_identifier) || unit.rsplit('.').next() != Some(exported_name) {
             return Err("E_LIBRARY_PROFILE_UNSUPPORTED: namespace must match its compiler-owned library unit".into());
         }
-        canonical = format!("atto.{layer}/{unit}");
+        canonical = format!("atto.{layer}/{}", unit.replace('.', "/"));
         &canonical
     } else {
         raw
@@ -841,7 +850,8 @@ fn load_source_graph(
     let mut graph = SourceGraph {
         packages: &packages,
         visiting: HashSet::from([entry.clone()]),
-        edges: 0,
+        edges: HashSet::new(),
+        expanded_edges:0,
         module_bytes,
     };
     let units = graph.resolve(&entry, root.as_ref(), imports, 0)?;
@@ -851,7 +861,8 @@ fn load_source_graph(
 struct SourceGraph<'a> {
     packages: &'a HashMap<String, PackageRoot>,
     visiting: HashSet<PathBuf>,
-    edges: usize,
+    edges: HashSet<(PathBuf,String)>,
+    expanded_edges:usize,
     module_bytes: u64,
 }
 
@@ -868,13 +879,14 @@ impl SourceGraph<'_> {
         }
         let mut units = Vec::with_capacity(imports.len());
         for import in imports {
-            self.edges += 1;
-            if self.edges > MAX_SOURCE_GRAPH_EDGES {
+            self.expanded_edges += 1;
+            self.edges.insert((entry.to_owned(),import.local_name.clone()));
+            if self.edges.len() > MAX_SOURCE_GRAPH_EDGES || self.expanded_edges > MAX_EXPANDED_SOURCE_GRAPH_EDGES {
                 return Err("E_LINK_SOURCE_GRAPH_LIMIT".into());
             }
             if let Some(text) = import.library_source {
-                if self.module_bytes == MAX_MODULE_BYTES && import.specifier.contains("alloc/string") {
-                    return Err("E_LIBRARY_PROFILE_UNSUPPORTED: alloc/string requires typed nominal lowering".into());
+                if self.module_bytes == MAX_MODULE_BYTES && (import.specifier.contains("alloc/string") || import.specifier.contains("std/json_text_object") || import.specifier.ends_with("std/fs") || import.specifier.ends_with("std/db/sqlite") || import.specifier.ends_with("std/stream") || import.specifier.ends_with("std/rx") || import.specifier.ends_with("std/flow")) {
+                    return Err("E_LIBRARY_PROFILE_UNSUPPORTED: compiler-owned nominal module requires typed nominal lowering".into());
                 }
                 units.push(LinkedUnit {
                     kind: import.kind,

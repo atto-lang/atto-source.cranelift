@@ -2,7 +2,7 @@
 //! shared transport runtime alone owns socket readiness and wake admission.
 //! Root and actor continuation PCs represent compiled guest control flow.
 use super::*;
-use crate::nominal_frontend::{ActorSignature, HttpOp};
+use crate::nominal_frontend::{ActorSignature, CliOp, HttpOp, SELECT_RESULT_SCHEMA};
 
 const ROOT_FAILED: i64 = 0;
 const ROOT_SUSPENDED: i64 = 1;
@@ -61,6 +61,7 @@ struct RootLayout {
     scratch: i32,
     initialized: i32,
     array_offset: Option<i32>,
+    select_cursors: i32,
 }
 impl RootLayout {
     fn for_function(
@@ -71,16 +72,33 @@ impl RootLayout {
     ) -> Result<(Self, BTreeMap<usize, i32>), String> {
         let mut locals = i32::try_from(function.locals * 8).map_err(|e| e.to_string())?;
         let mut inline_offsets = BTreeMap::new();
-        for index in graph.inline {
+        let mut inline = graph.inline.clone();
+        if program.uses_cli {
+            inline.extend(
+                program
+                    .functions
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, f)| f.suspends && f.actor.is_none())
+                    .map(|(i, _)| i),
+            );
+        }
+        for index in &inline {
             inline_offsets.insert(*index, locals);
             locals = locals
                 .checked_add(
-                    i32::try_from(program.functions[*index].locals * 8)
+                    i32::try_from(program.functions[*index].locals * 8 + 16)
                         .map_err(|e| e.to_string())?,
                 )
                 .ok_or("E_HTTP_ROOT_INLINE_STORAGE")?;
         }
-        let array_offset = locals + 24;
+        let select_cursors = locals + 24;
+        let array_offset = select_cursors
+            + if program.uses_cli {
+                MAX_RESUME_POINTS as i32 * 8
+            } else {
+                0
+            };
         Ok((
             Self {
                 bytes: i64::from(array_offset + if arrays { ARRAY_CONTEXT_BYTES } else { 0 }),
@@ -88,13 +106,14 @@ impl RootLayout {
                 scratch: locals + 8,
                 initialized: locals + 16,
                 array_offset: arrays.then_some(array_offset),
+                select_cursors,
             },
             inline_offsets,
         ))
     }
 }
 
-fn begin_array_scratch(builder: &mut FunctionBuilder<'_>, context: Value, fail: Block) {
+pub(super) fn begin_array_scratch(builder: &mut FunctionBuilder<'_>, context: Value, fail: Block) {
     let active = builder
         .ins()
         .load(I64, MemFlagsData::new(), context, ARRAY_SCRATCH_ACTIVE);
@@ -128,7 +147,7 @@ fn begin_array_scratch(builder: &mut FunctionBuilder<'_>, context: Value, fail: 
         .ins()
         .store(MemFlagsData::new(), one, context, ARRAY_SCRATCH_ACTIVE);
 }
-fn end_array_scratch(
+pub(super) fn end_array_scratch(
     builder: &mut FunctionBuilder<'_>,
     arrays: &ArrayImports<FuncRef>,
     context: Value,
@@ -167,6 +186,9 @@ struct RootLower<'a, 'b, 'p> {
     inline_offsets: BTreeMap<usize, i32>,
     inline_active: Vec<usize>,
     lane_callback: bool,
+    pipe_stage: bool,
+    task_result: Option<Value>,
+    inline_returns: Vec<Block>,
 }
 impl RootLower<'_, '_, '_> {
     fn return_status(&mut self, status: i64) {
@@ -193,13 +215,21 @@ impl RootLower<'_, '_, '_> {
             self.layout.scratch,
         );
         zero_guard(self.lower.builder, scratch, self.lower.fail);
-        let runtime = self
-            .lower
-            .imports
-            .http
-            .as_ref()
-            .ok_or("E_HTTP_ROOT_RUNTIME")?;
-        let status = call(self.lower.builder, runtime.request_begin, &[self.context]);
+        let begin = if self.task_result.is_some()
+            && let Some(v2) = &self.lower.imports.v2
+        {
+            v2.task_begin
+        } else if let Some(cli) = &self.lower.imports.cli {
+            cli.scratch_begin
+        } else {
+            self.lower
+                .imports
+                .http
+                .as_ref()
+                .ok_or("E_HTTP_ROOT_RUNTIME")?
+                .request_begin
+        };
+        let status = call(self.lower.builder, begin, &[self.context]);
         self.lower.http_status(status);
         let active = constant(self.lower.builder, 1);
         self.lower.builder.ins().store(
@@ -262,13 +292,21 @@ impl RootLower<'_, '_, '_> {
                 ARRAY_SCRATCH_ACTIVE,
             );
         }
-        let runtime = self
-            .lower
-            .imports
-            .http
-            .as_ref()
-            .ok_or("E_HTTP_ROOT_RUNTIME")?;
-        let status = call(self.lower.builder, runtime.request_end, &[self.context]);
+        let end = if self.task_result.is_some()
+            && let Some(v2) = &self.lower.imports.v2
+        {
+            v2.task_end
+        } else if let Some(cli) = &self.lower.imports.cli {
+            cli.scratch_end
+        } else {
+            self.lower
+                .imports
+                .http
+                .as_ref()
+                .ok_or("E_HTTP_ROOT_RUNTIME")?
+                .request_end
+        };
+        let status = call(self.lower.builder, end, &[self.context]);
         self.lower.http_status(status);
         let zero = constant(self.lower.builder, 0);
         self.lower.builder.ins().store(
@@ -326,7 +364,234 @@ impl RootLower<'_, '_, '_> {
         self.lower.builder.switch_to_block(resume);
     }
     fn await_value(&mut self, ty: Ty, expression: &Guest) -> Result<Value, String> {
+        if let Guest::SuspCall(function, args) = expression {
+            return self.inline_suspend(*function, args);
+        }
+        if let Guest::StreamSink(source, stages, lease, max_bytes, newline, result, option) =
+            expression
+        {
+            return self.stream_sink(
+                source, stages, *lease, *max_bytes, *newline, *result, *option,
+            );
+        }
+
         let (pc, resume) = self.resumes.add(self.lower.builder)?;
+        if let Guest::Cli(op @ (CliOp::PipeEmit | CliOp::PipeAwaitDone(_)), args) = expression {
+            let mut values = vec![];
+            for arg in args {
+                values.push(self.lower.expression(arg)?);
+            }
+            values.push(constant(self.lower.builder, pc));
+            let imports = self.lower.imports.pipe.as_ref().ok_or("E_PIPE_RUNTIME")?;
+            let function = if *op == CliOp::PipeEmit {
+                if !self.pipe_stage {
+                    return Err("E_PIPE_EMIT_CONTEXT".into());
+                }
+                imports.emit
+            } else {
+                imports.await_done
+            };
+            let status = call(self.lower.builder, function, &values);
+            self.await_stage(status, resume);
+            let imports = self.lower.imports.pipe.as_ref().unwrap();
+            if let CliOp::PipeAwaitDone(schema) = op {
+                return self.lower.cli_checked(
+                    imports.done_result,
+                    vec![],
+                    *schema,
+                    crate::nominal_frontend::PIPE_ERROR_SCHEMA,
+                    false,
+                );
+            }
+            let status = call(self.lower.builder, imports.emit_result, &[]);
+            self.lower.cli_success(status);
+            return Ok(constant(self.lower.builder, 0));
+        }
+        if let Guest::Cli(CliOp::StreamNext(result, option), args) = expression {
+            let [lease] = args.as_slice() else {
+                return Err("E_STREAM_NEXT_ARITY".into());
+            };
+            self.end_scratch()?;
+            let lease = self.lower.expression(lease)?;
+            let function = self
+                .lower
+                .imports
+                .v2
+                .as_ref()
+                .ok_or("E_STREAM_RUNTIME")?
+                .stream_next;
+            let pc = constant(self.lower.builder, pc);
+            let status = call(self.lower.builder, function, &[lease, pc]);
+            self.await_stage(status, resume);
+            self.begin_scratch()?;
+            return Ok(self.lower.cli_line_result(*result, *option)?.1);
+        }
+        if let Guest::Cli(CliOp::ActorAwaitSpawn, args) = expression {
+            let [future] = args.as_slice() else {
+                return Err("E_ACTOR_SPAWN_AWAIT_ARITY".into());
+            };
+            let future = self.lower.expression(future)?;
+            let pc = constant(self.lower.builder, pc);
+            let function = self
+                .lower
+                .imports
+                .v2
+                .as_ref()
+                .ok_or("E_V2_RUNTIME")?
+                .await_spawn;
+            let status = call(self.lower.builder, function, &[future, pc]);
+            self.await_stage(status, resume);
+            let function = self
+                .lower
+                .imports
+                .v2
+                .as_ref()
+                .ok_or("E_V2_RUNTIME")?
+                .spawn_result;
+            let out = self.lower.cli_stack(1);
+            let error = self.lower.cli_stack(2);
+            let status = call(self.lower.builder, function, &[out, error]);
+            self.lower.http_status(status);
+            return Ok(self
+                .lower
+                .builder
+                .ins()
+                .load(I64, MemFlagsData::new(), out, 0));
+        }
+        if let Guest::Cli(op @ (CliOp::ChannelRead | CliOp::ChannelWrite), args) = expression {
+            let mut values = Vec::new();
+            for arg in args {
+                values.push(self.lower.expression(arg)?);
+            }
+            let pc = constant(self.lower.builder, pc);
+            if *op == CliOp::ChannelWrite {
+                let access = self.lower.value_access()?;
+                values.push(access);
+            }
+            values.push(pc);
+            let runtime = self.lower.imports.v2.as_ref().ok_or("E_V2_RUNTIME")?;
+            let function = if *op == CliOp::ChannelRead {
+                runtime.channel_read
+            } else {
+                runtime.channel_write
+            };
+            let status = call(self.lower.builder, function, &values);
+            self.await_stage(status, resume);
+            if *op == CliOp::ChannelRead {
+                let access = self.lower.value_access()?;
+                let function = self.lower.imports.v2.as_ref().unwrap().channel_read_result;
+                return Ok(self.lower.http_out(function, vec![access]));
+            }
+            let function = self.lower.imports.v2.as_ref().unwrap().channel_write_result;
+            let status = call(self.lower.builder, function, &[]);
+            self.lower.cli_success(status);
+            return Ok(constant(self.lower.builder, 0));
+        }
+        if let Guest::Cli(CliOp::TaskAwait, args) = expression {
+            let [future] = args.as_slice() else {
+                return Err("E_TASK_AWAIT_ARITY".into());
+            };
+            let future = self.lower.expression(future)?;
+            let pc = constant(self.lower.builder, pc);
+            let function = self
+                .lower
+                .imports
+                .task
+                .as_ref()
+                .ok_or("E_TASK_RUNTIME")?
+                .await_task;
+            let status = call(self.lower.builder, function, &[future, pc]);
+            self.await_stage(status, resume);
+            let out = self.lower.cli_stack(1);
+            let error = self.lower.cli_stack(2);
+            let status = if let Some(v2) = &self.lower.imports.v2 {
+                let function = v2.task_result;
+                let access = self.lower.value_access()?;
+                call(self.lower.builder, function, &[access, out, error])
+            } else {
+                let function = self
+                    .lower
+                    .imports
+                    .task
+                    .as_ref()
+                    .ok_or("E_TASK_RUNTIME")?
+                    .result;
+                call(self.lower.builder, function, &[out, error])
+            };
+            self.lower.http_status(status);
+            return Ok(self
+                .lower
+                .builder
+                .ins()
+                .load(I64, MemFlagsData::new(), out, 0));
+        }
+        if let Guest::Cli(
+            op @ (CliOp::ActorAwaitRequest(_)
+            | CliOp::ActorAwaitRequestV2(_)
+            | CliOp::ActorAwaitDone),
+            args,
+        ) = expression
+        {
+            let [value] = args.as_slice() else {
+                return Err("E_GENERIC_ACTOR_AWAIT_ARITY".into());
+            };
+            let value = self.lower.expression(value)?;
+            let runtime = self
+                .lower
+                .imports
+                .generic_actor
+                .as_ref()
+                .ok_or("E_GENERIC_ACTOR_RUNTIME")?;
+            let function = if matches!(op, CliOp::ActorAwaitDone) {
+                runtime.await_done
+            } else {
+                runtime.await_request
+            };
+            let pc = constant(self.lower.builder, pc);
+            let status = call(self.lower.builder, function, &[value, pc]);
+            self.await_stage(status, resume);
+            if let CliOp::ActorAwaitRequest(schema) = op {
+                return self.lower.generic_request_result(*schema);
+            }
+            if let CliOp::ActorAwaitRequestV2(schema) = op {
+                return self.lower.actor_request_result_v2(*schema);
+            }
+            let function = self
+                .lower
+                .imports
+                .generic_actor
+                .as_ref()
+                .ok_or("E_GENERIC_ACTOR_RUNTIME")?
+                .done_result;
+            let status = call(self.lower.builder, function, &[]);
+            self.lower.cli_success(status);
+            return Ok(constant(self.lower.builder, 0));
+        }
+        if let Guest::Cli(op @ (CliOp::Read(..) | CliOp::Select(..)), args) = expression {
+            let (result_schema, option_schema, select) = match op {
+                CliOp::Read(r, o) => (*r, *o, false),
+                CliOp::Select(r, o) => (*r, *o, true),
+                _ => unreachable!(),
+            };
+            let [stream] = args.as_slice() else {
+                return Err("E_CLI_READ_ARITY".into());
+            };
+            self.end_scratch()?;
+            let stream = self.lower.expression(stream)?;
+            let runtime = self.lower.imports.cli.as_ref().ok_or("E_CLI_RUNTIME")?;
+            let function = if select { runtime.select } else { runtime.read };
+            let pc = constant(self.lower.builder, pc);
+            let status = call(self.lower.builder, function, &[stream, pc]);
+            self.await_stage(status, resume);
+            self.begin_scratch()?;
+            let (ordinal, result) = self.lower.cli_line_result(result_schema, option_schema)?;
+            return if select {
+                self.lower
+                    .allocate_record(SELECT_RESULT_SCHEMA, 0, &[ordinal, result])
+            } else {
+                Ok(result)
+            };
+        }
         if let Guest::Http(HttpOp::Accept, args) = expression {
             let [server] = args.as_slice() else {
                 return Err("E_HTTP_ACCEPT_ARITY".into());
@@ -417,6 +682,588 @@ impl RootLower<'_, '_, '_> {
             _ => Err(format!("E_HTTP_ROOT_AWAIT_TYPE {ty:?}")),
         }
     }
+    #[allow(clippy::too_many_arguments)]
+    fn stream_sink(
+        &mut self,
+        source: &Guest,
+        stages: &[crate::nominal_frontend::StreamStage],
+        lease_local: usize,
+        max_bytes: i64,
+        newline: bool,
+        result_schema: i64,
+        option_schema: i64,
+    ) -> Result<Value, String> {
+        let endpoint = self.lower.expression(source)?;
+        let max_bytes = constant(self.lower.builder, max_bytes);
+        let function = self
+            .lower
+            .imports
+            .v2
+            .as_ref()
+            .ok_or("E_STREAM_RUNTIME")?
+            .stream_subscribe;
+        let lease = self.lower.http_out(function, vec![endpoint, max_bytes]);
+        self.lower.store_local(lease_local, lease)?;
+        let outer_exception = self.lower.exception;
+        let sink_error = self.lower.builder.create_block();
+        self.lower.exception = sink_error;
+        let header = self.lower.builder.create_block();
+        let eof = self.lower.builder.create_block();
+        let item = self.lower.builder.create_block();
+        let done = self.lower.builder.create_block();
+        self.lower.builder.ins().jump(header, &[]);
+        self.lower.builder.switch_to_block(header);
+        self.end_scratch()?;
+        let lease = self.lower.load_local(lease_local)?;
+        let one = constant(self.lower.builder, 1);
+        let error = self.lower.cli_stack(2);
+        let function = self.lower.imports.v2.as_ref().unwrap().stream_request;
+        let status = call(self.lower.builder, function, &[lease, one, error]);
+        self.lower.http_status(status);
+        let (pc, resume) = self.resumes.add(self.lower.builder)?;
+        let pc = constant(self.lower.builder, pc);
+        let function = self.lower.imports.v2.as_ref().unwrap().stream_next;
+        let status = call(self.lower.builder, function, &[lease, pc]);
+        self.await_stage(status, resume);
+        self.begin_scratch()?;
+        let (_, result) = self.lower.cli_line_result(result_schema, option_schema)?;
+        let tag = self.lower.sum_tag(result_schema, result);
+        let ok = self.lower.builder.ins().icmp_imm_s(IntCC::Equal, tag, 1);
+        guard(self.lower.builder, ok, sink_error);
+        let schema = constant(self.lower.builder, result_schema);
+        let payload_index = constant(self.lower.builder, 1);
+        let option = call(
+            self.lower.builder,
+            self.lower.imports.get,
+            &[result, schema, payload_index],
+        );
+        let tag = self.lower.sum_tag(option_schema, option);
+        let some = self.lower.builder.ins().icmp_imm_s(IntCC::Equal, tag, 1);
+        self.lower.builder.ins().brif(some, item, &[], eof, &[]);
+        self.lower.builder.switch_to_block(item);
+        self.lower.builder.seal_block(item);
+        let schema = constant(self.lower.builder, option_schema);
+        let mut value = call(
+            self.lower.builder,
+            self.lower.imports.get,
+            &[option, schema, payload_index],
+        );
+        for stage in stages {
+            self.lower.store_local(stage.local, value)?;
+            let stage_value = self.root_value(&stage.expression)?;
+            if stage.filter {
+                let kept = self.lower.builder.create_block();
+                self.lower
+                    .builder
+                    .ins()
+                    .brif(stage_value, kept, &[], header, &[]);
+                self.lower.builder.switch_to_block(kept);
+                self.lower.builder.seal_block(kept);
+                value = self.lower.load_local(stage.local)?;
+            } else {
+                value = stage_value;
+            }
+        }
+        self.cli_write(1, newline, value)?;
+        self.lower.builder.ins().jump(header, &[]);
+        self.lower.builder.seal_block(header);
+        self.lower.exception = outer_exception;
+        self.lower.builder.switch_to_block(eof);
+        self.lower.builder.seal_block(eof);
+        self.close_stream(lease_local)?;
+        self.end_scratch()?;
+        self.lower.builder.ins().jump(done, &[]);
+        self.lower.builder.switch_to_block(sink_error);
+        self.lower.builder.seal_block(sink_error);
+        self.close_stream(lease_local)?;
+        self.end_scratch()?;
+        self.lower.builder.ins().jump(outer_exception, &[]);
+        self.lower.builder.switch_to_block(done);
+        self.lower.builder.seal_block(done);
+        Ok(constant(self.lower.builder, 0))
+    }
+    fn close_stream(&mut self, local: usize) -> Result<(), String> {
+        let lease = self.lower.load_local(local)?;
+        let function = self
+            .lower
+            .imports
+            .v2
+            .as_ref()
+            .ok_or("E_STREAM_RUNTIME")?
+            .stream_close;
+        let status = call(self.lower.builder, function, &[lease]);
+        self.lower.cli_success(status);
+        Ok(())
+    }
+    fn root_value(&mut self, value: &Guest) -> Result<Value, String> {
+        match value {
+            Guest::Await(ty, expr) => self.await_value(*ty, expr),
+            Guest::CliStaticSelect(result, option, streams, arms) => {
+                self.cli_static_select(*result, *option, streams, arms)
+            }
+            Guest::CliMixedSelect(streams, arms, result, option) => {
+                self.cli_mixed_select(streams, arms, *result, *option)
+            }
+            Guest::TrapAwait(schema, awaited) => self.trap_task(*schema, awaited),
+            _ => self.lower.expression(value),
+        }
+    }
+    fn inline_suspend(&mut self, index: usize, args: &[Guest]) -> Result<Value, String> {
+        if self.inline_active.contains(&index) {
+            return Err("E_CLI_RECURSIVE_SUSPENDING_HELPER".into());
+        }
+        let function = &self.program.functions[index];
+        if !function.suspends || args.len() != function.parameters {
+            return Err("E_CLI_SUSPENDING_HELPER_SIGNATURE".into());
+        }
+        let mut values = Vec::new();
+        for arg in args {
+            values.push(self.root_value(arg)?);
+        }
+        let offset = *self
+            .inline_offsets
+            .get(&index)
+            .ok_or("E_CLI_SUSPENDING_HELPER_STORAGE")?;
+        let scope_offset = offset + (function.locals * 8) as i32;
+        let result_offset = scope_offset + 8;
+        let scoped = function.spawns_tasks && self.lower.imports.v2.is_some();
+        let outer_exception = self.lower.exception;
+        let error = if scoped {
+            let function = self.lower.imports.v2.as_ref().unwrap().scope_begin;
+            let scope = self.lower.http_out(function, vec![]);
+            self.lower
+                .builder
+                .ins()
+                .store(MemFlagsData::new(), scope, self.storage, scope_offset);
+            let error = self.lower.builder.create_block();
+            self.lower.exception = error;
+            Some(error)
+        } else {
+            None
+        };
+        let caller = std::mem::replace(
+            &mut self.lower.locals,
+            LocalStorage::Root(self.storage, offset),
+        );
+        let join = self.lower.builder.create_block();
+        self.lower.builder.append_block_param(join, I64);
+        self.inline_active.push(index);
+        self.inline_returns.push(join);
+        for (i, value) in values.into_iter().enumerate() {
+            self.lower.store_local(i, value)?;
+        }
+        let terminated = self.statements(&function.body)?;
+        if !terminated {
+            return Err("E_CLI_SUSPENDING_HELPER_RETURN".into());
+        }
+        self.inline_active.pop();
+        self.inline_returns.pop();
+        self.lower.locals = caller;
+        self.lower.exception = outer_exception;
+        self.lower.builder.switch_to_block(join);
+        self.lower.builder.seal_block(join);
+        let value = self.lower.builder.block_params(join)[0];
+        if let Some(error) = error {
+            self.lower
+                .builder
+                .ins()
+                .store(MemFlagsData::new(), value, self.storage, result_offset);
+            self.finish_task_scope(scope_offset)?;
+            let done = self.lower.builder.create_block();
+            self.lower.builder.ins().jump(done, &[]);
+            self.lower.builder.switch_to_block(error);
+            self.lower.builder.seal_block(error);
+            self.finish_task_scope(scope_offset)?;
+            self.lower.builder.ins().jump(outer_exception, &[]);
+            self.lower.builder.switch_to_block(done);
+            self.lower.builder.seal_block(done);
+            return Ok(self.lower.builder.ins().load(
+                I64,
+                MemFlagsData::new(),
+                self.storage,
+                result_offset,
+            ));
+        }
+        Ok(value)
+    }
+    fn finish_task_scope(&mut self, offset: i32) -> Result<(), String> {
+        let scope = self
+            .lower
+            .builder
+            .ins()
+            .load(I64, MemFlagsData::new(), self.storage, offset);
+        let (pc, resume) = self.resumes.add(self.lower.builder)?;
+        let pc = constant(self.lower.builder, pc);
+        let function = self
+            .lower
+            .imports
+            .v2
+            .as_ref()
+            .ok_or("E_V2_RUNTIME")?
+            .scope_finish;
+        let status = call(self.lower.builder, function, &[scope, pc]);
+        self.await_stage(status, resume);
+        let function = self.lower.imports.v2.as_ref().unwrap().scope_result;
+        let status = call(self.lower.builder, function, &[]);
+        self.lower.http_status(status);
+        Ok(())
+    }
+    fn trap_task(&mut self, schema: i64, awaited: &Guest) -> Result<Value, String> {
+        let Guest::Await(_, pending) = awaited else {
+            return Err("E_TRAP_AWAIT_PROFILE".into());
+        };
+        let Guest::Cli(CliOp::TaskAwait, args) = pending.as_ref() else {
+            let outer_exception = self.lower.exception;
+            let thrown = self.lower.builder.create_block();
+            let join = self.lower.builder.create_block();
+            self.lower.builder.append_block_param(join, I64);
+            self.lower.exception = thrown;
+            let value = self.root_value(awaited)?;
+            self.lower.exception = outer_exception;
+            let tag = constant(self.lower.builder, 1);
+            let result = self.lower.allocate_record(schema, 0, &[tag, value])?;
+            self.lower
+                .builder
+                .ins()
+                .jump(join, &[BlockArg::Value(result)]);
+            self.lower.builder.switch_to_block(thrown);
+            self.lower.builder.seal_block(thrown);
+            let code = constant(self.lower.builder, 1);
+            let message = self
+                .lower
+                .expression(&Guest::Text("source callable failed".into()))?;
+            let error = self.lower.allocate_record(
+                crate::nominal_frontend::ERROR_SCHEMA,
+                0,
+                &[code, message],
+            )?;
+            let tag = constant(self.lower.builder, 0);
+            let result = self.lower.allocate_record(schema, 0, &[tag, error])?;
+            self.lower
+                .builder
+                .ins()
+                .jump(join, &[BlockArg::Value(result)]);
+            self.lower.builder.switch_to_block(join);
+            self.lower.builder.seal_block(join);
+            return Ok(self.lower.builder.block_params(join)[0]);
+        };
+        let [future] = args.as_slice() else {
+            return Err("E_TASK_AWAIT_ARITY".into());
+        };
+        let future = self.lower.expression(future)?;
+        let (pc, resume) = self.resumes.add(self.lower.builder)?;
+        let pc = constant(self.lower.builder, pc);
+        let function = self
+            .lower
+            .imports
+            .task
+            .as_ref()
+            .ok_or("E_TASK_RUNTIME")?
+            .await_task;
+        let status = call(self.lower.builder, function, &[future, pc]);
+        self.await_stage(status, resume);
+        if let Some(v2) = &self.lower.imports.v2 {
+            let function = v2.task_result;
+            let access = self.lower.value_access()?;
+            self.lower.cli_checked(
+                function,
+                vec![access],
+                schema,
+                crate::nominal_frontend::ERROR_SCHEMA,
+                true,
+            )
+        } else {
+            let function = self.lower.imports.task.as_ref().unwrap().result;
+            self.lower.cli_checked(
+                function,
+                vec![],
+                schema,
+                crate::nominal_frontend::ERROR_SCHEMA,
+                true,
+            )
+        }
+    }
+    fn cli_mixed_select(
+        &mut self,
+        streams: &[(i64, Guest)],
+        arms: &[(usize, Guest)],
+        result_schema: i64,
+        option_schema: i64,
+    ) -> Result<Value, String> {
+        self.end_scratch()?;
+        let mut operands = Vec::new();
+        for (kind, stream) in streams {
+            operands.push(constant(self.lower.builder, *kind));
+            operands.push(self.lower.expression(stream)?);
+        }
+        let (ptr, resume_pc) = (
+            self.lower.cli_stack_values(&operands),
+            self.resumes.add(self.lower.builder)?,
+        );
+        let (pc, resume) = resume_pc;
+        let cursor_offset = self.layout.select_cursors + (pc as i32 - 1) * 8;
+        let cursor =
+            self.lower
+                .builder
+                .ins()
+                .load(I64, MemFlagsData::new(), self.storage, cursor_offset);
+        let count = constant(self.lower.builder, arms.len() as i64);
+        let pc = constant(self.lower.builder, pc);
+        let function = self
+            .lower
+            .imports
+            .v2
+            .as_ref()
+            .ok_or("E_V2_RUNTIME")?
+            .mixed_select;
+        let status = call(self.lower.builder, function, &[ptr, count, cursor, pc]);
+        self.await_stage(status, resume);
+        self.begin_scratch()?;
+        let access = self.lower.value_access()?;
+        let receipt = self.lower.cli_stack(6);
+        let function = self.lower.imports.v2.as_ref().unwrap().mixed_result;
+        let status = call(self.lower.builder, function, &[access, receipt]);
+        self.lower.cli_success(status);
+        let ordinal = self
+            .lower
+            .builder
+            .ins()
+            .load(I64, MemFlagsData::new(), receipt, 0);
+        let kind = self
+            .lower
+            .builder
+            .ins()
+            .load(I64, MemFlagsData::new(), receipt, 8);
+        let status = self
+            .lower
+            .builder
+            .ins()
+            .load(I64, MemFlagsData::new(), receipt, 16);
+        let payload = self
+            .lower
+            .builder
+            .ins()
+            .load(I64, MemFlagsData::new(), receipt, 24);
+        let valid = self.lower.builder.ins().icmp_imm_s(
+            IntCC::UnsignedLessThan,
+            ordinal,
+            arms.len() as i64,
+        );
+        guard(self.lower.builder, valid, self.lower.fail);
+        let next = self.lower.builder.ins().iadd_imm_s(ordinal, 1);
+        let count = constant(self.lower.builder, arms.len() as i64);
+        let cursor = self.lower.builder.ins().urem(next, count);
+        self.lower
+            .builder
+            .ins()
+            .store(MemFlagsData::new(), cursor, self.storage, cursor_offset);
+        let join = self.lower.builder.create_block();
+        self.lower.builder.append_block_param(join, I64);
+        for (i, (local, arm)) in arms.iter().enumerate() {
+            let selected = self
+                .lower
+                .builder
+                .ins()
+                .icmp_imm_s(IntCC::Equal, ordinal, i as i64);
+            let yes = self.lower.builder.create_block();
+            let no = self.lower.builder.create_block();
+            self.lower.builder.ins().brif(selected, yes, &[], no, &[]);
+            self.lower.builder.switch_to_block(yes);
+            self.lower.builder.seal_block(yes);
+            let expected = streams[i].0;
+            let valid = self
+                .lower
+                .builder
+                .ins()
+                .icmp_imm_s(IntCC::Equal, kind, expected);
+            guard(self.lower.builder, valid, self.lower.fail);
+            let value = if expected == 1 {
+                self.mixed_line(status, payload, receipt, result_schema, option_schema)?
+            } else {
+                let valid = self.lower.builder.ins().icmp_imm_s(IntCC::Equal, status, 1);
+                guard(self.lower.builder, valid, self.lower.fail);
+                payload
+            };
+            self.lower.store_local(*local, value)?;
+            let value = self.root_value(arm)?;
+            self.lower
+                .builder
+                .ins()
+                .jump(join, &[BlockArg::Value(value)]);
+            self.lower.builder.switch_to_block(no);
+            self.lower.builder.seal_block(no);
+        }
+        self.lower.builder.ins().jump(self.lower.fail, &[]);
+        self.lower.builder.switch_to_block(join);
+        self.lower.builder.seal_block(join);
+        Ok(self.lower.builder.block_params(join)[0])
+    }
+    fn mixed_line(
+        &mut self,
+        status: Value,
+        payload: Value,
+        receipt: Value,
+        result_schema: i64,
+        option_schema: i64,
+    ) -> Result<Value, String> {
+        let success = self.lower.builder.create_block();
+        let failure = self.lower.builder.create_block();
+        let join = self.lower.builder.create_block();
+        self.lower.builder.append_block_param(join, I64);
+        let error = self.lower.builder.ins().icmp_imm_s(IntCC::Equal, status, 2);
+        self.lower
+            .builder
+            .ins()
+            .brif(error, failure, &[], success, &[]);
+        self.lower.builder.switch_to_block(success);
+        self.lower.builder.seal_block(success);
+        let some = self.lower.builder.ins().icmp_imm_s(IntCC::Equal, status, 1);
+        let eof = self.lower.builder.ins().icmp_imm_s(IntCC::Equal, status, 3);
+        let valid = self.lower.builder.ins().bor(some, eof);
+        guard(self.lower.builder, valid, self.lower.fail);
+        let tag = self.lower.builder.ins().uextend(I64, some);
+        let zero = constant(self.lower.builder, 0);
+        let payload = self.lower.builder.ins().select(some, payload, zero);
+        let option = self
+            .lower
+            .allocate_record(option_schema, 0, &[tag, payload])?;
+        let tag = constant(self.lower.builder, 1);
+        let result = self
+            .lower
+            .allocate_record(result_schema, 0, &[tag, option])?;
+        self.lower
+            .builder
+            .ins()
+            .jump(join, &[BlockArg::Value(result)]);
+        self.lower.builder.switch_to_block(failure);
+        self.lower.builder.seal_block(failure);
+        let code = self
+            .lower
+            .builder
+            .ins()
+            .load(I64, MemFlagsData::new(), receipt, 32);
+        let message = self
+            .lower
+            .builder
+            .ins()
+            .load(I64, MemFlagsData::new(), receipt, 40);
+        one_guard(self.lower.builder, message, self.lower.fail);
+        let error = self.lower.allocate_record(
+            crate::nominal_frontend::IO_ERROR_SCHEMA,
+            0,
+            &[code, message],
+        )?;
+        let tag = constant(self.lower.builder, 0);
+        let result = self
+            .lower
+            .allocate_record(result_schema, 0, &[tag, error])?;
+        self.lower
+            .builder
+            .ins()
+            .jump(join, &[BlockArg::Value(result)]);
+        self.lower.builder.switch_to_block(join);
+        self.lower.builder.seal_block(join);
+        Ok(self.lower.builder.block_params(join)[0])
+    }
+    fn cli_static_select(
+        &mut self,
+        result_schema: i64,
+        option_schema: i64,
+        streams: &[Guest],
+        arms: &[(usize, Guest)],
+    ) -> Result<Value, String> {
+        self.end_scratch()?;
+        let mut operands = Vec::new();
+        for stream in streams {
+            operands.push(self.lower.expression(stream)?);
+        }
+        let (pc, resume) = self.resumes.add(self.lower.builder)?;
+        let cursor_offset = self.layout.select_cursors + (pc as i32 - 1) * 8;
+        let cursor =
+            self.lower
+                .builder
+                .ins()
+                .load(I64, MemFlagsData::new(), self.storage, cursor_offset);
+        let ptr = self.lower.cli_stack_values(&operands);
+        let count = constant(self.lower.builder, operands.len() as i64);
+        let pc = constant(self.lower.builder, pc);
+        let function = self
+            .lower
+            .imports
+            .cli
+            .as_ref()
+            .ok_or("E_CLI_RUNTIME")?
+            .select_once;
+        let status = call(self.lower.builder, function, &[ptr, count, cursor, pc]);
+        self.await_stage(status, resume);
+        self.begin_scratch()?;
+        let (ordinal, result) = self.lower.cli_line_result(result_schema, option_schema)?;
+        let valid = self.lower.builder.ins().icmp_imm_s(
+            IntCC::UnsignedLessThan,
+            ordinal,
+            arms.len() as i64,
+        );
+        guard(self.lower.builder, valid, self.lower.fail);
+        let next = self.lower.builder.ins().iadd_imm_s(ordinal, 1);
+        let count = constant(self.lower.builder, arms.len() as i64);
+        let cursor = self.lower.builder.ins().urem(next, count);
+        self.lower
+            .builder
+            .ins()
+            .store(MemFlagsData::new(), cursor, self.storage, cursor_offset);
+        let join = self.lower.builder.create_block();
+        self.lower.builder.append_block_param(join, I64);
+        for (index, (local, arm)) in arms.iter().enumerate() {
+            let selected = self
+                .lower
+                .builder
+                .ins()
+                .icmp_imm_s(IntCC::Equal, ordinal, index as i64);
+            let yes = self.lower.builder.create_block();
+            let no = self.lower.builder.create_block();
+            self.lower.builder.ins().brif(selected, yes, &[], no, &[]);
+            self.lower.builder.switch_to_block(yes);
+            self.lower.builder.seal_block(yes);
+            self.lower.store_local(*local, result)?;
+            let value = self.lower.expression(arm)?;
+            self.lower
+                .builder
+                .ins()
+                .jump(join, &[BlockArg::Value(value)]);
+            self.lower.builder.switch_to_block(no);
+            self.lower.builder.seal_block(no);
+        }
+        self.lower.builder.ins().jump(self.lower.fail, &[]);
+        self.lower.builder.switch_to_block(join);
+        self.lower.builder.seal_block(join);
+        Ok(self.lower.builder.block_params(join)[0])
+    }
+    fn cli_write(&mut self, channel: i64, newline: bool, value: Value) -> Result<(), String> {
+        let (pc, resume) = self.resumes.add(self.lower.builder)?;
+        let channel = constant(self.lower.builder, channel);
+        let newline = constant(self.lower.builder, i64::from(newline));
+        let pc = constant(self.lower.builder, pc);
+        let function = self
+            .lower
+            .imports
+            .cli
+            .as_ref()
+            .ok_or("E_CLI_RUNTIME")?
+            .write;
+        let status = call(self.lower.builder, function, &[channel, value, newline, pc]);
+        self.await_stage(status, resume);
+        let function = self
+            .lower
+            .imports
+            .cli
+            .as_ref()
+            .ok_or("E_CLI_RUNTIME")?
+            .write_result;
+        let error = self.lower.cli_stack(2);
+        let status = call(self.lower.builder, function, &[error]);
+        self.lower.cli_success(status);
+        Ok(())
+    }
     fn println_value(&mut self, ty: Ty, stderr: bool, value: Value) -> Result<(), String> {
         let stdout = self
             .lower
@@ -431,6 +1278,9 @@ impl RootLower<'_, '_, '_> {
             _ => return Err("E_HTTP_ROOT_STDOUT_TYPE".into()),
         };
         one_guard(self.lower.builder, text, self.lower.fail);
+        if self.lower.imports.cli.is_some() {
+            return self.cli_write(if stderr { 2 } else { 1 }, true, text);
+        }
         let (pc, resume) = self.resumes.add(self.lower.builder)?;
         let pc = constant(self.lower.builder, pc);
         let runtime = self
@@ -491,8 +1341,31 @@ impl RootLower<'_, '_, '_> {
         Ok(())
     }
     fn statements(&mut self, code: &[Instruction]) -> Result<bool, String> {
-        for instruction in code {
+        for (position, instruction) in code.iter().enumerate() {
             match instruction {
+                Instruction::Let(
+                    index,
+                    value @ (Guest::CliMixedSelect(..) | Guest::TrapAwait(..)),
+                )
+                | Instruction::Set(
+                    index,
+                    value @ (Guest::CliMixedSelect(..) | Guest::TrapAwait(..)),
+                ) => {
+                    let value = self.root_value(value)?;
+                    self.lower.store_local(*index, value)?;
+                }
+                Instruction::Let(index, Guest::CliStaticSelect(result, option, streams, arms))
+                | Instruction::Set(index, Guest::CliStaticSelect(result, option, streams, arms)) => {
+                    let value = self.cli_static_select(*result, *option, streams, arms)?;
+                    self.lower.store_local(*index, value)?;
+                }
+                Instruction::Eval(Guest::Cli(CliOp::Write(channel, newline), args)) => {
+                    let [text] = args.as_slice() else {
+                        return Err("E_CLI_WRITE_ARITY".into());
+                    };
+                    let text = self.lower.expression(text)?;
+                    self.cli_write(*channel, *newline, text)?;
+                }
                 Instruction::Let(index, Guest::Await(ty, future))
                 | Instruction::Set(index, Guest::Await(ty, future)) => {
                     let result = self.await_value(*ty, future)?;
@@ -517,24 +1390,75 @@ impl RootLower<'_, '_, '_> {
                 {
                     self.inline_output(*function, args)?;
                 }
+                Instruction::Throw(message) => {
+                    self.lower.expression(message)?;
+                    self.lower.builder.ins().jump(self.lower.exception, &[]);
+                    return Ok(true);
+                }
+                Instruction::Panic(message) => {
+                    self.lower.expression(message)?;
+                    self.lower.builder.ins().jump(self.lower.fail, &[]);
+                    return Ok(true);
+                }
                 Instruction::Return(None) => {
+                    if let Some(join) = self.inline_returns.last().copied() {
+                        let zero = constant(self.lower.builder, 0);
+                        self.lower
+                            .builder
+                            .ins()
+                            .jump(join, &[BlockArg::Value(zero)]);
+                        return Ok(true);
+                    }
+                    if let Some(out) = self.task_result {
+                        let zero = constant(self.lower.builder, 0);
+                        self.lower
+                            .builder
+                            .ins()
+                            .store(MemFlagsData::new(), zero, out, 0);
+                        self.return_status(ROOT_COMPLETED);
+                        return Ok(true);
+                    }
+                    if self.pipe_stage {
+                        self.return_status(ROOT_COMPLETED);
+                        return Ok(true);
+                    }
                     self.retire_lane_arrays();
                     self.end_scratch()?;
                     self.return_status(ROOT_COMPLETED);
                     return Ok(true);
                 }
                 Instruction::Return(Some(value)) => {
-                    if self.lane_callback {
+                    if let Some(join) = self.inline_returns.last().copied() {
+                        let value = self.root_value(value)?;
+                        self.lower
+                            .builder
+                            .ins()
+                            .jump(join, &[BlockArg::Value(value)]);
+                        return Ok(true);
+                    }
+                    if let Some(out) = self.task_result {
+                        let value = self.root_value(value)?;
+                        self.lower
+                            .builder
+                            .ins()
+                            .store(MemFlagsData::new(), value, out, 0);
+                        self.return_status(ROOT_COMPLETED);
+                        return Ok(true);
+                    }
+                    if self.lane_callback || self.pipe_stage {
                         return Err("E_HTTP_SERVE_NONVOID_RETURN".into());
                     }
-                    let value = self.lower.expression(value)?;
-                    let set_exit = self
-                        .lower
-                        .imports
-                        .http
-                        .as_ref()
-                        .ok_or("E_HTTP_ROOT_RUNTIME")?
-                        .set_exit_code;
+                    let value = self.root_value(value)?;
+                    let set_exit = if let Some(cli) = &self.lower.imports.cli {
+                        cli.set_exit_code
+                    } else {
+                        self.lower
+                            .imports
+                            .http
+                            .as_ref()
+                            .ok_or("E_HTTP_ROOT_RUNTIME")?
+                            .set_exit_code
+                    };
                     let status = call(self.lower.builder, set_exit, &[value]);
                     self.lower.http_status(status);
                     self.end_scratch()?;
@@ -547,14 +1471,25 @@ impl RootLower<'_, '_, '_> {
                     self.lower.builder.ins().jump(header, &[]);
                     self.lower.builder.switch_to_block(header);
                     self.lower.breaks.push(exit);
+                    self.lower.continues.push(header);
                     let terminated = self.statements(body)?;
                     self.lower.breaks.pop();
+                    self.lower.continues.pop();
                     if !terminated {
                         self.lower.builder.ins().jump(header, &[]);
                     }
                     self.lower.builder.seal_block(header);
                     self.lower.builder.switch_to_block(exit);
                     self.lower.builder.seal_block(exit);
+                    if position + 1 == code.len() && !loop_can_exit(body) {
+                        self.lower.builder.ins().jump(self.lower.fail, &[]);
+                        return Ok(true);
+                    }
+                }
+                Instruction::Continue => {
+                    let header = *self.lower.continues.last().ok_or("E_CLI_CONTINUE_TARGET")?;
+                    self.lower.builder.ins().jump(header, &[]);
+                    return Ok(true);
                 }
                 Instruction::Break => {
                     let exit = *self.lower.breaks.last().ok_or("E_HTTP_ROOT_BREAK_TARGET")?;
@@ -588,7 +1523,92 @@ impl RootLower<'_, '_, '_> {
                     self.lower.builder.switch_to_block(join);
                     self.lower.builder.seal_block(join);
                 }
-                Instruction::Try(..) | Instruction::For(..) | Instruction::ForEach(..) => {
+                Instruction::For(init, condition, step, body, scoped) => {
+                    self.statements(init)?;
+                    let header = self.lower.builder.create_block();
+                    let loop_body = self.lower.builder.create_block();
+                    let step_block = self.lower.builder.create_block();
+                    let exit = self.lower.builder.create_block();
+                    self.lower.builder.ins().jump(header, &[]);
+                    self.lower.builder.switch_to_block(header);
+                    let condition = self.root_value(condition)?;
+                    self.lower
+                        .builder
+                        .ins()
+                        .brif(condition, loop_body, &[], exit, &[]);
+                    self.lower.builder.switch_to_block(loop_body);
+                    self.lower.builder.seal_block(loop_body);
+                    if *scoped {
+                        self.begin_scratch()?;
+                    }
+                    self.lower.breaks.push(exit);
+                    self.lower.continues.push(step_block);
+                    let terminated = self.statements(body)?;
+                    self.lower.breaks.pop();
+                    self.lower.continues.pop();
+                    if !terminated {
+                        self.lower.builder.ins().jump(step_block, &[]);
+                    }
+                    self.lower.builder.switch_to_block(step_block);
+                    self.lower.builder.seal_block(step_block);
+                    self.statements(step)?;
+                    if *scoped {
+                        self.end_scratch()?;
+                    }
+                    self.lower.builder.ins().jump(header, &[]);
+                    self.lower.builder.seal_block(header);
+                    self.lower.builder.switch_to_block(exit);
+                    self.lower.builder.seal_block(exit);
+                    if *scoped {
+                        self.end_scratch()?;
+                    }
+                }
+                Instruction::ForEach(array_index, counter_index, element_index, array, body) => {
+                    let token = self.root_value(array)?;
+                    self.lower.store_local(*array_index, token)?;
+                    let zero = constant(self.lower.builder, 0);
+                    self.lower.store_local(*counter_index, zero)?;
+                    let header = self.lower.builder.create_block();
+                    let loop_body = self.lower.builder.create_block();
+                    let step = self.lower.builder.create_block();
+                    let exit = self.lower.builder.create_block();
+                    self.lower.builder.ins().jump(header, &[]);
+                    self.lower.builder.switch_to_block(header);
+                    let token = self.lower.load_local(*array_index)?;
+                    let counter = self.lower.load_local(*counter_index)?;
+                    let len = self.lower.array_size(token)?;
+                    let valid =
+                        self.lower
+                            .builder
+                            .ins()
+                            .icmp(IntCC::UnsignedLessThan, counter, len);
+                    self.lower
+                        .builder
+                        .ins()
+                        .brif(valid, loop_body, &[], exit, &[]);
+                    self.lower.builder.switch_to_block(loop_body);
+                    self.lower.builder.seal_block(loop_body);
+                    let value = self.lower.array_read(token, counter)?;
+                    self.lower.store_local(*element_index, value)?;
+                    self.lower.breaks.push(exit);
+                    self.lower.continues.push(step);
+                    let terminated = self.statements(body)?;
+                    self.lower.breaks.pop();
+                    self.lower.continues.pop();
+                    if !terminated {
+                        self.lower.builder.ins().jump(step, &[]);
+                    }
+                    self.lower.builder.switch_to_block(step);
+                    self.lower.builder.seal_block(step);
+                    let counter = self.lower.load_local(*counter_index)?;
+                    let next = self.lower.builder.ins().iadd_imm_s(counter, 1);
+                    self.lower.store_local(*counter_index, next)?;
+                    self.lower.builder.ins().jump(header, &[]);
+                    self.lower.builder.seal_block(header);
+                    self.lower.builder.switch_to_block(exit);
+                    self.lower.builder.seal_block(exit);
+                }
+                Instruction::Try(..) => {
                     return Err("E_HTTP_ROOT_CONTINUATION_CONTROL_PROFILE".into());
                 }
                 _ => {
@@ -666,6 +1686,8 @@ fn emit_root(
     let refs = imports.references(module, &mut ctx);
     let functions = refs_for_helpers(module, &mut ctx, graph.ids);
     let serve_callbacks = serve_refs(module, &mut ctx, graph);
+    let task_callbacks = task_refs(module, &mut ctx, graph);
+    let (task_v2_prepare, value_layouts, array_access) = v2_refs(module, &mut ctx, graph);
     let text = refs_for_text(module, &mut ctx, texts);
     let mut fbctx = FunctionBuilderContext::new();
     let mut builder = FunctionBuilder::new(&mut ctx.func, &mut fbctx);
@@ -680,10 +1702,14 @@ fn emit_root(
     let pc = builder.block_params(entry)[1];
     let storage = root_storage(
         &mut builder,
-        refs.http
-            .as_ref()
-            .ok_or("E_HTTP_ROOT_RUNTIME")?
-            .root_storage,
+        if let Some(cli) = &refs.cli {
+            cli.root_storage
+        } else {
+            refs.http
+                .as_ref()
+                .ok_or("E_HTTP_ROOT_RUNTIME")?
+                .root_storage
+        },
         context,
         layout,
         fail,
@@ -704,6 +1730,15 @@ fn emit_root(
         .store(MemFlagsData::new(), one, storage, layout.initialized);
     if let Some(arrays) = array_context {
         init_array_context(&mut builder, arrays);
+        if program.uses_cli {
+            let scratch = builder.ins().iadd_imm_s(storage, i64::from(layout.scratch));
+            builder
+                .ins()
+                .store(MemFlagsData::new(), context, arrays, ARRAY_CLI_ROOT);
+            builder
+                .ins()
+                .store(MemFlagsData::new(), scratch, arrays, ARRAY_CLI_SCRATCH);
+        }
     }
     let lower = Lower {
         builder: &mut builder,
@@ -711,12 +1746,17 @@ fn emit_root(
         functions,
         prepared_outputs: graph.prepared.to_vec(),
         serve_callbacks,
+        task_callbacks,
+        task_v2_prepare,
+        value_layouts,
+        array_access,
         texts: text,
         locals: LocalStorage::Root(storage, 0),
         array_context,
         actor_heap: None,
         depth,
         breaks: Vec::new(),
+        continues: Vec::new(),
         fail,
         exception: fail,
     };
@@ -730,6 +1770,9 @@ fn emit_root(
         inline_offsets,
         inline_active: Vec::new(),
         lane_callback: false,
+        pipe_stage: false,
+        task_result: None,
+        inline_returns: vec![],
     };
     if !root
         .statements(&function.body)
@@ -747,10 +1790,18 @@ fn emit_root(
     module
         .define_function(step, &mut ctx)
         .map_err(|e| e.to_string())?;
-    for (name, parameters) in [
-        ("oreslang_source_http_main_init", 1),
-        ("oreslang_source_http_main_resume", 2),
-    ] {
+    let entries = if program.uses_cli {
+        [
+            ("oreslang_source_main_init", 1),
+            ("oreslang_source_main_resume", 2),
+        ]
+    } else {
+        [
+            ("oreslang_source_http_main_init", 1),
+            ("oreslang_source_http_main_resume", 2),
+        ]
+    };
+    for (name, parameters) in entries {
         let id = declare(module, name, Linkage::Export, parameters, &[I64])?;
         let mut ctx = module.make_context();
         ctx.func.signature = module
@@ -833,6 +1884,8 @@ fn emit_serve_lane(
     let refs = imports.references(module, &mut ctx);
     let functions = refs_for_helpers(module, &mut ctx, graph.ids);
     let serve_callbacks = serve_refs(module, &mut ctx, graph);
+    let task_callbacks = task_refs(module, &mut ctx, graph);
+    let (task_v2_prepare, value_layouts, array_access) = v2_refs(module, &mut ctx, graph);
     let text = refs_for_text(module, &mut ctx, texts);
     let mut fbctx = FunctionBuilderContext::new();
     let mut builder = FunctionBuilder::new(&mut ctx.func, &mut fbctx);
@@ -886,12 +1939,17 @@ fn emit_serve_lane(
         functions,
         prepared_outputs: graph.prepared.to_vec(),
         serve_callbacks,
+        task_callbacks,
+        task_v2_prepare,
+        value_layouts,
+        array_access,
         texts: text,
         locals: LocalStorage::Root(storage, 0),
         array_context,
         actor_heap: None,
         depth,
         breaks: Vec::new(),
+        continues: Vec::new(),
         fail,
         exception: fail,
     };
@@ -905,6 +1963,9 @@ fn emit_serve_lane(
         inline_offsets,
         inline_active: Vec::new(),
         lane_callback: true,
+        pipe_stage: false,
+        task_result: None,
+        inline_returns: vec![],
     };
     if !lane
         .statements(&function.body)
@@ -971,7 +2032,11 @@ fn emit_root_retire(
 ) -> Result<(), String> {
     let id = declare(
         module,
-        "oreslang_source_http_main_retire",
+        if imports.cli.is_some() {
+            "oreslang_source_main_retire"
+        } else {
+            "oreslang_source_http_main_retire"
+        },
         Linkage::Export,
         1,
         &[],
@@ -993,10 +2058,14 @@ fn emit_root_retire(
     let context = builder.block_params(entry)[0];
     let storage = root_storage(
         &mut builder,
-        refs.http
-            .as_ref()
-            .ok_or("E_HTTP_ROOT_RUNTIME")?
-            .root_storage,
+        if let Some(cli) = &refs.cli {
+            cli.root_storage
+        } else {
+            refs.http
+                .as_ref()
+                .ok_or("E_HTTP_ROOT_RUNTIME")?
+                .root_storage
+        },
         context,
         layout,
         done,
@@ -1031,8 +2100,11 @@ fn local_reads(expression: &Guest, reads: &mut BTreeSet<usize>) {
         }
         Guest::Unary(_, value)
         | Guest::Field(_, _, value)
+        | Guest::TextField(_, _, value)
         | Guest::ArraySize(value)
         | Guest::TextLength(value)
+        | Guest::TextCodepoints(value)
+        | Guest::TextFromCodepoints(_, value)
         | Guest::SumTest(_, _, value)
         | Guest::SumUnwrap(_, _, value)
         | Guest::Print(_, _, value)
@@ -1046,11 +2118,15 @@ fn local_reads(expression: &Guest, reads: &mut BTreeSet<usize>) {
         | Guest::ProductIndex(_, _, lhs, rhs)
         | Guest::SumUnwrapOr(_, lhs, rhs)
         | Guest::ArrayAdd(lhs, rhs)
+        | Guest::FlatArrayAdd(_, lhs, rhs)
         | Guest::StartsWith(lhs, rhs) => {
             local_reads(lhs, reads);
             local_reads(rhs, reads);
         }
-        Guest::Choose(condition, yes, no) | Guest::Replace(condition, yes, no) => {
+        Guest::Choose(condition, yes, no)
+        | Guest::Replace(condition, yes, no)
+        | Guest::ArraySet(condition, yes, no)
+        | Guest::FlatArraySet(_, condition, yes, no) => {
             local_reads(condition, reads);
             local_reads(yes, reads);
             local_reads(no, reads);
@@ -1061,7 +2137,43 @@ fn local_reads(expression: &Guest, reads: &mut BTreeSet<usize>) {
                 local_reads(arg, reads);
             }
         }
-        Guest::Call(_, args)
+        Guest::PipeOpen(source, actors, _, _) => {
+            local_reads(source, reads);
+            for actor in actors {
+                local_reads(actor, reads);
+            }
+        }
+        Guest::StreamSink(source, stages, _, _, _, _, _) => {
+            local_reads(source, reads);
+            for stage in stages {
+                local_reads(&stage.expression, reads);
+                reads.remove(&stage.local);
+            }
+        }
+        Guest::CliStaticSelect(_, _, streams, arms) => {
+            for stream in streams {
+                local_reads(stream, reads);
+            }
+            for (local, arm) in arms {
+                local_reads(arm, reads);
+                reads.remove(local);
+            }
+        }
+        Guest::ChannelNew(_, value) | Guest::TrapAwait(_, value) => local_reads(value, reads),
+        Guest::CliMixedSelect(streams, arms, _, _) => {
+            for (_, stream) in streams {
+                local_reads(stream, reads);
+            }
+            for (local, arm) in arms {
+                local_reads(arm, reads);
+                reads.remove(local);
+            }
+        }
+        Guest::SuspCall(_, args)
+        | Guest::TaskSpawnV2(_, _, _, _, _, args)
+        | Guest::TaskSpawn(_, _, _, _, args)
+        | Guest::Cli(_, args)
+        | Guest::Call(_, args)
         | Guest::New(_, _, args)
         | Guest::ArrayNew(args)
         | Guest::Product(_, args)
@@ -1135,7 +2247,7 @@ fn live_before(
                     local_reads(value, &mut live);
                 }
             }
-            Instruction::Panic(value) => {
+            Instruction::Panic(value) | Instruction::Throw(value) => {
                 live.clear();
                 local_reads(value, &mut live);
             }
@@ -1150,10 +2262,10 @@ fn live_before(
                 live = joined;
             }
             Instruction::Loop(body) => live = loop_live(body, &live),
-            Instruction::Break => live = break_exit.clone(),
+            Instruction::Break | Instruction::Continue => live = break_exit.clone(),
             // These general loop/catch forms are not yet suspendable actor
             // control regions. Keep their analysis conservative.
-            Instruction::For(init, condition, step, body) => {
+            Instruction::For(init, condition, step, body, _) => {
                 let header = for_live(condition, step, body, &live);
                 live = live_before(init, &header, break_exit);
             }
@@ -1632,7 +2744,7 @@ impl ActorLower<'_, '_, '_> {
                     self.lower.builder.ins().jump(exit, &[]);
                     return Ok(true);
                 }
-                Instruction::For(init, condition, step, body) => {
+                Instruction::For(init, condition, step, body, _) => {
                     let header_live = for_live(condition, step, body, &live);
                     if self.statements(init, &header_live)? {
                         return Ok(true);
@@ -1726,6 +2838,8 @@ fn emit_actor<'a>(
     let failure_record_end = refs.end;
     let functions = refs_for_helpers(module, &mut ctx, graph.ids);
     let serve_callbacks = serve_refs(module, &mut ctx, graph);
+    let task_callbacks = task_refs(module, &mut ctx, graph);
+    let (task_v2_prepare, value_layouts, array_access) = v2_refs(module, &mut ctx, graph);
     let actor_text_refs = refs_for_text(module, &mut ctx, texts);
     let mut fbctx = FunctionBuilderContext::new();
     let mut builder = FunctionBuilder::new(&mut ctx.func, &mut fbctx);
@@ -1781,12 +2895,17 @@ fn emit_actor<'a>(
         functions,
         prepared_outputs: graph.prepared.to_vec(),
         serve_callbacks,
+        task_callbacks,
+        task_v2_prepare,
+        value_layouts,
+        array_access,
         texts: actor_text_refs,
         locals: LocalStorage::Ssa(locals),
         array_context,
         actor_heap: Some([heap, domain, epoch]),
         depth,
         breaks: Vec::new(),
+        continues: Vec::new(),
         fail,
         exception: fail,
     };
@@ -1884,6 +3003,8 @@ fn emit_actor<'a>(
         let refs = imports.references(module, &mut ctx);
         let functions = refs_for_helpers(module, &mut ctx, graph.ids);
         let serve_callbacks = serve_refs(module, &mut ctx, graph);
+        let task_callbacks = task_refs(module, &mut ctx, graph);
+        let (task_v2_prepare, value_layouts, array_access) = v2_refs(module, &mut ctx, graph);
         let text = refs_for_text(module, &mut ctx, texts);
         let mut fbctx = FunctionBuilderContext::new();
         let mut builder = FunctionBuilder::new(&mut ctx.func, &mut fbctx);
@@ -1907,12 +3028,17 @@ fn emit_actor<'a>(
             functions,
             prepared_outputs: graph.prepared.to_vec(),
             serve_callbacks,
+            task_callbacks,
+            task_v2_prepare,
+            value_layouts,
+            array_access,
             texts: text,
             locals: LocalStorage::Ssa(locals),
             array_context: None,
             actor_heap: Some(heap),
             depth,
             breaks: Vec::new(),
+            continues: Vec::new(),
             fail,
             exception: fail,
         };
@@ -2077,8 +3203,11 @@ fn http_expression_ops(value: &Guest, ops: &mut BTreeSet<HttpOp>) {
         }
         Guest::Unary(_, value)
         | Guest::Field(_, _, value)
+        | Guest::TextField(_, _, value)
         | Guest::ArraySize(value)
         | Guest::TextLength(value)
+        | Guest::TextCodepoints(value)
+        | Guest::TextFromCodepoints(_, value)
         | Guest::SumTest(_, _, value)
         | Guest::SumUnwrap(_, _, value)
         | Guest::Print(_, _, value)
@@ -2092,11 +3221,15 @@ fn http_expression_ops(value: &Guest, ops: &mut BTreeSet<HttpOp>) {
         | Guest::ProductIndex(_, _, a, b)
         | Guest::SumUnwrapOr(_, a, b)
         | Guest::ArrayAdd(a, b)
+        | Guest::FlatArrayAdd(_, a, b)
         | Guest::StartsWith(a, b) => {
             http_expression_ops(a, ops);
             http_expression_ops(b, ops);
         }
-        Guest::Choose(a, b, c) | Guest::Replace(a, b, c) => {
+        Guest::Choose(a, b, c)
+        | Guest::Replace(a, b, c)
+        | Guest::ArraySet(a, b, c)
+        | Guest::FlatArraySet(_, a, b, c) => {
             http_expression_ops(a, ops);
             http_expression_ops(b, ops);
             http_expression_ops(c, ops);
@@ -2107,7 +3240,40 @@ fn http_expression_ops(value: &Guest, ops: &mut BTreeSet<HttpOp>) {
                 http_expression_ops(arg, ops);
             }
         }
-        Guest::Call(_, args)
+        Guest::PipeOpen(source, actors, _, _) => {
+            http_expression_ops(source, ops);
+            for actor in actors {
+                http_expression_ops(actor, ops);
+            }
+        }
+        Guest::StreamSink(source, stages, _, _, _, _, _) => {
+            http_expression_ops(source, ops);
+            for stage in stages {
+                http_expression_ops(&stage.expression, ops);
+            }
+        }
+        Guest::CliStaticSelect(_, _, streams, arms) => {
+            for stream in streams {
+                http_expression_ops(stream, ops);
+            }
+            for (_, arm) in arms {
+                http_expression_ops(arm, ops);
+            }
+        }
+        Guest::ChannelNew(_, value) | Guest::TrapAwait(_, value) => http_expression_ops(value, ops),
+        Guest::CliMixedSelect(streams, arms, _, _) => {
+            for (_, stream) in streams {
+                http_expression_ops(stream, ops);
+            }
+            for (_, arm) in arms {
+                http_expression_ops(arm, ops);
+            }
+        }
+        Guest::SuspCall(_, args)
+        | Guest::TaskSpawnV2(_, _, _, _, _, args)
+        | Guest::TaskSpawn(_, _, _, _, args)
+        | Guest::Cli(_, args)
+        | Guest::Call(_, args)
         | Guest::New(_, _, args)
         | Guest::ArrayNew(args)
         | Guest::Product(_, args) => {
@@ -2130,7 +3296,8 @@ fn http_statement_ops(code: &[Instruction], ops: &mut BTreeSet<HttpOp>) {
             | Instruction::Set(_, value)
             | Instruction::Eval(value)
             | Instruction::Return(Some(value))
-            | Instruction::Panic(value) => http_expression_ops(value, ops),
+            | Instruction::Panic(value)
+            | Instruction::Throw(value) => http_expression_ops(value, ops),
             Instruction::SetField(_, _, _, receiver, value) => {
                 http_expression_ops(receiver, ops);
                 http_expression_ops(value, ops);
@@ -2140,7 +3307,7 @@ fn http_statement_ops(code: &[Instruction], ops: &mut BTreeSet<HttpOp>) {
                 http_statement_ops(yes, ops);
                 http_statement_ops(no, ops);
             }
-            Instruction::For(init, condition, step, body) => {
+            Instruction::For(init, condition, step, body, _) => {
                 http_statement_ops(init, ops);
                 http_expression_ops(condition, ops);
                 http_statement_ops(step, ops);
@@ -2155,7 +3322,7 @@ fn http_statement_ops(code: &[Instruction], ops: &mut BTreeSet<HttpOp>) {
                 http_statement_ops(body, ops);
                 http_statement_ops(catch, ops);
             }
-            Instruction::Return(None) | Instruction::Break => {}
+            Instruction::Return(None) | Instruction::Break | Instruction::Continue => {}
         }
     }
 }
@@ -2168,6 +3335,243 @@ pub(super) fn operations(program: &Program, reachable: &[bool]) -> BTreeSet<Http
     }
     ops
 }
+fn emit_task(
+    module: &mut ObjectModule,
+    imports: &Imports<FuncId>,
+    graph: &FunctionGraph<'_>,
+    program: &Program,
+    index: usize,
+    texts: &BTreeMap<String, cranelift_module::DataId>,
+) -> Result<(), String> {
+    let task = &program.tasks[index];
+    let function = &task.function;
+    let (init, resume, retire) = *graph.tasks.get(&index).ok_or("E_TASK_CALLBACK")?;
+    let (layout, inline_offsets) =
+        RootLayout::for_function(function, imports.arrays.is_some(), program, graph)?;
+    if let Some(prepare) = graph.task_v2_prepare.get(&index).copied() {
+        let mut ctx = module.make_context();
+        ctx.func.signature = module
+            .declarations()
+            .get_function_decl(prepare)
+            .signature
+            .clone();
+        let runtime = imports.references(module, &mut ctx);
+        let access = graph
+            .array_access
+            .ok_or("E_TASK_V2_ARRAY_ACCESS")?
+            .references(module, &mut ctx);
+        let mut fbctx = FunctionBuilderContext::new();
+        let mut b = FunctionBuilder::new(&mut ctx.func, &mut fbctx);
+        let entry = b.create_block();
+        let fail = b.create_block();
+        b.append_block_params_for_function_params(entry);
+        b.switch_to_block(entry);
+        b.seal_block(entry);
+        let args = b.block_params(entry).to_vec();
+        one_guard(&mut b, args[1], fail);
+        let storage = root_storage(
+            &mut b,
+            runtime.task.as_ref().ok_or("E_TASK_RUNTIME")?.storage,
+            args[0],
+            layout,
+            fail,
+        );
+        let offset = layout.array_offset.ok_or("E_TASK_V2_ARRAY_OWNER")?;
+        let array = b.ins().iadd_imm_s(storage, i64::from(offset));
+        init_array_context(&mut b, array);
+        access.store(&mut b, array, args[1]);
+        let success = b.ins().iconst(I32, 1);
+        b.ins().return_(&[success]);
+        b.switch_to_block(fail);
+        b.seal_block(fail);
+        let denied = b.ins().iconst(I32, 0);
+        b.ins().return_(&[denied]);
+        b.finalize(module.target_config());
+        module
+            .define_function(prepare, &mut ctx)
+            .map_err(|e| e.to_string())?;
+    }
+    let step = declare(
+        module,
+        &format!("atto_task_step_{index}"),
+        Linkage::Local,
+        3,
+        &[I64],
+    )?;
+    let mut ctx = module.make_context();
+    ctx.func.signature = module
+        .declarations()
+        .get_function_decl(step)
+        .signature
+        .clone();
+    let refs = imports.references(module, &mut ctx);
+    let functions = refs_for_helpers(module, &mut ctx, graph.ids);
+    let serve_callbacks = serve_refs(module, &mut ctx, graph);
+    let task_callbacks = task_refs(module, &mut ctx, graph);
+    let (task_v2_prepare, value_layouts, array_access) = v2_refs(module, &mut ctx, graph);
+    let texts = refs_for_text(module, &mut ctx, texts);
+    let mut fbctx = FunctionBuilderContext::new();
+    let mut b = FunctionBuilder::new(&mut ctx.func, &mut fbctx);
+    let entry = b.create_block();
+    let dispatch = b.create_block();
+    let start = b.create_block();
+    let fail = b.create_block();
+    b.append_block_params_for_function_params(entry);
+    b.switch_to_block(entry);
+    b.seal_block(entry);
+    let params = b.block_params(entry).to_vec();
+    let context = params[0];
+    let pc = params[1];
+    let out = params[2];
+    one_guard(&mut b, out, fail);
+    let storage = root_storage(
+        &mut b,
+        refs.task.as_ref().ok_or("E_TASK_RUNTIME")?.storage,
+        context,
+        layout,
+        fail,
+    );
+    let array_context = layout
+        .array_offset
+        .map(|offset| b.ins().iadd_imm_s(storage, i64::from(offset)));
+    let depth = constant(&mut b, 0);
+    b.ins().jump(dispatch, &[]);
+    b.switch_to_block(start);
+    let initialized = b
+        .ins()
+        .load(I64, MemFlagsData::new(), storage, layout.initialized);
+    zero_guard(&mut b, initialized, fail);
+    let one = constant(&mut b, 1);
+    b.ins()
+        .store(MemFlagsData::new(), one, storage, layout.initialized);
+    if let Some(arrays) = array_context
+        && task.layout.is_none()
+    {
+        init_array_context(&mut b, arrays);
+    }
+    let mut lower = Lower {
+        builder: &mut b,
+        imports: refs,
+        functions,
+        prepared_outputs: graph.prepared.to_vec(),
+        serve_callbacks,
+        task_callbacks,
+        task_v2_prepare,
+        value_layouts,
+        array_access,
+        texts,
+        locals: LocalStorage::Root(storage, 0),
+        array_context,
+        actor_heap: None,
+        depth,
+        breaks: Vec::new(),
+        continues: Vec::new(),
+        fail,
+        exception: fail,
+    };
+    let capture = lower.imports.task.as_ref().ok_or("E_TASK_RUNTIME")?.capture;
+    for (ordinal, (local, _)) in task.captures.iter().enumerate() {
+        let ordinal = constant(lower.builder, ordinal as i64);
+        let value = lower.http_out(capture, vec![context, ordinal]);
+        lower.store_local(*local, value)?;
+    }
+    let mut root = RootLower {
+        lower,
+        context,
+        storage,
+        layout,
+        resumes: ResumeTable::new(),
+        program,
+        inline_offsets,
+        inline_active: Vec::new(),
+        lane_callback: false,
+        pipe_stage: false,
+        task_result: Some(out),
+        inline_returns: vec![],
+    };
+    if !root.statements(&function.body)? {
+        return Err("E_TASK_MISSING_TERMINATOR".into());
+    }
+    root.resumes.dispatch(&mut b, dispatch, start, pc, fail);
+    b.switch_to_block(fail);
+    b.seal_block(fail);
+    let failed = constant(&mut b, ROOT_FAILED);
+    b.ins().return_(&[failed]);
+    b.finalize(module.target_config());
+    module
+        .define_function(step, &mut ctx)
+        .map_err(|e| e.to_string())?;
+    for (id, is_init) in [(init, true), (resume, false)] {
+        let mut ctx = module.make_context();
+        ctx.func.signature = module
+            .declarations()
+            .get_function_decl(id)
+            .signature
+            .clone();
+        let step = module.declare_func_in_func(step, &mut ctx.func);
+        let mut fbctx = FunctionBuilderContext::new();
+        let mut b = FunctionBuilder::new(&mut ctx.func, &mut fbctx);
+        let entry = b.create_block();
+        let fail = b.create_block();
+        b.append_block_params_for_function_params(entry);
+        b.switch_to_block(entry);
+        b.seal_block(entry);
+        let args = b.block_params(entry).to_vec();
+        let (pc, out) = if is_init {
+            (constant(&mut b, 0), args[1])
+        } else {
+            let valid = b.ins().icmp_imm_s(IntCC::SignedGreaterThan, args[1], 0);
+            guard(&mut b, valid, fail);
+            (args[1], args[2])
+        };
+        let result = call(&mut b, step, &[args[0], pc, out]);
+        b.ins().return_(&[result]);
+        b.switch_to_block(fail);
+        b.seal_block(fail);
+        let failed = constant(&mut b, ROOT_FAILED);
+        b.ins().return_(&[failed]);
+        b.finalize(module.target_config());
+        module
+            .define_function(id, &mut ctx)
+            .map_err(|e| e.to_string())?;
+    }
+    let mut ctx = module.make_context();
+    ctx.func.signature = module
+        .declarations()
+        .get_function_decl(retire)
+        .signature
+        .clone();
+    let refs = imports.references(module, &mut ctx);
+    let mut fbctx = FunctionBuilderContext::new();
+    let mut b = FunctionBuilder::new(&mut ctx.func, &mut fbctx);
+    let entry = b.create_block();
+    let done = b.create_block();
+    b.append_block_params_for_function_params(entry);
+    b.switch_to_block(entry);
+    b.seal_block(entry);
+    let context = b.block_params(entry)[0];
+    let storage = root_storage(
+        &mut b,
+        refs.task.as_ref().ok_or("E_TASK_RUNTIME")?.storage,
+        context,
+        layout,
+        done,
+    );
+    if let (Some(offset), Some(arrays)) = (layout.array_offset, &refs.arrays) {
+        let context = b.ins().iadd_imm_s(storage, i64::from(offset));
+        close_arrays(&mut b, arrays, context);
+    }
+    b.ins().jump(done, &[]);
+    b.switch_to_block(done);
+    b.seal_block(done);
+    b.ins().return_(&[]);
+    b.finalize(module.target_config());
+    module
+        .define_function(retire, &mut ctx)
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 pub(super) fn emit_entries(
     module: &mut ObjectModule,
     imports: &Imports<FuncId>,
@@ -2176,6 +3580,26 @@ pub(super) fn emit_entries(
     texts: &BTreeMap<String, cranelift_module::DataId>,
 ) -> Result<(), String> {
     emit_root(module, imports, graph, program, texts)?;
+    if program.uses_cli {
+        if program.actors.iter().any(|a| a.generic.is_some()) {
+            if program
+                .actors
+                .iter()
+                .any(|actor| actor.generic.as_ref().is_some_and(|g| g.v2))
+            {
+                actor_v2::emit_descriptors(module, imports, graph, program, texts)?;
+            } else {
+                generic_actor::emit_descriptors(module, imports, graph, program)?;
+            }
+        }
+        if program.actors.iter().any(|a| a.pipe.is_some()) {
+            actor_v2::emit_pipe_descriptors(module, imports, graph, program, texts)?;
+        }
+        for index in 0..program.tasks.len() {
+            emit_task(module, imports, graph, program, index, texts)?;
+        }
+        return Ok(());
+    }
     let mut descriptors = Vec::new();
     for actor in &program.actors {
         descriptors.push(emit_actor(module, imports, graph, actor, program, texts)?);
@@ -2183,6 +3607,213 @@ pub(super) fn emit_entries(
     crate::http_actor_native::emit_descriptor_table(module, &descriptors)
 }
 
+/// One persistent stage allocation holds the same typed continuation layout as
+/// a root, plus independent state slots; each receive has its own scratch turn.
+pub(super) fn pipe_storage_layout(
+    program: &Program,
+    graph: &FunctionGraph<'_>,
+    index: usize,
+) -> Result<(i64, i64, i64), String> {
+    let actor = &program.actors[index];
+    let (layout, _) =
+        RootLayout::for_function(&program.functions[actor.function], true, program, graph)?;
+    let offset = i64::from(layout.array_offset.ok_or("E_PIPE_ARRAY_CONTEXT")?);
+    Ok((
+        layout.bytes + (actor.fields.len() * 16) as i64,
+        offset,
+        layout.bytes,
+    ))
+}
+pub(super) fn emit_pipe_receive(
+    module: &mut ObjectModule,
+    imports: &Imports<FuncId>,
+    graph: &FunctionGraph<'_>,
+    program: &Program,
+    index: usize,
+    texts: &BTreeMap<String, cranelift_module::DataId>,
+) -> Result<(FuncId, FuncId, FuncId), String> {
+    let actor = &program.actors[index];
+    let function = &program.functions[actor.function];
+    let (mut layout, inline_offsets) = RootLayout::for_function(function, true, program, graph)?;
+    layout.bytes += (actor.fields.len() * 16) as i64;
+    let step = declare(
+        module,
+        &format!("atto_pipe_step_{index}"),
+        Linkage::Local,
+        4,
+        &[I64],
+    )?;
+    let mut ctx = module.make_context();
+    ctx.func.signature = module
+        .declarations()
+        .get_function_decl(step)
+        .signature
+        .clone();
+    let refs = imports.references(module, &mut ctx);
+    let functions = refs_for_helpers(module, &mut ctx, graph.ids);
+    let serve_callbacks = serve_refs(module, &mut ctx, graph);
+    let task_callbacks = task_refs(module, &mut ctx, graph);
+    let (task_v2_prepare, value_layouts, array_access) = v2_refs(module, &mut ctx, graph);
+    let texts = refs_for_text(module, &mut ctx, texts);
+    let mut fbctx = FunctionBuilderContext::new();
+    let mut b = FunctionBuilder::new(&mut ctx.func, &mut fbctx);
+    let entry = b.create_block();
+    let dispatch = b.create_block();
+    let start = b.create_block();
+    let fail = b.create_block();
+    b.append_block_params_for_function_params(entry);
+    b.switch_to_block(entry);
+    b.seal_block(entry);
+    let params = b.block_params(entry).to_vec();
+    let context = params[0];
+    let mail = params[1];
+    let payload = params[2];
+    let pc = params[3];
+    one_guard(&mut b, mail, fail);
+    let storage = root_storage(
+        &mut b,
+        refs.v2.as_ref().ok_or("E_PIPE_RUNTIME")?.actor_storage,
+        context,
+        layout,
+        fail,
+    );
+    let arrays = b.ins().iadd_imm_s(
+        storage,
+        i64::from(layout.array_offset.ok_or("E_PIPE_ARRAY_CONTEXT")?),
+    );
+    let depth = constant(&mut b, 0);
+    b.ins().jump(dispatch, &[]);
+    b.switch_to_block(start);
+    let mut lower = Lower {
+        builder: &mut b,
+        imports: refs,
+        functions,
+        prepared_outputs: graph.prepared.to_vec(),
+        serve_callbacks,
+        task_callbacks,
+        task_v2_prepare,
+        value_layouts,
+        array_access,
+        texts,
+        locals: LocalStorage::Root(storage, 0),
+        array_context: Some(arrays),
+        actor_heap: None,
+        depth,
+        breaks: vec![],
+        continues: vec![],
+        fail,
+        exception: fail,
+    };
+    let zero = constant(lower.builder, 0);
+    let record = lower.allocate_record(
+        crate::nominal_frontend::MAIL_SCHEMA,
+        0,
+        &[mail, payload, zero],
+    )?;
+    lower.store_local(0, record)?;
+    let mut root = RootLower {
+        lower,
+        context,
+        storage,
+        layout,
+        resumes: ResumeTable::new(),
+        program,
+        inline_offsets,
+        inline_active: vec![],
+        lane_callback: false,
+        pipe_stage: true,
+        task_result: None,
+        inline_returns: vec![],
+    };
+    if !root.statements(&function.body)? {
+        return Err("E_PIPE_RECEIVE_MISSING_RETURN".into());
+    }
+    root.resumes.dispatch(&mut b, dispatch, start, pc, fail);
+    b.switch_to_block(fail);
+    b.seal_block(fail);
+    let failed = constant(&mut b, ROOT_FAILED);
+    b.ins().return_(&[failed]);
+    b.finalize(module.target_config());
+    module
+        .define_function(step, &mut ctx)
+        .map_err(|e| e.to_string())?;
+    let receive = declare(
+        module,
+        &format!("atto_pipe_receive_{index}"),
+        Linkage::Local,
+        3,
+        &[I64],
+    )?;
+    let resume = declare(
+        module,
+        &format!("atto_pipe_resume_{index}"),
+        Linkage::Local,
+        3,
+        &[I64],
+    )?;
+    for (id, is_receive) in [(receive, true), (resume, false)] {
+        let mut ctx = module.make_context();
+        ctx.func.signature = module
+            .declarations()
+            .get_function_decl(id)
+            .signature
+            .clone();
+        let step = module.declare_func_in_func(step, &mut ctx.func);
+        let mut fbctx = FunctionBuilderContext::new();
+        let mut b = FunctionBuilder::new(&mut ctx.func, &mut fbctx);
+        let entry = b.create_block();
+        let fail = b.create_block();
+        b.append_block_params_for_function_params(entry);
+        b.switch_to_block(entry);
+        b.seal_block(entry);
+        let args = b.block_params(entry).to_vec();
+        let zero = constant(&mut b, 0);
+        let (payload, pc) = if is_receive {
+            (args[2], zero)
+        } else {
+            let valid = b.ins().icmp_imm_s(IntCC::SignedGreaterThan, args[2], 0);
+            guard(&mut b, valid, fail);
+            (zero, args[2])
+        };
+        let result = call(&mut b, step, &[args[0], args[1], payload, pc]);
+        b.ins().return_(&[result]);
+        b.switch_to_block(fail);
+        b.seal_block(fail);
+        let denied = constant(&mut b, ROOT_FAILED);
+        b.ins().return_(&[denied]);
+        b.finalize(module.target_config());
+        module
+            .define_function(id, &mut ctx)
+            .map_err(|e| e.to_string())?;
+    }
+    // No source defer is admitted in this profile. The scheduler cancels
+    // retained service/emit rights and invokes scratch_end once after retirement.
+    let cancel = declare(
+        module,
+        &format!("atto_pipe_cancel_{index}"),
+        Linkage::Local,
+        2,
+        &[],
+    )?;
+    let mut ctx = module.make_context();
+    ctx.func.signature = module
+        .declarations()
+        .get_function_decl(cancel)
+        .signature
+        .clone();
+    let mut fbctx = FunctionBuilderContext::new();
+    let mut b = FunctionBuilder::new(&mut ctx.func, &mut fbctx);
+    let entry = b.create_block();
+    b.append_block_params_for_function_params(entry);
+    b.switch_to_block(entry);
+    b.seal_block(entry);
+    b.ins().return_(&[]);
+    b.finalize(module.target_config());
+    module
+        .define_function(cancel, &mut ctx)
+        .map_err(|e| e.to_string())?;
+    Ok((receive, resume, cancel))
+}
 #[cfg(test)]
 mod tests {
     use crate::nominal_frontend;
