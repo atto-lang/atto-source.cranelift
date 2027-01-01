@@ -2,7 +2,9 @@
 // flags: --carriers 4
 // order: 100 | actor Worker restarted after a failure | 100
 // never: 200
-// An actor may have a limited number of tasks at once.
+// An actor may have a limited number of tasks at once. A restart abandons every
+// receive that has begun, so a serial actor is used: the message before the
+// failing one has then ended, and the one after it has not begun.
 susp fnc hold(int n): int {
   if n == 0 do
     await process.sleep_async(5);
@@ -12,7 +14,7 @@ susp fnc hold(int n): int {
   val count = await deeper;
   return count + 1;
 }
-define actor Worker as
+define serial actor Worker as
   susp receive(ActorMail<int> mail): void {
     val n = await hold(mail.value);
     stdio.println(to_string(n));
@@ -20,10 +22,7 @@ define actor Worker as
 end
 pub susp fnc main(): int {
   val w = await spawn Worker() under workers;
-  for (let int i = 0; i < 3; set i <- i + 1) {
-    w.send(i == 1 ? 200 : 100);
-    await process.sleep_async(50);
-  }
+  for (let int i = 0; i < 3; set i <- i + 1) { w.send(i == 1 ? 200 : 100); }
   stop! w;
   await w.get_done();
   return 42;
