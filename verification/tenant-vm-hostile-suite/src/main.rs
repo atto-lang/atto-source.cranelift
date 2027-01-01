@@ -314,6 +314,7 @@ fn check_limits(suite: &Suite) {
         restart_budget: 3,
         restart_window_ms: 10000,
         restart_backoff_ms: 10,
+        actor_stack_bytes: 0,
     };
     if defaults != want {
         suite.fail(format!("the default limits are {defaults:?}"));
@@ -331,7 +332,20 @@ fn check_limits(suite: &Suite) {
             },
         ),
     );
+    suite.refused(
+        "too little stack",
+        Error::Refused(Status::InvalidArgument),
+        host.open_limited(
+            "a",
+            &suite.guest,
+            &TenantLimits {
+                actor_stack_bytes: 1000,
+                ..defaults
+            },
+        ),
+    );
     let limits = TenantLimits {
+        actor_stack_bytes: 320 << 10,
         max_actors: 1,
         max_payload_bytes: 24,
         ..defaults

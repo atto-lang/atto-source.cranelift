@@ -32,18 +32,24 @@ struct Aliases {
     /// The same types in a form that means the same in every unit.
     placed: HashMap<(usize, String), TypeSyntax>,
     /// The unit that declares `name` and its name there, by the unit that uses it.
-    homes: HashMap<(usize, String), (usize, String)>,
+    homes: Homes,
+    /// The same for `module.name`, by the unit that uses it and the module.
+    members: Members,
 }
+type Homes = HashMap<(usize, String), (usize, String)>;
+type Members = HashMap<(usize, String, String), (usize, String)>;
 
 /// Replaces every use of a type alias by the type it stands for.
 pub(super) fn expand(units: &mut [RawUnit]) -> Result<(), String> {
     let mut written = HashMap::new();
+    let mut visible = HashMap::new();
     for (index, unit) in units.iter_mut().enumerate() {
-        for (name, ty, _) in std::mem::take(&mut unit.aliases) {
+        for (name, ty, public) in std::mem::take(&mut unit.aliases) {
             let taken = unit.declares_type(&name) || generics::is_type_word(&name);
             if taken || written.contains_key(&(index, name.clone())) {
                 return Err(error(format!("E_DUPLICATE: type {name}")));
             }
+            visible.insert((index, name.clone()), public);
             written.insert((index, name), ty);
         }
     }
@@ -67,12 +73,27 @@ pub(super) fn expand(units: &mut [RawUnit]) -> Result<(), String> {
             }
         }
     }
+    // `module.Name`, where the module is an imported file or namespace.
+    let mut members = HashMap::new();
+    for (user, unit) in units.iter().enumerate() {
+        for (module, owner) in &unit.imports {
+            let key = |name: &String| (user, module.clone(), name.clone());
+            let other = &units[*owner];
+            let named = other.named.types.iter();
+            let named = named.filter(|(_, target)| other.facade && written.contains_key(target));
+            members.extend(named.map(|(name, target)| (key(name), target.clone())));
+            let own = visible.iter().filter(|((home, name), public)| {
+                home == owner && other.reach.admits(name, **public, &unit.reach)
+            });
+            members.extend(own.map(|(home, _)| (key(&home.1), home.clone())));
+        }
+    }
     let mut placed = HashMap::new();
     for ((owner, name), ty) in &written {
         // Only another file needs this form.
         if units.len() > 1 {
             let mut ty = ty.clone();
-            place(&mut ty, units, &homes, *owner)?;
+            place(&mut ty, units, (&homes, &members), *owner)?;
             placed.insert((*owner, name.clone()), ty);
         }
     }
@@ -80,6 +101,7 @@ pub(super) fn expand(units: &mut [RawUnit]) -> Result<(), String> {
         written,
         placed,
         homes,
+        members,
     };
     // An alias that nothing uses must still name a type without a cycle.
     for ((unit, _), ty) in &aliases.written {
@@ -103,9 +125,12 @@ impl Aliases {
             [name] => Some((unit, name.clone())),
             _ => generics::placed_name(&ty.name)?,
         };
-        if let Some(key) = key
-            && let Some(home) = self.homes.get(&key)
-        {
+        let member = match ty.name.as_slice() {
+            [module, name] => self.members.get(&(unit, module.clone(), name.clone())),
+            _ => None,
+        };
+        let home = key.and_then(|key| self.homes.get(&key));
+        if let Some(home) = member.or(home) {
             let name = &home.1;
             if depth == self.written.len() {
                 return Err(error(format!("E_TYPE: type {name} refers to itself")));
@@ -134,12 +159,13 @@ impl Aliases {
 fn place(
     ty: &mut TypeSyntax,
     units: &[RawUnit],
-    homes: &HashMap<(usize, String), (usize, String)>,
+    (homes, members): (&Homes, &Members),
     unit: usize,
 ) -> Result<(), String> {
     for argument in &mut ty.args {
-        place(argument, units, homes, unit)?;
+        place(argument, units, (homes, members), unit)?;
     }
+    let home;
     let (owner, name) = match ty.name.as_slice() {
         [name] => {
             let declared = units[unit].declares_type(name)
@@ -154,11 +180,18 @@ fn place(
             let Some(owner) = units[unit].imports.get(module) else {
                 return Ok(());
             };
-            let other = &units[*owner];
-            if other.provider.is_none() && !other.admits_type(name, &units[unit].reach) {
-                return Err(error(format!("private type {module}.{name}")));
+            let private = || error(format!("private type {module}.{name}"));
+            if let Some(alias) = members.get(&(unit, module.clone(), name.clone())) {
+                (alias.0, &alias.1)
+            } else if units[*owner].provider.is_some() {
+                (*owner, name)
+            } else {
+                home = namespace::member(units, *owner, name).ok_or_else(private)?;
+                if !units[home.0].admits_type(&home.1, &units[unit].reach) {
+                    return Err(private());
+                }
+                (home.0, &home.1)
             }
-            (*owner, name)
         }
         _ => return Ok(()),
     };

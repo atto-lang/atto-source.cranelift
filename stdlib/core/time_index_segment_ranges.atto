@@ -1,0 +1,19 @@
+// Full Atto only. Logical half-open ranges; inclusive internal leaf coordinates.
+// Empty ranges are valid but have no endpoint. Check range_valid to distinguish
+// emptiness from malformed input. No backing storage or allocation authority.
+pub fnc time_segment_range_valid(int leaf_base, int length, int start, int end_tick) -> bool {
+  if leaf_base <= 0 || leaf_base > 4611686018427387904 do return false; fi
+  if (leaf_base & (leaf_base - 1)) != 0 do return false; fi
+  if length < 0 || length > leaf_base do return false; fi
+  return start >= 0 && start <= end_tick && end_tick <= length;
+}
+pub fnc time_segment_range_first(int leaf_base, int length, int start, int end_tick) -> Option<int> {
+  if !time_segment_range_valid(leaf_base, length, start, end_tick) do return None; fi
+  if start eq end_tick do return None; fi
+  return Some(leaf_base + start);
+}
+pub fnc time_segment_range_last(int leaf_base, int length, int start, int end_tick) -> Option<int> {
+  if !time_segment_range_valid(leaf_base, length, start, end_tick) do return None; fi
+  if start eq end_tick do return None; fi
+  return Some(leaf_base + (end_tick - 1));
+}

@@ -1,0 +1,79 @@
+// Each message fails in its own way. A `//!` names the reason that the runtime
+// records for the line, and every such line fails exactly once.
+fnc halve(int n, int by): int {
+  return Integer.div_trunc(n, by); //! division_by_zero
+}
+fnc pick(Array<int> values, int at): int {
+  return values[at]; //! out_of_bounds
+}
+fnc refuse(int n): int {
+  if n > 2 {
+    throw! new Error("refused"); //! throw
+  }
+  return n;
+}
+fnc deeper(int n): int {
+  return deeper(n + 1) + 1; //! other
+}
+define class Box as
+  let int held = 9223372036854775807;
+  pub grow(mut self, int by): void {
+    self.held = self.held + by; //! overflow
+    return;
+  }
+end
+define actor Breaker as
+  check(int n): int {
+    val twice = n * 2;
+    return Integer.mod(twice, n - 9); //! division_by_zero
+  }
+  receive(ActorMail<int> mail): void {
+    val n = mail.value;
+    if n == 1 {
+      panic! new Error("one"); //! panic
+    }
+    if n == 2 {
+      stdio.println(halve(n, n - 2));
+    }
+    if n == 3 {
+      stdio.println(refuse(n));
+    }
+    if n == 4 {
+      raise! new Error("four"); //! raise
+    }
+    if n == 5 {
+      stdio.println(pick([1, 2], n));
+    }
+    if n == 6 {
+      let mut box = new Box();
+      box.grow(n);
+    }
+    if n == 7 {
+      val far = n <<< (n * 10); //! shift_count
+      stdio.println(far);
+    }
+    if n == 8 {
+      for (let int i = 0; i < Integer.div_trunc(10, i - 3) + 20; i = i + 1) { //! division_by_zero
+        stdio.println(i);
+      }
+    }
+    if n == 9 {
+      stdio.println(self.check(n));
+    }
+    if n == 10 {
+      stdio.println(deeper(0));
+    }
+    if n == 11 {
+      let mut Array<int> values = [1, 2];
+      values.set(n, 1); //! out_of_bounds
+    }
+    return;
+  }
+end
+pub fnc main(): int {
+  for (let int i = 0; i < 12; i = i + 1) {
+    val breaker = spawn Breaker();
+    breaker.send(i);
+  }
+  return 0;
+}

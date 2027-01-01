@@ -960,14 +960,17 @@ impl Checker<'_> {
         let receipt = match target {
             Expr::Name(name)
                 if !scope.get(name).is_some_and(|binding| {
-                    binding.access == Access::Read || self.declarations.copy_sum(binding.ty)
+                    binding.access == Access::Read
+                        || matches!(binding.ty, Ty::Owning(_))
+                        || self.declarations.copy_sum(binding.ty)
                 }) =>
             {
                 self.consume(scope, name)?
             }
             _ => self.match_subject(scope, target)?,
         };
-        if matches!(receipt.ty, Ty::Enum(_) | Ty::Data(_)) || self.declarations.copy_sum(receipt.ty)
+        if matches!(receipt.ty, Ty::Enum(_) | Ty::Data(_) | Ty::Owning(_))
+            || self.declarations.copy_sum(receipt.ty)
         {
             return self.outcome_enum(scope, receipt, arms);
         }
@@ -1048,10 +1051,10 @@ impl Checker<'_> {
                     if owned && matches!(ty, Ty::Error | Ty::ErrorClass(_)) {
                         Access::Own
                     } else {
-                        self.payload_access(ty, lender)
+                        self.payload_access(ty, lender, owned)
                     },
                     BindingFlavor::Read,
-                    lender.filter(|_| ty.owner()),
+                    lender.filter(|_| self.lends(ty)),
                 )?;
                 selected.push(Instruction::Let(index, value));
             }

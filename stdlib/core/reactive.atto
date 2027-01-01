@@ -1,0 +1,12 @@
+// Caller-owned storage. Count distinct edges before installing a node.
+pub fnc reactive_fits(int used, int capacity, int requested): bool {
+    if used < 0 do return false; fi
+    if requested < 0 do return false; fi
+    if capacity < used do return false; fi
+    return requested <= capacity - used;
+}
+
+pub fnc reactive_binary_edges(int left, int right): int {
+    if left eq right do return 1; fi
+    return 2;
+}

@@ -1,0 +1,39 @@
+// Full Atto only. Positive-size layout, no allocation or pointer authority.
+// Size and alignment are scalar layout metadata supplied by the caller.
+fnc time_layout_stride_checked(int size, int alignment) -> int {
+  const int remainder = size & (alignment - 1);
+  if remainder eq 0 do return size; fi
+  const int padding = alignment - remainder;
+  if padding > 9223372036854775807 - size do return 0; fi
+  return size + padding;
+}
+fnc time_layout_valid(int size, int alignment) -> bool {
+  if size <= 0 || alignment <= 0 || alignment > 4611686018427387904 do return false; fi
+  return (alignment & (alignment - 1)) eq 0;
+}
+pub fnc time_layout_stride(int size, int alignment) -> Option<int> {
+  if !time_layout_valid(size, alignment) do return None; fi
+  const int stride = time_layout_stride_checked(size, alignment);
+  if stride eq 0 do return None; fi
+  return Some(stride);
+}
+// divisor > 0 at every call; the check lets a compiler prove it.
+fnc positive_quotient(int value, int divisor): int {
+  if divisor <= 0 do return 0; fi
+  return Integer.div_trunc(value, divisor);
+}
+
+pub fnc time_layout_storage_bytes(int count, int size, int alignment, int budget) -> Option<int> {
+  if count < 0 || budget < 0 || !time_layout_valid(size, alignment) do return None; fi
+  const int stride = time_layout_stride_checked(size, alignment);
+  if stride eq 0 do return None; fi
+  if count > positive_quotient(budget, stride) do return None; fi
+  return Some(count * stride);
+}
+pub fnc time_layout_node_offset(int count, int node, int size, int alignment, int budget) -> Option<int> {
+  if count <= 0 || node <= 0 || node > count || budget < 0 || !time_layout_valid(size, alignment) do return None; fi
+  const int stride = time_layout_stride_checked(size, alignment);
+  if stride eq 0 do return None; fi
+  if count > positive_quotient(budget, stride) do return None; fi
+  return Some((node - 1) * stride);
+}

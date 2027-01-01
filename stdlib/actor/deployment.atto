@@ -1,0 +1,165 @@
+// Cohort deployment state machine (actor layer): the portable reference for
+// std.theatre.deployment set_traffic / promote / abort / restart routing
+// (atto-spec architecture/actor-deployment-api-v1.md). Every backend's
+// native deployment runtime must make the same decisions; this module holds
+// only the decision logic, never code loading or scheduling.
+//
+// A cohort has a stable image and at most one candidate image. Members are
+// identified by an affinity key; a member runs the candidate iff its bucket
+// (core deploy_bucket_v1) is below candidate_bps. Each accepted mutation
+// advances the routing epoch by exactly one (compare-and-swap on expected).
+//
+// Restart seam: a code swap keeps the incarnation, so the parent's link and
+// lifecycle notices are unaffected. A RESTART creates a new incarnation, and
+// it must run the image currently routed for its key -- candidate while the
+// key is in the canary, stable otherwise and after any rollback -- never the
+// image the host happened to link. restart_image() is that rule.
+//
+// Status codes (identical to the native ABI):
+//   0 OK, 2 INCOMPATIBLE, 3 STALE_EPOCH, 4 BUSY, 5 NO_CANDIDATE,
+//   7 INVALID_ARGUMENT, 8 RESOURCE_LIMIT, 9 ROLLBACK_UNAVAILABLE
+//
+// A schema-changing candidate (stage_migrating) has no reverse migrator in
+// v1: it is promote-all or abort-before-routing. Partial traffic, or less
+// traffic once members migrated, returns 9 (atto-spec #662 s5, #680).
+import module deploy_route from "atto.core/deploy_route";
+
+pub define class CohortRouting as
+  private let mut int stable_image = 0;
+  private let mut int candidate_image = 0;   // 0 = no candidate
+  private let mut int candidate_bps = 0;
+  private let mut bool candidate_migrates = false;
+  private let mut int epoch = 1;
+
+  constructor(int stable) {
+    self.stable_image = stable;
+  }
+
+  pub static fnc open(int stable): CohortRouting {
+    return new CohortRouting(stable);
+  }
+
+  pub routing_epoch(): int {
+    return self.epoch;
+  }
+
+  pub traffic_bps(): int {
+    return self.candidate_bps;
+  }
+
+  pub stable(): int {
+    return self.stable_image;
+  }
+
+  pub candidate(): int {
+    return self.candidate_image;
+  }
+
+  // Image a member with this bucket runs right now.
+  pub member_image(int bucket): int {
+    if self.candidate_image != 0 && deploy_route.deploy_routes_to_candidate(bucket, self.candidate_bps) do
+      return self.candidate_image;
+    fi
+    return self.stable_image;
+  }
+
+  // Image a restarted incarnation for this bucket must be spawned from.
+  pub restart_image(int bucket): int {
+    return self.member_image(bucket);
+  }
+end
+
+// Stage a candidate. `compatible` is the caller's verified
+// deploy_code_abi_compatible() result for (stable, candidate).
+pub mtd (mut self: CohortRouting) stage(int image, bool compatible): int {
+  if self.candidate_image != 0 do
+    return 4;
+  fi
+  if image < 1 || image == self.stable_image || compatible == false do
+    return 2;
+  fi
+  self.candidate_image = image;
+  self.candidate_migrates = false;
+  return 0;
+}
+
+// Stage a candidate whose state schema differs. `derivable` is the caller's
+// verified derived-migration result (same name+type carried, constant
+// initializers for new fields, nothing removed/renamed/retyped).
+pub mtd (mut self: CohortRouting) stage_migrating(int image, bool compatible, bool derivable): int {
+  if self.candidate_image != 0 do
+    return 4;
+  fi
+  if image < 1 || image == self.stable_image || compatible == false || derivable == false do
+    return 2;
+  fi
+  self.candidate_image = image;
+  self.candidate_migrates = true;
+  return 0;
+}
+
+pub mtd (mut self: CohortRouting) set_traffic(int bps, int expected): int {
+  if deploy_route.deploy_bps_valid(bps) == false do
+    return 7;
+  fi
+  if deploy_route.deploy_epoch_accepts(expected, self.epoch) == false do
+    return 3;
+  fi
+  if bps > 0 && self.candidate_image == 0 do
+    return 5;
+  fi
+  val next = deploy_route.deploy_generation_next(self.epoch);
+  if next < 0 do
+    return 8;
+  fi
+  if self.candidate_migrates && ((bps != 0 && bps != 10000) || bps < self.candidate_bps) do
+    return 9;
+  fi
+  self.candidate_bps = bps;
+  self.epoch = next;
+  return 0;
+}
+
+// Full rollout only: the candidate becomes stable.
+pub mtd (mut self: CohortRouting) promote(int expected): int {
+  if deploy_route.deploy_epoch_accepts(expected, self.epoch) == false do
+    return 3;
+  fi
+  if self.candidate_image == 0 do
+    return 5;
+  fi
+  if self.candidate_bps != 10000 do
+    return 4;
+  fi
+  val next = deploy_route.deploy_generation_next(self.epoch);
+  if next < 0 do
+    return 8;
+  fi
+  self.stable_image = self.candidate_image;
+  self.candidate_image = 0;
+  self.candidate_migrates = false;
+  self.candidate_bps = 0;
+  self.epoch = next;
+  return 0;
+}
+
+// Drop the candidate after traffic rollback (bps must already be 0).
+pub mtd (mut self: CohortRouting) abort(int expected): int {
+  if deploy_route.deploy_epoch_accepts(expected, self.epoch) == false do
+    return 3;
+  fi
+  if self.candidate_image == 0 do
+    return 5;
+  fi
+  if self.candidate_bps != 0 do
+    return 4;
+  fi
+  val next = deploy_route.deploy_generation_next(self.epoch);
+  if next < 0 do
+    return 8;
+  fi
+  self.candidate_image = 0;
+  self.candidate_migrates = false;
+  self.epoch = next;
+  return 0;
+}

@@ -158,7 +158,7 @@ impl Declarations {
                 plain.then(|| (class.unit, class.name.clone()))
             }
             Ty::Interface(interface) => named(&self.interface_names, interface),
-            Ty::Enum(at) | Ty::Data(at) => named(&self.enum_names, at),
+            Ty::Enum(at) | Ty::Data(at) | Ty::Owning(at) => named(&self.enum_names, at),
             _ => None,
         }
     }

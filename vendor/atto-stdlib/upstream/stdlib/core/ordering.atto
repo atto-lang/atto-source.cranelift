@@ -1,0 +1,44 @@
+// Contracts for comparing and hashing values. Core layer: no heap.
+//
+// These are separate objects that know how to compare a T. int cannot implement
+// an interface, and one type may need several orders. A class with one natural
+// order uses Eq, Ord and Hash from library/ores.core/protocols.atto instead.
+//
+// order answers below 0, 0 or above 0. Only the sign has a meaning.
+define pub module ordering as
+
+  // Must be reflexive, symmetric and transitive.
+  define pub interface Equality<T> as
+    same(T left, T right): bool;
+  end
+
+  // A total order. order(a, b) == 0 must agree with same(a, b).
+  define pub interface Order<T> extends Equality<T> as
+    order(T left, T right): int;
+  end
+
+  // Equal values must have equal hashes. The result is never negative.
+  define pub interface Hasher<T> as
+    hash_of(T value): int;
+  end
+
+  // Smallest int first.
+  define pub class Ascending implements Order<int> as
+    pub same(int left, int right): bool { return left == right; }
+    pub order(int left, int right): int {
+      if left < right do return -1; fi
+      if left > right do return 1; fi
+      return 0;
+    }
+  end
+
+  // Largest int first.
+  define pub class Descending implements Order<int> as
+    pub same(int left, int right): bool { return left == right; }
+    pub order(int left, int right): int {
+      if left > right do return -1; fi
+      if left < right do return 1; fi
+      return 0;
+    }
+  end
+end

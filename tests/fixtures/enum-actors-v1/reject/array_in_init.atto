@@ -1,0 +1,8 @@
+// expect: non-Sendable actor/task transfer shape
+define enum Held { Empty, Full { it: Array<int> } }
+define actor Keeper as
+  let int n = 0;
+  init(Held first): void using state.write { self.handle_state(critical-write |s| -> { s.n = 1; }); }
+  receive(ActorMail<int> mail): void { return; }
+end
+pub susp fnc main(): int { val k = await spawn Keeper(Held.Empty); k.send(7); return 42; }

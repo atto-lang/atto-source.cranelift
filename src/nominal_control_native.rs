@@ -29,6 +29,29 @@ const FAULTS: [(i64, &str); 3] = [
     (SHIFT_COUNT, "shift count out of range"),
 ];
 
+/// Why a statement fails, for atto_source_mail_fault_v1 in an object for
+/// debugging. Such an object has no code that could catch the failure.
+#[derive(Clone, Copy)]
+pub(super) enum Reason {
+    Throw = 1,
+    Raise,
+    Panic,
+    Overflow,
+    ZeroDivisor,
+    ShiftCount,
+    OutOfBounds,
+    Other,
+}
+/// The statement that is being lowered, in an object for debugging.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Statement {
+    pub(super) row: Option<u32>,
+    /// Where a failure goes that leaves these statements.
+    outside: Option<Block>,
+    /// A `fail` of this statement alone, which names it first.
+    named: Option<Block>,
+}
+
 /// The texts that building a caught error may need.
 pub(super) fn error_texts(texts: &mut BTreeMap<String, ()>) {
     texts.insert(HOST_MESSAGE.into(), ());
@@ -93,22 +116,84 @@ impl<'b> Lower<'_, 'b> {
             None => (self.fail, vec![]),
         }
     }
+    /// Enters a list of statements. `end_statements` takes the result.
+    pub(super) fn begin_statements(&mut self) -> (Statement, Block) {
+        let enclosing = self.statement;
+        self.statement.outside = Some(self.fail);
+        self.statement.named = None;
+        (enclosing, self.fail)
+    }
+    pub(super) fn end_statements(&mut self, enclosing: (Statement, Block)) {
+        self.seal_statement();
+        (self.statement, self.fail) = enclosing;
+    }
+    fn seal_statement(&mut self) {
+        if let Some(block) = self.statement.named.take() {
+            self.builder.seal_block(block);
+        }
+    }
+    /// The failures that follow belong to this statement. Everything that jumps
+    /// to `fail` names it on the way.
+    pub(super) fn begin_statement(&mut self, row: u32) -> Result<(), String> {
+        self.seal_statement();
+        let outside = self.statement.outside.ok_or("E_DEBUG_STATEMENT")?;
+        self.statement.row = Some(row);
+        let named = self.builder.create_block();
+        let code = self.builder.create_block();
+        self.builder.ins().jump(code, &[]);
+        self.builder.switch_to_block(named);
+        self.failure(Reason::Other);
+        self.builder.ins().jump(outside, &[]);
+        self.builder.switch_to_block(code);
+        self.builder.seal_block(code);
+        self.statement.named = Some(named);
+        self.fail = named;
+        Ok(())
+    }
+    /// As `guard(valid, fail)`, for a failure with a reason of its own.
+    pub(super) fn check(&mut self, valid: Value, reason: Reason) {
+        let target = self.fail;
+        self.check_or(valid, reason, target, &[]);
+    }
+    fn check_or(&mut self, valid: Value, reason: Reason, target: Block, args: &[BlockArg]) {
+        let normal = self.builder.create_block();
+        if self.statement.row.is_some() {
+            let failed = self.builder.create_block();
+            self.builder.ins().brif(valid, normal, &[], failed, &[]);
+            self.builder.switch_to_block(failed);
+            self.builder.seal_block(failed);
+            self.failure(reason);
+            self.builder.ins().jump(target, args);
+        } else {
+            self.builder.ins().brif(valid, normal, &[], target, args);
+        }
+        self.builder.switch_to_block(normal);
+        self.builder.seal_block(normal);
+    }
+    pub(super) fn panic(&mut self) {
+        self.failure(Reason::Panic);
+        self.builder.ins().jump(self.fail, &[]);
+    }
     pub(super) fn throw(&mut self, error: Value) {
+        self.failure(Reason::Throw);
         let (target, args) = self.edge(self.exception, error);
         self.builder.ins().jump(target, &args);
     }
     pub(super) fn raise(&mut self, error: Value) {
+        self.failure(Reason::Raise);
         let (target, args) = self.edge(self.raised, error);
         self.builder.ins().jump(target, &args);
     }
     /// Throws one of the arithmetic faults unless `valid` holds.
     pub(super) fn fault_unless(&mut self, valid: Value, fault: i64) {
+        let reason = match fault {
+            OVERFLOW => Reason::Overflow,
+            ZERO_DIVISOR => Reason::ZeroDivisor,
+            _ => Reason::ShiftCount,
+        };
         let fault = constant(self.builder, fault);
         let (target, args) = self.edge(self.exception, fault);
-        let normal = self.builder.create_block();
-        self.builder.ins().brif(valid, normal, &[], target, &args);
-        self.builder.switch_to_block(normal);
-        self.builder.seal_block(normal);
+        self.check_or(valid, reason, target, &args);
     }
     pub(super) fn fault_if(&mut self, invalid: Value, fault: i64) {
         let valid = self.builder.ins().icmp_imm_s(IntCC::Equal, invalid, 0);

@@ -96,7 +96,7 @@ fn wrong_imports_are_rejected() {
             namespace,
             "return shapes.doubled(2);",
             &[("shapes.atto", module)][..],
-            "declares modules",
+            "shapes has no fnc doubled",
         ),
         // Binding one of two files would bind only part of the namespace.
         (

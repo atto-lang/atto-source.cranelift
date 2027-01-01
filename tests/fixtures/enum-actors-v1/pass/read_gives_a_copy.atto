@@ -1,0 +1,17 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// order: before low | after high | before high | after high
+define enum Level { Low, High { by: int, note: String } }
+define actor Meter as
+  let Level level = Level.Low;
+  receive(ActorMail<int> mail): void using state.read, state.write {
+    val n = mail.value;
+    val before = self.handle_state(critical-read |s| -> s.level);
+    val next = Level.High { by: n, note: "x" }; self.handle_state(critical-write |s| -> { s.level = next; });
+    val after = self.handle_state(critical-read |s| -> s.level);
+    stdio.println(before eq Level.Low ? "before low" : "before high");
+    stdio.println(after eq Level.Low ? "after low" : "after high");
+    return;
+  }
+end
+pub susp fnc main(): int { val m = await spawn Meter(); m.send(7); await process.sleep_async(50); m.send(8); await process.sleep_async(50); return 42; }

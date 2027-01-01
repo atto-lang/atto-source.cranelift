@@ -1,0 +1,172 @@
+// Portable hot-deploy routing primitives (core layer: pure, no allocation,
+// no scheduler). Every Atto backend's deployment runtime must agree with
+// these definitions bit for bit; contracts/v1/hot-deploy/bucket-vectors-v1.txt
+// holds the shared vectors.
+//
+// 64-bit unsigned values are carried as two 32-bit halves (hi, lo), each in
+// [0, 2^32). All intermediate products use 16-bit limbs, so checked signed
+// i64 arithmetic never overflows and no wrapping operator is needed. Only
+// the subset every backend compiles is used: no `|`, no variable shift
+// counts or divisors, `if ... do ... fi` guards, and no statements after a guarded
+// return (verified on LLVM, Cranelift and Java/Truffle).
+//
+// bucket(salt, key) = splitmix64(key XOR salt) mod 10000
+// A key routes to the candidate image iff bucket < candidate_bps
+// (basis points; 100 = 1%, 10000 = all keys).
+
+fnc half_valid(int v) -> bool {
+  return v >= 0 && v <= 4294967295;
+}
+
+// Low 32 bits of a 32x32-bit product.
+fnc mul32_lo(int x, int y) -> int {
+  val x0 = x & 65535;
+  val x1 = (x >>> 16) & 65535;
+  val y0 = y & 65535;
+  val y1 = (y >>> 16) & 65535;
+  val cross = ((x0 * y1) + (x1 * y0)) & 65535;
+  return ((x0 * y0) + (cross <<< 16)) & 4294967295;
+}
+
+// High 32 bits of a 32x32-bit product.
+fnc mul32_hi(int x, int y) -> int {
+  val x0 = x & 65535;
+  val x1 = (x >>> 16) & 65535;
+  val y0 = y & 65535;
+  val y1 = (y >>> 16) & 65535;
+  val mid = (x0 * y1) + (x1 * y0);
+  val low = (x0 * y0) + ((mid & 65535) <<< 16);
+  return ((x1 * y1) + (mid >>> 16) + (low >>> 32)) & 4294967295;
+}
+
+// (ah:al) * (bh:bl) mod 2^64, high and low halves.
+fnc u64_mul_hi(int ah, int al, int bh, int bl) -> int {
+  return (mul32_hi(al, bl) + mul32_lo(ah, bl) + mul32_lo(al, bh)) & 4294967295;
+}
+
+fnc u64_mul_lo(int al, int bl) -> int {
+  return mul32_lo(al, bl);
+}
+
+// (ah:al) + (bh:bl) mod 2^64.
+fnc u64_add_hi(int ah, int al, int bh, int bl) -> int {
+  return (ah + bh + ((al + bl) >>> 32)) & 4294967295;
+}
+
+fnc u64_add_lo(int al, int bl) -> int {
+  return (al + bl) & 4294967295;
+}
+
+// z ^ (z >> s) for s in {30, 27, 31}, high and low halves. Each shift is
+// written as a division / multiplication by a LITERAL power of two: on
+// values in [0, 2^32) these equal logical shifts, and a literal nonzero,
+// non -1 divisor is the only form every backend's checked-division proof
+// admits (atto-source.rs / Wasm reject a variable divisor outright).
+// (l >> s) and (h << (32 - s)) occupy disjoint bits, so + equals OR.
+fnc u64_xorshr30_hi(int h) -> int {
+  return h ^^ Integer.div_trunc(h, 1073741824);
+}
+
+fnc u64_xorshr30_lo(int h, int l) -> int {
+  return l ^^ ((Integer.div_trunc(l, 1073741824) + (h * 4)) & 4294967295);
+}
+
+fnc u64_xorshr27_hi(int h) -> int {
+  return h ^^ Integer.div_trunc(h, 134217728);
+}
+
+fnc u64_xorshr27_lo(int h, int l) -> int {
+  return l ^^ ((Integer.div_trunc(l, 134217728) + (h * 32)) & 4294967295);
+}
+
+fnc u64_xorshr31_hi(int h) -> int {
+  return h ^^ Integer.div_trunc(h, 2147483648);
+}
+
+fnc u64_xorshr31_lo(int h, int l) -> int {
+  return l ^^ ((Integer.div_trunc(l, 2147483648) + (h * 2)) & 4294967295);
+}
+
+// (h:l) mod 10000, using 2^32 mod 10000. Literal divisors only.
+fnc u64_mod_10000(int h, int l) -> int {
+  val two32 = 4294967296 - Integer.div_trunc(4294967296, 10000) * 10000;
+  val hm = h - Integer.div_trunc(h, 10000) * 10000;
+  val sum = hm * two32 + l;
+  return sum - Integer.div_trunc(sum, 10000) * 10000;
+}
+
+fnc splitmix_bucket(int salt_hi, int salt_lo, int key_hi, int key_lo) -> int {
+  val xh = key_hi ^^ salt_hi;
+  val xl = key_lo ^^ salt_lo;
+  // z = x + 0x9e3779b97f4a7c15
+  val ah = u64_add_hi(xh, xl, 2654435769, 2135587861);
+  val al = u64_add_lo(xl, 2135587861);
+  // z = (z ^ z >> 30) * 0xbf58476d1ce4e5b9
+  val bh = u64_xorshr30_hi(ah);
+  val bl = u64_xorshr30_lo(ah, al);
+  val ch = u64_mul_hi(bh, bl, 3210233709, 484763065);
+  val cl = u64_mul_lo(bl, 484763065);
+  // z = (z ^ z >> 27) * 0x94d049bb133111eb
+  val dh = u64_xorshr27_hi(ch);
+  val dl = u64_xorshr27_lo(ch, cl);
+  val eh = u64_mul_hi(dh, dl, 2496678331, 321982955);
+  val el = u64_mul_lo(dl, 321982955);
+  // z ^= z >> 31
+  val fh = u64_xorshr31_hi(eh);
+  val fl = u64_xorshr31_lo(eh, el);
+  return u64_mod_10000(fh, fl);
+}
+
+// Returns the bucket in [0, 10000), or -1 when a half is out of range.
+pub fnc deploy_bucket_v1(int salt_hi, int salt_lo, int key_hi, int key_lo) -> int {
+  if half_valid(salt_hi) == false || half_valid(salt_lo) == false
+     || half_valid(key_hi) == false || half_valid(key_lo) == false do
+    return -1;
+  fi
+  return splitmix_bucket(salt_hi, salt_lo, key_hi, key_lo);
+}
+
+// An int that chooses an actor, such as a customer number, is the key as it
+// stands: 64 bits in two's complement. These are its halves.
+pub fnc deploy_int_key_hi(int key) -> int {
+  return key >>> 32;
+}
+
+pub fnc deploy_int_key_lo(int key) -> int {
+  return key & 4294967295;
+}
+
+pub fnc deploy_bps_valid(int bps) -> bool {
+  return bps >= 0 && bps <= 10000;
+}
+
+// Exactly { key : bucket(key) < bps } runs the candidate. Out-of-range
+// buckets or weights never route to the candidate (fail closed).
+pub fnc deploy_routes_to_candidate(int bucket, int bps) -> bool {
+  return bucket >= 0 && bucket < 10000 && bps >= 0 && bps <= 10000 && bucket < bps;
+}
+
+// Code / routing generations start at 1, strictly increase and never wrap.
+// Returns the next generation, or -1 when exhausted or invalid.
+pub fnc deploy_generation_next(int generation) -> int {
+  if generation < 1 || generation >= 9223372036854775806 do
+    return -1;
+  fi
+  return generation + 1;
+}
+
+// Compare-and-swap admission for a routing or deployment epoch.
+pub fnc deploy_epoch_accepts(int expected, int current) -> bool {
+  return expected >= 1 && expected == current;
+}
+
+// Code-only (same-heap) replacement is admissible only when the state
+// schema, DATA protocol and parent CONTROL contract identities and the
+// field count are identical and neither image uses the suspending profile.
+pub fnc deploy_code_abi_compatible(int fields_a, int schema_a, int protocol_a, int control_a, int flags_a,
+                                   int fields_b, int schema_b, int protocol_b, int control_b, int flags_b) -> bool {
+  return fields_a >= 1 && fields_a == fields_b
+      && schema_a == schema_b && protocol_a == protocol_b
+      && control_a != 0 && control_a == control_b
+      && flags_a == 0 && flags_b == 0;
+}

@@ -1,0 +1,39 @@
+// Atto incremental scalar operations. AI attribution OpenAI Codex.
+// Three-way replacement policy for a single consolidated weight.
+// Zero denotes absence. Return 0 for conflict, 1 for left, 2 for right.
+pub fnc merge_side(int base, int left, int right): int {
+  if left == right; do return 1; fi
+  if right == base; do return 1; fi
+  if left == base; do return 2; fi
+  return 0;
+}
+
+// Checked finite domain [-10000, 10000] for each old weight and delta.
+// All three products and their sum fit signed 32 bits. The error sentinel
+// is outside the possible range [-300000000, 300000000].
+pub fnc join_delta_bounded(int a, int b, int da, int db): int {
+  if a < 0 - 10000; do return 300000001; fi
+  if a > 10000; do return 300000001; fi
+  if b < 0 - 10000; do return 300000001; fi
+  if b > 10000; do return 300000001; fi
+  if da < 0 - 10000; do return 300000001; fi
+  if da > 10000; do return 300000001; fi
+  if db < 0 - 10000; do return 300000001; fi
+  if db > 10000; do return 300000001; fi
+  return da * b + a * db + da * db;
+}
+
+// One minor-unit revenue step. Inputs and output must remain inside
+// the declared profile. Never feed the sentinel into a committed view.
+pub fnc sum_step_bounded(int total, int price, int dw): int {
+  if total < 0 - 1000000000; do return 1000000001; fi
+  if total > 1000000000; do return 1000000001; fi
+  if price < 0 - 100000; do return 1000000001; fi
+  if price > 100000; do return 1000000001; fi
+  if dw < 0 - 10000; do return 1000000001; fi
+  if dw > 10000; do return 1000000001; fi
+  let int next_total = total + price * dw;
+  if next_total < 0 - 1000000000; do return 1000000001; fi
+  if next_total > 1000000000; do return 1000000001; fi
+  return next_total;
+}

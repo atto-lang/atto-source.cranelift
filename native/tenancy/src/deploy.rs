@@ -118,11 +118,11 @@ impl TenantDeploy {
         let tenant = c_text(tenant.as_bytes()).map_err(invalid)?;
         let mut status = 0;
         let raw = unsafe {
-            ffi::atto_vm_c_deploy_open(
+            ffi::atto_vm_c_deploy_open_with(
                 self.0.raw,
                 program.as_ptr(),
                 tenant.as_ptr(),
-                limits,
+                &limits.into(),
                 &mut status,
             )
         };

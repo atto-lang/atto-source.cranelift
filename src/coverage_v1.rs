@@ -189,11 +189,11 @@ pub(crate) fn emit_calls(source: &str, unit: &str) -> Result<(Vec<u8>, String), 
     Ok((object, map))
 }
 
-/// The object of `emit-debug-nominal-object-v1`: spawns and sends tell the runtime
-/// which row of the map they are, for the actor events of atto-debugger.
+/// The object of `emit-debug-nominal-object-v1`: spawns, sends and failures tell
+/// the runtime which row of the map they are, for the actor events of atto-debugger.
 pub(crate) fn emit_actor_sites(source: &str, unit: &str) -> Result<(Vec<u8>, String), String> {
     let (program, sites) = instrument_nominal(source, unit)?;
-    let used = nominal_frontend::actor_sites(&program)?;
+    let used = nominal_frontend::actor_sites(&program, &sites)?;
     if used.is_empty() {
         return Err("E_DEBUG_UNSUPPORTED: no spawn or send of a general actor".into());
     }
@@ -257,7 +257,7 @@ const COVERAGE_CONFIG: Config = (
 );
 const DEBUG_CONFIG: Config = (
     "atto-debug-config-v1;mode=actor-sites",
-    "site-abi=atto_source_mail_site_v1",
+    "site-abi=atto_source_mail_site_v1,atto_source_mail_fault_v1",
 );
 const PROFILE_CONFIG: Config = (
     "atto-profile-config-v1;mode=calls",
@@ -346,7 +346,7 @@ pub(crate) fn capabilities() -> String {
   "backend": "atto-source.cranelift",
   "compiler_version": "{}",
   "contract": "atto.tool-hooks.v1",
-  "scope": "native scalar and nominal objects; index facts of closed scalar programs (--index-facts-v1) hold declarations and calls without positions; those of nominal programs (--index-nominal-facts-v1) hold functions and actor members, parameters, guards, statement sites and resolved calls, spawns and sends with positions, but no locals, references or builtin calls; coverage compiles counters into the AOT object of one closed source: int/bool programs (emit-coverage-object-v1), and nominal programs with classes, actors, enums, options, loops and match (emit-coverage-nominal-object-v1); it refuses imports, tasks, channels, try, generic declarations and match inside an expression with E_COVERAGE_UNSUPPORTED; the profiler counts calls, normal exits and failing exits of nominal programs without actors or other hosted parts (emit-profile-nominal-object-v1), without telling a throw from a checked failure; an object for debugging (emit-debug-nominal-object-v1) names the statement of each spawn and send in the actor events that the native runtime records on request, and atto-debugger adds the identity of the build; receives, failures, restarts and ends name the actor but no site, and there are no events for throw, raise, suspend or resume; no tracer probes are emitted",
+  "scope": "native scalar and nominal objects; index facts of closed scalar programs (--index-facts-v1) hold declarations and calls without positions; those of nominal programs (--index-nominal-facts-v1) hold functions and actor members, parameters, guards, statement sites and resolved calls, spawns and sends with positions, but no locals, references or builtin calls; coverage compiles counters into the AOT object of one closed source: int/bool programs (emit-coverage-object-v1), and nominal programs with classes, actors, enums, options, loops and match (emit-coverage-nominal-object-v1); it refuses imports, tasks, channels, try, generic declarations and match inside an expression with E_COVERAGE_UNSUPPORTED; the profiler counts calls, normal exits and failing exits of nominal programs without actors or other hosted parts (emit-profile-nominal-object-v1), without telling a throw from a checked failure; an object for debugging (emit-debug-nominal-object-v1) names the statement of each spawn and send, and the statement and reason of each failure of an actor, in the actor events that the native runtime records on request, and atto-debugger adds the identity of the build; receives, restarts and ends name the actor but no site, and there are no events for failures in main, for suspend or for resume; no tracer probes are emitted",
   "flags": {{"index": "--index-facts-v1 SOURCE.atto UNIT", "coverage": "emit-coverage-object-v1 SOURCE.atto UNIT MAP.json", "profiler": "emit-profile-nominal-object-v1 SOURCE.atto UNIT MAP.json", "debugger": "emit-debug-nominal-object-v1 SOURCE.atto UNIT MAP.json"}},
   "tools": {{
     "index": {{"modes": ["aot"], "level": "L1"}},

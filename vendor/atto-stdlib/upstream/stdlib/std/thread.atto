@@ -1,0 +1,129 @@
+// AttoLang std/thread: portable thread admission, join and stop rules.
+// Import via std/thread. Pure .atto only; no host source, no embedded JS/Java.
+// These functions decide, they do nothing. Starting a thread, waiting for it
+// and proving that it has exited are the compiler's and runtime's job, and the
+// counts passed in are only as true as the runtime that keeps them.
+// The module is thread_api, as alloc/task is task_api: `thread.` is reserved
+// for the real API, and a sandbox may refuse any name that starts with it.
+//
+// Execution bounds follow runtime-threading-mode-v1: a memory space admits at
+// most `--max-threads-per-space=N` concurrently executing OS threads, N is a
+// positive canonical decimal, and only N=1 (single-threaded) is portable.
+// Capture admission follows portable-thread-context-v1: only owned-move
+// captures are admissible; borrowed captures (thread_capture_borrow) and
+// actor-state captures (thread_capture_actor_state) are rejected.
+// Borrow capability codes follow thread-task-borrow-capabilities.v1:
+// 0=READ, 1=WRITE; two READ loans are compatible, anything else is not.
+// Joining and stopping follow THREAD_TASK_ACTOR_LOCAL_V1.
+define module thread_api as
+  // A bound of 1 is the only portable value; larger bounds need a backend
+  // that proves the single-threaded-per-space scheduling discipline.
+  pub fnc bound_admissible(int max_threads_per_space): bool {
+    return max_threads_per_space >= 1 && max_threads_per_space <= 1024;
+  }
+
+  pub fnc single_threaded(int max_threads_per_space): bool {
+    return max_threads_per_space == 1;
+  }
+
+  // 0=owned move, 1=borrowed reference, 2=actor state; anything else is
+  // not a capture mode at all.
+  pub fnc capture_mode_valid(int mode): bool {
+    return mode >= 0 && mode <= 2;
+  }
+
+  // Only owned-move captures are admissible: the owner is inaccessible to
+  // the parent until Task completion or a checked transfer back.
+  pub fnc capture_admissible(int mode): bool {
+    if capture_mode_valid(mode) == false do return false; fi
+    return mode == 0;
+  }
+
+  // 0=READ, 1=WRITE. A physical thread ID grants no data permission.
+  pub fnc access_mode_valid(int mode): bool {
+    return mode == 0 || mode == 1;
+  }
+
+  // Two overlapping READ loans coexist; any pair involving a WRITE loan
+  // (or an invalid mode) is incompatible. Fail closed.
+  pub fnc access_compatible(int left_mode, int right_mode): bool {
+    if access_mode_valid(left_mode) == false do return false; fi
+    if access_mode_valid(right_mode) == false do return false; fi
+    return left_mode == 0 && right_mode == 0;
+  }
+
+  // Started and exited thread counts that can both be true.
+  pub fnc counts_valid(int admitted, int finished): bool {
+    return admitted >= 0 && finished >= 0 && finished <= admitted;
+  }
+
+  // Threads that have not exited yet, or -1 for counts that cannot be true.
+  // Never 0 for bad counts: 0 would read as "all done, free everything".
+  pub fnc outstanding(int admitted, int finished): int {
+    if counts_valid(admitted, finished) == false do return -1; fi
+    return admitted - finished;
+  }
+
+  // True only when EVERY admitted child has physically retired. A cancel
+  // request is not quiescence: ask, then verify physical drain.
+  pub fnc quiescent(int admitted, int finished): bool {
+    return outstanding(admitted, finished) == 0;
+  }
+
+  // A thread may have a name of 1 to 15 bytes, the longest Linux keeps.
+  pub fnc name_bytes_valid(int bytes): bool {
+    return bytes >= 1 && bytes <= 15;
+  }
+
+  // A stack is 256 KiB to 1 GiB. A size outside that is refused, never changed
+  // to one that fits.
+  pub fnc stack_bytes_valid(int bytes): bool {
+    return bytes >= 262144 && bytes <= 1073741824;
+  }
+
+  // May a created thread run? 0=yes, anything else is the reason for no:
+  // 1=the bound leaves no room beside the threads already running, 2=the
+  // counts or the quota are invalid, 3=the quota is used up, 4=the capture is
+  // not an owned move, 5=a captured value may not cross threads (not Send).
+  // The caller counts as a running thread, so a bound of 1 never admits one.
+  // A refused thread never runs, and what it was given is released.
+  // Decide and count in one atomic step, or two callers can both get the last
+  // place.
+  pub fnc run_refusal(int max_threads_per_space, int quota, int admitted, int finished, int capture_mode, bool sendable): int {
+    if capture_admissible(capture_mode) == false do return 4; fi
+    if sendable == false do return 5; fi
+    if quota < 0 || counts_valid(admitted, finished) == false || admitted == 2147483647 do return 2; fi
+    if bound_admissible(max_threads_per_space) == false do return 1; fi
+    if outstanding(admitted, finished) >= max_threads_per_space - 1 do return 1; fi
+    if outstanding(admitted, finished) >= quota do return 3; fi
+    return 0;
+  }
+
+  // A join handle is 0=free, 1=someone is waiting, 2=joined. Each step gives
+  // the next state, or -1 if the step is not allowed. The result leaves the
+  // thread once, so a handle that is joined stays joined.
+  // Waiting: only one waiter at a time.
+  pub fnc join_wait(int state): int {
+    if state == 0 do return 1; fi
+    return -1;
+  }
+
+  // Giving up the wait does not use up the right to join.
+  pub fnc join_give_up(int state): int {
+    if state == 1 do return 0; fi
+    return -1;
+  }
+
+  // Taking the result needs a waiter and a thread that has really exited.
+  pub fnc join_take(int state, bool exited): int {
+    if state == 1 && exited do return 2; fi
+    return -1;
+  }
+
+  // A stop request reaches only the thread it was made for. Thread IDs are
+  // reused, generations are not; 0 and below are never issued.
+  pub fnc stop_applies(int request_generation, int thread_generation): bool {
+    return request_generation > 0 && request_generation == thread_generation;
+  }
+
+end

@@ -1,0 +1,27 @@
+// Allocation capacity policy. Does not allocate or mint owner handles.
+// -1 means invalid input or failure to fit under the inclusive limit.
+pub fnc next_capacity(int existing, int required, int limit): int {
+  if existing < 0 do return -1; fi
+  if required < 0 do return -1; fi
+  if limit < 0 do return -1; fi
+  if existing > limit do return -1; fi
+  if required > limit do return -1; fi
+  if required <= existing do return existing; fi
+  if existing == 0 do
+    if limit < 8 do return limit; fi
+    if required > 8 do return required; fi
+    return 8;
+  fi
+  if existing > limit - existing do return required; fi
+  val int doubled = existing + existing;
+  if doubled < required do return required; fi
+  return doubled;
+}
+
+pub fnc reservation_fits(int reserved, int additional, int limit): bool {
+  if reserved < 0 do return false; fi
+  if additional < 0 do return false; fi
+  if limit < 0 do return false; fi
+  if reserved > limit do return false; fi
+  return additional <= limit - reserved;
+}

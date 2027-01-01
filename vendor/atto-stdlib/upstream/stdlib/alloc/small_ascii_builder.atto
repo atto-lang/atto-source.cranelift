@@ -1,0 +1,37 @@
+// Seven ASCII bytes in a positive signed word. Length preserves leading NULs.
+// No secondary buffer, no truncation or replacement on invalid input.
+import module io from "atto.core/io";
+
+define pub class SmallAsciiBuilder implements io.ByteSource as
+  private let mut int bits = 0;
+  private let mut int used = 0;
+
+  pub append(mut self)(int octet): bool {
+    if octet < 0 do return false; fi
+    if octet > 127 do return false; fi
+    if self.used >= 7 do return false; fi
+    self.bits = self.bits * 256 + octet;
+    self.used = self.used + 1;
+    return true;
+  }
+
+  pub clear(mut self)(): void {
+    self.used = 0;
+    self.bits = 0;
+  }
+
+  pub byte_len(): int { return self.used; }
+
+  // -1 is outside the ASCII range. A successful read can return zero.
+  pub byte_at(int index): int {
+    if index < 0 do return -1; fi
+    if index >= self.used do return -1; fi
+    let mut int word = self.bits;
+    let mut int skip = self.used - index - 1;
+    while skip > 0 do
+      set word <- Integer.div_trunc(word, 256);
+      set skip <- skip - 1;
+    done
+    return word - Integer.div_trunc(word, 256) * 256;
+  }
+end

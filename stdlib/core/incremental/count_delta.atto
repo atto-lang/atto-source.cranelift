@@ -1,0 +1,23 @@
+// Bounded scalar delta reference. Candidate, not guest-qualified.
+// OpenAI ChatGPT GPT-6.2. Nonnegative counts, signed changes.
+// The caller supplies a nonnegative representable upper bound.
+pub fnc count_delta_fits(int count, int change, int limit): bool {
+  if count < 0 || limit < count do return false; fi
+  if change < 0 do return change >= -count; fi
+  return change <= limit - count;
+}
+
+pub fnc apply_count_delta(int count, int change, int limit): Option<int> {
+  if !count_delta_fits(count, change, limit) do return None; fi
+  return Some(count + change);
+}
+
+pub fnc count_difference(int before, int after, int limit): Option<int> {
+  if before < 0 || after < 0 || before > limit || after > limit do return None; fi
+  return Some(after - before);
+}
+
+pub fnc next_version(int current, int limit): Option<int> {
+  if current < 0 || current >= limit do return None; fi
+  return Some(current + 1);
+}

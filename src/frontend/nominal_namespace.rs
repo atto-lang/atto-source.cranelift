@@ -95,6 +95,27 @@ pub(super) fn import_one(
 }
 
 impl RawUnit {
+    /// Each type and function at the top level of a file, whether it is a
+    /// function, and its visibility. A module has only members.
+    fn declared(&self) -> Vec<(bool, &str, Visibility)> {
+        if self.module.is_some() {
+            return Vec::new();
+        }
+        let functions = self.functions.iter();
+        let mut names: Vec<_> = functions
+            .map(|function| (true, function.name.as_str(), function.public))
+            .collect();
+        let classes = self.classes.iter().map(|item| item.name.as_str());
+        let interfaces = self.interfaces.iter().map(|item| item.name.as_str());
+        let actors = self.actors.iter().map(|item| item.name.as_str());
+        let enums = self.enums.iter().map(|item| item.export().0);
+        let errors = self.errors.iter().map(errors::RawError::name);
+        let aliases = self.aliases.iter().map(|(name, _, _)| name.as_str());
+        let types = classes.chain(interfaces).chain(actors);
+        let types = types.chain(enums).chain(errors).chain(aliases);
+        names.extend(types.filter_map(|name| Some((false, name, self.type_keyword(name)?.1))));
+        names
+    }
     /// The keyword that declares the type `name`, and whether it is public.
     pub(super) fn type_keyword(&self, name: &str) -> Option<(&'static str, Visibility)> {
         let class = self.classes.iter().find(|class| class.name == name);
@@ -147,6 +168,7 @@ pub(super) fn sees(units: &[RawUnit], user: usize, owner: usize, name: &str) -> 
         && name != "main"
         && !name.starts_with('$')
         && units[owner].reach.shares(name, &units[user].reach)
+        && !units[user].facade
         && !units[user].imports.contains_key(name)
         && !units[user].named.contains(name)
 }
@@ -166,6 +188,84 @@ pub(super) fn type_home(units: &[RawUnit], user: usize, name: &str) -> (usize, S
         }
     }
     (user, name.to_owned())
+}
+
+/// The declaration that `name` means in the imported unit `owner`: the unit and
+/// its name there. Everything that reads `alias.Name` before the lookup tables
+/// are made has to ask this.
+pub(super) fn member(units: &[RawUnit], owner: usize, name: &str) -> Option<(usize, String)> {
+    if units[owner].facade {
+        return units[owner].named.types.get(name).cloned();
+    }
+    Some((owner, name.to_owned()))
+}
+
+/// The words in the tokens of a file, also those in quoted text.
+pub(super) fn words(tokens: &[String]) -> HashSet<String> {
+    let words = tokens
+        .iter()
+        .flat_map(|token| token.split(|c: char| !c.is_ascii_alphanumeric() && c != '_'));
+    words
+        .filter(|word| !word.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// `alias.module` for each module in an imported namespace. The parser reads it
+/// as one word, like a dotted module name.
+pub(super) fn members(imports: &[LinkedUnit]) -> Vec<String> {
+    let mut found = Vec::new();
+    let namespaces = imports.iter().filter(|unit| {
+        unit.kind == LinkedImportKind::Namespace
+            && !unit.local_name.starts_with('$')
+            && !unit.compiler_owned
+    });
+    for import in namespaces {
+        let files = if import.package_namespace() {
+            import.imports.as_slice()
+        } else {
+            std::slice::from_ref(import)
+        };
+        for file in files.iter().filter(|file| file.source.contains("module")) {
+            // The import itself reports a file that does not parse.
+            let parsed = Parser::new(&file.source, &file.imports);
+            let Ok(unit) = parsed.and_then(|parser| parser.unit(false, true)) else {
+                continue;
+            };
+            let own = std::iter::once(&unit).chain(&unit.file_modules);
+            let own = own.filter_map(|unit| unit.module.as_ref());
+            let own = own.map(|(name, _)| name);
+            let published = unit.module_lines().map(|line| &line.published);
+            let names = own.chain(published);
+            found.extend(names.map(|name| format!("{}.{name}", import.local_name)));
+        }
+    }
+    found
+}
+
+/// The names a file offers to other packages, for a dotted module its first part.
+pub(crate) fn published_names(source: &str) -> Result<Vec<String>, String> {
+    let unit = Parser::new(source, &[])?.unit(false, true)?;
+    let mut names: Vec<String> = unit
+        .declared()
+        .into_iter()
+        .filter(|(_, _, public)| *public == Visibility::Public)
+        .map(|(_, name, _)| name.to_owned())
+        .collect();
+    let modules = std::iter::once(&unit).chain(&unit.file_modules);
+    let modules = modules.filter_map(|unit| unit.module.as_ref());
+    names.extend(
+        modules
+            .filter(|(_, public)| *public)
+            .map(|(name, _)| name.clone()),
+    );
+    let lines = unit.reexports.iter();
+    let lines = lines.filter(|line| line.visibility == Visibility::Public);
+    names.extend(lines.map(|line| line.published.clone()));
+    for name in &mut names {
+        name.truncate(name.find('.').unwrap_or(name.len()));
+    }
+    Ok(names)
 }
 
 /// The names a file offers to its namespace, for a dotted module its first part.
@@ -226,7 +326,127 @@ impl DottedModules {
     }
 }
 
+impl LinkedUnit {
+    /// Whether this is a namespace of another package. Its files are the
+    /// imports, and it has no source of its own.
+    pub(super) fn package_namespace(&self) -> bool {
+        self.source_identity.is_none() && !self.compiler_owned
+    }
+}
+
+/// What a name of an imported namespace means.
+enum Member {
+    Function,
+    Type,
+    Module,
+}
+
 impl ModuleGraph {
+    /// Whether a file has names that a lookup in the file itself does not find:
+    /// those of other files that it publishes, and its modules.
+    pub(super) fn needs_facade(&self, file: usize) -> bool {
+        let unit = &self.units[file];
+        !unit.reexports.is_empty() || unit.module.is_some() || !self.modules_of(file).is_empty()
+    }
+    /// The modules declared in a file, as units.
+    fn modules_of(&self, file: usize) -> Vec<usize> {
+        let Some((path, _)) = self.paths.iter().find(|(_, unit)| **unit == file) else {
+            return Vec::new();
+        };
+        let modules = self.modules.iter().filter(|((own, _), _)| own == path);
+        let mut modules: Vec<_> = modules.map(|(_, unit)| *unit).collect();
+        modules.sort_unstable();
+        modules
+    }
+    /// Binds the local name of `import` in `user` to a unit that holds the names
+    /// of `files` that `user` may use, or a name it may not use as `internal`.
+    /// Of these only the `words` of `user` are kept, so that the program does
+    /// not get the files of the others.
+    pub(super) fn bind_namespace(
+        &mut self,
+        user: &mut RawUnit,
+        import: &LinkedUnit,
+        files: &[usize],
+        words: &HashSet<String>,
+    ) -> Result<(), String> {
+        let alias = &import.local_name;
+        let reach = Reach {
+            scope: import.importer_scope.clone(),
+            package: import.importer_package.clone(),
+            ..Reach::default()
+        };
+        let mut found: Vec<(Member, String, (usize, String), bool)> = Vec::new();
+        for file in files {
+            let unit = &self.units[*file];
+            for (function, name, public) in unit.declared() {
+                let kind = if function {
+                    Member::Function
+                } else {
+                    Member::Type
+                };
+                let open = unit.reach.admits(name, public, &reach);
+                found.push((kind, name.to_owned(), (*file, name.to_owned()), open));
+            }
+            let own = unit.module.is_some().then_some(*file);
+            for module in own.into_iter().chain(self.modules_of(*file)) {
+                let declared = &self.units[module];
+                let Some((name, public)) = &declared.module else {
+                    continue;
+                };
+                let open = !declared.internal_module && (*public || !import.package_namespace());
+                found.push((Member::Module, name.clone(), (module, name.clone()), open));
+            }
+            for line in &unit.reexports {
+                let Some(target) = line.target.clone() else {
+                    continue;
+                };
+                let kind = match line.kind {
+                    "fnc" => Member::Function,
+                    "module" => Member::Module,
+                    _ => Member::Type,
+                };
+                let open = unit.reach.opens(line.visibility, &reach);
+                found.push((kind, line.published.clone(), target, open));
+            }
+        }
+        let mut facade = RawUnit {
+            facade: true,
+            reach,
+            ..RawUnit::default()
+        };
+        let mut modules: HashMap<String, (usize, String)> = HashMap::new();
+        found.retain(|(_, name, _, _)| words.contains(name.split('.').next().unwrap_or(name)));
+        for (kind, name, target, open) in found {
+            if !open {
+                facade.reach.internal.insert(name);
+                continue;
+            }
+            let names = match kind {
+                Member::Function => &mut facade.named.functions,
+                Member::Type => &mut facade.named.types,
+                Member::Module => &mut modules,
+            };
+            let first = names.entry(name.clone()).or_insert_with(|| target.clone());
+            if *first != target {
+                return Err(error(format!(
+                    "E_EXPORT: {alias}.{name} has two declarations; import one of them by name"
+                )));
+            }
+        }
+        // A name that is open in one file needs no message about another.
+        let named = &facade.named;
+        facade.reach.internal.retain(|name| !named.contains(name));
+        let index = self.units.len();
+        self.units.push(facade);
+        let modules = modules.into_iter();
+        let modules = modules.map(|(name, (unit, _))| (format!("{alias}.{name}"), unit));
+        for (local, unit) in modules.chain([(alias.clone(), index)]) {
+            if user.imports.insert(local, unit).is_some() {
+                return Err(error("duplicate module binding"));
+            }
+        }
+        Ok(())
+    }
     /// Binds the modules of each namespace in all its files, like an import.
     pub(super) fn share_modules(&mut self) {
         let shared = |unit: &RawUnit| {
@@ -240,6 +460,7 @@ impl ModuleGraph {
                     && index != at
                     && scope.is_some()
                     && *scope == user.reach.scope
+                    && !user.facade
                     && !user.declares_type(name)
                 {
                     user.imports.entry(name.clone()).or_insert(index);

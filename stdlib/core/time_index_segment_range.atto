@@ -1,0 +1,30 @@
+// Full Atto only. Pure level-relative half-open segment range coordinates.
+// The caller validates the logical length before the first level and owns storage.
+// width is a power of two <= 2^62; node indices are one-based.
+// Some(0) means no emission or terminal cursor; None means malformed input.
+// Left emissions append; right emissions prepend. At width=1 the next cursor is empty.
+fnc time_segment_range_valid(int width, int lo, int hi) -> bool {
+  if width <= 0 || width > 4611686018427387904 do return false; fi
+  if (width & (width - 1)) != 0 do return false; fi
+  return lo >= 0 && lo <= hi && hi <= width;
+}
+pub fnc time_segment_range_left(int width, int lo, int hi) -> Option<int> {
+  if !time_segment_range_valid(width, lo, hi) do return None; fi
+  if lo eq hi || (lo & 1) eq 0 do return Some(0); fi
+  return Some(width + lo);
+}
+pub fnc time_segment_range_right(int width, int lo, int hi) -> Option<int> {
+  if !time_segment_range_valid(width, lo, hi) do return None; fi
+  if lo eq hi || (hi & 1) eq 0 do return Some(0); fi
+  return Some(width + (hi - 1));
+}
+pub fnc time_segment_range_next_lo(int width, int lo, int hi) -> Option<int> {
+  if !time_segment_range_valid(width, lo, hi) do return None; fi
+  if lo eq hi || width eq 1 do return Some(0); fi
+  return Some(Integer.div_trunc(lo, 2) + (lo & 1));
+}
+pub fnc time_segment_range_next_hi(int width, int lo, int hi) -> Option<int> {
+  if !time_segment_range_valid(width, lo, hi) do return None; fi
+  if lo eq hi || width eq 1 do return Some(0); fi
+  return Some(Integer.div_trunc(hi, 2));
+}

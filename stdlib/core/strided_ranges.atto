@@ -1,0 +1,52 @@
+// Allocation-free bounded 1D element-index preflight; no pointer operations.
+// Extent and signed stride magnitude are limited to 2^31-1 in v1.
+// This is NOT a borrow permit: caller must prove owner, lifetime, alignment,
+// element width, aliasing with other loans and device synchronization.
+pub fnc strided_read_fits(int capacity, int origin, int extent, int stride): bool {
+  if capacity < 0 || origin < 0 || origin > capacity do return false; fi
+  if extent < 0 || extent > 2147483647 do return false; fi
+  if stride < 0 - 2147483647 || stride > 2147483647 do return false; fi
+  if extent == 0 do return true; fi
+  if origin == capacity do return false; fi
+  let int last = extent - 1;
+  if stride < 0 do return last * (0 - stride) <= origin; fi
+  return last * stride <= capacity - 1 - origin;
+}
+
+pub fnc strided_write_fits(int capacity, int origin, int extent, int stride): bool {
+  if !strided_read_fits(capacity, origin, extent, stride) do return false; fi
+  return extent <= 1 || stride != 0;
+}
+
+// Rank-two views use the same bounded extent and stride profile.
+// Validate descriptor fields even for empty views. A true result does not
+// establish ownership, lifetime, or disjointness from another view.
+pub fnc strided2_read_fits(int capacity, int origin, int rows, int cols, int row_stride, int col_stride): bool {
+  if capacity < 0 || origin < 0 || origin > capacity do return false; fi
+  if rows < 0 || rows > 2147483647 || cols < 0 || cols > 2147483647 do return false; fi
+  if row_stride < 0 - 2147483647 || row_stride > 2147483647 do return false; fi
+  if col_stride < 0 - 2147483647 || col_stride > 2147483647 do return false; fi
+  if rows == 0 || cols == 0 do return true; fi
+  if origin == capacity do return false; fi
+  let int r = (rows - 1) * row_stride;
+  let int c = (cols - 1) * col_stride;
+  let int lower = 0;
+  let int upper = 0;
+  if r < 0 do set lower <- lower - r; else set upper <- upper + r; fi
+  if c < 0 do set lower <- lower - c; else set upper <- upper + c; fi
+  return lower <= origin && upper <= capacity - 1 - origin;
+}
+
+// Sufficient injectivity test. Nonseparable interleaved layouts may be denied.
+pub fnc strided2_write_fits(int capacity, int origin, int rows, int cols, int row_stride, int col_stride): bool {
+  if !strided2_read_fits(capacity, origin, rows, cols, row_stride, col_stride) do return false; fi
+  if rows == 0 || cols == 0 do return true; fi
+  if rows > 1 && row_stride == 0 do return false; fi
+  if cols > 1 && col_stride == 0 do return false; fi
+  if rows <= 1 || cols <= 1 do return true; fi
+  let int a = row_stride;
+  let int b = col_stride;
+  if a < 0 do set a <- 0 - a; fi
+  if b < 0 do set b <- 0 - b; fi
+  return a > (cols - 1) * b || b > (rows - 1) * a;
+}

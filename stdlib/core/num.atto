@@ -1,0 +1,169 @@
+// core/num: freestanding checked, saturating and wrapping i64 arithmetic.
+// Plain `+`/`-`/`*` are checked and trap; these helpers return values.
+define module num as
+  pub fnc max_value(): int { return 9223372036854775807; }
+  pub fnc min_value(): int { return 0 - 9223372036854775807 - 1; }
+  pub fnc abs(int x): int {
+    if x < 0 do return 0 - x; fi
+    return x;
+  }
+  pub fnc signum(int x): int {
+    if x < 0 do return 0 - 1; fi
+    if x > 0 do return 1; fi
+    return 0;
+  }
+  pub fnc min(int a, int b): int {
+    if a < b do return a; fi
+    return b;
+  }
+  pub fnc max(int a, int b): int {
+    if a > b do return a; fi
+    return b;
+  }
+  pub fnc clamp(int value, int lower, int upper): int {
+    if value < lower do return lower; fi
+    if value > upper do return upper; fi
+    return value;
+  }
+  pub fnc checked_add(int a, int b): Option<int> {
+    if b > 0 do
+      if a > 9223372036854775807 - b do return None; fi
+    fi
+    if b < 0 do
+      if a < (0 - 9223372036854775807 - 1) - b do return None; fi
+    fi
+    return Some(a + b);
+  }
+  pub fnc checked_sub(int a, int b): Option<int> {
+    if b < 0 do
+      if a > 9223372036854775807 + b do return None; fi
+    fi
+    if b > 0 do
+      if a < (0 - 9223372036854775807 - 1) + b do return None; fi
+    fi
+    return Some(a - b);
+  }
+  pub fnc saturating_add(int a, int b): int {
+    if b > 0 do
+      if a > 9223372036854775807 - b do return 9223372036854775807; fi
+    fi
+    if b < 0 do
+      if a < (0 - 9223372036854775807 - 1) - b do return 0 - 9223372036854775807 - 1; fi
+    fi
+    return a + b;
+  }
+  pub fnc saturating_sub(int a, int b): int {
+    if b < 0 do
+      if a > 9223372036854775807 + b do return 9223372036854775807; fi
+    fi
+    if b > 0 do
+      if a < (0 - 9223372036854775807 - 1) + b do return 0 - 9223372036854775807 - 1; fi
+    fi
+    return a - b;
+  }
+  // True when the plain operator gives the exact result without a trap.
+  pub fnc can_add(int a, int b): bool {
+    if b > 0 do return a <= 9223372036854775807 - b; fi
+    return a >= (0 - 9223372036854775807 - 1) - b;
+  }
+  pub fnc can_sub(int a, int b): bool {
+    if b < 0 do return a <= 9223372036854775807 + b; fi
+    return a >= (0 - 9223372036854775807 - 1) + b;
+  }
+  pub fnc can_mul(int a, int b): bool {
+    val int low = 0 - 9223372036854775807 - 1;
+    if a == 0 || b == 0 do return true; fi
+    if a > 0 do
+      if b > 0 do return a <= Integer.div_trunc(9223372036854775807, b); fi
+      return b >= Integer.div_trunc(low, a);
+    fi
+    if b > 0 do return a >= Integer.div_trunc(low, b); fi
+    return a >= Integer.div_trunc(9223372036854775807, b);
+  }
+  // False for a zero divisor, and for the one quotient that does not fit: lowest / -1.
+  pub fnc can_div(int a, int b): bool {
+    return b != 0 && (b != 0 - 1 || a != 0 - 9223372036854775807 - 1);
+  }
+  pub fnc checked_mul(int a, int b): Option<int> {
+    if can_mul(a, b) do return Some(a * b); fi
+    return None;
+  }
+  // The whole quotient, rounded toward zero. `/` on two integers gives a double.
+  pub fnc checked_div_trunc(int a, int b): Option<int> {
+    if !can_div(a, b) do return None; fi
+    return Some(Integer.div_trunc(a, b));
+  }
+  // The remainder that belongs to checked_div_trunc; it has the sign of a.
+  pub fnc checked_rem(int a, int b): Option<int> {
+    if !can_div(a, b) do return None; fi
+    return Some(Integer.rem(a, b));
+  }
+  pub fnc checked_neg(int x): Option<int> {
+    if x == 0 - 9223372036854775807 - 1 do return None; fi
+    return Some(0 - x);
+  }
+  pub fnc checked_abs(int x): Option<int> {
+    if x < 0 do return checked_neg(x); fi
+    return Some(x);
+  }
+  pub fnc saturating_mul(int a, int b): int {
+    if can_mul(a, b) do return a * b; fi
+    if (a > 0) == (b > 0) do return 9223372036854775807; fi
+    return 0 - 9223372036854775807 - 1;
+  }
+  pub fnc saturating_neg(int x): int {
+    if x == 0 - 9223372036854775807 - 1 do return 9223372036854775807; fi
+    return 0 - x;
+  }
+  pub fnc saturating_abs(int x): int {
+    if x < 0 do return saturating_neg(x); fi
+    return x;
+  }
+  // Wrapping results are modulo 2^64. No step overflows, so they also hold
+  // on targets that check every signed operation.
+  pub fnc wrapping_add(int a, int b): int {
+    val int low = 0 - 9223372036854775807 - 1;
+    if can_add(a, b) do return a + b; fi
+    if b > 0 do return low + (a - (9223372036854775807 - b) - 1); fi
+    return 9223372036854775807 + (a - (low - b) + 1);
+  }
+  pub fnc wrapping_sub(int a, int b): int {
+    val int low = 0 - 9223372036854775807 - 1;
+    if can_sub(a, b) do return a - b; fi
+    if b < 0 do return low + (a - 1 - (9223372036854775807 + b)); fi
+    return 9223372036854775807 + (a - (low + b) + 1);
+  }
+  pub fnc wrapping_neg(int x): int {
+    return wrapping_sub(0, x);
+  }
+  // Binary multiplication: add a * 2^i for every set bit of b.
+  pub fnc wrapping_mul(int a, int b): int {
+    if can_mul(a, b) do return a * b; fi
+    let int factor = b;
+    let int term = a;
+    if b < 0 do
+      // -(b + 1) always fits; the missing a is subtracted at the end.
+      set factor <- 0 - (b + 1);
+    fi
+    let int product = 0;
+    loop {
+      if factor == 0 do break; fi
+      val int half = Integer.div_trunc(factor, 2);
+      if factor - half * 2 == 1 do set product <- wrapping_add(product, term); fi
+      set term <- wrapping_add(term, term);
+      set factor <- half;
+    }
+    if b < 0 do return wrapping_sub(wrapping_neg(product), a); fi
+    return product;
+  }
+  pub fnc pow(int base, int exponent): int {
+    let int result = 1;
+    let int i = 0;
+    loop {
+      if i >= exponent do break; fi
+      set result <- result * base;
+      set i <- i + 1;
+    }
+    return result;
+  }
+end

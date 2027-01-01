@@ -59,21 +59,28 @@ have no agreed site key yet.
 compiles the same nominal programs for atto-debugger. Nothing is counted.
 Instead, each spawn, send and broadcast of a general actor first calls
 `atto_source_mail_site_v1(SITES, ROW)`, which the native runtime of
-atto-source.llvm stores with the event (its `docs/ACTOR_EVENTS_V1.md`).
+atto-source.llvm stores with the event (its `docs/ACTOR_EVENTS_V1.md`). And each
+statement that fails calls `atto_source_mail_fault_v1(SITES, ROW, REASON)` on its
+way out: for `throw!`, `raise!`, `panic!`, an overflow, a division by zero, a
+shift count or an index out of range, and as "other" for everything else. The
+runtime keeps the first call of a turn, so the event of an actor that failed in a
+function names the statement in that function. Code that does not fail runs no
+call.
 
-- `MAP.json` is a map as above with one site for each statement that spawns or
-  sends, and `ROW` is its position. The statement of a call inside an argument
+- `MAP.json` is a map as above with one site for each statement, and `ROW` is its
+  position. The statement of a call inside an argument
   or a member is the one that contains it.
 - `SITES` points to 32 bytes that name the list: the SHA-256 of
   `atto-actor-sites-v1`, the SHA-256 of the source in hexadecimal, and for each
   row `semantic_id`, line and column separated by tabs. Every part ends in a
   line feed. A reader can thus tell whether a map fits a recording.
 - The object only links with a runtime that was built with
-  `ATTO_ACTOR_EVENTS=1`.
+  `ATTO_ACTOR_EVENTS=1`, from a commit that has both functions.
 - Programs without a spawn or send fail with `E_DEBUG_UNSUPPORTED`, and the
   others as for coverage.
 
 `orescranelift --instrument-capabilities` prints the capability manifest.
 Coverage is level L1: the backend has no error or cleanup hooks, which L2 needs.
-So is the debugger: only spawns and sends name their statement, and there are no
-events for throw, raise, suspend or resume.
+So is the debugger: spawns, sends and failures of actors name their statement, but
+receives, restarts and ends do not. There are no events for a `throw!` or
+`raise!` in `main`, and none for suspend or resume.

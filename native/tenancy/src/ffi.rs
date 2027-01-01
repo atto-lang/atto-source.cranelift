@@ -1,4 +1,4 @@
-//! `TenantVmCApi.h`, version 11.
+//! `TenantVmCApi.h`, version 12.
 use crate::{TenantLimits, TenantUsage, Upgraded};
 use std::ffi::{c_char, c_void};
 
@@ -13,6 +13,68 @@ pub struct HostOptions {
     pub reserved: [u32; 4],
 }
 
+/// `AttoVmCOpenOptions`, which starts with an `OresVmCLimits`.
+#[repr(C)]
+#[derive(Default)]
+pub struct OpenOptions {
+    heap_bytes: u64,
+    max_queued_bytes: u64,
+    cpu_budget_ms: u64,
+    max_actors: u32,
+    mailbox_capacity: u32,
+    max_inflight: u32,
+    max_parallel_turns: u32,
+    max_payload_bytes: u32,
+    max_reply_bytes: u32,
+    turn_deadline_ms: u32,
+    restart_budget: u32,
+    restart_window_ms: u32,
+    restart_backoff_ms: u32,
+    actor_stack_bytes: u32,
+    reserved: [u32; 7],
+}
+impl From<&TenantLimits> for OpenOptions {
+    fn from(limits: &TenantLimits) -> Self {
+        Self {
+            heap_bytes: limits.heap_bytes,
+            max_queued_bytes: limits.max_queued_bytes,
+            cpu_budget_ms: limits.cpu_budget_ms,
+            max_actors: limits.max_actors,
+            mailbox_capacity: limits.mailbox_capacity,
+            max_inflight: limits.max_inflight,
+            max_parallel_turns: limits.max_parallel_turns,
+            max_payload_bytes: limits.max_payload_bytes,
+            max_reply_bytes: limits.max_reply_bytes,
+            turn_deadline_ms: limits.turn_deadline_ms,
+            restart_budget: limits.restart_budget,
+            restart_window_ms: limits.restart_window_ms,
+            restart_backoff_ms: limits.restart_backoff_ms,
+            actor_stack_bytes: limits.actor_stack_bytes,
+            reserved: [0; 7],
+        }
+    }
+}
+impl From<OpenOptions> for TenantLimits {
+    fn from(options: OpenOptions) -> Self {
+        Self {
+            heap_bytes: options.heap_bytes,
+            max_queued_bytes: options.max_queued_bytes,
+            cpu_budget_ms: options.cpu_budget_ms,
+            max_actors: options.max_actors,
+            mailbox_capacity: options.mailbox_capacity,
+            max_inflight: options.max_inflight,
+            max_parallel_turns: options.max_parallel_turns,
+            max_payload_bytes: options.max_payload_bytes,
+            max_reply_bytes: options.max_reply_bytes,
+            turn_deadline_ms: options.turn_deadline_ms,
+            restart_budget: options.restart_budget,
+            restart_window_ms: options.restart_window_ms,
+            restart_backoff_ms: options.restart_backoff_ms,
+            actor_stack_bytes: options.actor_stack_bytes,
+        }
+    }
+}
+
 #[link(name = "tenantvm")]
 unsafe extern "C" {
     pub fn ores_vm_c_api_version() -> u32;
@@ -22,12 +84,12 @@ unsafe extern "C" {
     pub fn ores_vm_c_host_free(host: Raw);
     pub fn ores_vm_c_guest_load(path: *const c_char, sha256: *const c_char) -> Raw;
     pub fn ores_vm_c_guest_free(guest: Raw);
-    pub fn ores_vm_c_default_limits(limits: *mut TenantLimits);
-    pub fn ores_vm_c_open_guest_limited(
+    pub fn atto_vm_c_default_open_options(options: *mut OpenOptions);
+    pub fn atto_vm_c_open_guest_with(
         host: Raw,
         tenant: *const c_char,
         guest: Raw,
-        limits: *const TenantLimits,
+        options: *const OpenOptions,
         status: *mut i32,
     ) -> Raw;
     pub fn atto_vm_c_upgrade(
@@ -146,11 +208,11 @@ unsafe extern "C" {
         why: *mut c_char,
         why_capacity: u32,
     ) -> i32;
-    pub fn atto_vm_c_deploy_open(
+    pub fn atto_vm_c_deploy_open_with(
         deploy: Raw,
         name: *const c_char,
         tenant: *const c_char,
-        limits: *const TenantLimits,
+        options: *const OpenOptions,
         status: *mut i32,
     ) -> Raw;
     pub fn atto_vm_c_deploy_poll(deploy: Raw, timeout_ms: u32) -> i32;

@@ -1,0 +1,73 @@
+// Automatic canary controller decisions (core layer: pure, no clock, no
+// allocation, no scheduler). The backend runtime gathers evidence and
+// applies the result; every backend must make the same decision.
+// Normative vectors: contracts/v1/hot-deploy/canary-vectors-v1.txt.
+//
+// Actions: 0 HOLD, 1 ADVANCE (next step, or promote after the last one),
+//          2 ROLLBACK.
+//
+//   members       members routed to the candidate at this step
+//   failures      candidate failures seen in this rollout: failed or crashed
+//                 turns, refused adoptions, failed health checks, restarts
+//   max_failures  failures tolerated (0 = roll back on the first)
+//   samples       successful turns the CANDIDATE image ran in this step;
+//                 turns still run by the old image never count
+//   min_samples   successes needed to advance (at least 1)
+//   elapsed       ticks since the step began
+//   max_elapsed   ticks allowed per step (at least 1)
+//
+// Failure beats success, enough evidence beats the deadline, and a missed
+// deadline rolls back: missing telemetry is never read as health. A step
+// that routes nobody exposes no traffic and is passed over. Invalid input
+// fails closed to ROLLBACK.
+
+fnc evidence_valid(int members, int failures, int max_failures, int samples) -> bool {
+  return members >= 0 && failures >= 0 && max_failures >= 0 && samples >= 0;
+}
+
+fnc limits_valid(int min_samples, int elapsed, int max_elapsed) -> bool {
+  return min_samples >= 1 && elapsed >= 0 && max_elapsed >= 1;
+}
+
+fnc healthy_decision(int members, int samples, int min_samples, int elapsed, int max_elapsed) -> int {
+  if members == 0 || samples >= min_samples do
+    return 1;
+  fi
+  return elapsed >= max_elapsed ? 2 : 0;
+}
+
+pub fnc canary_decide(int members, int failures, int max_failures, int samples,
+                      int min_samples, int elapsed, int max_elapsed) -> int {
+  if evidence_valid(members, failures, max_failures, samples) == false
+     || limits_valid(min_samples, elapsed, max_elapsed) == false
+     || failures > max_failures do
+    return 2;
+  fi
+  return healthy_decision(members, samples, min_samples, elapsed, max_elapsed);
+}
+
+// A held canary is one of several that a controller moves together, one in
+// each process. Where canary_decide says ADVANCE, the step has passed, but the
+// canary waits until the controller releases it. Failures still roll it back
+// meanwhile. So does the deadline of the step: a controller that is gone never
+// leaves a candidate half rolled out. A release that came first wins over the
+// deadline.
+pub fnc canary_held_decide(int action, bool released, int elapsed, int max_elapsed) -> int {
+  if action != 1 || released do
+    return action;
+  fi
+  return elapsed >= max_elapsed ? 2 : 0;
+}
+
+// Traffic steps strictly increase within (0, 10000]. Start with previous 0;
+// the caller also requires the last step to be 10000.
+pub fnc canary_step_valid(int previous_bps, int next_bps) -> bool {
+  return previous_bps >= 0 && next_bps > previous_bps && next_bps <= 10000;
+}
+
+// Admission of a new message to a member. A member on the candidate is
+// eligible only while the candidate is not fenced and the member itself has
+// no failure. A stopped member is never eligible.
+pub fnc canary_admits(bool on_candidate, bool fenced, bool stopped, bool member_failed) -> bool {
+  return stopped == false && (on_candidate == false || (fenced == false && member_failed == false));
+}

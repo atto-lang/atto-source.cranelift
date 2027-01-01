@@ -20,8 +20,9 @@ pub(super) struct MailImports<T> {
     slot_drop: T,
     targets: T,
     broadcast: T,
-    /// Only in an object for debugging.
+    /// Only in an object for debugging: what spawns or sends, and what fails.
     site: Option<T>,
+    fault: Option<T>,
     report: T,
     state_get: T,
     state_set: T,
@@ -50,6 +51,7 @@ impl MailImports<FuncId> {
             broadcast: import("ores_source_mail_broadcast", 4)?,
             report: import("ores_source_mail_report", 4)?,
             site: None,
+            fault: None,
             state_get: import("ores_source_mail_state_get", 2)?,
             state_set: import("ores_source_mail_state_set", 2)?,
             arrays: program
@@ -66,10 +68,11 @@ impl MailImports<FuncId> {
                 .transpose()?,
         })
     }
-    /// Lets spawns and sends say which statement they are.
+    /// Lets spawns, sends and failures say which statement they are.
     pub(super) fn declare_sites(&mut self, module: &mut ObjectModule) -> Result<(), String> {
-        let name = "atto_source_mail_site_v1";
-        self.site = Some(declare(module, name, Linkage::Import, 2, &[])?);
+        let mut import = |name, count| declare(module, name, Linkage::Import, count, &[]);
+        self.site = Some(import("atto_source_mail_site_v1", 2)?);
+        self.fault = Some(import("atto_source_mail_fault_v1", 3)?);
         Ok(())
     }
     pub(super) fn references(
@@ -90,6 +93,7 @@ impl MailImports<FuncId> {
             broadcast: r(self.broadcast),
             report: r(self.report),
             site: self.site.map(&mut r),
+            fault: self.fault.map(&mut r),
             state_get: r(self.state_get),
             state_set: r(self.state_set),
             arrays: self.arrays.map(|arrays| StateArrayImports {
@@ -161,6 +165,19 @@ impl Lower<'_, '_> {
             self.builder.ins().call(runtime, &[list, row]);
         }
         Ok(())
+    }
+    /// Tells the runtime that the current statement is about to fail, and why.
+    pub(super) fn failure(&mut self, reason: control::Reason) {
+        let Some(row) = self.statement.row else {
+            return;
+        };
+        let runtime = self.imports.mail.as_ref().and_then(|mail| mail.fault);
+        if let (Counters::Sites(list, _), Some(runtime)) = (self.counters, runtime) {
+            let list = self.builder.ins().symbol_value(I64, list);
+            let row = constant(self.builder, i64::from(row));
+            let reason = constant(self.builder, reason as i64);
+            self.builder.ins().call(runtime, &[list, row, reason]);
+        }
     }
     /// Ends the current step of a receive at an `await`. A parked wait commits
     /// as it parks; one whose work is already done commits here. Returns the

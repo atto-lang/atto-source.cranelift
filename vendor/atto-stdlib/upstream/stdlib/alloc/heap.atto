@@ -1,0 +1,107 @@
+// Shared AttoLang alloc source: stdlib/alloc/heap.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+//
+// alloc/heap: accounting for a heap with a byte limit. This is not a heap. The
+// allocator alone owns memory, and nothing here is permission to free any. Counts
+// that come back must be taken from receipts that the allocator has checked.
+define module heap as
+  // used + pending + request <= limit, without overflow. Negative values are refused.
+  pub fnc can_reserve(int used, int pending, int request, int limit): bool {
+    if used < 0 || pending < 0 || request < 0 || limit < 0 do return false; fi
+    if used > limit || pending > limit - used do return false; fi
+    return request <= limit - used - pending;
+  }
+
+  // The total after the reservation, or -1 when it is refused.
+  pub fnc charged_bytes(int used, int pending, int request, int limit): int {
+    if !can_reserve(used, pending, request, limit) do return -1; fi
+    return used + pending + request;
+  }
+
+  pub fnc can_release(int used, int release_bytes): bool {
+    return release_bytes >= 0 && release_bytes <= used;
+  }
+
+  // The bytes still in use after the release, or -1 when it is refused.
+  pub fnc after_release(int used, int release_bytes): int {
+    if !can_release(used, release_bytes) do return -1; fi
+    return used - release_bytes;
+  }
+
+  // Generations never repeat: -1 once maximum is reached.
+  pub fnc next_generation(int current, int maximum): int {
+    if current < 1 || maximum < 2 || current >= maximum do return -1; fi
+    return current + 1;
+  }
+
+  // Memory may go back only when the heap is sealed, every drop has run and nothing
+  // can still reach it. Zero used bytes alone are not enough.
+  pub fnc can_reclaim(bool sealed, bool drops_complete,
+                      int used_bytes, int pending_bytes,
+                      int active_turns, int active_loans, int continuations,
+                      int io_leases, int producer_admissions): bool {
+    return sealed && drops_complete &&
+           used_bytes == 0 && pending_bytes == 0 && active_turns == 0 &&
+           active_loans == 0 && continuations == 0 && io_leases == 0 &&
+           producer_admissions == 0;
+  }
+
+  // The accounts of one heap. Reserve before asking the allocator, then commit when
+  // it succeeded or cancel when it failed.
+  pub define class Budget as
+    let int limit;
+    let mut int used = 0;
+    let mut int pending = 0;
+    let mut bool sealed_now = false;
+
+    pub constructor(int quota_bytes) {
+      if quota_bytes < 0 do throw! new Error("alloc/heap: negative quota"); fi
+      self.limit = quota_bytes;
+    }
+
+    pub quota_bytes(): int { return self.limit; }
+    pub used_bytes(): int { return self.used; }
+    pub pending_bytes(): int { return self.pending; }
+    pub is_sealed(): bool { return self.sealed_now; }
+
+    pub try_reserve(mut self)(int bytes): bool {
+      if self.sealed_now || bytes <= 0 do return false; fi
+      if !can_reserve(self.used, self.pending, bytes, self.limit) do return false; fi
+      self.pending = self.pending + bytes;
+      return true;
+    }
+
+    // Refused after seal. Cancel what is still pending then.
+    pub commit(mut self)(int bytes): bool {
+      if self.sealed_now || bytes <= 0 || bytes > self.pending do return false; fi
+      self.pending = self.pending - bytes;
+      self.used = self.used + bytes;
+      return true;
+    }
+
+    pub cancel(mut self)(int bytes): bool {
+      if bytes <= 0 || bytes > self.pending do return false; fi
+      self.pending = self.pending - bytes;
+      return true;
+    }
+
+    pub account_release(mut self)(int bytes): bool {
+      if bytes <= 0 || bytes > self.used do return false; fi
+      self.used = self.used - bytes;
+      return true;
+    }
+
+    // No new reservations. True for the first call only.
+    pub seal(mut self)(): bool {
+      if self.sealed_now do return false; fi
+      self.sealed_now = true;
+      return true;
+    }
+
+    pub is_drained(): bool {
+      return self.sealed_now && self.used == 0 && self.pending == 0;
+    }
+  end
+
+  pub fnc budget(int quota_bytes): Budget { return new Budget(quota_bytes); }
+end

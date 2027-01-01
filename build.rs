@@ -1,6 +1,12 @@
-use std::{env, fs, path::PathBuf, process::Command};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 #[path = "src/sha256.rs"]
 mod sha256;
+#[path = "src/shared_unit_table.rs"]
+mod shared_unit_table;
 
 fn verify_counter_sources() {
     for (path, expected) in [
@@ -34,6 +40,7 @@ fn verify_counter_sources() {
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     verify_counter_sources();
+    shared_unit_table::write(Path::new("."));
     if env::var_os("CARGO_FEATURE_NATIVE_SESSION_V1").is_none() {
         return;
     }

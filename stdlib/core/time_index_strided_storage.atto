@@ -1,0 +1,23 @@
+// Full Atto only. Arithmetic layout; no allocation or pointer authority.
+// Positive element stride required; zero-size element layouts are outside this API.
+// Align an arbitrary nonnegative byte count to a power of two.
+pub fnc time_align_storage_bytes(int size, int alignment, int budget) -> Option<int> {
+  if size < 0 || budget < 0 || size > budget do return None; fi
+  if alignment <= 0 || alignment > 4611686018427387904 do return None; fi
+  if (alignment & (alignment - 1)) != 0 do return None; fi
+  const int remainder = size & (alignment - 1);
+  if remainder eq 0 do return Some(size); fi
+  const int padding = alignment - remainder;
+  if padding > budget - size do return None; fi
+  return Some(size + padding);
+}
+pub fnc time_strided_storage_bytes(int count, int stride, int budget) -> Option<int> {
+  if count < 0 || stride <= 0 || budget < 0 do return None; fi
+  if count > Integer.div_trunc(budget, stride) do return None; fi
+  return Some(count * stride);
+}
+pub fnc time_strided_storage_offset(int count, int node, int stride, int budget) -> Option<int> {
+  if count < 0 || node <= 0 || node > count || stride <= 0 || budget < 0 do return None; fi
+  if count > Integer.div_trunc(budget, stride) do return None; fi
+  return Some((node - 1) * stride);
+}

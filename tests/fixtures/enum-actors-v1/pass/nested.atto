@@ -1,0 +1,19 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// order: 9
+define enum Zone { Hall, Yard { row: int } }
+define enum Seen { Empty, Full { zone: Zone, ok: bool } }
+define actor Guard as
+  let Seen last = Seen.Empty;
+  receive(ActorMail<int> mail): void using state.read, state.write {
+    val n = mail.value;
+    val next = Seen.Full { zone: Zone.Yard { row: n }, ok: true }; self.handle_state(critical-write |s| -> { s.last = next; });
+    val last = self.handle_state(critical-read |s| -> s.last);
+    val row = match last over
+      on Seen.Empty -> 0,
+      on Seen.Full { zone, ok } -> match zone over on Zone.Hall -> 1, on Zone.Yard { row } -> row end
+    end;
+    stdio.println(to_string(row));
+  }
+end
+pub susp fnc main(): int { val g = await spawn Guard(); g.send(9); await process.sleep_async(50); return 42; }

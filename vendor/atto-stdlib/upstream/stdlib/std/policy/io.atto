@@ -1,0 +1,450 @@
+// Shared AttoLang std source: stdlib/std/policy/io.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+// std/io -- Atto byte I/O primitives (no foreign-language implementation).
+// Import target: std/io (or atto.std/io for disambiguation).
+//
+// This milestone implements memory-backed I/O and a bounded single-owner byte pipe.
+// These methods never wait on the OS: try_* reports WouldBlock explicitly.
+// Hosted read/write MUST be async Future-based adapters and MUST provide
+// cancellation, handle provenance, and scheduler suspension in the runtime.
+// Do not share these mutable objects across actors or use them as an OS handle.
+//
+// Bytes are integers in [0,255]. Bounds and quotas are BYTE counts.
+// Reader EOF is distinct from an open stream with no data (WouldBlock).
+// A nonempty final chunk is not EOF; a subsequent read reports EOF.
+
+import module io as core_io from "atto.core/io";
+
+define module io as
+  // Cursor, Sink and BytePipe also implement the shared contracts in core/io, so
+  // a function written for any core_io.Reader or core_io.Writer accepts them.
+  // Those calls take three arguments, move bytes without a temporary array, and
+  // report codes from core/error. The older calls with one argument are unchanged.
+
+  // Wrap a ring position. The caller keeps 0 <= position < 2 * limit.
+  fnc ring_index(int position, int limit): int {
+    if position >= limit do return position - limit; fi
+    return position;
+  }
+
+  pub define class ReadChunk as
+    pub val Array<int> bytes;
+    pub val bool eof;
+
+    pub constructor(rebind Array<int> bytes, bool eof) {
+      self.bytes = take! bytes;
+      self.eof = eof;
+    }
+  end
+
+  // An owned, copied snapshot; seeking never mutates the caller's array.
+  pub define class Cursor implements core_io.Reader as
+    let mut Array<int> data = new Array<int>();
+    let mut int offset = 0;
+
+    pub constructor(Array<int> source) {
+      if source.size > 1048576; do
+        throw! new Error("io.Cursor: source exceeds 1MiB");
+      fi
+      for (let int i = 0; i < source.size; set i <- i + 1) {
+        let int b = source.get(i);
+        if b < 0 || b > 255; do
+          throw! new Error("io.Cursor: invalid byte");
+        fi
+        self.data.add(b);
+      }
+    }
+
+    pub position(): int { return self.offset; }
+    pub remaining(): int { return self.data.size - self.offset; }
+    pub eof(): bool { return self.offset == self.data.size; }
+
+    pub seek(mut self)(int next): Result<int, String> {
+      if next < 0 || next > self.data.size; do
+        return Err("InvalidOffset");
+      fi
+      self.offset = next;
+      return Ok(next);
+    }
+
+    pub read(mut self)(int maximum): Result<ReadChunk, String> {
+      if maximum < 1 || maximum > 65536; do
+        return Err("InvalidReadSize");
+      fi
+      let int available = self.data.size - self.offset;
+      if available == 0; do
+        return Ok(new ReadChunk(new Array<int>(), true));
+      fi
+      let int count = maximum;
+      if count > available; do
+        set count <- available;
+      fi
+      let mut Array<int> out = new Array<int>();
+      for (let int i = 0; i < count; set i <- i + 1) {
+        out.add(self.data.get(self.offset + i));
+      }
+      self.offset = self.offset + count;
+      return Ok(new ReadChunk(take! out, false));
+    }
+
+    pub read(mut self)(mut core_io.ByteTarget dest, int offset, int count): Result<Option<int>, int> {
+      if !core_io.range_valid(dest.byte_len(), offset, count); do
+        return Err(core_io.invalid_argument());
+      fi
+      if count == 0; do
+        return Ok(Some(0));
+      fi
+      if self.offset == self.data.size; do
+        return Ok(None);
+      fi
+      let mut int moved = 0;
+      while moved < count && self.offset < self.data.size do
+        if !dest.set_byte(offset + moved, self.data.get(self.offset)); do
+          if moved == 0; do
+            return Err(core_io.io_failure());
+          fi
+          return Ok(Some(moved));
+        fi
+        self.offset = self.offset + 1;
+        set moved <- moved + 1;
+      done
+      return Ok(Some(moved));
+    }
+
+    // Failure is atomic: an undersized source does not advance offset.
+    pub read_exact(mut self)(int count): Result<Array<int>, String> {
+      if count < 0 || count > 65536; do
+        return Err("InvalidReadSize");
+      fi
+      if count > self.data.size - self.offset; do
+        return Err("UnexpectedEof");
+      fi
+      let mut Array<int> out = new Array<int>();
+      for (let int i = 0; i < count; set i <- i + 1) {
+        out.add(self.data.get(self.offset + i));
+      }
+      self.offset = self.offset + count;
+      return Ok(take! out);
+    }
+  end
+
+  // Owned, bounded byte sink. write() may accept fewer than requested.
+  pub define class Sink implements core_io.Writer, core_io.Closer as
+    let mut Array<int> data = new Array<int>();
+    let int limit;
+    let mut int used = 0;
+    let mut bool closed = false;
+
+    pub constructor(int capacity_bytes) {
+      if capacity_bytes < 1 || capacity_bytes > 1048576; do
+        throw! new Error("io.Sink: capacity must be 1..1048576");
+      fi
+      self.limit = capacity_bytes;
+      // Reserve the logical capacity once; recoverable writes never grow it.
+      // Array<int> is an octet model, NOT byte-compact physical storage.
+      for (let int i = 0; i < capacity_bytes; set i <- i + 1) {
+        self.data.add(0);
+      }
+    }
+
+    pub size(): int { return self.used; }
+    pub capacity(): int { return self.limit; }
+    pub remaining(): int { return self.limit - self.used; }
+    pub is_closed(): bool { return self.closed; }
+
+    pub write(mut self)(Array<int> bytes): Result<int, String> {
+      if self.closed; do
+        return Err("Closed");
+      fi
+      if bytes.size > 65536; do
+        return Err("InvalidWriteSize");
+      fi
+      // Validate all bytes before committing even a partial write.
+      for (let int i = 0; i < bytes.size; set i <- i + 1) {
+        let int b = bytes.get(i);
+        if b < 0 || b > 255; do
+          return Err("InvalidByte");
+        fi
+      }
+      if bytes.size == 0; do
+        return Ok(0);
+      fi
+      let int available = self.limit - self.used;
+      if available == 0; do
+        return Err("WouldBlock");
+      fi
+      let int count = bytes.size;
+      if count > available; do
+        set count <- available;
+      fi
+      for (let int i = 0; i < count; set i <- i + 1) {
+        self.data.set(self.used + i, bytes.get(i));
+      }
+      self.used = self.used + count;
+      return Ok(count);
+    }
+
+    pub write(mut self)(core_io.ByteSource source, int offset, int count): Result<int, int> {
+      if self.closed; do
+        return Err(core_io.closed());
+      fi
+      if !core_io.range_valid(source.byte_len(), offset, count); do
+        return Err(core_io.invalid_argument());
+      fi
+      if count == 0; do
+        return Ok(0);
+      fi
+      if self.used == self.limit; do
+        return Err(core_io.would_block());
+      fi
+      let mut int moved = 0;
+      while moved < count && self.used < self.limit do
+        val int octet = source.byte_at(offset + moved);
+        if octet < 0 || octet > 255; do
+          if moved == 0; do
+            return Err(core_io.invalid_argument());
+          fi
+          return Ok(moved);
+        fi
+        self.data.set(self.used, octet);
+        self.used = self.used + 1;
+        set moved <- moved + 1;
+      done
+      return Ok(moved);
+    }
+
+    // Atomic admission; unlike write(), no partial write occurs on failure.
+    pub write_all(mut self)(Array<int> bytes): Result<int, String> {
+      if self.closed; do
+        return Err("Closed");
+      fi
+      if bytes.size > 65536; do
+        return Err("InvalidWriteSize");
+      fi
+      for (let int i = 0; i < bytes.size; set i <- i + 1) {
+        let int b = bytes.get(i);
+        if b < 0 || b > 255; do
+          return Err("InvalidByte");
+        fi
+      }
+      if bytes.size > self.limit - self.used; do
+        return Err("WouldBlock");
+      fi
+      return self.write(bytes);
+    }
+
+    // Snapshot always copies; it cannot alias mutable sink storage.
+    pub snapshot(): Array<int> {
+      let mut Array<int> out = new Array<int>();
+      for (let int i = 0; i < self.used; set i <- i + 1) {
+        out.add(self.data.get(i));
+      }
+      return take! out;
+    }
+
+    pub close(mut self): bool {
+      if self.closed; do
+        return false;
+      fi
+      self.closed = true;
+      return true;
+    }
+  end
+
+  // One-owner bounded in-memory stream, never a cross-actor shared channel.
+  // Waking a suspended consumer/producer belongs to the scheduler adapter.
+  pub define class BytePipe implements core_io.Reader, core_io.Writer, core_io.Closer as
+    let mut Array<int> slots = new Array<int>();
+    let int limit;
+    let mut int head = 0;
+    let mut int used = 0;
+    let mut bool writer_closed = false;
+
+    pub constructor(int capacity_bytes) {
+      if capacity_bytes < 1 || capacity_bytes > 1048576; do
+        throw! new Error("io.BytePipe: capacity must be 1..1048576");
+      fi
+      self.limit = capacity_bytes;
+      // Allocate the ring once to keep recoverable writes allocation-free.
+      for (let int i = 0; i < capacity_bytes; set i <- i + 1) {
+        self.slots.add(0);
+      }
+    }
+
+    pub capacity(): int { return self.limit; }
+    pub available(): int { return self.used; }
+    pub remaining(): int { return self.limit - self.used; }
+    pub is_writer_closed(): bool { return self.writer_closed; }
+
+    pub try_write(mut self)(Array<int> bytes): Result<int, String> {
+      if self.writer_closed; do
+        return Err("Closed");
+      fi
+      if bytes.size > 65536; do
+        return Err("InvalidWriteSize");
+      fi
+      for (let int i = 0; i < bytes.size; set i <- i + 1) {
+        let int b = bytes.get(i);
+        if b < 0 || b > 255; do
+          return Err("InvalidByte");
+        fi
+      }
+      if bytes.size == 0; do
+        return Ok(0);
+      fi
+      let int space = self.limit - self.used;
+      if space == 0; do
+        return Err("WouldBlock");
+      fi
+      let int count = bytes.size;
+      if count > space; do
+        set count <- space;
+      fi
+      for (let int i = 0; i < count; set i <- i + 1) {
+        val int index = ring_index(self.head + self.used + i, self.limit);
+        self.slots.set(index, bytes.get(i));
+      }
+      self.used = self.used + count;
+      return Ok(count);
+    }
+
+    pub write(mut self)(core_io.ByteSource source, int offset, int count): Result<int, int> {
+      if self.writer_closed; do
+        return Err(core_io.closed());
+      fi
+      if !core_io.range_valid(source.byte_len(), offset, count); do
+        return Err(core_io.invalid_argument());
+      fi
+      if count == 0; do
+        return Ok(0);
+      fi
+      if self.used == self.limit; do
+        return Err(core_io.would_block());
+      fi
+      let mut int moved = 0;
+      while moved < count && self.used < self.limit do
+        val int octet = source.byte_at(offset + moved);
+        if octet < 0 || octet > 255; do
+          if moved == 0; do
+            return Err(core_io.invalid_argument());
+          fi
+          return Ok(moved);
+        fi
+        self.slots.set(ring_index(self.head + self.used, self.limit), octet);
+        self.used = self.used + 1;
+        set moved <- moved + 1;
+      done
+      return Ok(moved);
+    }
+
+    // An empty pipe is the end of input only after the writer has closed.
+    pub read(mut self)(mut core_io.ByteTarget dest, int offset, int count): Result<Option<int>, int> {
+      if !core_io.range_valid(dest.byte_len(), offset, count); do
+        return Err(core_io.invalid_argument());
+      fi
+      if count == 0; do
+        return Ok(Some(0));
+      fi
+      if self.used == 0; do
+        if self.writer_closed; do
+          return Ok(None);
+        fi
+        return Err(core_io.would_block());
+      fi
+      let mut int moved = 0;
+      while moved < count && self.used > 0 do
+        if !dest.set_byte(offset + moved, self.slots.get(self.head)); do
+          if moved == 0; do
+            return Err(core_io.io_failure());
+          fi
+          return Ok(Some(moved));
+        fi
+        self.head = ring_index(self.head + 1, self.limit);
+        self.used = self.used - 1;
+        set moved <- moved + 1;
+      done
+      return Ok(Some(moved));
+    }
+
+    // Atomic admission and no implicit waiting: caller may suspend/retry.
+    pub try_write_all(mut self)(Array<int> bytes): Result<int, String> {
+      if self.writer_closed; do
+        return Err("Closed");
+      fi
+      if bytes.size > 65536; do
+        return Err("InvalidWriteSize");
+      fi
+      for (let int i = 0; i < bytes.size; set i <- i + 1) {
+        let int b = bytes.get(i);
+        if b < 0 || b > 255; do
+          return Err("InvalidByte");
+        fi
+      }
+      if bytes.size > self.limit - self.used; do
+        return Err("WouldBlock");
+      fi
+      return self.try_write(bytes);
+    }
+
+    pub try_read(mut self)(int maximum): Result<ReadChunk, String> {
+      if maximum < 1 || maximum > 65536; do
+        return Err("InvalidReadSize");
+      fi
+      if self.used == 0; do
+        if self.writer_closed; do
+          return Ok(new ReadChunk(new Array<int>(), true));
+        fi
+        return Err("WouldBlock");
+      fi
+      let int count = maximum;
+      if count > self.used; do
+        set count <- self.used;
+      fi
+      let mut Array<int> out = new Array<int>();
+      for (let int i = 0; i < count; set i <- i + 1) {
+        out.add(self.slots.get(ring_index(self.head + i, self.limit)));
+      }
+      self.head = ring_index(self.head + count, self.limit);
+      self.used = self.used - count;
+      return Ok(new ReadChunk(take! out, false));
+    }
+
+    // Failure is atomic: no bytes consumed when too few are available.
+    pub try_read_exact(mut self)(int count): Result<Array<int>, String> {
+      if count < 0 || count > 65536; do
+        return Err("InvalidReadSize");
+      fi
+      if count > self.used; do
+        if self.writer_closed; do
+          return Err("UnexpectedEof");
+        fi
+        return Err("WouldBlock");
+      fi
+      let mut Array<int> out = new Array<int>();
+      for (let int i = 0; i < count; set i <- i + 1) {
+        out.add(self.slots.get(ring_index(self.head + i, self.limit)));
+      }
+      self.head = ring_index(self.head + count, self.limit);
+      self.used = self.used - count;
+      return Ok(take! out);
+    }
+
+    // Idempotent stream half-close; remaining bytes can still be drained.
+    pub close_writer(mut self): bool {
+      if self.writer_closed; do
+        return false;
+      fi
+      self.writer_closed = true;
+      return true;
+    }
+
+    // core_io.Closer: closes the writing side, like close_writer().
+    pub close(mut self): bool {
+      return self.close_writer();
+    }
+  end
+
+  pub fnc cursor(Array<int> bytes): Cursor { return new Cursor(bytes); }
+  pub fnc sink(int capacity_bytes): Sink { return new Sink(capacity_bytes); }
+  pub fnc byte_pipe(int capacity_bytes): BytePipe { return new BytePipe(capacity_bytes); }
+end

@@ -220,28 +220,6 @@ fn what_a_re_export_cannot_do() {
 }
 
 #[test]
-fn a_namespace_does_not_hold_the_name_yet() {
-    let files = [
-        (
-            "lib/deep/x.atto",
-            "pub fnc one(): int { return 1; }\ndefine pub class Side as pub val int n; end",
-        ),
-        (
-            "lib/all.atto",
-            "export pub fnc one from './deep/x.atto'; export pub class Side from './deep/x.atto';",
-        ),
-    ];
-    for (main, reason) in [
-        ("return all.one();", "write `import fnc one from ...`"),
-        ("val s = new all.Side(1); return s.n;", "E_"),
-    ] {
-        let source = program("namespace all from \"./lib/all.atto\"", main);
-        let error = compile_package(&source, &files).unwrap_err();
-        assert!(error.contains(reason), "{main}: {error}");
-    }
-}
-
-#[test]
 fn interfaces_and_actors_are_published_too() {
     let shape = "define pub interface Shape as area(): int; end";
     let worker = "pub define actor Worker as

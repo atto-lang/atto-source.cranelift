@@ -1,10 +1,10 @@
 name: Nominal native guests
 on:
   pull_request:
-    paths: ['src/**','Cargo.*','tests/native_nominal_identity.py','tests/native_nominal_mail_actors.py','tests/fixtures/threads-v1/**','tests/fixtures/tasks-v1/**','tests/fixtures/actor-pools-v1/**','tests/fixtures/actor-tasks-v1/**','tests/fixtures/task-scope-v1/**','tests/fixtures/mail-actors-v1/**','scripts/test-native-threads.sh','scripts/test-native-programs.sh','scripts/compile-nominal-aot.sh','.github/workflows/nominal-native-guests.yml']
+    paths: ['src/**','Cargo.*','tests/native_nominal_identity.py','tests/native_nominal_mail_actors.py','tests/fixtures/threads-v1/**','tests/fixtures/tasks-v1/**','tests/fixtures/actor-pools-v1/**','tests/fixtures/actor-tasks-v1/**','tests/fixtures/enum-actors-v1/**','tests/fixtures/task-scope-v1/**','tests/fixtures/mail-actors-v1/**','scripts/test-native-threads.sh','scripts/test-native-programs.sh','scripts/compile-nominal-aot.sh','.github/workflows/nominal-native-guests.yml']
   push:
     branches: [main]
-    paths: ['src/**','Cargo.*','tests/native_nominal_identity.py','tests/native_nominal_mail_actors.py','tests/fixtures/threads-v1/**','tests/fixtures/tasks-v1/**','tests/fixtures/actor-pools-v1/**','tests/fixtures/actor-tasks-v1/**','tests/fixtures/task-scope-v1/**','tests/fixtures/mail-actors-v1/**','scripts/test-native-threads.sh','scripts/test-native-programs.sh','scripts/compile-nominal-aot.sh','.github/workflows/nominal-native-guests.yml']
+    paths: ['src/**','Cargo.*','tests/native_nominal_identity.py','tests/native_nominal_mail_actors.py','tests/fixtures/threads-v1/**','tests/fixtures/tasks-v1/**','tests/fixtures/actor-pools-v1/**','tests/fixtures/actor-tasks-v1/**','tests/fixtures/enum-actors-v1/**','tests/fixtures/task-scope-v1/**','tests/fixtures/mail-actors-v1/**','scripts/test-native-threads.sh','scripts/test-native-programs.sh','scripts/compile-nominal-aot.sh','.github/workflows/nominal-native-guests.yml']
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.
@@ -24,7 +24,7 @@ jobs:
       - name: Run emitted guests against the pinned native record and array runtime
         env:
           # A commit of atto-source.llvm main. Compiled code calls its array views, error and loop round functions.
-          RUNTIME_COMMIT: c29efc3e4d14f5e94da3568d046616b0f354bbbf
+          RUNTIME_COMMIT: 1e0d6e03525b137d70c1904a8e5541f49bfb3d2a
         run: |
           set -euo pipefail
           git init -q "$RUNNER_TEMP/native"
@@ -47,8 +47,8 @@ jobs:
         env:
           # Commits of atto-common-source and atto-source.llvm. Move COMMON_COMMIT when
           # contracts/stdlib-guests-v1/results/cranelift.tsv is recorded again.
-          COMMON_COMMIT: 3b237f16d97e8b1c50db8bc9112689a3b8f62c6f
-          RUNTIME_COMMIT: c29efc3e4d14f5e94da3568d046616b0f354bbbf
+          COMMON_COMMIT: 60b0b163f4fcf3e950bee3526b5dec3dc937e8b9
+          RUNTIME_COMMIT: 1e0d6e03525b137d70c1904a8e5541f49bfb3d2a
         run: |
           set -euo pipefail
           fetch() {
@@ -83,7 +83,7 @@ jobs:
       - name: Run the programs with threads, tasks and isolated actors
         env:
           # A commit of atto-source.llvm, which holds the runtime.
-          RUNTIME_COMMIT: c29efc3e4d14f5e94da3568d046616b0f354bbbf
+          RUNTIME_COMMIT: 1e0d6e03525b137d70c1904a8e5541f49bfb3d2a
           SANITIZE: ${{ matrix.sanitize }}
         run: |
           set -euo pipefail
@@ -95,7 +95,7 @@ jobs:
           sudo apt-get install -y -qq libsqlite3-dev
           cargo build --locked --bin attoc-cranelift
           ATTO_LLVM_ROOT="$RUNNER_TEMP/native" scripts/test-native-threads.sh target/debug/attoc-cranelift "$RUNNER_TEMP/threads"
-          ATTO_LLVM_ROOT="$RUNNER_TEMP/native" scripts/test-native-programs.sh target/debug/attoc-cranelift "$RUNNER_TEMP/programs" tasks-v1 actor-pools-v1 actor-tasks-v1 task-scope-v1
+          ATTO_LLVM_ROOT="$RUNNER_TEMP/native" scripts/test-native-programs.sh target/debug/attoc-cranelift "$RUNNER_TEMP/programs" tasks-v1 actor-pools-v1 actor-tasks-v1 enum-actors-v1 task-scope-v1
   actors:
     strategy:
       fail-fast: false
@@ -111,7 +111,7 @@ jobs:
       - name: Run the programs with general actors
         env:
           # A commit of atto-source.llvm, which holds the runtime.
-          RUNTIME_COMMIT: c29efc3e4d14f5e94da3568d046616b0f354bbbf
+          RUNTIME_COMMIT: 1e0d6e03525b137d70c1904a8e5541f49bfb3d2a
         run: |
           set -euo pipefail
           git init -q "$RUNNER_TEMP/native"
@@ -137,7 +137,7 @@ jobs:
       - name: Run loops that make more text and objects than one call may hold
         env:
           # The test and the runtime are in atto-source.llvm.
-          RUNTIME_COMMIT: c29efc3e4d14f5e94da3568d046616b0f354bbbf
+          RUNTIME_COMMIT: 1e0d6e03525b137d70c1904a8e5541f49bfb3d2a
           SANITIZE: ${{ matrix.sanitize }}
         run: |
           set -euo pipefail
@@ -149,3 +149,33 @@ jobs:
           sudo apt-get install -y -qq clang lld libsqlite3-dev
           cargo build --locked --bin orescranelift
           CC=clang CXX=clang++ CLANG=clang node "$RUNNER_TEMP/native/tests/loop_rounds_v1.mjs" --compiler "$PWD/target/debug/orescranelift" --emit emit-hosted-nominal-object-v1 --sanitize "$SANITIZE"
+  live-upgrades:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Replace the code of live actors, also with the atto-deploy command
+        env:
+          # Commits of atto-source.llvm, which holds the tests and the runtime, and of atto-deploy.rs.
+          RUNTIME_COMMIT: 1e0d6e03525b137d70c1904a8e5541f49bfb3d2a
+          DEPLOY_COMMIT: c526a62418fe5d174b3a883e5290a3d2b9a66f78
+        run: |
+          set -euo pipefail
+          fetch() {
+            git init -q "$RUNNER_TEMP/$1"
+            GIT_TERMINAL_PROMPT=0 git -C "$RUNNER_TEMP/$1" -c credential.helper= fetch --depth=1 --no-tags "https://github.com/atto-lang/$2.git" "$3"
+            test "$(git -C "$RUNNER_TEMP/$1" rev-parse FETCH_HEAD)" = "$3"
+            git -C "$RUNNER_TEMP/$1" checkout -q FETCH_HEAD
+          }
+          fetch native atto-source.llvm "$RUNTIME_COMMIT"
+          fetch client atto-deploy.rs "$DEPLOY_COMMIT"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang libsqlite3-dev
+          cargo build --locked --bin attoc-cranelift
+          (cd "$RUNNER_TEMP/client" && cargo build --release --locked --workspace)
+          export ATTO_RUNTIME_OBJECTS="$RUNNER_TEMP/runtime-objects"
+          node "$RUNNER_TEMP/native/tests/general_actor_upgrade_v1.mjs" --compiler "$PWD/target/debug/attoc-cranelift" --emit emit-hosted-nominal-object-v1
+          node "$RUNNER_TEMP/native/tests/atto_deploy_general_actors_v1.mjs" --deploy "$RUNNER_TEMP/client/target/release/atto-deploy" --compiler "$PWD/target/debug/attoc-cranelift" --emit emit-hosted-nominal-object-v1

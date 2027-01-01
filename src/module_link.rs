@@ -36,6 +36,14 @@ struct NamedImport {
     specifier: String,
     package: bool,
     library_source: Option<&'static str>,
+    shared_unit: Option<(&'static str, &'static str)>,
+}
+
+impl NamedImport {
+    /// Comes with the compiler, so it needs no package.
+    fn built_in(&self) -> bool {
+        self.library_source.is_some() || self.shared_unit.is_some()
+    }
 }
 
 /// Exact compiler-owned policy sources from the shared stdlib lock. The two
@@ -63,6 +71,20 @@ fn library_source(specifier: &str) -> Option<&'static str> {
         "alloc/string" => Some(include_str!("../stdlib/alloc/string.atto")),
         _ => None,
     }
+}
+
+// Every file of vendor/atto-stdlib/lock.json, by its name in
+// atto-common-source: ("alloc/map", source), sorted. The build script writes it
+// (shared_unit_table.rs).
+include!(concat!(env!("OUT_DIR"), "/shared_units.rs"));
+
+/// A file of the shared library, for `from "atto.alloc/map"`. It is ordinary
+/// .atto source without special rights.
+fn shared_unit(specifier: &str) -> Option<(&'static str, &'static str)> {
+    let selector = specifier.strip_prefix("atto.").unwrap_or(specifier);
+    let selector = selector.strip_suffix(".atto").unwrap_or(selector);
+    let found = SHARED_UNITS.binary_search_by_key(&selector, |(name, _)| name);
+    found.ok().map(|index| SHARED_UNITS[index])
 }
 
 fn valid_identifier(text: &str) -> bool {
@@ -101,6 +123,35 @@ fn type_import(line: &str) -> Result<Option<(LinkedImportKind, &str)>, String> {
     Ok(Some((LinkedImportKind::Type(keyword), rest)))
 }
 
+const DEFAULT_SOURCE: &str = "E_IMPORT_DEFAULT: only a whole package has a default namespace; write `import default as name from pkg '@org.team.name';`";
+
+/// Checks `import default as x from pkg '...'`, which selects the default
+/// namespace of a package (atto-spec default-namespace-and-reexports-v1).
+fn default_import(selector: &str, type_import: bool) -> Result<(), String> {
+    let mut words = selector.split(' ');
+    let mut word = words.next();
+    let kind = type_import || matches!(word, Some("module" | "fnc"));
+    if kind || matches!(word, Some("namespace" | "ns")) {
+        word = words.next();
+    }
+    if word != Some(DEFAULT_NAMESPACE) {
+        return Ok(());
+    }
+    if kind {
+        return Err("E_IMPORT_DEFAULT: `default` is a namespace; write `import default as name from pkg ...`".into());
+    }
+    let (names, path) = selector
+        .split_once(" from ")
+        .ok_or("E_LINK_IMPORT_SYNTAX")?;
+    if !path.starts_with("pkg ") {
+        return Err(DEFAULT_SOURCE.into());
+    }
+    if !names.contains(" as ") {
+        return Err("E_IMPORT_DEFAULT: the default namespace has no name of its own; write `import default as name from pkg ...`".into());
+    }
+    Ok(())
+}
+
 fn parse_import_line(line: &str) -> Result<NamedImport, String> {
     let line = line.trim();
     let remainder = line.strip_prefix("import ").ok_or("E_LINK_IMPORT_SYNTAX")?;
@@ -116,6 +167,7 @@ fn parse_import_line(line: &str) -> Result<NamedImport, String> {
     });
     let remainder = singular.as_deref().unwrap_or(remainder);
     let type_import = type_import(remainder)?;
+    default_import(remainder, type_import.is_some())?;
     let namespace_prefix = remainder
         .strip_prefix("namespace ")
         .or_else(|| remainder.strip_prefix("ns "));
@@ -127,16 +179,24 @@ fn parse_import_line(line: &str) -> Result<NamedImport, String> {
                 .iter()
                 .any(|prefix| path.starts_with(prefix))
         });
+    // A selector of a package without a kind names a namespace.
+    let package_namespace = type_import.is_none()
+        && !remainder.starts_with("module ")
+        && !remainder.starts_with("fnc ")
+        && remainder
+            .split_once(" from ")
+            .is_some_and(|(_, path)| path.starts_with("pkg "));
     // `import namespace x from "./file.atto";` binds a file's public
     // declarations; every other namespace selector names a library unit.
-    let file_namespace = namespace_prefix
-        .and_then(|rest| rest.split_once(" from "))
-        .map(|(_, path)| path.trim_start().trim_start_matches(['"', '\'']))
-        .is_some_and(|path| {
-            ["./", "../", "+"]
-                .iter()
-                .any(|prefix| path.starts_with(prefix))
-        });
+    let file_namespace = package_namespace
+        || namespace_prefix
+            .and_then(|rest| rest.split_once(" from "))
+            .map(|(_, path)| path.trim_start().trim_start_matches(['"', '\'']))
+            .is_some_and(|path| {
+                ["./", "../", "+"]
+                    .iter()
+                    .any(|prefix| path.starts_with(prefix))
+            });
     let namespace = (namespace_prefix.is_some() && !file_namespace)
         || (builtin_selector
             && type_import.is_none()
@@ -172,7 +232,8 @@ fn parse_import_line(line: &str) -> Result<NamedImport, String> {
     });
     // Only a module may have a dotted name, and a name of another package has
     // its namespace in front. An alias is always one identifier.
-    let dotted = kind == LinkedImportKind::Module && !namespace || one_declaration && package;
+    let dotted = kind == LinkedImportKind::Module && !namespace
+        || kind != LinkedImportKind::Module && package;
     let valid_export = if dotted {
         crate::module_names::valid(exported_name)
     } else {
@@ -187,9 +248,6 @@ fn parse_import_line(line: &str) -> Result<NamedImport, String> {
         return Err("E_PIPE_TAGGED_SUM_UNSUPPORTED: typed Option/Result/trap is unsupported by the Cranelift scalar backend".into());
     }
     if namespace && package {
-        return Err("E_LINK_PACKAGE_SELECTOR_UNSUPPORTED".into());
-    }
-    if package && kind == LinkedImportKind::Namespace {
         return Err("E_LINK_PACKAGE_SELECTOR_UNSUPPORTED".into());
     }
     let literal = path.strip_suffix(';').ok_or("E_LINK_IMPORT_SYNTAX")?.trim();
@@ -228,13 +286,25 @@ fn parse_import_line(line: &str) -> Result<NamedImport, String> {
     if raw.contains(['"', '\'']) || raw.len() > MAX_SPECIFIER_BYTES {
         return Err("E_LINK_PATH_SYNTAX".into());
     }
+    if package_namespace && raw.contains('/') {
+        if exported_name == DEFAULT_NAMESPACE {
+            return Err(DEFAULT_SOURCE.into());
+        }
+        return Err("E_LINK_PACKAGE_SELECTOR_UNSUPPORTED".into());
+    }
     let library_source = if !package && kind == LinkedImportKind::Module {
         library_source(raw)
     } else {
         None
     };
+    let shared_unit = if package || library_source.is_some() {
+        None
+    } else {
+        shared_unit(raw)
+    };
     if !package
         && library_source.is_none()
+        && shared_unit.is_none()
         && ["core", "alloc", "std", "atto", "ores"].iter().any(|root| {
             raw == *root
                 || raw
@@ -251,6 +321,7 @@ fn parse_import_line(line: &str) -> Result<NamedImport, String> {
         specifier: raw.to_owned(),
         package,
         library_source,
+        shared_unit,
     })
 }
 
@@ -383,7 +454,7 @@ fn reexported(
             let file = ["./", "../", "+"]
                 .iter()
                 .any(|prefix| item.specifier.starts_with(prefix));
-            if item.package || item.library_source.is_some() || !file {
+            if item.package || item.built_in() || !file {
                 return Err("E_EXPORT: only a file of the same package can be re-exported".into());
             }
             names.push(item);
@@ -984,13 +1055,8 @@ fn resolve_package_export(
     let (name, subpath) = selector
         .split_once('/')
         .ok_or("E_PACKAGE_NAMESPACE: module selector requires an exported subpath")?;
-    if !valid_scoped_name(name) || !importer.dependencies.contains_key(name) {
-        return Err("E_PACKAGE_UNDECLARED: package dependency must be declared".into());
-    }
+    let package = dependency(importer, packages, name)?;
     checked_relative_path(subpath)?;
-    let package = packages
-        .get(name)
-        .ok_or("E_PACKAGE_MISSING: package graph entry is missing")?;
     let namespace = package
         .exports
         .get(subpath)
@@ -1153,6 +1219,102 @@ fn declares(source: &str, kind: LinkedImportKind, name: &str) -> Result<bool, St
     Ok(words.windows(2).any(|pair| *pair == [keyword, name]))
 }
 
+/// A package that the importer's manifest declares.
+fn dependency<'p>(
+    importer: &PackageRoot,
+    packages: &'p HashMap<String, PackageRoot>,
+    name: &str,
+) -> Result<&'p PackageRoot, String> {
+    if !valid_scoped_name(name) || !importer.dependencies.contains_key(name) {
+        return Err("E_PACKAGE_UNDECLARED: package dependency must be declared".into());
+    }
+    packages
+        .get(name)
+        .ok_or_else(|| "E_PACKAGE_MISSING: package graph entry is missing".into())
+}
+
+/// The names in a source text, also those in comments and quoted text.
+fn mentioned(source: &str) -> HashSet<&str> {
+    source
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .filter(|word| !word.is_empty())
+        .collect()
+}
+
+/// The names that a file offers to other packages, each up to its first dot.
+/// `None` for a file that does not parse, which its import reports.
+fn published_names(source: &str) -> Option<Vec<String>> {
+    let body = match source_with_import_header(source).ok()? {
+        Some(header) => split_entry(header).ok()?.0,
+        None => source.to_owned(),
+    };
+    crate::nominal_frontend::published_names(&body).ok()
+}
+
+/// The files that `import namespace` of a package needs: the one that the
+/// manifest names, and the others of that namespace that publish a name in
+/// `used`.
+fn namespace_files(
+    package: &PackageRoot,
+    namespace: &str,
+    used: &HashSet<&str>,
+    module_bytes: u64,
+) -> Result<Vec<PathBuf>, String> {
+    let name = &package.name;
+    let Some(entry) = package.namespaces.get(namespace) else {
+        let mut published: Vec<_> = package.namespaces.keys().map(String::as_str).collect();
+        published.sort_unstable();
+        let published = if published.is_empty() {
+            "publishes none".to_owned()
+        } else {
+            format!("publishes {}", published.join(", "))
+        };
+        return Err(format!(
+            "E_PACKAGE_NAMESPACE: {name} has no namespace {namespace}; it {published}"
+        ));
+    };
+    let entry = package.directory.join(entry);
+    package.admit_source(&entry)?;
+    require_no_nested_manifest(&package.directory, &entry)?;
+    let source = load_bounded(&entry, module_bytes)?;
+    // The entry's own header is checked first, for the better message.
+    published_header(package, &entry, &source, namespace.to_owned())?;
+    let (header, _) = declared_names(&source)?;
+    let mut files = vec![entry];
+    let Some(scope) = namespace_of(package, &files[0], &header) else {
+        return Ok(files);
+    };
+    let scope = scope_name(package, &scope);
+    // A member and a namespace cannot both be `name.member` of the package.
+    let others: HashSet<&str> = package
+        .namespaces
+        .keys()
+        .filter(|other| namespace == DEFAULT_NAMESPACE && *other != namespace)
+        .filter_map(|other| other.split('.').next())
+        .collect();
+    let check = |names: &Option<Vec<String>>| {
+        let mut names = names.iter().flatten();
+        match names.find(|name| others.contains(name.as_str())) {
+            Some(both) => Err(format!(
+                "E_PACKAGE_NAMESPACE: {name} publishes {both} both as a namespace and in its default namespace"
+            )),
+            None => Ok(()),
+        }
+    };
+    check(&published_names(&source))?;
+    for file in package_files(package, module_bytes)? {
+        if file.scope != scope || file.path == files[0] {
+            continue;
+        }
+        let names = published_names(&file.source);
+        check(&names)?;
+        if names.is_none_or(|names| names.iter().any(|name| used.contains(name.as_str()))) {
+            files.push(file.path);
+        }
+    }
+    Ok(files)
+}
+
 /// `import module ns1.foo from pkg '@org.team.name'` names a published
 /// namespace and a module in it; the other kinds work the same way. The default
 /// namespace has no prefix (atto-spec 2026-12-31-module-import-visibility).
@@ -1164,12 +1326,7 @@ fn resolve_package_name(
     (kind, full_name): (LinkedImportKind, &str),
     module_bytes: u64,
 ) -> Result<(PathBuf, String, String), String> {
-    if !valid_scoped_name(name) || !importer.dependencies.contains_key(name) {
-        return Err("E_PACKAGE_UNDECLARED: package dependency must be declared".into());
-    }
-    let package = packages
-        .get(name)
-        .ok_or("E_PACKAGE_MISSING: package graph entry is missing")?;
+    let package = dependency(importer, packages, name)?;
     let word = match kind {
         LinkedImportKind::Function => "fnc",
         LinkedImportKind::Type(keyword) => keyword,
@@ -1316,7 +1473,7 @@ fn load_source_graph(
         Ok(root) => Some(root),
         Err(error)
             if error == "E_LINK_PACKAGE_ROOT_REQUIRED"
-                && imports.iter().all(|import| import.library_source.is_some()) =>
+                && imports.iter().all(NamedImport::built_in) =>
         {
             None
         }
@@ -1339,7 +1496,7 @@ fn load_source_graph(
         Some(root) => graph.admit_module_names(root, &entry, &body)?,
         None => None,
     };
-    let mut units = graph.resolve(&entry, root.as_ref(), scope.as_deref(), imports, 0)?;
+    let mut units = graph.resolve(&entry, root.as_ref(), scope.as_deref(), (imports, &body), 0)?;
     let siblings = match &root {
         Some(root) if whole_namespaces => {
             graph.add_siblings(root, &entry, scope.as_deref(), &body, &mut units)?
@@ -1450,15 +1607,18 @@ struct Loaded {
     path: PathBuf,
     scope: Option<String>,
     source: String,
-    /// Loaded only because another file publishes names of it. The program may
-    /// still need it for its namespace.
+    /// Loaded only because another file publishes names of it, or for an import
+    /// of its namespace. The program may still need it for its own namespace.
     published: bool,
 }
 
 /// The files of a loaded graph, each with its namespace and its source.
 fn loaded_files(units: &[LinkedUnit], published: bool, files: &mut Vec<Loaded>) {
     for unit in units {
-        let published = published || unit.local_name.starts_with("$export");
+        let published = published
+            || ["$export", "$part"]
+                .iter()
+                .any(|prefix| unit.local_name.starts_with(prefix));
         if let Some(path) = &unit.source_identity {
             files.push(Loaded {
                 path: path.clone(),
@@ -1588,7 +1748,8 @@ impl SourceGraph<'_> {
                 }
                 self.admit_module_names(package, &file.path, &file.source)?;
                 self.visiting.insert(file.path.clone());
-                let imports = self.resolve(&file.path, Some(package), Some(&scope), imports, 1)?;
+                let imports =
+                    self.resolve(&file.path, Some(package), Some(&scope), (imports, &body), 1)?;
                 self.visiting.remove(&file.path);
                 let unit = LinkedUnit {
                     kind: LinkedImportKind::Namespace,
@@ -1618,20 +1779,68 @@ impl SourceGraph<'_> {
         Ok(added)
     }
 
+    /// Loads a file of the shared library and the library files that it imports.
+    fn shared_library_unit(
+        &mut self,
+        import: NamedImport,
+        (name, source): (&'static str, &'static str),
+        root: Option<&PackageRoot>,
+        depth: usize,
+    ) -> Result<LinkedUnit, String> {
+        if self.module_bytes == MAX_MODULE_BYTES {
+            return Err("E_LIBRARY_PROFILE_UNSUPPORTED: this library module requires typed nominal lowering".into());
+        }
+        // The same path for every importer, so that a class stays one type. No
+        // file can have it, because it is not absolute.
+        let path = PathBuf::from(format!("atto.{name}"));
+        if !self.visiting.insert(path.clone()) {
+            return Err("E_LINK_CYCLIC_IMPORT_UNSUPPORTED".into());
+        }
+        // A library file without a module may still be imported as one.
+        let kind = match import.kind {
+            LinkedImportKind::Module
+                if !declares(source, LinkedImportKind::Module, &import.exported_name)? =>
+            {
+                LinkedImportKind::Namespace
+            }
+            kind => kind,
+        };
+        let (source, imports) = match source_with_import_header(source)? {
+            Some(header) => split_entry(header)?,
+            None => (source.to_owned(), Vec::new()),
+        };
+        let imports = self.resolve(&path, None, None, (imports, &source), depth + 1)?;
+        self.visiting.remove(&path);
+        Ok(LinkedUnit {
+            kind,
+            exported_name: import.exported_name,
+            local_name: import.local_name,
+            expected_namespace: None,
+            compiler_owned: false,
+            source,
+            imports,
+            source_identity: Some(path),
+            scope: None,
+            importer_scope: None,
+            package: Some("atto".into()),
+            importer_package: Some(root.map_or_else(|| "atto".into(), package_name)),
+        })
+    }
+
     fn resolve(
         &mut self,
         entry: &Path,
         root: Option<&PackageRoot>,
         importer_scope: Option<&str>,
-        imports: Vec<NamedImport>,
+        (imports, body): (Vec<NamedImport>, &str),
         depth: usize,
     ) -> Result<Vec<LinkedUnit>, String> {
         if depth > MAX_SOURCE_GRAPH_DEPTH {
             return Err("E_LINK_SOURCE_GRAPH_DEPTH".into());
         }
         let mut units = Vec::with_capacity(imports.len());
-        // The unit that already holds the imports of each file.
-        let mut read: HashMap<PathBuf, usize> = HashMap::new();
+        // The source and namespace of each file whose imports a unit already holds.
+        let mut read = HashMap::new();
         for import in imports {
             self.expanded_edges += 1;
             self.edges
@@ -1673,11 +1882,56 @@ impl SourceGraph<'_> {
                 });
                 continue;
             }
+            if let Some(unit) = import.shared_unit {
+                units.push(self.shared_library_unit(import, unit, root, depth)?);
+                continue;
+            }
             let scalar = self.module_bytes == MAX_MODULE_BYTES;
             if scalar && import.package && import.kind != LinkedImportKind::Module {
                 return Err("E_LINK_PACKAGE_SELECTOR_UNSUPPORTED".into());
             }
             let root = root.ok_or("E_LINK_PACKAGE_ROOT_REQUIRED")?;
+            let importer = Importer {
+                package: root,
+                scope: importer_scope,
+                depth,
+            };
+            if import.package && import.kind == LinkedImportKind::Namespace {
+                let packages = self.packages;
+                let owner = dependency(root, packages, &import.specifier)?;
+                let used = mentioned(body);
+                let names = &import.exported_name;
+                let files = namespace_files(owner, names, &used, self.module_bytes)?;
+                let mut parts = Vec::with_capacity(files.len());
+                for (at, path) in files.into_iter().enumerate() {
+                    self.expanded_edges += 1;
+                    // No import can spell this name.
+                    let local = format!("$part{at}");
+                    let edge = format!("{}{local}", import.local_name);
+                    self.edges.insert((entry.to_owned(), edge));
+                    if self.edges.len() > MAX_SOURCE_GRAPH_EDGES {
+                        return Err("E_LINK_SOURCE_GRAPH_LIMIT".into());
+                    }
+                    let key = (at == 0).then(|| names.clone());
+                    let names = (import.kind, names.clone(), local);
+                    parts.push(self.file((path, key, owner), names, importer, &mut read)?);
+                }
+                units.push(LinkedUnit {
+                    kind: import.kind,
+                    exported_name: import.exported_name,
+                    local_name: import.local_name,
+                    expected_namespace: None,
+                    compiler_owned: false,
+                    source: String::new(),
+                    imports: parts,
+                    source_identity: None,
+                    scope: None,
+                    importer_scope: importer_scope.map(str::to_owned),
+                    package: Some(package_name(owner)),
+                    importer_package: Some(package_name(root)),
+                });
+                continue;
+            }
             let mut exported_name = import.exported_name;
             let (path, namespace, owner) = if import.package {
                 let name = import
@@ -1702,30 +1956,31 @@ impl SourceGraph<'_> {
             } else {
                 (resolve_import(entry, root, &import.specifier)?, None, root)
             };
-            // Another name of a file that this file already imports from. The
-            // typed graph reads the imports of a file once.
-            if let Some(first) = read.get(&path).filter(|_| !scalar) {
-                let first: &LinkedUnit = &units[*first];
-                let (source, scope) = (first.source.clone(), first.scope.clone());
-                let namespace = namespace
-                    .map(|key| published_header(owner, &path, &source, key))
-                    .transpose()?;
-                units.push(LinkedUnit {
-                    kind: import.kind,
-                    exported_name,
-                    local_name: import.local_name,
-                    expected_namespace: namespace,
-                    compiler_owned: false,
-                    source,
-                    imports: Vec::new(),
-                    source_identity: Some(path),
-                    scope,
-                    importer_scope: importer_scope.map(str::to_owned),
-                    package: Some(package_name(owner)),
-                    importer_package: Some(package_name(root)),
-                });
-                continue;
-            }
+            let names = (import.kind, exported_name, import.local_name);
+            units.push(self.file((path, namespace, owner), names, importer, &mut read)?);
+        }
+        Ok(units)
+    }
+
+    /// Reads one imported file and what it imports. `key` is the namespace that
+    /// the manifest publishes the file as.
+    fn file(
+        &mut self,
+        (path, key, owner): (PathBuf, Option<String>, &PackageRoot),
+        (kind, exported_name, local_name): (LinkedImportKind, String, String),
+        importer: Importer<'_>,
+        read: &mut HashMap<PathBuf, (String, Option<String>)>,
+    ) -> Result<LinkedUnit, String> {
+        let scalar = self.module_bytes == MAX_MODULE_BYTES;
+        // Another name of a file that this file already imports from. The typed
+        // graph reads the imports of a file once.
+        let known = read.get(&path).filter(|_| !scalar).cloned();
+        let (source, scope, imports, expected_namespace) = if let Some((source, scope)) = known {
+            let namespace = key
+                .map(|key| published_header(owner, &path, &source, key))
+                .transpose()?;
+            (source, scope, Vec::new(), namespace)
+        } else {
             // The scalar graph has no staged initializer SCC lowering. Detect
             // cycles using the resolved file identity, before reading a peer.
             if !self.visiting.insert(path.clone()) {
@@ -1733,33 +1988,43 @@ impl SourceGraph<'_> {
             }
             let source = load_bounded(&path, self.module_bytes)?;
             let scope = self.admit_module_names(owner, &path, &source)?;
-            let namespace = namespace
+            let namespace = key
                 .map(|key| published_header(owner, &path, &source, key))
                 .transpose()?;
             let (source, imports) = match source_with_import_header(&source)? {
                 Some(header) => split_entry(header)?,
                 None => (source, Vec::new()),
             };
-            let imports = self.resolve(&path, Some(owner), scope.as_deref(), imports, depth + 1)?;
+            let depth = importer.depth + 1;
+            let imports = (imports, source.as_str());
+            let imports = self.resolve(&path, Some(owner), scope.as_deref(), imports, depth)?;
             self.visiting.remove(&path);
-            read.insert(path.clone(), units.len());
-            units.push(LinkedUnit {
-                kind: import.kind,
-                exported_name,
-                local_name: import.local_name,
-                expected_namespace: namespace,
-                compiler_owned: false,
-                source,
-                imports,
-                source_identity: Some(path),
-                scope,
-                importer_scope: importer_scope.map(str::to_owned),
-                package: Some(package_name(owner)),
-                importer_package: Some(package_name(root)),
-            });
-        }
-        Ok(units)
+            read.insert(path.clone(), (source.clone(), scope.clone()));
+            (source, scope, imports, namespace)
+        };
+        Ok(LinkedUnit {
+            kind,
+            exported_name,
+            local_name,
+            expected_namespace,
+            compiler_owned: false,
+            source,
+            imports,
+            source_identity: Some(path),
+            scope,
+            importer_scope: importer.scope.map(str::to_owned),
+            package: Some(package_name(owner)),
+            importer_package: Some(package_name(importer.package)),
+        })
     }
+}
+
+/// The file that an import is in.
+#[derive(Clone, Copy)]
+struct Importer<'a> {
+    package: &'a PackageRoot,
+    scope: Option<&'a str>,
+    depth: usize,
 }
 
 #[cfg(test)]

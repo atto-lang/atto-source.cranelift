@@ -263,8 +263,8 @@ fn what_is_wrong_is_rejected() {
             "pattern names another enum",
         ),
         (
-            "let Poll<Array<int>> p = Poll.Pending; return 0;",
-            "enum fields are int, double, bool, String, another enum or the ActorRef of a general actor",
+            "let Poll<Future<int>> p = Poll.Pending; return 0;",
+            "enum fields are int, double, bool, String, an enum, an object",
         ),
         ("return Poll<int>;", "E_NOMINAL_SOURCE"),
         (
@@ -281,9 +281,9 @@ fn what_is_wrong_is_rejected() {
 fn wrong_declarations_are_rejected() {
     for (declaration, reason) in [
         (
-            "define enum Tree<T> { Leaf { value: T }, Node { left: Tree<T>, right: Tree<T> } }
+            "define enum Tree<T> { Node { left: Tree<T>, right: Tree<T> } }
           fnc use(Tree<int> t): int { return 0; }",
-            "an enum cannot contain itself",
+            "every variant of Tree contains another Tree",
         ),
         (
             "define enum Grow<T> { More { next: Grow<Poll<T>> }, End }

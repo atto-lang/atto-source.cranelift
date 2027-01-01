@@ -522,9 +522,10 @@ fn require_all(program: &Program, sites: &[CoverSite]) -> Result<(), String> {
         None => Ok(()),
     }
 }
-/// The statements that spawn or send, in the order of their sites.
-pub(crate) fn actor_sites(program: &Program) -> Result<Vec<u32>, String> {
-    let mut sites = std::collections::BTreeSet::new();
+/// The statements of a program that spawns or sends, in the order of their
+/// sites: each of them can spawn, send or fail. Empty for other programs.
+pub(crate) fn actor_sites(program: &Program, sites: &[CoverSite]) -> Result<Vec<u32>, String> {
+    let mut used = std::collections::BTreeSet::new();
     for function in bodies(program) {
         for (walked, checked) in purity::mail(&function.body) {
             if walked != checked {
@@ -533,10 +534,15 @@ pub(crate) fn actor_sites(program: &Program) -> Result<Vec<u32>, String> {
                         .into(),
                 );
             }
-            sites.extend(checked);
+            used.extend(checked);
         }
     }
-    Ok(sites.into_iter().collect())
+    if !used.is_empty() {
+        let statement = |site: &u32| matches!(sites[*site as usize].kind, "region" | "error");
+        let placed = bodies(program).flat_map(|function| purity::covers(&function.body));
+        used.extend(placed.filter(statement));
+    }
+    Ok(used.into_iter().collect())
 }
 /// The function-entry site of each function. Bodies that the compiler made
 /// itself have none.

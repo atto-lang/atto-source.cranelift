@@ -1,0 +1,36 @@
+// Full Atto only. Fixed four-slot immutable snapshot reference micro-index.
+// Active prefix must be sorted, unused slots ignored. No heap or host read.
+// Returns a checked rank (including length); None for malformed snapshots.
+// This is a bounded scalar reference, not a generic Array<T> container.
+fnc time_rank4_sample(int i, int a, int b, int c, int d) -> int {
+  if i eq 0 do return a; fi
+  if i eq 1 do return b; fi
+  if i eq 2 do return c; fi
+  return d;
+}
+fnc time_rank4_valid(int length, int a, int b, int c, int d) -> bool {
+  if length < 0 || length > 4 do return false; fi
+  if length >= 2 && a > b do return false; fi
+  if length >= 3 && b > c do return false; fi
+  if length >= 4 && c > d do return false; fi
+  return true;
+}
+// Internal only: called after length and active prefix have been checked.
+fnc time_rank4_search(int length, int a, int b, int c, int d, int query_tick, bool upper_bound) -> int {
+  let mut int lo = 0;
+  let mut int hi = length;
+  while lo < hi do
+    const int mid = lo + Integer.div_trunc(hi - lo, 2);
+    const int tick = time_rank4_sample(mid, a, b, c, d);
+    if tick < query_tick || (upper_bound && tick eq query_tick) do
+      set lo <- mid + 1;
+    else
+      set hi <- mid;
+    fi
+  done
+  return lo;
+}
+pub fnc time_rank4(int length, int a, int b, int c, int d, int query_tick, bool upper_bound) -> Option<int> {
+  if !time_rank4_valid(length, a, b, c, d) do return None; fi
+  return Some(time_rank4_search(length, a, b, c, d, query_tick, upper_bound));
+}

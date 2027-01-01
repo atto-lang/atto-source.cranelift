@@ -1,0 +1,9 @@
+// expect: field writer requires a nominal owner
+define enum Level { Low, High { by: int, note: String } }
+define actor Meter as
+  let Level level = Level.Low;
+  receive(ActorMail<int> mail): void using state.read, state.write {
+    let mut now = self.handle_state(critical-read |s| -> s.level); set now.by <- 3;
+  }
+end
+pub susp fnc main(): int { val m = await spawn Meter(); m.send(7); return 42; }

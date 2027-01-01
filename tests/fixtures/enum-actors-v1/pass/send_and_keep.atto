@@ -1,0 +1,17 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// order: n3 | n3
+define enum Level { Low, High { by: int, note: String } }
+define actor Meter as
+  let Level level = Level.Low;
+  receive(ActorMail<Level> mail): void using state.read, state.write {
+    val got = mail.value;
+    self.handle_state(critical-write |s| -> { s.level = got; });
+    do match got over on Level.Low -> { stdio.println("low"); } on Level.High { by, note } -> { stdio.println(note + to_string(by)); } end
+  }
+end
+pub susp fnc main(): int {
+  val m = await spawn Meter(); val a = Level.High { by: 3, note: "n" };
+  m.send(a); m.send(a); await process.sleep_async(50);
+  return match a over on Level.Low -> 0, on Level.High { by } -> by + 39 end;
+}

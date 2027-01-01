@@ -1,0 +1,17 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// order: 6
+define actor Log as
+  receive(ActorMail<int> mail): void { stdio.println(to_string(mail.value)); }
+end
+define enum Link { Nobody, Peer { to: ActorRef<Log> } }
+define actor Hub as
+  let Link link = Link.Nobody;
+  init(Link link): void using state.write { self.handle_state(critical-write |s| -> { s.link = link; }); }
+  receive(ActorMail<int> mail): void using state.read, state.write {
+    val n = mail.value;
+    val link = self.handle_state(critical-read |s| -> s.link);
+    do match link over on Link.Nobody -> { stdio.println("nobody"); } on Link.Peer { to } -> { to.send(n); } end
+  }
+end
+pub susp fnc main(): int { val log = await spawn Log(); val hub = await spawn Hub(Link.Peer { to: log }); hub.send(6); await process.sleep_async(80); return 42; }

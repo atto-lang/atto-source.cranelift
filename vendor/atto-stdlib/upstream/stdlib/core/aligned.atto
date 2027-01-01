@@ -1,0 +1,52 @@
+// Shared AttoLang core source: stdlib/core/aligned.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+//
+// core/aligned: plans for aligned allocations. Addresses and sizes stay within
+// 0..2147483647 and alignments are powers of two up to 65536, so the results also
+// hold on 32-bit targets. Every function answers -1 when a value is outside that.
+//
+// These are numbers only. They do not prove that any memory is aligned, or that it
+// exists. core/mem has the same arithmetic for the full int range.
+define module aligned as
+  pub fnc valid_alignment(int alignment): bool {
+    return alignment >= 1 && alignment <= 65536 && (alignment & (alignment - 1)) == 0;
+  }
+
+  // Bytes to skip from address to reach the next aligned one.
+  pub fnc padding_for(int address, int alignment): int {
+    if address < 0 || address > 2147483647 || !valid_alignment(alignment) do return -1; fi
+    val int residue = address & (alignment - 1);
+    if residue == 0 do return 0; fi
+    return alignment - residue;
+  }
+
+  pub fnc align_up(int value, int alignment): int {
+    val int padding = padding_for(value, alignment);
+    if padding < 0 || value > 2147483647 - padding do return -1; fi
+    return value + padding;
+  }
+
+  // The space that holds an aligned payload wherever the allocation starts.
+  pub fnc backing_bytes(int payload_bytes, int alignment): int {
+    if payload_bytes < 0 || !valid_alignment(alignment) do return -1; fi
+    if payload_bytes > 2147483647 - (alignment - 1) do return -1; fi
+    return payload_bytes + alignment - 1;
+  }
+
+  // Where the payload starts in an allocation of backing_size bytes, or -1 when it
+  // does not fit.
+  pub fnc payload_offset(int base_address, int backing_size,
+                         int payload_bytes, int alignment): int {
+    if backing_size < 0 || payload_bytes < 0 || payload_bytes > backing_size do return -1; fi
+    val int padding = padding_for(base_address, alignment);
+    if padding < 0 || padding > backing_size - payload_bytes do return -1; fi
+    return padding;
+  }
+
+  // Whole pages that hold this many bytes.
+  pub fnc pages_for(int bytes, int page_bytes): int {
+    if bytes < 0 || bytes > 2147483647 || !valid_alignment(page_bytes) do return -1; fi
+    if bytes == 0 do return 0; fi
+    return Integer.div_trunc(bytes - 1, page_bytes) + 1;
+  }
+end

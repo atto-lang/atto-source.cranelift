@@ -1,0 +1,81 @@
+// Owned bytes, stored eight to an int. Only `resize` changes how many.
+// The storage is an ordinary Array<int>, so the actor's own heap and quota
+// account for it, and no compiler needs a special type for raw memory.
+// Failures throw an Error whose message starts with the error name of
+// atto-spec language/byte-buffer-v1.md.
+import module io from "atto.core/io";
+
+define pub module byte_region as
+  define pub class ByteRegion implements io.ByteBlock as
+    let mut Array<int> words = new Array<int>();
+    let mut int size = 0;
+
+    // Every byte starts as zero.
+    pub constructor(int count) {
+      if count < 0 do
+        throw! new Error("BufferAllocationError: negative region length");
+      fi
+      for (let int left = count; left > 0; set left <- left - 8) do
+        self.words.add(0);
+      done
+      self.size = count;
+    }
+
+    pub length(): int { return self.size; }
+    pub byte_len(): int { return self.size; }
+
+    // -1 when offset is outside the region.
+    pub byte_at(int offset): int {
+      if !io.range_valid(self.size, offset, 1) do return -1; fi
+      return (self.words.get(offset >>> 3) >>> ((offset & 7) * 8)) & 255;
+    }
+
+    // False, and no change, when offset or value is out of range.
+    pub set_byte(mut self)(int offset, int value): bool {
+      if !io.range_valid(self.size, offset, 1) || value < 0 || value > 255 do return false; fi
+      val int shift = (offset & 7) * 8;
+      // Take the old byte out first, so that adding the new one never carries.
+      val int cleared = self.words.get(offset >>> 3) - (self.byte_at(offset) <<< shift);
+      self.words.set(offset >>> 3, cleared + (value <<< shift));
+      return true;
+    }
+
+    // Keeps the leading bytes. Every byte that it adds is zero.
+    pub resize(mut self)(int count): void {
+      if count < 0 do
+        throw! new Error("BufferAllocationError: negative region length");
+      fi
+      let mut int needed = count >>> 3;
+      if (count & 7) > 0 do set needed <- needed + 1; fi
+      if needed < self.words.size do
+        let mut Array<int> kept = new Array<int>();
+        for (let int i = 0; i < needed; set i <- i + 1) do kept.add(self.words.get(i)); done
+        self.words = take! kept;
+      fi
+      while self.words.size < needed do self.words.add(0); done
+      // Dropped bytes that share the last word must not come back later.
+      for (let int i = count; i < self.size && i < needed * 8; set i <- i + 1) do self.set_byte(i, 0); done
+      self.size = count;
+    }
+
+    pub read_byte(int offset): int {
+      val int value = self.byte_at(offset);
+      if value < 0 do
+        throw! new Error("BufferBoundsError: region byte offset out of bounds");
+      fi
+      return value;
+    }
+
+    pub write_byte(mut self)(int offset, int value): void {
+      if !io.range_valid(self.size, offset, 1) do
+        throw! new Error("BufferBoundsError: region byte offset out of bounds");
+      fi
+      if !self.set_byte(offset, value) do
+        throw! new Error("BufferValueError: region byte value out of range");
+      fi
+    }
+  end
+
+  pub fnc empty(): ByteRegion { return new ByteRegion(0); }
+  pub fnc allocate_zeroed(int count): ByteRegion { return new ByteRegion(count); }
+end

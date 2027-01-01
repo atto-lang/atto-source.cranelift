@@ -1,0 +1,27 @@
+// Pure single-key reference kernel; not an authenticated actor handle.
+// Snapshot representation is Option<int>; None denotes absent key.
+// Staged values are separate from published values by construction.
+// Caller must serialize publication and authenticate dataset/epoch.
+define module single_key_transaction as
+  pub fnc lookup(rebind Option<int> root): Option<int> {
+    return take! root;
+  }
+  pub fnc stage_put(int value): Option<int> {
+    return Some(value);
+  }
+  pub fnc stage_delete(): Option<int> {
+    return None;
+  }
+  pub fnc abort(rebind Option<int> published): Option<int> {
+    return take! published;
+  }
+  // Outer None = rejected transaction; Some(None) = committed deletion.
+  pub fnc publish(rebind Option<int> staged, int base_version,
+      int current_version, int expected_epoch, int current_epoch,
+      bool cancelled, bool read_set_valid): Option<Option<int>> {
+    if cancelled || !read_set_valid do return None; fi
+    if base_version < 0 || base_version != current_version do return None; fi
+    if expected_epoch < 0 || expected_epoch != current_epoch do return None; fi
+    return Some(take! staged);
+  }
+end

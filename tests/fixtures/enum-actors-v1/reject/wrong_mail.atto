@@ -1,0 +1,5 @@
+// expect: type mismatch
+define enum Level { Low, High { by: int, note: String } }
+define enum Other { Low }
+define actor Meter as receive(ActorMail<Level> mail): void { return; } end
+pub susp fnc main(): int { val m = await spawn Meter(); m.send(Other.Low); return 42; }

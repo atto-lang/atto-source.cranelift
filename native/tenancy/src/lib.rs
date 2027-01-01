@@ -22,7 +22,7 @@ use turn::Queue;
 pub use turn::TenantTurn;
 pub use types::{ActorTypes, ValueRefused};
 
-const REQUIRED_API_VERSION: u32 = 11;
+const REQUIRED_API_VERSION: u32 = 12;
 
 macro_rules! codes {
     ($(#[$doc:meta])* $name:ident { $($(#[$about:meta])* $variant:ident = $code:literal),+ $(,)? }) => {
@@ -179,7 +179,6 @@ impl std::error::Error for CallError {}
 /// What one tenant may use. A tenant at a limit gets the status that is named with it. Zero is refused, except where
 /// it has a meaning below.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(C)] // OresVmCLimits
 pub struct TenantLimits {
     /// Memory of all its actors: [`Status::HeapBudget`].
     pub heap_bytes: u64,
@@ -206,27 +205,17 @@ pub struct TenantLimits {
     pub restart_window_ms: u32,
     /// The wait before its next turn, which doubles with each failure in the window. 0 for none.
     pub restart_backoff_ms: u32,
+    /// Stack of one turn, so that an actor runs out at the same depth on every host. Then the turn fails and the actor
+    /// restarts. Calls into the host are included and reserve 256 KiB. From 320 KiB to somewhat less than 8 MiB, or 0
+    /// for all that a thread has.
+    pub actor_stack_bytes: u32,
 }
 impl Default for TenantLimits {
     /// The core's own defaults.
     fn default() -> Self {
-        let mut limits = Self {
-            heap_bytes: 0,
-            max_queued_bytes: 0,
-            cpu_budget_ms: 0,
-            max_actors: 0,
-            mailbox_capacity: 0,
-            max_inflight: 0,
-            max_parallel_turns: 0,
-            max_payload_bytes: 0,
-            max_reply_bytes: 0,
-            turn_deadline_ms: 0,
-            restart_budget: 0,
-            restart_window_ms: 0,
-            restart_backoff_ms: 0,
-        };
-        unsafe { ffi::ores_vm_c_default_limits(&mut limits) };
-        limits
+        let mut options = ffi::OpenOptions::default();
+        unsafe { ffi::atto_vm_c_default_open_options(&mut options) };
+        options.into()
     }
 }
 
@@ -251,7 +240,7 @@ pub struct TenantUsage {
     pub live_actors: u64,
     pub waiting_messages: u64,
 }
-const _: () = assert!(size_of::<TenantLimits>() == 64 && size_of::<TenantUsage>() == 80);
+const _: () = assert!(size_of::<ffi::OpenOptions>() == 96 && size_of::<TenantUsage>() == 80);
 
 /// What an upgrade did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -434,11 +423,11 @@ impl TenantVmHost {
         let tenant = CString::new(tenant).map_err(|_| Error::Refused(Status::InvalidArgument))?;
         let mut status = 0;
         let raw = unsafe {
-            ffi::ores_vm_c_open_guest_limited(
+            ffi::atto_vm_c_open_guest_with(
                 self.0.raw,
                 tenant.as_ptr(),
                 guest.0.0,
-                limits,
+                &limits.into(),
                 &mut status,
             )
         };

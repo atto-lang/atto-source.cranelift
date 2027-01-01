@@ -461,6 +461,7 @@ impl Lower<'_, '_> {
         self.builder.ins().brif(success, normal, &[], failed, &[]);
         self.builder.switch_to_block(failed);
         self.builder.seal_block(failed);
+        self.failure(control::Reason::Other);
         let thrown = self.builder.ins().icmp_imm_s(IntCC::Equal, status, 2);
         let error = constant(self.builder, control::HOST_FAILURE);
         let (target, args) = self.edge(self.exception, error);

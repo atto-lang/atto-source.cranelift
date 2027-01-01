@@ -1,0 +1,24 @@
+// flags: --carriers 1
+// order: 41 | first
+// `take!` gives away a value as it does an int or a string: the name cannot be used after it.
+define enum Level { Low, High { by: int, note: String } }
+define actor Meter as
+  let Level level = Level.Low;
+  init(Level first): void using state.write { self.handle_state(critical-write |s| -> { s.level = first; }); }
+  receive(ActorMail<Level> mail): void using state.read {
+    val got = mail.value;
+    val mine = take! got;
+    val held = self.handle_state(critical-read |s| -> s.level);
+    val again = take! held;
+    stdio.println(to_string(match mine over on Level.Low -> 0, on Level.High { by } -> by end));
+    stdio.println(match again over on Level.Low -> "low", on Level.High { note } -> note end);
+  }
+end
+pub susp fnc main(): int {
+  val a = Level.High { by: 41, note: "first" };
+  val b = a;
+  val m = await spawn Meter(take! a);
+  m.send(take! b);
+  await process.sleep_async(50);
+  return 42;
+}

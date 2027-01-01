@@ -1,0 +1,33 @@
+// Shared core policy for unbiased mapping of a uniformly distributed 32-bit word.
+// This does not generate randomness, supply entropy, or implement cryptography.
+// Uses signed 64-bit int arithmetic with all admitted values nonnegative.
+pub fnc random_u32_word_valid(int word) -> bool {
+  return word >= 0 && word <= 4294967295;
+}
+
+pub fnc random_u32_bound_valid(int bound) -> bool {
+  return bound >= 1 && bound <= 4294967296;
+}
+
+// divisor > 0 at every call; the check lets a compiler prove it.
+fnc positive_quotient(int value, int divisor): int {
+  if divisor <= 0 do return 0; fi
+  return Integer.div_trunc(value, divisor);
+}
+
+// The accepted prefix has a cardinality divisible by bound.
+// Invalid input or a rejected draw yields false; callers must distinguish
+// validation errors from retry before acquiring additional randomness.
+pub fnc random_u32_word_accepted(int word, int bound) -> bool {
+  if random_u32_word_valid(word) eq false do return false; fi
+  if random_u32_bound_valid(bound) eq false do return false; fi
+  val int cutoff = positive_quotient(4294967296, bound) * bound;
+  return word < cutoff;
+}
+
+// Only an accepted word may produce a value. None is not a fallback draw.
+// The caller must handle invalid bounds and use a finite retry budget.
+pub fnc random_u32_map_word(int word, int bound) -> Option<int> {
+  if random_u32_word_accepted(word, bound) eq false do return None; fi
+  return Some(word - positive_quotient(word, bound) * bound);
+}

@@ -1,0 +1,55 @@
+// Shared AttoLang core source: stdlib/core/policy/telemetry.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+//
+// core/policy/telemetry: the decisions around a trace span. Nothing here reads a
+// clock, makes an id or sends data. Programs import it as `atto.std/telemetry`.
+define module telemetry as
+  // The fields of a W3C `traceparent` header, version 00. The trace id comes in two
+  // 64-bit halves. An id that is all zeros is invalid.
+  pub fnc traceparent_v00_fields_valid(int version, int trace_high, int trace_low,
+                                       int span_id, int flags): bool {
+    if version != 0 || (trace_high == 0 && trace_low == 0) do return false; fi
+    return span_id != 0 && flags >= 0 && flags <= 255;
+  }
+
+  // The lowest bit of the flags byte says that the caller sampled the trace.
+  pub fnc sampled_flag(int flags): bool {
+    return flags >= 0 && flags <= 255 && Integer.rem(flags, 2) == 1;
+  }
+
+  // policy: 1 always record, 2 always record and sample, 3 sample when the parent did.
+  // Result: 0 drop, 1 record only, 2 record and sample. An unknown policy drops.
+  pub fnc sampling_decision(int policy, bool parent_sampled): int {
+    if policy == 1 do return 1; fi
+    if policy == 2 do return 2; fi
+    if policy == 3 && parent_sampled do return 2; fi
+    return 0;
+  }
+
+  pub fnc decision_is_recording(int decision): bool { return decision == 1 || decision == 2; }
+  pub fnc decision_is_sampled(int decision): bool { return decision == 2; }
+
+  // Both times come from the same monotonic clock.
+  pub fnc span_window_valid(int started_ns, int ended_ns): bool {
+    return started_ns >= 0 && ended_ns >= started_ns;
+  }
+
+  // Levels are 1 to 3. A probe above the level that was compiled in cannot be turned on.
+  pub fnc dormant_probe_admissible(int compiled_ceiling, int requested, bool authorized): bool {
+    if !authorized || compiled_ceiling < 1 || compiled_ceiling > 3 do return false; fi
+    return requested >= 1 && requested <= compiled_ceiling;
+  }
+
+  // May one more batch enter the export queue? It needs a free slot and enough bytes.
+  pub fnc queue_admissible(int queued, int capacity, int batch_bytes, int available_bytes): bool {
+    if capacity < 1 || capacity > 65536 || queued < 0 || queued >= capacity do return false; fi
+    return batch_bytes >= 0 && batch_bytes <= available_bytes;
+  }
+
+  // Count one more dropped record, but never past 2147483647. -1 for a negative count.
+  pub fnc drop_increment(int count): int {
+    if count < 0 do return -1; fi
+    if count >= 2147483647 do return 2147483647; fi
+    return count + 1;
+  }
+end

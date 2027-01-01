@@ -1,0 +1,626 @@
+{
+  "schemaVersion": 1,
+  "feature": "default-namespace-and-reexports",
+  "language": "AttoLang",
+  "status": "target-not-backend-proof",
+  "contract": "language/default-namespace-and-reexports-v1.md",
+  "packageName": "@acme.bar.baz",
+  "cases": [
+    {
+      "id": "default-entry",
+      "expect": "accept",
+      "import": "import default as baz from pkg '@acme.bar.baz';",
+      "package": {
+        "namespaces": {
+          "default": "src/lib.atto",
+          "http": "src/http/namespace.atto"
+        },
+        "files": {
+          "src/lib.atto": "export pub fnc connect from './conn.atto';\npub fnc version(): int { return 1; }\n",
+          "src/conn.atto": "pub fnc connect(): int { return 2; }\npub fnc helper(): int { return 3; }\n",
+          "src/http/namespace.atto": "use namespace http;\npub fnc get(): int { return 4; }\n"
+        }
+      },
+      "use": "baz.version",
+      "resolvesTo": "src/lib.atto#version"
+    },
+    {
+      "id": "default-namespace-keyword",
+      "expect": "accept",
+      "import": "import namespace default as baz from pkg '@acme.bar.baz';",
+      "package": {
+        "namespaces": {
+          "default": "src/lib.atto",
+          "http": "src/http/namespace.atto"
+        },
+        "files": {
+          "src/lib.atto": "export pub fnc connect from './conn.atto';\npub fnc version(): int { return 1; }\n",
+          "src/conn.atto": "pub fnc connect(): int { return 2; }\npub fnc helper(): int { return 3; }\n",
+          "src/http/namespace.atto": "use namespace http;\npub fnc get(): int { return 4; }\n"
+        }
+      },
+      "use": "baz.version",
+      "resolvesTo": "src/lib.atto#version"
+    },
+    {
+      "id": "default-ns-keyword",
+      "expect": "accept",
+      "import": "import ns default as baz from pkg '@acme.bar.baz';",
+      "package": {
+        "namespaces": {
+          "default": "src/lib.atto",
+          "http": "src/http/namespace.atto"
+        },
+        "files": {
+          "src/lib.atto": "export pub fnc connect from './conn.atto';\npub fnc version(): int { return 1; }\n",
+          "src/conn.atto": "pub fnc connect(): int { return 2; }\npub fnc helper(): int { return 3; }\n",
+          "src/http/namespace.atto": "use namespace http;\npub fnc get(): int { return 4; }\n"
+        }
+      },
+      "use": "baz.version",
+      "resolvesTo": "src/lib.atto#version"
+    },
+    {
+      "id": "default-mixed-list",
+      "expect": "accept",
+      "import": "import default as root, http as web from pkg '@acme.bar.baz';",
+      "package": {
+        "namespaces": {
+          "default": "src/lib.atto",
+          "http": "src/http/namespace.atto"
+        },
+        "files": {
+          "src/lib.atto": "export pub fnc connect from './conn.atto';\npub fnc version(): int { return 1; }\n",
+          "src/conn.atto": "pub fnc connect(): int { return 2; }\npub fnc helper(): int { return 3; }\n",
+          "src/http/namespace.atto": "use namespace http;\npub fnc get(): int { return 4; }\n"
+        }
+      },
+      "use": "web.get",
+      "resolvesTo": "src/http/namespace.atto#get"
+    },
+    {
+      "id": "reexport-through-default",
+      "expect": "accept",
+      "import": "import default as baz from pkg '@acme.bar.baz';",
+      "package": {
+        "namespaces": {
+          "default": "src/lib.atto",
+          "http": "src/http/namespace.atto"
+        },
+        "files": {
+          "src/lib.atto": "export pub fnc connect from './conn.atto';\npub fnc version(): int { return 1; }\n",
+          "src/conn.atto": "pub fnc connect(): int { return 2; }\npub fnc helper(): int { return 3; }\n",
+          "src/http/namespace.atto": "use namespace http;\npub fnc get(): int { return 4; }\n"
+        }
+      },
+      "use": "baz.connect",
+      "resolvesTo": "src/conn.atto#connect"
+    },
+    {
+      "id": "single-headerless-file-is-not-public",
+      "expect": "reject",
+      "diagnostic": "no-default-namespace",
+      "import": "import default as baz from pkg '@acme.bar.baz';",
+      "package": {
+        "namespaces": {},
+        "files": {
+          "src/lib.atto": "pub fnc one(): int { return 1; }\n"
+        }
+      }
+    },
+    {
+      "id": "header-declares-default-is-not-public",
+      "expect": "reject",
+      "diagnostic": "no-default-namespace",
+      "import": "import default as baz from pkg '@acme.bar.baz';",
+      "package": {
+        "namespaces": {},
+        "files": {
+          "src/lib.atto": "pub fnc one(): int { return 1; }\n",
+          "src/b.atto": "use default namespace;\npub fnc two(): int { return 2; }\n"
+        }
+      }
+    },
+    {
+      "id": "header-file-joins-entry",
+      "expect": "accept",
+      "import": "import default as baz from pkg '@acme.bar.baz';",
+      "package": {
+        "namespaces": {
+          "default": "src/lib.atto"
+        },
+        "files": {
+          "src/lib.atto": "pub fnc one(): int { return 1; }\n",
+          "src/b.atto": "use default namespace;\npub fnc two(): int { return 2; }\n"
+        }
+      },
+      "use": "baz.two",
+      "resolvesTo": "src/b.atto#two"
+    },
+    {
+      "id": "headerless-sibling-is-not-in-the-default-namespace",
+      "expect": "reject",
+      "diagnostic": "unreachable-member",
+      "import": "import default as baz from pkg '@acme.bar.baz';",
+      "package": {
+        "namespaces": {
+          "default": "src/lib.atto"
+        },
+        "files": {
+          "src/lib.atto": "pub fnc one(): int { return 1; }\n",
+          "src/b.atto": "pub fnc two(): int { return 2; }\n"
+        }
+      },
+      "use": "baz.two"
+    },
+    {
+      "id": "multiple-headerless-files-without-entry",
+      "expect": "reject",
+      "diagnostic": "no-default-namespace",
+      "import": "import default as baz from pkg '@acme.bar.baz';",
+      "package": {
+        "namespaces": {},
+        "files": {
+          "src/lib.atto": "pub fnc one(): int { return 1; }\n",
+          "src/b.atto": "pub fnc two(): int { return 2; }\n"
+        }
+      }
+    },
+    {
+      "id": "named-only-package",
+      "expect": "reject",
+      "diagnostic": "no-default-namespace",
+      "import": "import default as baz from pkg '@acme.bar.baz';",
+      "package": {
+        "namespaces": {
+          "http": "src/h.atto"
+        },
+        "files": {
+          "src/h.atto": "use namespace http;\npub fnc get(): int { return 1; }\n"
+        }
+      }
+    },
+    {
+      "id": "entry-with-other-namespace",
+      "expect": "reject",
+      "diagnostic": "default-entry-header-conflict",
+      "import": "import default as baz from pkg '@acme.bar.baz';",
+      "package": {
+        "namespaces": {
+          "default": "src/lib.atto"
+        },
+        "files": {
+          "src/lib.atto": "use namespace http;\npub fnc get(): int { return 1; }\n"
+        }
+      }
+    },
+    {
+      "id": "entry-with-file-namespace",
+      "expect": "reject",
+      "diagnostic": "default-entry-header-conflict",
+      "import": "import default as baz from pkg '@acme.bar.baz';",
+      "package": {
+        "namespaces": {
+          "default": "src/lib.atto"
+        },
+        "files": {
+          "src/lib.atto": "use file namespace;\npub fnc get(): int { return 1; }\n"
+        }
+      }
+    },
+    {
+      "id": "default-requires-alias",
+      "expect": "reject",
+      "diagnostic": "default-import-requires-alias",
+      "import": "import default from pkg '@acme.bar.baz';",
+      "package": {
+        "namespaces": {
+          "default": "src/lib.atto",
+          "http": "src/http/namespace.atto"
+        },
+        "files": {
+          "src/lib.atto": "export pub fnc connect from './conn.atto';\npub fnc version(): int { return 1; }\n",
+          "src/conn.atto": "pub fnc connect(): int { return 2; }\npub fnc helper(): int { return 3; }\n",
+          "src/http/namespace.atto": "use namespace http;\npub fnc get(): int { return 4; }\n"
+        }
+      }
+    },
+    {
+      "id": "default-wrong-kind",
+      "expect": "reject",
+      "diagnostic": "default-import-kind",
+      "import": "import fnc default as baz from pkg '@acme.bar.baz';",
+      "package": {
+        "namespaces": {
+          "default": "src/lib.atto",
+          "http": "src/http/namespace.atto"
+        },
+        "files": {
+          "src/lib.atto": "export pub fnc connect from './conn.atto';\npub fnc version(): int { return 1; }\n",
+          "src/conn.atto": "pub fnc connect(): int { return 2; }\npub fnc helper(): int { return 3; }\n",
+          "src/http/namespace.atto": "use namespace http;\npub fnc get(): int { return 4; }\n"
+        }
+      }
+    },
+    {
+      "id": "default-from-subpath",
+      "expect": "reject",
+      "diagnostic": "default-import-source",
+      "import": "import default as baz from pkg '@acme.bar.baz/http';",
+      "package": {
+        "namespaces": {
+          "default": "src/lib.atto",
+          "http": "src/http/namespace.atto"
+        },
+        "files": {
+          "src/lib.atto": "export pub fnc connect from './conn.atto';\npub fnc version(): int { return 1; }\n",
+          "src/conn.atto": "pub fnc connect(): int { return 2; }\npub fnc helper(): int { return 3; }\n",
+          "src/http/namespace.atto": "use namespace http;\npub fnc get(): int { return 4; }\n"
+        }
+      }
+    },
+    {
+      "id": "default-from-file",
+      "expect": "reject",
+      "diagnostic": "default-import-source",
+      "import": "import default as baz from './lib.atto';",
+      "package": {
+        "namespaces": {
+          "default": "src/lib.atto",
+          "http": "src/http/namespace.atto"
+        },
+        "files": {
+          "src/lib.atto": "export pub fnc connect from './conn.atto';\npub fnc version(): int { return 1; }\n",
+          "src/conn.atto": "pub fnc connect(): int { return 2; }\npub fnc helper(): int { return 3; }\n",
+          "src/http/namespace.atto": "use namespace http;\npub fnc get(): int { return 4; }\n"
+        }
+      }
+    },
+    {
+      "id": "default-from-builtin",
+      "expect": "reject",
+      "diagnostic": "default-import-source",
+      "import": "import default as io from std.io;",
+      "package": {
+        "namespaces": {
+          "default": "src/lib.atto",
+          "http": "src/http/namespace.atto"
+        },
+        "files": {
+          "src/lib.atto": "export pub fnc connect from './conn.atto';\npub fnc version(): int { return 1; }\n",
+          "src/conn.atto": "pub fnc connect(): int { return 2; }\npub fnc helper(): int { return 3; }\n",
+          "src/http/namespace.atto": "use namespace http;\npub fnc get(): int { return 4; }\n"
+        }
+      }
+    },
+    {
+      "id": "package-basename-has-no-fallback",
+      "expect": "reject",
+      "diagnostic": "unknown-namespace",
+      "import": "import baz from pkg '@acme.bar.baz';",
+      "package": {
+        "namespaces": {
+          "default": "src/lib.atto",
+          "http": "src/http/namespace.atto"
+        },
+        "files": {
+          "src/lib.atto": "export pub fnc connect from './conn.atto';\npub fnc version(): int { return 1; }\n",
+          "src/conn.atto": "pub fnc connect(): int { return 2; }\npub fnc helper(): int { return 3; }\n",
+          "src/http/namespace.atto": "use namespace http;\npub fnc get(): int { return 4; }\n"
+        }
+      }
+    },
+    {
+      "id": "pub-in-unlisted-file-unreachable",
+      "expect": "reject",
+      "diagnostic": "unreachable-member",
+      "import": "import default as baz from pkg '@acme.bar.baz';",
+      "package": {
+        "namespaces": {
+          "default": "src/lib.atto",
+          "http": "src/http/namespace.atto"
+        },
+        "files": {
+          "src/lib.atto": "export pub fnc connect from './conn.atto';\npub fnc version(): int { return 1; }\n",
+          "src/conn.atto": "pub fnc connect(): int { return 2; }\npub fnc helper(): int { return 3; }\n",
+          "src/http/namespace.atto": "use namespace http;\npub fnc get(): int { return 4; }\n"
+        }
+      },
+      "use": "baz.helper"
+    },
+    {
+      "id": "default-member-collides-with-namespace",
+      "expect": "reject",
+      "diagnostic": "public-tree-collision",
+      "import": "import default as baz from pkg '@acme.bar.baz';",
+      "package": {
+        "namespaces": {
+          "default": "src/lib.atto",
+          "http": "src/h.atto"
+        },
+        "files": {
+          "src/lib.atto": "pub fnc http(): int { return 1; }\n",
+          "src/h.atto": "use namespace http;\npub fnc get(): int { return 2; }\n"
+        }
+      }
+    },
+    {
+      "id": "reexport-alias",
+      "expect": "accept",
+      "import": "import default as baz from pkg '@acme.bar.baz';",
+      "package": {
+        "namespaces": {
+          "default": "src/lib.atto"
+        },
+        "files": {
+          "src/lib.atto": "export pub fnc x as open from './x.atto';\n",
+          "src/x.atto": "pub fnc x(): int { return 1; }\n"
+        }
+      },
+      "use": "baz.open",
+      "resolvesTo": "src/x.atto#x"
+    },
+    {
+      "id": "reexport-list",
+      "expect": "accept",
+      "import": "import default as baz from pkg '@acme.bar.baz';",
+      "package": {
+        "namespaces": {
+          "default": "src/lib.atto"
+        },
+        "files": {
+          "src/lib.atto": "export pub fnc x, y from './x.atto';\n",
+          "src/x.atto": "pub fnc x(): int { return 1; }\npub fnc y(): int { return 2; }\n"
+        }
+      },
+      "use": "baz.y",
+      "resolvesTo": "src/x.atto#y"
+    },
+    {
+      "id": "reexport-chain",
+      "expect": "accept",
+      "import": "import default as baz from pkg '@acme.bar.baz';",
+      "package": {
+        "namespaces": {
+          "default": "src/lib.atto"
+        },
+        "files": {
+          "src/lib.atto": "export pub fnc y from './x.atto';\n",
+          "src/x.atto": "export pub fnc y from './y.atto';\n",
+          "src/y.atto": "pub fnc y(): int { return 2; }\n"
+        }
+      },
+      "use": "baz.y",
+      "resolvesTo": "src/y.atto#y"
+    },
+    {
+      "id": "reexport-identical-duplicate",
+      "expect": "accept",
+      "import": "import default as baz from pkg '@acme.bar.baz';",
+      "package": {
+        "namespaces": {
+          "default": "src/lib.atto"
+        },
+        "files": {
+          "src/lib.atto": "export pub fnc x from './x.atto';\nexport pub fnc x from './x.atto';\n",
+          "src/x.atto": "pub fnc x(): int { return 1; }\n"
+        }
+      },
+      "use": "baz.x",
+      "resolvesTo": "src/x.atto#x"
+    },
+    {
+      "id": "reexport-package-visible-not-external",
+      "expect": "reject",
+      "diagnostic": "unreachable-member",
+      "import": "import default as baz from pkg '@acme.bar.baz';",
+      "package": {
+        "namespaces": {
+          "default": "src/lib.atto"
+        },
+        "files": {
+          "src/lib.atto": "export pub[pkg] fnc x from './x.atto';\n",
+          "src/x.atto": "pub fnc x(): int { return 1; }\n"
+        }
+      },
+      "use": "baz.x"
+    },
+    {
+      "id": "reexport-original-name-after-alias",
+      "expect": "reject",
+      "diagnostic": "unreachable-member",
+      "import": "import default as baz from pkg '@acme.bar.baz';",
+      "package": {
+        "namespaces": {
+          "default": "src/lib.atto"
+        },
+        "files": {
+          "src/lib.atto": "export pub fnc x as open from './x.atto';\n",
+          "src/x.atto": "pub fnc x(): int { return 1; }\n"
+        }
+      },
+      "use": "baz.x"
+    },
+    {
+      "id": "reexport-widens-package",
+      "expect": "reject",
+      "diagnostic": "reexport-widens-visibility",
+      "import": "import default as baz from pkg '@acme.bar.baz';",
+      "package": {
+        "namespaces": {
+          "default": "src/lib.atto"
+        },
+        "files": {
+          "src/lib.atto": "export pub fnc x from './x.atto';\n",
+          "src/x.atto": "pub[pkg] fnc x(): int { return 1; }\n"
+        }
+      }
+    },
+    {
+      "id": "reexport-widens-internal",
+      "expect": "reject",
+      "diagnostic": "reexport-widens-visibility",
+      "import": "import default as baz from pkg '@acme.bar.baz';",
+      "package": {
+        "namespaces": {
+          "default": "src/lib.atto"
+        },
+        "files": {
+          "src/lib.atto": "export pub fnc x from './x.atto';\n",
+          "src/x.atto": "internal fnc x(): int { return 1; }\n"
+        }
+      }
+    },
+    {
+      "id": "reexport-widens-private",
+      "expect": "reject",
+      "diagnostic": "reexport-widens-visibility",
+      "import": "import default as baz from pkg '@acme.bar.baz';",
+      "package": {
+        "namespaces": {
+          "default": "src/lib.atto"
+        },
+        "files": {
+          "src/lib.atto": "export pub fnc x from './x.atto';\n",
+          "src/x.atto": "fnc x(): int { return 1; }\n"
+        }
+      }
+    },
+    {
+      "id": "reexport-chain-widens",
+      "expect": "reject",
+      "diagnostic": "reexport-widens-visibility",
+      "import": "import default as baz from pkg '@acme.bar.baz';",
+      "package": {
+        "namespaces": {
+          "default": "src/lib.atto"
+        },
+        "files": {
+          "src/lib.atto": "export pub fnc y from './x.atto';\n",
+          "src/x.atto": "export pub[pkg] fnc y from './y.atto';\n",
+          "src/y.atto": "pub fnc y(): int { return 2; }\n"
+        }
+      }
+    },
+    {
+      "id": "reexport-missing-target",
+      "expect": "reject",
+      "diagnostic": "unresolved-export",
+      "import": "import default as baz from pkg '@acme.bar.baz';",
+      "package": {
+        "namespaces": {
+          "default": "src/lib.atto"
+        },
+        "files": {
+          "src/lib.atto": "export pub fnc gone from './x.atto';\n",
+          "src/x.atto": "pub fnc x(): int { return 1; }\n"
+        }
+      }
+    },
+    {
+      "id": "reexport-wrong-kind",
+      "expect": "reject",
+      "diagnostic": "export-kind-mismatch",
+      "import": "import default as baz from pkg '@acme.bar.baz';",
+      "package": {
+        "namespaces": {
+          "default": "src/lib.atto"
+        },
+        "files": {
+          "src/lib.atto": "export pub class x from './x.atto';\n",
+          "src/x.atto": "pub fnc x(): int { return 1; }\n"
+        }
+      }
+    },
+    {
+      "id": "reexport-kind-required",
+      "expect": "reject",
+      "diagnostic": "reexport-kind-required",
+      "import": "import default as baz from pkg '@acme.bar.baz';",
+      "package": {
+        "namespaces": {
+          "default": "src/lib.atto"
+        },
+        "files": {
+          "src/lib.atto": "export pub x from './x.atto';\n",
+          "src/x.atto": "pub fnc x(): int { return 1; }\n"
+        }
+      }
+    },
+    {
+      "id": "reexport-star",
+      "expect": "reject",
+      "diagnostic": "reexport-star",
+      "import": "import default as baz from pkg '@acme.bar.baz';",
+      "package": {
+        "namespaces": {
+          "default": "src/lib.atto"
+        },
+        "files": {
+          "src/lib.atto": "export pub * from './x.atto';\n",
+          "src/x.atto": "pub fnc x(): int { return 1; }\n"
+        }
+      }
+    },
+    {
+      "id": "reexport-namespace",
+      "expect": "reject",
+      "diagnostic": "reexport-namespace",
+      "import": "import default as baz from pkg '@acme.bar.baz';",
+      "package": {
+        "namespaces": {
+          "default": "src/lib.atto"
+        },
+        "files": {
+          "src/lib.atto": "export pub namespace x from './x.atto';\n",
+          "src/x.atto": "pub fnc x(): int { return 1; }\n"
+        }
+      }
+    },
+    {
+      "id": "reexport-from-package",
+      "expect": "reject",
+      "diagnostic": "reexport-source",
+      "import": "import default as baz from pkg '@acme.bar.baz';",
+      "package": {
+        "namespaces": {
+          "default": "src/lib.atto"
+        },
+        "files": {
+          "src/lib.atto": "export pub fnc x from pkg '@acme.other.x';\n",
+          "src/x.atto": "pub fnc x(): int { return 1; }\n"
+        }
+      }
+    },
+    {
+      "id": "reexport-cycle",
+      "expect": "reject",
+      "diagnostic": "reexport-cycle",
+      "import": "import default as baz from pkg '@acme.bar.baz';",
+      "package": {
+        "namespaces": {
+          "default": "src/lib.atto"
+        },
+        "files": {
+          "src/lib.atto": "export pub fnc x from './x.atto';\n",
+          "src/x.atto": "export pub fnc x from './lib.atto';\n"
+        }
+      }
+    },
+    {
+      "id": "reexport-name-conflict",
+      "expect": "reject",
+      "diagnostic": "export-name-conflict",
+      "import": "import default as baz from pkg '@acme.bar.baz';",
+      "package": {
+        "namespaces": {
+          "default": "src/lib.atto"
+        },
+        "files": {
+          "src/lib.atto": "export pub fnc x from './x.atto';\npub fnc x(): int { return 9; }\n",
+          "src/x.atto": "pub fnc x(): int { return 1; }\n"
+        }
+      }
+    }
+  ]
+}

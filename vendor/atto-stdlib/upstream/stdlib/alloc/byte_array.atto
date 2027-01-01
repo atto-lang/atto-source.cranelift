@@ -1,0 +1,33 @@
+// A fixed number of bytes held in Array<int>, for compilers without the sealed
+// OwnedBytes storage that alloc/byte_region needs. Each byte takes a whole int.
+import module io from "atto.core/io";
+
+define pub module byte_array as
+  define pub class ByteArray implements io.ByteBlock as
+    let mut Array<int> cells = new Array<int>();
+
+    pub constructor(int length) {
+      if length < 0 || length > 1048576 do
+        throw! new Error("ByteArray: length must be 0..1048576");
+      fi
+      for (let int i = 0; i < length; set i <- i + 1) do
+        self.cells.add(0);
+      done
+    }
+
+    pub byte_len(): int { return self.cells.size; }
+
+    pub byte_at(int offset): int {
+      if !io.range_valid(self.cells.size, offset, 1) do return -1; fi
+      return self.cells.get(offset);
+    }
+
+    pub set_byte(mut self)(int offset, int value): bool {
+      if !io.range_valid(self.cells.size, offset, 1) || value < 0 || value > 255 do return false; fi
+      self.cells.set(offset, value);
+      return true;
+    }
+  end
+
+  pub fnc byte_array(int length): ByteArray { return new ByteArray(length); }
+end

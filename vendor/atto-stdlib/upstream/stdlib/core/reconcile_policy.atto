@@ -1,0 +1,34 @@
+// Rules for keeping a number of workers running. They only decide. The caller
+// takes the counts at one moment, and checks that they still hold when it acts.
+define module reconcile_policy as
+  // 1 start one worker, -1 stop one, 0 nothing to do, 2 wait and look again,
+  // -2 the counts are not possible. Workers that are starting or stopping still
+  // use capacity.
+  pub fnc next_action(int desired, int ready, int starting, int stopping, int capacity): int {
+    if desired < 0 || ready < 0 || starting < 0 || stopping < 0 || capacity < 0 do return -2; fi
+    if desired > capacity || ready > capacity do return -2; fi
+    if starting > capacity - ready do return -2; fi
+    if stopping > capacity - ready - starting do return -2; fi
+    val int active = ready + starting;
+    if active > desired do return -1; fi
+    if active < desired do return stopping < capacity - active ? 1 : 2; fi
+    return starting > 0 || stopping > 0 ? 2 : 0;
+  }
+
+  // What to do after one attempt. result: 0 it worked, 1 it failed and may be
+  // tried again, 2 unknown. attempts includes this one. The generation counts the
+  // changes to what is wanted.
+  // Returns 0 done, 1 start again for the newer generation, 2 try again after a
+  // pause, 3 keep the reservation because the result is unknown, -1 no attempts
+  // left, -2 wrong input.
+  pub fnc after_attempt(int attempts, int limit, int result,
+                        int attempted_generation, int wanted_generation): int {
+    if limit < 1 || attempts < 1 || attempts > limit do return -2; fi
+    if attempted_generation < 0 || wanted_generation < attempted_generation do return -2; fi
+    if result < 0 || result > 2 do return -2; fi
+    if result == 2 do return 3; fi
+    if attempted_generation < wanted_generation do return 1; fi
+    if result == 0 do return 0; fi
+    return attempts == limit ? -1 : 2;
+  }
+end

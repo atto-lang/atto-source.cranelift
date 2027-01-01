@@ -1,0 +1,64 @@
+// Shared AttoLang core source: stdlib/core/net/tcp_policy.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+//
+// core/net/tcp_policy: limits for a TCP stream. TCP is an ordered stream of bytes,
+// without message boundaries. These functions open no socket. The runtime's TCP
+// adapter checks permissions, reserves quotas and closes handles.
+define module tcp_policy as
+  // Port 0 asks the system for a free port, so only a local address may use it.
+  pub fnc tcp_local_port_valid(int port): bool { return port >= 0 && port <= 65535; }
+  pub fnc tcp_remote_port_valid(int port): bool { return port >= 1 && port <= 65535; }
+
+  // One read or write moves at most 64 KiB.
+  pub fnc tcp_io_request_valid(int byte_count): bool {
+    return byte_count >= 1 && byte_count <= 65536;
+  }
+
+  // The smallest of the three, or 0 when one of them allows nothing.
+  pub fnc tcp_next_chunk(int remaining, int available_credit, int operation_limit): int {
+    if remaining < 1 || available_credit < 1 do return 0; fi
+    if !tcp_io_request_valid(operation_limit) do return 0; fi
+    val int chunk = remaining < operation_limit ? remaining : operation_limit;
+    return available_credit < chunk ? available_credit : chunk;
+  }
+
+  // high_watermark is at most 16 MiB. The caller reserves the bytes in the same
+  // atomic step; otherwise two writers can both pass this check.
+  pub fnc tcp_can_enqueue_write(int write_length, int queued_bytes, int high_watermark): bool {
+    if !tcp_io_request_valid(write_length) do return false; fi
+    if high_watermark < 1 || high_watermark > 16777216 do return false; fi
+    if queued_bytes < 0 || queued_bytes > high_watermark do return false; fi
+    return write_length <= high_watermark - queued_bytes;
+  }
+
+  pub fnc tcp_accept_can_admit(int active, int pending, int max_active, int max_pending): bool {
+    if max_active < 1 || max_active > 65536 do return false; fi
+    if max_pending < 1 || max_pending > 65536 do return false; fi
+    return active >= 0 && active < max_active && pending >= 0 && pending < max_pending;
+  }
+
+  // -1 invalid, 0 nothing to read yet, 1 data, 2 end of the stream, 3 cancelled
+  // before anything was read. After the end of the stream, writing may still work.
+  pub fnc tcp_read_state(int bytes_read, bool eof, bool cancelled): int {
+    if bytes_read < 0 || bytes_read > 65536 do return -1; fi
+    if bytes_read > 0 do
+      if eof || cancelled do return -1; fi
+      return 1;
+    fi
+    if eof && cancelled do return -1; fi
+    if eof do return 2; fi
+    if cancelled do return 3; fi
+    return 0;
+  }
+
+  // A write may commit fewer bytes than requested. Cancelling does not undo them.
+  pub fnc tcp_write_progress_valid(int requested, int committed): bool {
+    if requested < 0 || requested > 65536 do return false; fi
+    return committed >= 0 && committed <= requested;
+  }
+
+  // The write side closes once. That does not release the connection.
+  pub fnc tcp_write_half_close_allowed(bool write_open, bool close_started): bool {
+    return write_open && !close_started;
+  }
+end

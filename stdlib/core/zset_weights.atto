@@ -1,0 +1,65 @@
+// Candidate portable scalar weight kernel. Not a generic collection.
+// Signed multiplicities; None means arithmetic overflow, never weight zero.
+define module zset_weights as
+  pub fnc checked_add(int a, int b): Option<int> {
+    if b > 0 do
+      if a > 9223372036854775807 - b do return None; fi
+    fi
+    if b < 0 do
+      if a < (0 - 9223372036854775807 - 1) - b do return None; fi
+    fi
+    return Some(a + b);
+  }
+  pub fnc checked_retract(int a, int b): Option<int> {
+    if b < 0 do
+      if a > 9223372036854775807 + b do return None; fi
+    fi
+    if b > 0 do
+      if a < (0 - 9223372036854775807 - 1) + b do return None; fi
+    fi
+    return Some(a - b);
+  }
+  pub fnc checked_negate(int a): Option<int> {
+    if a == (0 - 9223372036854775807 - 1) do return None; fi
+    return Some(0 - a);
+  }
+  pub fnc is_present(int weight): bool {
+    return weight != 0;
+  }
+  pub fnc checked_multiply(int a, int b): Option<int> {
+    if a == 0 || b == 0 do return Some(0); fi
+    let int hi = 9223372036854775807;
+    let int lo = 0 - 9223372036854775807 - 1;
+    if a > 0 do
+      if b > 0 do
+        if a > Integer.div_trunc(hi, b) do return None; fi
+      else
+        if b < Integer.div_trunc(lo, a) do return None; fi
+      fi
+    else
+      if b > 0 do
+        if a < Integer.div_trunc(lo, b) do return None; fi
+      else
+        if a < Integer.div_trunc(hi, b) do return None; fi
+      fi
+    fi
+    return Some(a * b);
+  }
+  // Atomic candidate for a single key; caller publishes only on success.
+  pub fnc apply_weight_delta(int old_weight, int delta): Option<int> {
+    return checked_add(old_weight, delta);
+  }
+  // Candidate full join weight after simultaneous changes to both inputs.
+  // This computes the new product, not a potentially overflowing delta.
+  pub fnc updated_join_weight(int a, int b, int da, int db): Option<int> {
+    match checked_add(a, da) over
+      on None -> { return None; }
+      on Some(next_a) -> {
+        match checked_add(b, db) over
+          on None -> { return None; }
+          on Some(next_b) -> { return checked_multiply(next_a, next_b); }
+        end
+      }
+    end
+  }
+end

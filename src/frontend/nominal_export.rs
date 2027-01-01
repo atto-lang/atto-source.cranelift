@@ -13,11 +13,11 @@ pub(super) struct Export {
 /// (atto-spec default-namespace-and-reexports-v1). The file itself cannot use it.
 #[derive(Clone)]
 pub(super) struct Reexport {
-    visibility: Visibility,
+    pub(super) visibility: Visibility,
     pub(super) kind: &'static str,
     /// The name in the other file, and the published one.
     name: String,
-    published: String,
+    pub(super) published: String,
     /// The unit that declares it and its name there, once that file is read.
     pub(super) target: Option<(usize, String)>,
 }
@@ -127,12 +127,17 @@ impl RawUnit {
     }
     /// Why `alias.name` finds no function of this file.
     pub(super) fn no_member(&self, alias: &str, name: &str) -> String {
-        if self.reexported(name, |kind| kind == "fnc").is_some() {
-            return error(format!(
-                "E_EXPORT: {alias} publishes {name} from another file, which cannot be used through the namespace yet; write `import fnc {name} from ...`"
-            ));
+        if self.reach.internal.contains(name) {
+            return error(format!("private imported function {alias}.{name}"));
+        }
+        if self.facade && !self.named.functions.contains_key(name) {
+            return error(format!("E_IMPORT: {alias} has no fnc {name}"));
         }
         error("unknown imported member or arity")
+    }
+    /// The modules published from other files, by their published name.
+    pub(super) fn module_lines(&self) -> impl Iterator<Item = &Reexport> {
+        self.reexports.iter().filter(|line| line.kind == "module")
     }
     fn reexported(&self, name: &str, kind: impl Fn(&str) -> bool) -> Option<&Reexport> {
         let mut lines = self.reexports.iter();

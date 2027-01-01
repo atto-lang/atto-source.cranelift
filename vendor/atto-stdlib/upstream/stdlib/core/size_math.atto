@@ -1,0 +1,37 @@
+// Freestanding checked size arithmetic; no allocation, I/O or host imports.
+// Callers supply an explicit nonnegative budget, so no signed overflow occurs.
+pub fnc size_add_fits(int a, int b, int limit) -> bool {
+  if a < 0 || b < 0 || limit < 0 do return false; fi
+  if a > limit do return false; fi
+  return b <= limit - a;
+}
+
+pub fnc size_mul_fits(int a, int b, int limit) -> bool {
+  if a < 0 || b < 0 || limit < 0 do return false; fi
+  if a == 0 || b == 0 do return true; fi
+  // Exact bounded doubling: no division by a variable divisor (several
+  // backends admit only literal divisors), no shifts and no unchecked
+  // product. Every addition fits the current budget.
+  let mut int remaining = a;
+  let mut int budget = limit;
+  while remaining > 0 do
+    if b > budget do return false; fi
+    let mut int count = 1;
+    let mut int chunk = b;
+    while count <= remaining - count do
+      if chunk > budget - chunk do return false; fi
+      set count <- count + count;
+      set chunk <- chunk + chunk;
+    done
+    set remaining <- remaining - count;
+    set budget <- budget - chunk;
+  done
+  return true;
+}
+
+pub fnc clamp_int(int value, int lower, int upper) -> int {
+  // Caller must supply lower <= upper; this function cannot allocate.
+  if value < lower do return lower; fi
+  if value > upper do return upper; fi
+  return value;
+}

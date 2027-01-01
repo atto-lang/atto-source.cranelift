@@ -1,0 +1,32 @@
+// Pure scalar pieces of the Zorde string predicate. No descriptor construction.
+// Numeric status matches the existing dynamic refined-string facade:
+// 0 success, 1 invalid schema, 2 unsupported policy, 3 byte budget,
+// 4 malformed UTF-8, 5 short, 6 long, 7 ASCII policy.
+// The existing Han policy 6 remains in its current adapter until migrated.
+// These functions return ordinary data, not a checked type or proof.
+pub fnc zorde_string_preflight(int minimum, int maximum, int policy, int byte_count, int byte_budget) -> int {
+  if minimum < 0 || maximum < minimum || policy < 0 || policy > 6 do return 1; fi
+  if policy >= 4 do return 2; fi
+  if byte_count < 0 || byte_budget < 0 || byte_count > byte_budget do return 3; fi
+  return 0;
+}
+
+pub fnc zorde_ascii_octet(int policy, int octet) -> bool {
+  if octet < 0 || octet > 255 do return false; fi
+  if policy == 0 do return true; fi
+  if policy == 1 do return (octet >= 65 && octet <= 90) || (octet >= 97 && octet <= 122); fi
+  if policy == 2 do return octet >= 65 && octet <= 90; fi
+  if policy == 3 do return octet >= 97 && octet <= 122; fi
+  return false;
+}
+
+// Internal composition helper: metrics must come from one complete stable scan.
+// Deliberately no claim that a caller-provided metric is authentic.
+pub fnc zorde_string_finish(int minimum, int maximum, int scalar_count, int final_utf8_state, bool ascii_ok) -> int {
+  if minimum < 0 || maximum < minimum do return 1; fi
+  if final_utf8_state != 0 || scalar_count < 0 do return 4; fi
+  if scalar_count < minimum do return 5; fi
+  if scalar_count > maximum do return 6; fi
+  if !ascii_ok do return 7; fi
+  return 0;
+}

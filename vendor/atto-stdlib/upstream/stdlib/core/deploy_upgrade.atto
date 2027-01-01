@@ -1,0 +1,153 @@
+// Hot-upgrade rules (core layer: pure, no clock, no allocation). They decide
+// whether a new actor image may replace a running one, and where the actor's
+// state comes from (atto-spec chapter 27, s3.3 and s3.4).
+// Normative vectors: contracts/v1/hot-deploy/upgrade-vectors-v1.txt and
+// upgrade-wait-vectors-v1.txt.
+//
+// The host reads the two image descriptors, matches fields by name and blocks
+// by header, and passes in what it found. IDs are only compared for equality,
+// so a 64-bit ID may be passed as the int with the same bits.
+//
+// Image a is the running one, image b the candidate.
+
+// A descriptor that can describe an actor: 1 to 4096 fields, a slot for each,
+// a CONTROL contract, and no flag except 1 (suspending Task profile).
+pub fnc upgrade_image_valid(int fields, int slots, int control, int flags) -> bool {
+  return fields >= 1 && slots >= fields && slots <= 4096
+      && control != 0 && (flags == 0 || flags == 1);
+}
+
+// Everyone who talks to the actor can keep doing so: same DATA protocol and
+// parent CONTROL contract, and neither image suspends.
+pub fnc upgrade_seam_compatible(int protocol_a, int control_a, int flags_a,
+                                int protocol_b, int control_b, int flags_b) -> bool {
+  return protocol_a == protocol_b && control_a == control_b
+      && flags_a == 0 && flags_b == 0;
+}
+
+// The new code can run on the old heap as it is. Unlike
+// deploy_code_abi_compatible, this also compares the slot capacity.
+pub fnc upgrade_keeps_heap(int schema_a, int fields_a, int slots_a,
+                           int schema_b, int fields_b, int slots_b) -> bool {
+  return schema_a == schema_b && fields_a == fields_b && slots_a == slots_b;
+}
+
+// One field of a derived migration, which is the one nobody had to write:
+//   0 CARRY       same name and type: keep the value
+//   1 INITIALIZE  new, starts from its constant initializer
+//   2 UNSOURCED   new, without a constant an upgrade may use
+//   3 REMOVED     gone or renamed: a rename is never guessed
+//   4 RETYPED     same name, other type
+// Ask about every old field and every new field. The change is derivable only
+// if each answer is 0 or 1.
+pub fnc upgrade_old_field(bool in_new, bool same_type) -> int {
+  if in_new == false do
+    return 3;
+  fi
+  return same_type ? 0 : 4;
+}
+
+// An initializer that on_start overwrites is not usable, because an upgrade
+// does not run on_start.
+pub fnc upgrade_new_field(bool in_old, bool has_constant) -> int {
+  if in_old do
+    return 0;
+  fi
+  return has_constant ? 1 : 2;
+}
+
+// Where the actor's state comes from:
+//   0 REFUSED     nothing was touched
+//   1 KEEP_HEAP   new code on the same heap
+//   2 UPGRADE     the candidate's `upgrade from` block
+//   3 DOWNGRADE   the running image's `downgrade to` block
+//   4 DERIVED     the rules above
+// A block applies only if its header names every field of the other image with
+// its type, in any order. A written block wins over the derived rules.
+fnc migration_source(bool upgrade_from, bool downgrade_to, bool derivable) -> int {
+  if upgrade_from do
+    return 2;
+  fi
+  if downgrade_to do
+    return 3;
+  fi
+  return derivable ? 4 : 0;
+}
+
+pub fnc upgrade_plan(bool seam, bool keeps_heap, bool upgrade_from,
+                     bool downgrade_to, bool derivable) -> int {
+  if seam == false do
+    return 0;
+  fi
+  if keeps_heap do
+    return 1;
+  fi
+  return migration_source(upgrade_from, downgrade_to, derivable);
+}
+
+// Can actors on the candidate go back? `back` is upgrade_plan from the
+// candidate to the running image. A derived way back does not count: the
+// author has to have written it.
+pub fnc upgrade_can_return(int back) -> bool {
+  return back >= 1 && back <= 3;
+}
+
+// Traffic change for a staged candidate. Without a way back it is all or
+// nothing, and never less than before; the refusal is 9 ROLLBACK_UNAVAILABLE.
+pub fnc upgrade_traffic_allowed(int current_bps, int next_bps, bool can_return) -> bool {
+  return current_bps >= 0 && current_bps <= 10000 && next_bps >= 0 && next_bps <= 10000
+      && (can_return || next_bps == 10000 || (next_bps == 0 && current_bps == 0));
+}
+
+// After a failed migration the actor still has its old heap and runs its old
+// code. It takes only code for that schema. The field count cannot tell them
+// apart, because a rename keeps it.
+pub fnc upgrade_after_failure(int kept_schema, int image_schema) -> bool {
+  return kept_schema == image_schema;
+}
+
+// An upgrade waits until the old code has finished (chapter 27, rules 10 to 12).
+//   old_mail  messages whose send returned Ok and that only the old code can
+//             read. The old code handles the mailbox in order up to the last one
+//   running   invocations still running or suspended on the old code
+//   elapsed   ticks since the upgrade began
+//   limit     ticks it may wait, for mail and invocations together
+//   cancel    the supervisor chose the cancel policy, not roll back
+// Results: 0 SWITCH  nothing left: the candidate takes the rest of the mailbox
+//          1 WAIT    handle the next message on the old code if old_mail > 0,
+//                    then ask again
+//          2 STAY    out of time under roll back, or bad input: keep the old
+//                    version and all of its mail
+//          3 CANCEL  out of time: cancel the invocations, discard the old mail
+//                    that is left, report how much, then ask again
+// Only CANCEL loses accepted mail, and only mail the candidate cannot read.
+pub fnc upgrade_wait(int old_mail, int running, int elapsed, int limit, bool cancel) -> int {
+  if old_mail < 0 || running < 0 || elapsed < 0 || limit < 0 do
+    return 2;
+  fi
+  if old_mail == 0 && running == 0 do
+    return 0;
+  fi
+  if elapsed < limit do
+    return 1;
+  fi
+  return cancel ? 3 : 2;
+}
+
+// The same for mail alone under roll back, where accepted mail is never lost.
+pub fnc upgrade_mail(int old_mail, int elapsed, int limit) -> int {
+  return upgrade_wait(old_mail, 0, elapsed, limit, false);
+}
+
+// A new message while the upgrade waits. Either version may end up with it, so
+// both must be able to read it. The sender learns the answer at once:
+//   0 ADMIT
+//   1 FULL    only the candidate can read it: the sender may try again
+//   2 CLOSED  the candidate cannot read it. Admitting such mail could make the
+//             wait endless
+pub fnc upgrade_send(bool old_reads, bool new_reads) -> int {
+  if new_reads == false do
+    return 2;
+  fi
+  return old_reads ? 0 : 1;
+}

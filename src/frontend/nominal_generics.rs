@@ -605,6 +605,8 @@ struct Expander {
     /// Imports of each unit, by local name.
     imports: Vec<HashMap<String, usize>>,
     named: Vec<namespace::Named>,
+    /// The units that are imported namespaces.
+    facades: HashSet<usize>,
     /// Copies of functions of other files, by the unit that calls each: the name
     /// used there, and the unit and name of the copy.
     called: Vec<(usize, String, (usize, String))>,
@@ -715,6 +717,9 @@ impl Expander {
         self.imports.push(unit.imports.clone());
         self.named.push(unit.named.clone());
         self.reach.push(unit.reach.clone());
+        if unit.facade {
+            self.facades.insert(index);
+        }
         let key = |name: &str| (index, name.to_owned());
         let (generic_interfaces, plain): (Vec<_>, Vec<_>) = std::mem::take(&mut unit.interfaces)
             .into_iter()
@@ -1009,6 +1014,26 @@ impl Expander {
         *owner = inference::open_callee(name, self.templates.sites.len() - 1);
         Ok(())
     }
+    /// The unit and name of `module.name`, as written in `unit`.
+    fn member(
+        &self,
+        unit: usize,
+        module: &str,
+        name: &str,
+        function: bool,
+    ) -> Option<(usize, String)> {
+        let owner = *self.imports[unit].get(module)?;
+        if !self.facades.contains(&owner) {
+            return Some((owner, name.to_owned()));
+        }
+        let named = &self.named[owner];
+        let names = if function {
+            &named.functions
+        } else {
+            &named.types
+        };
+        names.get(name).cloned()
+    }
     /// The unit and name of `name` or `import.name`, as written in `unit`.
     fn place(&self, unit: usize, path: &[String]) -> Option<(usize, String)> {
         match path {
@@ -1023,7 +1048,7 @@ impl Expander {
                         || self.enums.contains_key(&key)
                 }))
             }
-            [module, name] => Some((*self.imports[unit].get(module)?, name.clone())),
+            [module, name] => self.member(unit, module, name, false),
             path => placed_name(path).ok()?,
         }
     }
@@ -1170,6 +1195,7 @@ impl Expander {
                     self.functions.contains_key(&key) || self.plain.contains(&key)
                 }))
             }
+            [module, name] => self.member(unit, module, name, true),
             path => self.place(unit, path),
         };
         let function = place
@@ -1218,9 +1244,17 @@ impl Expander {
         )?;
         // `f<int>` of another file, under the name it has here.
         let local = format!("{name}{}", &copy[function.name.len()..]);
-        if owner != unit && path.len() == 1 {
+        let caller = match path.as_slice() {
+            [_] => Some(unit),
+            [module, _] => {
+                let holder = self.imports[unit].get(module).copied();
+                holder.filter(|holder| self.facades.contains(holder))
+            }
+            _ => None,
+        };
+        if let Some(caller) = caller.filter(|caller| *caller != owner) {
             let copy = (owner, copy.clone());
-            self.called.push((unit, local.clone(), copy));
+            self.called.push((caller, local.clone(), copy));
         }
         if self.is_new((owner, copy.clone(), Some(arity)))? {
             function.name.clone_from(&copy);
@@ -1269,7 +1303,12 @@ impl Expander {
             let named = self.named[unit].types.keys().map(|name| vec![name.clone()]);
             let modules = self.imports[unit].iter().flat_map(|(module, owner)| {
                 let names = self.enums.keys().filter(move |(unit, _)| unit == owner);
-                names.map(move |(_, name)| vec![module.clone(), name.clone()])
+                let names = names.map(|(_, name)| name);
+                let facade = self.facades.contains(owner).then(|| &self.named[*owner]);
+                let others = facade.into_iter().flat_map(|named| named.types.keys());
+                names
+                    .chain(others)
+                    .map(move |name| vec![module.clone(), name.clone()])
             });
             for path in own.chain(named).chain(modules).collect::<Vec<_>>() {
                 if let Some(key) = self.place(unit, &path)

@@ -1,0 +1,67 @@
+// alloc/option_with: Option helpers that work for any value type and take a function.
+// They are the bodies of option.map(f), option.and_then(f) and the other members listed in
+// contracts/virtual-members-v1. Each one takes the option, calls the function at most once,
+// and calls it only for the case it is named after.
+define pub module option_with as
+  pub fnc map<T, U>(rebind Option<T> subject, (fnc(T) => U) change): Option<U> {
+    match subject over
+      on Some(value) -> { return Some(change(value)); }
+      on None -> { return None; }
+    end
+  }
+  pub fnc and_then<T, U>(rebind Option<T> subject, (fnc(T) => Option<U>) next): Option<U> {
+    match subject over
+      on Some(value) -> { return next(value); }
+      on None -> { return None; }
+    end
+  }
+  pub fnc or_else<T>(rebind Option<T> subject, (fnc() => Option<T>) other): Option<T> {
+    match subject over
+      on Some(value) -> { return Some(value); }
+      on None -> { return other(); }
+    end
+  }
+  pub fnc unwrap_or<T>(rebind Option<T> subject, rebind T fallback): T {
+    match subject over
+      on Some(value) -> { return value; }
+      on None -> { return fallback; }
+    end
+  }
+  pub fnc unwrap_or_else<T>(rebind Option<T> subject, (fnc() => T) fallback): T {
+    match subject over
+      on Some(value) -> { return value; }
+      on None -> { return fallback(); }
+    end
+  }
+  pub fnc ok_or<T, E>(rebind Option<T> subject, rebind E error): Result<T, E> {
+    match subject over
+      on Some(value) -> { return Ok(value); }
+      on None -> { return Err(error); }
+    end
+  }
+  pub fnc ok_or_else<T, E>(rebind Option<T> subject, (fnc() => E) error): Result<T, E> {
+    match subject over
+      on Some(value) -> { return Ok(value); }
+      on None -> { return Err(error()); }
+    end
+  }
+  // flatten removes one level: Some(Some(x)) is Some(x), anything else is None.
+  pub fnc flatten<T>(rebind Option<Option<T>> subject): Option<T> {
+    match subject over
+      on Some(inner) -> { return inner; }
+      on None -> { return None; }
+    end
+  }
+  // transpose swaps the two layers: None is Ok(None), Some(Err(e)) is Err(e).
+  pub fnc transpose<T, E>(rebind Option<Result<T, E>> subject): Result<Option<T>, E> {
+    match subject over
+      on Some(inner) -> {
+        match inner over
+          on Ok(value) -> { return Ok(Some(value)); }
+          on Err(error) -> { return Err(error); }
+        end
+      }
+      on None -> { return Ok(None); }
+    end
+  }
+end
