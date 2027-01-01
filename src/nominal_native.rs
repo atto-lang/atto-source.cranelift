@@ -49,6 +49,8 @@ mod mail;
 mod mail_schema;
 #[path = "nominal_module.rs"]
 mod object;
+#[path = "nominal_resume_check.rs"]
+mod resume_check;
 use actor_v2::{AccessIds, ChannelProbeImports, LayoutData, PipeImports, V2Imports};
 use mail::MailImports;
 use object::ObjectModule;
