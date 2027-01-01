@@ -646,6 +646,89 @@ impl Checker<'_> {
             },
         ))
     }
+    /// `sum.expect(message)`: the success value, or a panic. A panic has no
+    /// text of its own yet, so the message goes to stderr first, followed by
+    /// `: ` and the error of a Result if that has a text form.
+    pub(super) fn expect_success(
+        &mut self,
+        scope: &mut Scope,
+        sum: TypedValue,
+        message: &Expr,
+    ) -> Result<TypedValue, String> {
+        let schema = Declarations::sum_schema(sum.ty).expect("sum schema");
+        let local = self.bind(
+            &mut Scope::new(),
+            format!("$expect{}", self.locals),
+            sum.ty,
+            sum.access,
+            BindingFlavor::Read,
+            sum.root,
+        )?;
+        let message = self.expression(scope, message)?.expect(Ty::Text, false)?;
+        let text = self.bind(
+            &mut Scope::new(),
+            format!("$expect{}", self.locals),
+            Ty::Text,
+            Access::Copy,
+            BindingFlavor::Read,
+            None,
+        )?;
+        self.uses_stdout = true;
+        self.uses_text = true;
+        let mut line = Value::Local(text);
+        if matches!(sum.ty, Ty::Result(_)) {
+            let failure = Value::SumUnwrap(schema, 0, Box::new(Value::Local(local)));
+            let ty = self.declarations.sum_payload(sum.ty, false)?;
+            self.uses_double_text |= ty == Ty::Double;
+            let reason = match ty {
+                Ty::Text => Some(failure),
+                Ty::Int | Ty::Double | Ty::Bool => Some(Value::ToText(ty, Box::new(failure))),
+                _ => {
+                    let schema = match ty {
+                        Ty::Error => Some(ERROR_SCHEMA),
+                        Ty::ErrorClass(class) if self.declarations.extends_error(class) => {
+                            Some(ERROR_SCHEMA)
+                        }
+                        Ty::IoError => Some(IO_ERROR_SCHEMA),
+                        Ty::DbError => Some(DB_ERROR_SCHEMA),
+                        Ty::SendError => Some(SEND_ERROR_SCHEMA),
+                        _ => None,
+                    };
+                    schema.map(|schema| Value::Field((schema - 1) as usize, 1, Box::new(failure)))
+                }
+            };
+            if let Some(reason) = reason {
+                let join = |a, b| Value::Binary(Binary::Concat, Box::new(a), Box::new(b));
+                line = join(join(line, Value::Text(": ".into())), reason);
+            }
+        }
+        let failed = Value::Product(ERROR_SCHEMA, vec![Value::Int(0), Value::Local(text)]);
+        let code = vec![
+            Instruction::Let(local, sum.value),
+            Instruction::Let(text, message),
+            Instruction::If(
+                Value::SumTest(schema, 0, Box::new(Value::Local(local))),
+                vec![
+                    Instruction::Eval(Value::Print(Ty::Text, true, true, Box::new(line))),
+                    Instruction::Panic(failed),
+                ],
+                vec![],
+            ),
+        ];
+        let payload = self.declarations.sum_payload(sum.ty, true)?;
+        let value = Value::SumUnwrap(schema, 1, Box::new(Value::Local(local)));
+        let value = Value::Block(code, Box::new(value));
+        Ok(if !payload.owner() {
+            TypedValue::plain(payload, value)
+        } else if sum.access == Access::Own {
+            TypedValue::owned(payload, value)
+        } else {
+            let mut result = TypedValue::borrowed(payload, value);
+            result.root = sum.root;
+            result.place = sum.place;
+            result
+        })
+    }
     /// Moves each `value?` that the statement always evaluates into its own
     /// step before the statement.
     pub(super) fn early_statement(

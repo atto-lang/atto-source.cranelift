@@ -1,4 +1,4 @@
-// E_BORROW
+// 2
 define class Box as
   pub let int value;
   constructor(int value) { self.value = value; }

@@ -4,7 +4,7 @@
 //! publication. A rejected function can contribute its checked counterexample
 //! prefix, but unsupported operations must produce an unavailable report.
 use super::{Access, Binding, BorrowReport, Scope, Ty};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 
 #[derive(Clone)]
@@ -16,7 +16,8 @@ enum Op {
     EndBorrow(u32),
     Move(u32, u32),
     Drop(u32),
-    Park(Vec<u32>, bool),
+    /// Loans that are still open here, although no read below shows why.
+    Hold(Vec<u32>),
     Suspend,
     Return,
 }
@@ -50,6 +51,9 @@ pub(super) struct Audit {
     task_results: HashMap<usize, u32>,
     pending_moves: Vec<(usize, u32)>,
     call_loans: Vec<(u32, u32, bool)>,
+    /// Loans of names. Each ends after its last use, which `end_loans` finds.
+    named_loans: HashSet<u32>,
+    stopped: bool,
     pub(super) next_bind_from: Option<usize>,
     loops: Vec<LoopEdge>,
     handlers: Vec<Handler>,
@@ -70,6 +74,8 @@ impl Audit {
             task_results: HashMap::new(),
             pending_moves: Vec::new(),
             call_loans: Vec::new(),
+            named_loans: HashSet::new(),
+            stopped: false,
             next_bind_from: None,
             loops: Vec::new(),
             handlers: Vec::new(),
@@ -147,6 +153,24 @@ impl Audit {
             };
             let loan = self.borrow(owner, access == Access::Write);
             self.aliases.insert(index, (owner, loan));
+            self.named_loans.insert(loan);
+        }
+    }
+    fn open_loans(&self, scope: &Scope) -> Vec<u32> {
+        let mut loans = scope
+            .values()
+            .filter(|binding| !binding.loan_expired && !binding.loan_ended)
+            .filter_map(|binding| self.aliases.get(&binding.index).map(|alias| alias.1))
+            .collect::<Vec<_>>();
+        loans.sort_unstable();
+        loans
+    }
+    /// The checker stops in this scope. A later statement, which the graph will
+    /// not show, needs the loans that are open.
+    pub(super) fn stopped(&mut self, scope: &Scope) {
+        if !std::mem::replace(&mut self.stopped, true) {
+            let open = self.open_loans(scope);
+            self.push(Op::Hold(open));
         }
     }
     pub(super) fn read(&mut self, binding: &Binding) {
@@ -232,16 +256,13 @@ impl Audit {
         }
     }
     pub(super) fn park(&mut self, scope: &Scope, forced: bool) {
-        let active = scope
-            .values()
-            .filter_map(|binding| {
-                if binding.loan_expired {
-                    return None;
-                }
-                self.aliases.get(&binding.index).map(|alias| alias.1)
-            })
-            .collect::<Vec<_>>();
-        self.push(Op::Park(active, forced));
+        if forced {
+            let open = self.open_loans(scope);
+            self.push(Op::Suspend);
+            self.push(Op::Hold(open));
+        } else {
+            self.push(Op::Suspend);
+        }
     }
     fn cleanup(&mut self, scope: &Scope, retained: &Scope, drop: bool) {
         let mut locals = scope
@@ -254,11 +275,11 @@ impl Audit {
             .collect::<Vec<_>>();
         locals.sort_by_key(|binding| std::cmp::Reverse(binding.index));
         for binding in locals {
-            if let Some(&(_, loan)) = self.aliases.get(&binding.index) {
-                if !binding.loan_expired {
-                    self.push(Op::EndBorrow(loan));
-                }
-            } else if drop && binding.ty.owner() && binding.access == Access::Own {
+            if !self.aliases.contains_key(&binding.index)
+                && drop
+                && binding.ty.owner()
+                && binding.access == Access::Own
+            {
                 if let Some(&result) = self.task_results.get(&binding.index) {
                     self.push(Op::Drop(result));
                 }
@@ -412,35 +433,35 @@ impl Audit {
         self.enter(handler.block);
         normal
     }
-    fn live_after(&self, block: usize, at: usize, loan: u32) -> bool {
-        let mut stack = vec![(block, at)];
-        let mut seen = HashSet::new();
-        while let Some((id, start)) = stack.pop() {
-            if !seen.insert((id, start)) || !self.blocks[id].visited {
-                continue;
-            }
-            let mut killed = false;
-            for node in self.blocks[id].nodes.iter().skip(start) {
-                match node.op {
-                    Op::ReadThrough(_, other) if other == loan => return true,
-                    Op::EndBorrow(other) | Op::Borrow(_, other, _) if other == loan => {
-                        killed = true;
-                        break;
-                    }
-                    _ => {}
-                }
-            }
-            if !killed {
-                stack.extend(
-                    self.blocks[id]
-                        .successors
-                        .iter()
-                        .map(|successor| (*successor, 0)),
-                );
-            }
+    /// The named loans that are needed at the start of `nodes`, given those
+    /// needed at their end.
+    fn needed_before(&self, nodes: &[Node], mut needed: BTreeSet<u32>) -> BTreeSet<u32> {
+        for node in nodes.iter().rev() {
+            self.step_back(&node.op, &mut needed);
         }
-        false
+        needed
     }
+    fn step_back(&self, op: &Op, needed: &mut BTreeSet<u32>) {
+        match op {
+            Op::Borrow(_, loan, _) => {
+                needed.remove(loan);
+            }
+            op => needed.extend(self.named_uses(op)),
+        }
+    }
+    fn named_uses<'a>(&'a self, op: &'a Op) -> impl Iterator<Item = u32> + 'a {
+        let used = match op {
+            Op::ReadThrough(_, loan) => std::slice::from_ref(loan),
+            Op::Hold(loans) => loans,
+            _ => &[],
+        };
+        used.iter()
+            .copied()
+            .filter(|loan| self.named_loans.contains(loan))
+    }
+    /// The reachable blocks, with an end for every named loan right after its
+    /// last use. Where only one of two branches still needs a loan, the edge to
+    /// the other gets a block of its own that ends it.
     fn lower(&self) -> Vec<(usize, Vec<Node>, Vec<usize>)> {
         let mut reachable = HashSet::new();
         let mut stack = vec![0usize];
@@ -449,42 +470,59 @@ impl Audit {
                 stack.extend(self.blocks[id].successors.iter().copied());
             }
         }
-        let mut result = Vec::new();
+        let mut needed = vec![BTreeSet::new(); self.blocks.len()];
+        loop {
+            let mut changed = false;
+            for (id, block) in self.blocks.iter().enumerate().rev() {
+                if !reachable.contains(&id) {
+                    continue;
+                }
+                let end = Self::needed_after(block, &needed);
+                let start = self.needed_before(&block.nodes, end);
+                if start != needed[id] {
+                    needed[id] = start;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        let (mut result, mut edges) = (Vec::new(), Vec::new());
         for (id, block) in self.blocks.iter().enumerate() {
             if !reachable.contains(&id) {
                 continue;
             }
+            let end = Self::needed_after(block, &needed);
+            let mut open = end.clone();
             let mut nodes = Vec::new();
-            for (at, node) in block.nodes.iter().enumerate() {
-                match &node.op {
-                    Op::Park(loans, forced) => {
-                        let mut loans = loans.clone();
-                        loans.sort_unstable();
-                        for loan in loans {
-                            if !forced && !self.live_after(id, at + 1, loan) {
-                                nodes.push(Node {
-                                    source: node.source,
-                                    op: Op::EndBorrow(loan),
-                                });
-                            }
-                        }
-                        nodes.push(Node {
-                            source: node.source,
-                            op: Op::Suspend,
-                        });
+            for node in block.nodes.iter().rev() {
+                let last_uses = match &node.op {
+                    // Nothing uses it at all.
+                    Op::Borrow(_, loan, _)
+                        if self.named_loans.contains(loan) && !open.contains(loan) =>
+                    {
+                        vec![*loan]
                     }
-                    _ => nodes.push(node.clone()),
+                    op => self
+                        .named_uses(op)
+                        .filter(|loan| !open.contains(loan))
+                        .collect(),
+                };
+                nodes.extend(last_uses.into_iter().map(|loan| Node {
+                    source: node.source,
+                    op: Op::EndBorrow(loan),
+                }));
+                self.step_back(&node.op, &mut open);
+                if !matches!(node.op, Op::Hold(_)) {
+                    nodes.push(node.clone());
                 }
             }
-            let successors: Vec<_> = block
-                .successors
-                .iter()
-                .copied()
-                .filter(|id| reachable.contains(id))
-                .collect();
+            nodes.reverse();
             // Complete the known rejected execution prefix, not an invented
             // source path. The failing typed operation precedes this marker.
-            if successors.is_empty()
+            // An edge to a handler that was not checked ends here too.
+            if !block.successors.iter().any(|next| reachable.contains(next))
                 && !nodes
                     .last()
                     .is_some_and(|node| matches!(node.op, Op::Return))
@@ -494,9 +532,33 @@ impl Audit {
                     op: Op::Return,
                 });
             }
+            let mut successors = Vec::new();
+            for &next in block.successors.iter().filter(|id| reachable.contains(id)) {
+                let ended = end.difference(&needed[next]).copied().collect::<Vec<_>>();
+                if ended.is_empty() {
+                    successors.push(next);
+                    continue;
+                }
+                let edge = self.blocks.len() + edges.len();
+                let source = nodes.last().map_or(self.node, |node| node.source);
+                let ends = ended.into_iter().map(|loan| Node {
+                    source,
+                    op: Op::EndBorrow(loan),
+                });
+                edges.push((edge, ends.collect(), vec![next]));
+                successors.push(edge);
+            }
             result.push((id, nodes, successors));
         }
+        result.extend(edges);
         result
+    }
+    fn needed_after(block: &Block, needed: &[BTreeSet<u32>]) -> BTreeSet<u32> {
+        block
+            .successors
+            .iter()
+            .flat_map(|next| needed[*next].iter().copied())
+            .collect()
     }
     pub(super) fn report(
         self,
@@ -514,10 +576,12 @@ impl Audit {
         let message = result.as_ref().err().map(String::as_str).unwrap_or("");
         let code = if message.contains("E_BORROW_ACROSS_SUSPENSION") {
             "E_LOAN_SUSPEND"
-        } else if message.contains("use after move") || message.contains("loop-carried owner move")
+        } else if message.contains("E_MOVED:")
+            || message.contains("use after move")
+            || message.contains("loop-carried owner move")
         {
             "E_MOVED"
-        } else if message.contains("take requires an owner")
+        } else if message.contains("E_BORROW:")
             || message.contains("conflicting")
             || message.contains("E_BORROW_SUSP_CALL_REQUIRES_IMMEDIATE_AWAIT")
         {
@@ -581,6 +645,16 @@ impl Audit {
         output
     }
 }
+/// The record of a source that failed before any function was checked.
+pub(super) fn not_analysed(identity: &BorrowReport<'_>, message: &str) -> String {
+    format!(
+        "{{\"schema\":\"atto-borrow-backend-report-v1\",\"backend\":{},\"compilerGitSha\":{},\"sourcePath\":{},\"function\":\"<module>\",\"local\":{{\"verdict\":\"reject\",\"code\":\"E_SYNTAX\",\"message\":{}}},\"mirUnavailable\":\"rejected before ownership analysis\"}}",
+        quoted(identity.backend),
+        quoted(identity.compiler_git_sha),
+        quoted(identity.source_path),
+        quoted(message)
+    )
+}
 impl Op {
     fn wire(&self) -> (&'static str, String) {
         let (effect, op) = match self {
@@ -617,7 +691,7 @@ impl Op {
             ),
             Self::Suspend => ("Suspension", "{\"op\":\"Suspend\"}".to_owned()),
             Self::Return => ("Control", "{\"op\":\"Return\"}".to_owned()),
-            Self::Park(..) => unreachable!("lowered park"),
+            Self::Hold(_) => unreachable!("lowered hold"),
         };
         (effect, op)
     }

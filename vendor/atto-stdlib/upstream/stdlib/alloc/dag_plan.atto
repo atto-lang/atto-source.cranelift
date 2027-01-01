@@ -1,0 +1,44 @@
+import module dag from "atto.core/dag";
+
+// Order of work for a graph from core.dag.
+define module dag_plan as
+  // A new version of the graph in which one slot reads other inputs.
+  pub fnc replace_inputs(Array<int> rows, int slot, int inputs): Result<Array<int>, String> {
+    if !dag.valid(rows) do return Err("dag: invalid graph"); fi
+    if slot < 0 || slot >= rows.size do return Err("dag: no such slot"); fi
+    if !dag.valid_mask(rows.size, inputs) do return Err("dag: invalid inputs"); fi
+    let mut Array<int> next = new Array<int>();
+    for (let int i = 0; i < rows.size; set i <- i + 1) do
+      next.add(i == slot ? inputs : rows.get(i));
+    done
+    return Ok(take! next);
+  }
+
+  // Groups of slots to compute again, in order. The slots of one group do not read
+  // each other, so they may run at the same time. Slots that did not change, and
+  // read nothing that did, are left out. The whole graph is checked for cycles,
+  // also when nothing changed. For a first run, pass every slot as changed.
+  pub fnc waves(Array<int> rows, int changed): Result<Array<int>, String> {
+    let int dirty = 0;
+    match dag.affected(rows, changed) over
+      on Some(slots) -> { set dirty <- slots; }
+      on None -> { return Err("dag: invalid graph or changes"); }
+    end
+    val int all = (1 <<< rows.size) - 1;
+    let int finished = 0;
+    let mut Array<int> plan = new Array<int>();
+    while finished != all do
+      let int ready = 0;
+      for (let int i = 0; i < rows.size; set i <- i + 1) do
+        val int inputs = rows.get(i);
+        if (finished & (1 <<< i)) == 0 && (finished & inputs) == inputs do
+          set ready <- ready | (1 <<< i);
+        fi
+      done
+      if ready == 0 do return Err("dag: dependency cycle"); fi
+      if (ready & dirty) != 0 do plan.add(ready & dirty); fi
+      set finished <- finished | ready;
+    done
+    return Ok(take! plan);
+  }
+end

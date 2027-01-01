@@ -1,0 +1,4 @@
+// says: 5
+fnc f(): Option<int> { return Some(4); }
+fnc get(): int { return f().expect("four"); }
+pub susp fnc main(): int { stdio.println(to_string(get() + 1)); return get() * 10 + 2; }

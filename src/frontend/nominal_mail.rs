@@ -1030,7 +1030,7 @@ impl Checker<'_> {
         let mut chain = vec![Instruction::Panic(Value::Text("invalid match tag".into()))];
         let mut all_return = true;
         let mut continuing: Option<Scope> = None;
-        let mut moved = scope.clone();
+        let mut ends = Vec::new();
         for (condition, bindings, body) in arms.into_iter().rev() {
             let mut arm_scope = scope.clone();
             let mut selected = Vec::new();
@@ -1059,7 +1059,7 @@ impl Checker<'_> {
                 selected.push(Instruction::Let(index, value));
             }
             let taken = self.state_taken.clone();
-            let (body, returned) = self.statements(&mut arm_scope, body)?;
+            let (body, returned) = self.arm(&mut arm_scope, body)?;
             if !returned && self.state_taken != taken {
                 return Err(error(
                     "critical state take must agree on every continuing branch",
@@ -1073,12 +1073,12 @@ impl Checker<'_> {
                 if let Some(previous) = &continuing {
                     self.check_request_join(scope, previous, &arm_scope)?;
                 }
-                Self::merge_moves(&mut moved, &arm_scope);
+                ends.push(arm_scope.clone());
                 continuing = Some(arm_scope);
             }
             chain = vec![Instruction::If(condition, selected, chain)];
         }
-        Self::merge_moves(scope, &moved);
+        Self::join_arms(scope, ends.into_iter());
         code.extend(chain);
         Ok((code, all_return))
     }

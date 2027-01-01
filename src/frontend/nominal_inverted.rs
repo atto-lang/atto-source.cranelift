@@ -828,13 +828,13 @@ impl Checker<'_> {
         )?;
         self.bind_row_index(class, bound)?;
         self.enter_loop_edges();
-        let (body, terminates) = self.statements(&mut loop_scope, body)?;
+        let (body, terminates) = self.arm(&mut loop_scope, body)?;
         let edges = self.leave_loop_edges(terminates)?;
         if !terminates {
-            Self::check_loop_backedge(scope, &loop_scope)?;
+            self.check_loop_backedge(scope, &loop_scope)?;
         }
         if let Some(continuing) = &edges.continues {
-            Self::check_loop_backedge(scope, continuing)?;
+            self.check_loop_backedge(scope, continuing)?;
         }
         if let Some(breaking) = &edges.breaks {
             Self::merge_moves(scope, breaking);

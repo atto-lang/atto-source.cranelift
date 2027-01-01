@@ -193,7 +193,7 @@ impl Checker<'_> {
                 ));
             }
             let taken = self.state_taken.clone();
-            let (body, returned) = self.statements(&mut arm_scope, body)?;
+            let (body, returned) = self.arm(&mut arm_scope, body)?;
             if !returned && self.state_taken != taken {
                 return Err(error(
                     "critical state take must agree on every continuing branch",

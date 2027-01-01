@@ -325,7 +325,7 @@ impl Declarations {
         }
         class
     }
-    fn extends_error(&self, class: usize) -> bool {
+    pub(super) fn extends_error(&self, class: usize) -> bool {
         self.errors[self.error_root(class)].parent == Parent::Error
     }
     fn error_can(&self, class: usize, capability: Capability) -> bool {

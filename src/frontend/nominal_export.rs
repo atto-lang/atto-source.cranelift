@@ -356,12 +356,15 @@ impl RawUnit {
         let errors = errors.map(errors::RawError::public_mut);
         let aliases = self.aliases.iter_mut().filter(|item| item.0 == name);
         let aliases = aliases.map(|item| &mut item.2);
+        let consts = self.consts.iter_mut().filter(|item| item.name == name);
+        let consts = consts.map(|item| &mut item.public);
         classes
             .chain(interfaces)
             .chain(actors)
             .chain(enums)
             .chain(errors)
             .chain(aliases)
+            .chain(consts)
             .collect()
     }
 }
@@ -392,7 +395,8 @@ impl ModuleGraph {
                 .named
                 .types
                 .values()
-                .chain(unit.named.functions.values());
+                .chain(unit.named.functions.values())
+                .chain(unit.named.consts.values());
             pending.extend(named.map(|(unit, _)| *unit));
             // A module sees the other declarations of its file.
             pending.extend(file_of.get(&at));

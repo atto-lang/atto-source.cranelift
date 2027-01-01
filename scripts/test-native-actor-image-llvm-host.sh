@@ -81,7 +81,7 @@ compile "$llvm/tests/atto_actor_hot_deploy_v1_test.c" "$work/deploy-host.o" & pi
 compile "$llvm/tests/atto_actor_migration_v1_test.c" "$work/migrate-host.o" & pids+=("$!")
 settle "${pids[@]}"
 
-# Same source, same exported identity: compare descriptor, fields and migrations.
+# Same source, same exported identity: compare descriptor, fields, traits and migrations.
 cat >"$work/words.c" <<'C'
 #include <dlfcn.h>
 #include <inttypes.h>
@@ -98,10 +98,12 @@ int main(int argc, char** argv) {
     void* image = argc == 2 ? dlopen(argv[1], RTLD_LAZY | RTLD_LOCAL) : NULL;
     const uint64_t* abi = image ? dlsym(image, "atto_actor_Counter_abi_v1") : NULL;
     const uint64_t* fields = image ? dlsym(image, "atto_actor_Counter_fields_v1") : NULL;
-    if (!abi || !fields) { fprintf(stderr, "%s\n", dlerror()); return 1; }
+    const uint64_t* traits = image ? dlsym(image, "atto_actor_Counter_traits_v1") : NULL;
+    if (!abi || !fields || !traits) { fprintf(stderr, "%s\n", dlerror()); return 1; }
     const struct blocks* m = dlsym(image, "atto_actor_Counter_migrations_v1");
     for (int i = 0; i < 8; ++i) printf("abi %d %" PRIx64 "\n", i, abi[i]);
     for (uint64_t i = 0; i <= fields[0] * 5; ++i) printf("field %" PRIu64 " %" PRIx64 "\n", i, fields[i]);
+    for (uint64_t i = 0; i < traits[0] / 8; ++i) printf("trait %" PRIu64 " %" PRIx64 "\n", i, traits[i]);
     for (uint64_t b = 0; m && b < m->count; ++b) {
         printf("block %" PRIu64 " reverse %" PRIu64 "\n", b, m->entries[b].reverse);
         for (uint64_t i = 0; i < m->entries[b].count * 2; ++i) printf("  %" PRIx64 "\n", m->entries[b].fields[i]);

@@ -1,0 +1,4 @@
+// exit: 1
+// says: status: 404
+fnc status(): Result<String, int> { return Err(404); }
+pub susp fnc main(): int { stdio.println(status().expect("status")); return 0; }

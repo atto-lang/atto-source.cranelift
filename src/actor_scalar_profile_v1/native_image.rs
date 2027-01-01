@@ -10,6 +10,7 @@
 //! | --- | --- |
 //! | `atto_actor_<T>_abi_v1` | 8 words: magic, version, fields, schema, DATA protocol, flags, CONTROL contract, slots |
 //! | `atto_actor_<T>_fields_v1` | field count, then name id, type, mutability, has-constant, constant per field |
+//! | `atto_actor_<T>_traits_v1` | its size in bytes, then 1 if the source has `self.send`, else 0. A host may ignore it |
 //! | `atto_actor_<T>_migrations_v1` | only with `upgrade from` / `downgrade to` blocks: a count, and one entry per block |
 //! | `oreslang_actor_<T>_init` | runs once per incarnation, before the first message |
 //! | `oreslang_actor_<T>_on_message` | runs one message and returns the sent value, or 0 |
@@ -74,6 +75,11 @@ pub fn emit_native_image(source: &str) -> Result<Vec<u8>, String> {
         &mut module,
         &format!("atto_actor_{name}_fields_v1"),
         &field_table(&decl),
+    )?;
+    export_words(
+        &mut module,
+        &format!("atto_actor_{name}_traits_v1"),
+        &[16, u64::from(decl.send.is_some())],
     )?;
 
     let params: Vec<String> = decl.fields.iter().map(|f| f.name.clone()).collect();

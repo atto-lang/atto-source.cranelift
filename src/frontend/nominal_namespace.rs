@@ -10,12 +10,15 @@ use super::*;
 pub(super) struct Named {
     pub(super) types: HashMap<String, (usize, String)>,
     pub(super) functions: HashMap<String, (usize, String)>,
+    pub(super) consts: HashMap<String, (usize, String)>,
     /// Every file that the imports name.
     pub(super) files: Vec<usize>,
 }
 impl Named {
     fn contains(&self, name: &str) -> bool {
-        self.types.contains_key(name) || self.functions.contains_key(name)
+        self.types.contains_key(name)
+            || self.functions.contains_key(name)
+            || self.consts.contains_key(name)
     }
 }
 
@@ -53,6 +56,11 @@ pub(super) fn import_one(
         target = line.target.clone().unwrap_or(target);
         forwarded = true;
     }
+    if found.is_empty() && keyword == "const" && other.functions.iter().any(|f| f.name == *name) {
+        found.push(("fnc", Visibility::Private));
+    } else if found.is_empty() && other.consts.iter().any(|item| item.name == *name) {
+        found.push(("const", Visibility::Private));
+    }
     match found.first() {
         Some((actual, _)) if *actual != keyword => {
             return Err(error(format!(
@@ -61,8 +69,13 @@ pub(super) fn import_one(
         }
         Some(_) => {}
         None => {
+            let code = if keyword == "const" {
+                "E_UNBOUND"
+            } else {
+                "E_IMPORT"
+            };
             return Err(error(format!(
-                "E_IMPORT: the file declares no {keyword} {name}"
+                "{code}: the file declares no {keyword} {name}"
             )));
         }
     }
@@ -72,7 +85,12 @@ pub(super) fn import_one(
             .iter()
             .any(|(_, public)| other.reach.opens(*public, &from))
     {
-        return Err(error(format!("private {keyword} {name}")));
+        let code = if keyword == "const" {
+            "E_PRIVATE: "
+        } else {
+            ""
+        };
+        return Err(error(format!("{code}private {keyword} {name}")));
     }
     let declared = user.type_keyword(local).is_some()
         || user
@@ -84,8 +102,13 @@ pub(super) fn import_one(
             "E_DUPLICATE_NAME: the file cannot import {local}, which it already declares or which is reserved"
         )));
     }
+    let constant = keyword == "const" || user.named.consts.contains_key(local);
+    if constant && user.named.contains(local) {
+        return Err(error(format!("E_DUPLICATE: const {local}")));
+    }
     let names = match import.kind {
         LinkedImportKind::Function => &mut user.named.functions,
+        LinkedImportKind::Type("const") => &mut user.named.consts,
         _ => &mut user.named.types,
     };
     match names.insert(local.clone(), target) {
@@ -112,7 +135,12 @@ impl RawUnit {
         let errors = self.errors.iter().map(errors::RawError::name);
         let aliases = self.aliases.iter().map(|(name, _, _)| name.as_str());
         let types = classes.chain(interfaces).chain(actors);
-        let types = types.chain(enums).chain(errors).chain(aliases);
+        let consts = self.consts.iter().map(|item| item.name.as_str());
+        let types = types
+            .chain(enums)
+            .chain(errors)
+            .chain(aliases)
+            .chain(consts);
         names.extend(types.filter_map(|name| Some((false, name, self.type_keyword(name)?.1))));
         names
     }
@@ -124,6 +152,7 @@ impl RawUnit {
         let mut enums = self.enums.iter().map(enums::RawEnum::export);
         let failure = self.errors.iter().find(|class| class.name() == name);
         let alias = self.aliases.iter().find(|(alias, _, _)| alias == name);
+        let constant = self.consts.iter().find(|item| item.name == name);
         class
             .map(|class| {
                 (
@@ -140,6 +169,7 @@ impl RawUnit {
                     .map(|(_, public)| ("enum", public))
             })
             .or_else(|| alias.map(|(_, _, public)| ("type", *public)))
+            .or_else(|| constant.map(|item| ("const", item.public)))
     }
     /// Whether this is the module `name`.
     pub(super) fn is_module(&self, name: &str) -> bool {
@@ -287,6 +317,7 @@ pub(crate) fn shared_names(source: &str) -> Result<Vec<String>, String> {
     names.extend(unit.errors.iter().map(|class| class.name().to_owned()));
     names.extend(unit.enums.iter().map(|item| item.export().0.to_owned()));
     names.extend(unit.aliases.into_iter().map(|(name, _, _)| name));
+    names.extend(unit.consts.into_iter().map(|item| item.name));
     names.retain(|name| name != "main" && !unit.reach.internal.contains(name));
     Ok(names)
 }
@@ -338,6 +369,7 @@ impl LinkedUnit {
 enum Member {
     Function,
     Type,
+    Const,
     Module,
 }
 
@@ -379,10 +411,10 @@ impl ModuleGraph {
         for file in files {
             let unit = &self.units[*file];
             for (function, name, public) in unit.declared() {
-                let kind = if function {
-                    Member::Function
-                } else {
-                    Member::Type
+                let kind = match unit.type_keyword(name) {
+                    _ if function => Member::Function,
+                    Some(("const", _)) => Member::Const,
+                    _ => Member::Type,
                 };
                 let open = unit.reach.admits(name, public, &reach);
                 found.push((kind, name.to_owned(), (*file, name.to_owned()), open));
@@ -403,6 +435,7 @@ impl ModuleGraph {
                 let kind = match line.kind {
                     "fnc" => Member::Function,
                     "module" => Member::Module,
+                    "const" => Member::Const,
                     _ => Member::Type,
                 };
                 let open = unit.reach.opens(line.visibility, &reach);
@@ -424,6 +457,7 @@ impl ModuleGraph {
             let names = match kind {
                 Member::Function => &mut facade.named.functions,
                 Member::Type => &mut facade.named.types,
+                Member::Const => &mut facade.named.consts,
                 Member::Module => &mut modules,
             };
             let first = names.entry(name.clone()).or_insert_with(|| target.clone());

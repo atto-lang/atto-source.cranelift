@@ -1,4 +1,4 @@
-// E_BORROW: a must own its value, or borrow the same one
+// E_BORROW: take requires an owner without any active loans
 define class Box as
   pub let int value;
   constructor(int value) { self.value = value; }

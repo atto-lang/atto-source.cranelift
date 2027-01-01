@@ -113,7 +113,8 @@ fn type_import(line: &str) -> Result<Option<(LinkedImportKind, &str)>, String> {
         "actor" | "actors" => "actor",
         "enum" | "enums" => "enum",
         "type" | "types" => "type",
-        "trait" | "traits" | "impl" | "impls" | "const" | "consts" => {
+        "const" | "consts" => "const",
+        "trait" | "traits" | "impl" | "impls" => {
             return Err(format!(
                 "E_LINK_UNSUPPORTED_IMPORT_KIND: `import {word}` is not supported yet"
             ));
@@ -1216,6 +1217,9 @@ fn declares(source: &str, kind: LinkedImportKind, name: &str) -> Result<bool, St
         }
     };
     let words = words(source)?;
+    if keyword == "const" {
+        return Ok(constants(&words).any(|constant| constant == name));
+    }
     Ok(words.windows(2).any(|pair| *pair == [keyword, name]))
 }
 
@@ -1581,24 +1585,32 @@ fn scope_name(package: &PackageRoot, namespace: &str) -> String {
     format!("{}:{namespace}", package.directory.display())
 }
 
+/// The words that could be names of constants, as in `const int limit` and
+/// `const limit: int`.
+fn constants<'w>(words: &'w [&'w str]) -> impl Iterator<Item = &'w str> {
+    let found = (0..words.len()).filter(|at| words[*at] == "const");
+    found.flat_map(|at| words[at + 1..].iter().take(2).copied())
+}
+
 /// Whether `source` seems to declare one of the `used` names. Members count
 /// too; the parser has the last word.
 fn mentions_declaration(source: &str, used: &HashSet<String>) -> bool {
     words(source).is_ok_and(|words| {
-        words.windows(2).any(|pair| {
-            matches!(
-                pair[0],
-                "fnc"
-                    | "routine"
-                    | "class"
-                    | "struct"
-                    | "interface"
-                    | "enum"
-                    | "actor"
-                    | "type"
-                    | "module"
-            ) && used.contains(pair[1].split('.').next().unwrap_or(pair[1]))
-        })
+        constants(&words).any(|name| used.contains(name))
+            || words.windows(2).any(|pair| {
+                matches!(
+                    pair[0],
+                    "fnc"
+                        | "routine"
+                        | "class"
+                        | "struct"
+                        | "interface"
+                        | "enum"
+                        | "actor"
+                        | "type"
+                        | "module"
+                ) && used.contains(pair[1].split('.').next().unwrap_or(pair[1]))
+            })
     })
 }
 

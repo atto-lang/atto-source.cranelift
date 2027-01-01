@@ -24,6 +24,7 @@ the same file, byte for byte, as LLVM's `--actor-state-manifest`, so
 | --- | --- |
 | `atto_actor_<T>_abi_v1` | 8 native-endian `u64`: magic `ATTOACT1`, version 1, field count, state schema ID, DATA protocol ID, flags, CONTROL contract ID, heap slot capacity |
 | `atto_actor_<T>_fields_v1` | field count, then five words per field: name ID, type (0 = int), mutable, has a constant, the constant |
+| `atto_actor_<T>_traits_v1` | its size in bytes (16), then 1 if the source has `self.send`, else 0. A host may ignore it |
 | `atto_actor_<T>_migrations_v1` | only if the source has `upgrade from` or `downgrade to` blocks: a count and a pointer to the entries. Each entry holds a direction, the other version's fields and a pure function |
 | `oreslang_actor_<T>_init(heap, domain, epoch)` | runs once per incarnation, before the first message |
 | `oreslang_actor_<T>_on_message(heap, domain, epoch, message)` | runs one message, and returns the value passed to `self.send`, or 0 |

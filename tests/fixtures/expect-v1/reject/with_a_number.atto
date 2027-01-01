@@ -1,0 +1,3 @@
+// expect: type mismatch: expected Text, found Int
+fnc f(): Option<int> { return Some(1); }
+pub susp fnc main(): int { return f().expect(3); }

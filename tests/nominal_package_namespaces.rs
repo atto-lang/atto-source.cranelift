@@ -559,3 +559,41 @@ fn an_enum_that_owns_something_cannot_be_copied_through_a_namespace() {
         }
     }
 }
+
+#[test]
+fn constants_are_members_of_their_namespace() {
+    let library = "define pub const int most = low + 18;
+        define const int low = 2;
+        define pub module sizes as define pub const int page = 4; define const int own = 1; end
+        export pub const far as near from './two.atto';";
+    let files = [
+        ("src/lib.atto", library),
+        ("src/two.atto", "define pub const int far = 100;"),
+    ];
+    let build = |source: &str| compile(source, &[("default", "src/lib.atto")], &files);
+    let whole = "import default as x from pkg '@acme.bar.baz';";
+    let named = "import const most, near as far from pkg '@acme.bar.baz';";
+    for (import, main, expected) in [
+        (whole, "return x.most + x.near + x.sizes.page;", 124),
+        (named, "return most + far;", 120),
+    ] {
+        let source = format!("{import}\npub fnc main(): int {{ {main} }}");
+        let object = build(&source).unwrap_or_else(|error| panic!("{main}: {error}"));
+        assert_eq!(run_object(object), Some(expected), "{main}");
+    }
+    for (import, main, reason) in [
+        (whole, "return x.low;", "x has no constant low"),
+        (whole, "return x.far;", "x has no constant far"),
+        (whole, "return x.sizes.own;", "E_PRIVATE"),
+        (named, "return low;", "low"),
+        (
+            "import const low from pkg '@acme.bar.baz';",
+            "return low;",
+            "E_PRIVATE: private const low",
+        ),
+    ] {
+        let source = format!("{import}\npub fnc main(): int {{ {main} }}");
+        let message = build(&source).expect_err(main);
+        assert!(message.contains(reason), "{main}: {message}");
+    }
+}

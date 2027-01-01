@@ -41,6 +41,14 @@ fn every_spelling_of_a_function_type_is_the_same_type() {
     }
 }
 
+/// A bar starts a lambda, and between two ints it is the bitwise or.
+#[test]
+fn a_lambda_can_use_the_bitwise_or() {
+    let source = "fnc apply(Fnc<int, (int)> f, int x): int { return f(x); }
+pub fnc main(): int { return apply(|x| -> x | 8, 2) * 100 + apply(|int x| -> { return 1 | x; }, 4 | 2); }";
+    assert_eq!(run(source), Some(1007));
+}
+
 #[test]
 fn a_capture_keeps_the_value_from_when_the_lambda_was_made() {
     main_returns(

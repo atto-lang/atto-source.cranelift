@@ -182,8 +182,8 @@ NEGATIVES = {
 NEGATIVES.update({
     "read-formal-write": MUTABLE + "fnc bad(Counter c):void { c.add(1); return; } pub fnc main():int {return 42;}",
     "exclusive-required": MUTABLE + "fnc bump(mut Counter c):void { c.add(1); return; } pub fnc main():int {val c = new Counter(); bump(c); return 42;}",
-    "read-alias-conflict": MUTABLE + "pub fnc main():int {val c=new Counter(); const Counter loan=c; c.add(1); return 42;}",
-    "write-alias-conflict": MUTABLE + "pub fnc main():int {val c=new Counter(); val writer=borrow! mut c; return c.count;}",
+    "read-alias-conflict": MUTABLE + "pub fnc main():int {val c=new Counter(); const Counter loan=c; c.add(1); return loan.count;}",
+    "write-alias-conflict": MUTABLE + "pub fnc main():int {val c=new Counter(); val writer=borrow! mut c; val int n=c.count; writer.add(1); return n;}",
     "readonly-owner-write": MUTABLE + "pub fnc main():int {const Counter c=new Counter(); c.add(1); return 42;}",
     "fixed-rebind": "pub fnc main():int {val int n=1; set n <- 42; return n;}",
 })
@@ -191,7 +191,7 @@ NEGATIVES.update({
 NEGATIVES.update({
     "array-element-type": "pub fnc main():int {val a = new Array<int>(); a.add(true); return 42;}",
     "array-heterogeneous": "pub fnc main():int {val a = Array.of(1, true); return 42;}",
-    "array-live-element-loan": MUTABLE + "pub fnc main():int {val a=new Array<Counter>(); a.add(new Counter()); val loan=a.get(0); a.add(new Counter()); return 42;}",
+    "array-live-element-loan": MUTABLE + "pub fnc main():int {val a=new Array<Counter>(); a.add(new Counter()); val loan=a.get(0); a.add(new Counter()); return loan.count;}",
     "array-iterator-mutation": "pub fnc main():int {val a=Array.of(1); for(const n of a){a.add(2);} return 42;}",
     "array-borrowed-element-transfer": MUTABLE + "pub fnc main():int {val a=new Array<Counter>(); val c=new Counter(); a.add(c); return 42;}",
 })

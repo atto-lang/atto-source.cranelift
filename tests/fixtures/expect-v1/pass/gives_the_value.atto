@@ -1,0 +1,26 @@
+// exit: 0
+// says: 7 ok 3
+// says: 5
+// says: kept
+// says: read twice: text text
+define class Box as
+  pub val int n;
+  pub constructor(int n) { self.n = n; }
+end
+fnc number(bool ok): Result<int, String> { if ok { return Ok(7); } return Err("no number"); }
+fnc text(): Option<String> { return Some("ok"); }
+fnc boxed(): Result<Box, Error> { return Ok(new Box(3)); }
+susp fnc later(): Result<int, String> { await process.sleep_async(1); return Ok(5); }
+fnc label(): String { return "label"; }
+pub susp fnc main(): int {
+  val b = boxed().expect("box");
+  stdio.println(to_string(number(true).expect("number")) + " " + text().expect("text") + " " + to_string(b.n));
+  val waited = await later();
+  stdio.println(waited.expect("later"));
+  val Option<String> kept = Some("kept");
+  stdio.println(kept.expect("kept"));
+  val Result<String, String> twice = Ok("text");
+  stdio.println("read twice: " + twice.expect("one") + " " + twice.expect("two"));
+  val n = number(true).expect(label());
+  return n - 7;
+}

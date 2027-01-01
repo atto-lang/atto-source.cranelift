@@ -1,0 +1,21 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// exit: 42
+// says: entry: no 2
+// order: got 1 | got 3 | ended
+// never: WRONG
+fnc find(int n): Result<String, String> { if n == 2 { return Err("no 2"); } return Ok("got " + to_string(n)); }
+fnc show(int n): String { return find(n).expect("entry"); }
+define serial actor Worker as
+  susp receive(ActorMail<int> mail): void {
+    try { stdio.println(find(mail.value).expect("entry")); } catch (e) { stdio.println("WRONG"); }
+    val again = show(mail.value);
+  }
+end
+pub susp fnc main(): int {
+  val w = await spawn Worker();
+  w.send(1); w.send(2); w.send(3);
+  stop! w; await w.get_done();
+  stdio.println("ended");
+  return 42;
+}

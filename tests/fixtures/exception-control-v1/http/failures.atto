@@ -6,6 +6,8 @@
 // get: /none 200 value is None
 // get: /some 200 7
 // get: /return 200 returned
+// get: /need 200 needed
+// get: /needless 500 500
 // get: /raise 500 500
 // get: /panic 500 500
 // get: /caught 200 caught too many
@@ -25,6 +27,7 @@ fnc find(int n): Option<int> {
   if n == 2 do return None; fi
   return Some(n);
 }
+fnc need(String s): Result<String, String> { if s == "/need" { return Ok("needed"); } return Err("nothing"); }
 define actor Failures as
   susp receive(ActorMail<String> mail): void {
     val request = http.claim(mail.value);
@@ -54,6 +57,11 @@ define actor Failures as
         }
       }
       await request.respond(200, "text/plain", text);
+      return;
+    }
+    if request.target == "/need" || request.target == "/needless" {
+      val got = need(request.target).expect("target");
+      await request.respond(200, "text/plain", got);
       return;
     }
     if request.target == "/overflow" {

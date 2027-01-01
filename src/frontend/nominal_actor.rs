@@ -401,7 +401,7 @@ impl Checker<'_> {
                 Value::Field((MAIL_SCHEMA - 1) as usize, 1, Box::new(Value::Local(local))),
             )];
             let taken = self.state_taken.clone();
-            let (body, returned) = self.statements(&mut arm_scope, body)?;
+            let (body, returned) = self.arm(&mut arm_scope, body)?;
             if !returned && self.state_taken != taken {
                 return Err(error(
                     "critical state take must agree on every continuing branch",
@@ -809,6 +809,9 @@ impl Checker<'_> {
             member_suspends: None,
             loop_edges: Vec::new(),
             exceptional_ownership: Vec::new(),
+            needs: Default::default(),
+            arm_needs: Default::default(),
+            handler_needs: Default::default(),
             cleanup_suspends: true,
             uses_cleanup: false,
             uses_task_scopes: false,

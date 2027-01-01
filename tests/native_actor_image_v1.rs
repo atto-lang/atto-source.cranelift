@@ -504,6 +504,9 @@ fn the_abi_file_holds_the_exported_words() {
             );
             assert!(row.trim_end_matches(',').ends_with(&expected), "{row}");
         }
+        let traits = image.words("traits", 2);
+        assert!(attoabi.contains(&format!("\"replies\":{},", traits[1] == 1)));
+        assert_eq!(traits, [16, u64::from(actor == "Ledger")]);
     }
 }
 

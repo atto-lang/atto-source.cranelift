@@ -114,6 +114,9 @@ fn check_all(cases: &[(&str, &str)]) {
 fn bitwise_operators_follow_the_specification_table() {
     check_all(&[
         ("id(12) & 10", "8"),
+        ("id(12) | 10", "14"),
+        ("id(-8) | 1", "-7"),
+        ("low() | 1", "low() + 1"),
         ("id(12) ^^ 10", "6"),
         ("~id(12)", "-13"),
         ("id(8) <<< 2", "32"),
@@ -129,6 +132,19 @@ fn bitwise_operators_follow_the_specification_table() {
 }
 
 #[test]
+fn exclusive_or_takes_two_booleans() {
+    check_all(&[
+        ("id(1) == 1 ^^ id(2) == 2 ? 1 : 0", "0"),
+        ("id(1) == 1 xor id(2) == 3 ? 1 : 0", "1"),
+        ("id(1) == 2 xor id(2) == 2 ? 1 : 0", "1"),
+        ("id(1) == 2 ^^ id(2) == 3 ? 1 : 0", "0"),
+        // It is tighter than `&&`, which is tighter than `||`.
+        ("false && true ^^ true ? 1 : 0", "0"),
+        ("true || true xor true ? 1 : 0", "1"),
+    ]);
+}
+
+#[test]
 fn operators_bind_in_the_specified_order() {
     check_all(&[
         // `&` is looser than a shift: 12 & (10 >>> 1), not (12 & 10) >>> 1.
@@ -137,6 +153,12 @@ fn operators_bind_in_the_specified_order() {
         // `^^` is looser than `&`.
         ("id(1) ^^ 3 & 2", "3"),
         ("id(3) & 2 ^^ 1", "3"),
+        // `|` is looser than `^^` and `&`, and tighter than `&&`.
+        ("id(1) | 3 ^^ 1", "3"),
+        ("id(6) ^^ 2 | 2", "6"),
+        ("id(4) | 3 & 2", "6"),
+        ("id(1) | 1 <<< 2", "5"),
+        ("true && (id(1) | 2) == 3 ? 5 : 6", "5"),
         ("id(2) * 3 + 4 <<< 1", "20"),
         ("id(20) - 4 - 3", "13"),
         ("id(64) >>> 2 >>> 1", "8"),
@@ -249,7 +271,12 @@ fn malformed_or_unsafe_source_is_rejected() {
         (format!("{module}fnc other(): int {{ return 1; }}"), "expected public int or void main"),
         (main_returning("12 ^ 10"), "expected ;"),
         (main_returning("1 << 2"), "expected identifier"),
-        (main_returning("true ^^ false ? 1 : 0"), "invalid operator ^^"),
+        (main_returning("(1 xor 2)"), "invalid operator xor"),
+        (main_returning("(true | false) ? 1 : 0"), "invalid operator |"),
+        (main_returning("1 ^^ true"), "binary operand type mismatch"),
+        (main_returning("1 | true"), "binary operand type mismatch"),
+        // Comparison binds tighter than `|`, so this is `int | bool`.
+        (main_returning("(1 | 2 == 3) ? 1 : 0"), "binary operand type mismatch"),
         (main_returning("~true"), ""),
         (main_returning("true <<< 1"), "binary operand type mismatch"),
         (main_returning("Integer.rem(1)"), "takes two arguments"),

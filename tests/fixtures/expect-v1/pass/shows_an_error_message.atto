@@ -1,0 +1,5 @@
+// exit: 1
+// says: open: disk is full
+// never: WRONG
+fnc open(): Result<int, Error> { return Err(new Error("disk is full")); }
+pub susp fnc main(): int { await process.sleep_async(1); val n = open().expect("open"); stdio.println("WRONG"); return n; }

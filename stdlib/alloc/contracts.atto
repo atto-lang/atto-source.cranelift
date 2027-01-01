@@ -1,0 +1,30 @@
+// Shared AttoLang alloc source: stdlib/alloc/contracts.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+//
+// alloc/contracts: checks that stay in every build mode. They are not debug asserts.
+// The condition is an ordinary argument, so it is evaluated once.
+// This is alloc, not core, because the messages are Strings.
+define module contracts as
+  pub fnc check(bool condition): bool {
+    return condition;
+  }
+  // The message is not used. It documents the condition at the call.
+  pub fnc check_message(bool condition, String message): bool {
+    return condition;
+  }
+  pub fnc requires(bool condition, String message): void {
+    if condition do return; fi
+    throw! new Error(message);
+  }
+  pub fnc ensures(bool condition, String message): void {
+    if condition do return; fi
+    throw! new Error(message);
+  }
+  pub fnc invariant(bool condition, String message): void {
+    if condition do return; fi
+    throw! new Error(message);
+  }
+  pub fnc unreachable(String message): void {
+    throw! new Error(message);
+  }
+end

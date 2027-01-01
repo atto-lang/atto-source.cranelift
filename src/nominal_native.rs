@@ -1164,6 +1164,11 @@ impl Lower<'_, '_> {
         value: Value,
     ) -> Result<Value, String> {
         if self.imports.http.is_some() {
+            // Only a failed `expect` writes to stderr from here. An HTTP
+            // program shows no text for a panic, so it goes without.
+            if stderr {
+                return Ok(constant(self.builder, 0));
+            }
             return Err("E_HTTP_STDIO_CONTINUATION_UNIMPLEMENTED".into());
         }
         let fd = if stderr { 2 } else { 1 };
@@ -1352,6 +1357,7 @@ impl Lower<'_, '_> {
                     }
                     Binary::Double(op) => self.double(*op, lhs, rhs),
                     Binary::BitAnd => self.builder.ins().band(lhs, rhs),
+                    Binary::BitOr => self.builder.ins().bor(lhs, rhs),
                     Binary::BitXor => self.builder.ins().bxor(lhs, rhs),
                     Binary::Rem | Binary::Mod => {
                         let valid = self.builder.ins().icmp_imm_s(IntCC::NotEqual, rhs, 0);
