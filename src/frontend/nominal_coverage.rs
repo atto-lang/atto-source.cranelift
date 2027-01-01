@@ -7,6 +7,7 @@
 //! The parser numbers the sites and puts a `Stmt::Cover` where each one counts.
 //! Without a plan it inserts nothing, so ordinary builds are unchanged.
 use super::*;
+use std::path::{Path, PathBuf};
 
 pub(crate) struct CoverSite {
     pub(crate) kind: &'static str,
@@ -41,6 +42,9 @@ pub(crate) struct Signature {
     /// Name and type of each parameter.
     pub(crate) params: Vec<(String, String)>,
     pub(crate) result: String,
+    /// The line of the last token.
+    pub(crate) end: usize,
+    pub(crate) suspends: bool,
 }
 
 impl Signature {
@@ -66,6 +70,13 @@ pub(crate) struct CoverCall {
 /// What the plan of one source knows. A function's entry site comes before its
 /// other sites.
 pub(crate) struct Inventory {
+    /// It has functions and calls, but no statements and guards.
+    pub(crate) declarations: bool,
+    /// The sites of the source come first, then the function entries of files
+    /// that it imports.
+    pub(crate) own: usize,
+    /// The first site of each imported file.
+    files: Vec<(usize, PathBuf)>,
     pub(crate) sites: Vec<CoverSite>,
     pub(crate) guards: Vec<CoverGuard>,
     pub(crate) signatures: Vec<Signature>,
@@ -95,6 +106,20 @@ const REFUSED: &[&str] = &[
     "mtd",
 ];
 
+/// Those that the index reads in a source with imports.
+const LINKED: &[&str] = &["module", "import", "namespace"];
+
+/// What a plan accepts and numbers.
+#[derive(Clone, Copy, PartialEq)]
+enum Scope {
+    /// Everything in a source without imports and modules.
+    Source,
+    /// Everything in a source that may have both.
+    Linked,
+    /// Only the functions and calls of any source.
+    Declarations,
+}
+
 #[derive(Clone, Copy, Default)]
 struct Ordinals {
     statement: usize,
@@ -105,6 +130,14 @@ struct Ordinals {
 }
 
 pub(super) struct Plan {
+    /// The first site of each imported file. In those only functions count.
+    files: Vec<(usize, PathBuf)>,
+    /// Only functions and calls are wanted, so nothing is refused.
+    declarations: bool,
+    /// The kind of each class and actor of the source, by its name.
+    kinds: HashMap<String, &'static str>,
+    /// The module that the functions are in.
+    module: Option<String>,
     /// Line and column of every token, counted from 1.
     positions: Vec<(usize, usize)>,
     source: String,
@@ -154,26 +187,44 @@ fn unsupported(what: &str) -> String {
 }
 
 impl Plan {
-    fn new(source: &str, tokens: &[String], starts: &[usize]) -> Result<Self, String> {
-        if let Some(word) = tokens.iter().find(|word| REFUSED.contains(&word.as_str())) {
+    /// `source` is `written` without its imports and block comments, line by line
+    /// and byte by byte at the same places.
+    fn new(
+        source: &str,
+        written: &str,
+        tokens: &[String],
+        starts: &[usize],
+        scope: Scope,
+    ) -> Result<Self, String> {
+        let refused = |word: &&String| match scope {
+            Scope::Source => REFUSED.contains(&word.as_str()),
+            Scope::Linked => REFUSED.contains(&word.as_str()) && !LINKED.contains(&word.as_str()),
+            Scope::Declarations => false,
+        };
+        if let Some(word) = tokens.iter().find(refused) {
             return Err(unsupported(&format!("'{word}' has no coverage lowering")));
         }
-        let (mut line, mut column, mut from) = (1, 1, 0);
+        let lines: Vec<&str> = written.split('\n').collect();
+        let (mut line, mut begin, mut from) = (1, 0, 0);
         let positions = starts
             .iter()
             .map(|&start| {
-                for c in source[from..start].chars() {
-                    (line, column) = if c == '\n' {
-                        (line + 1, 1)
-                    } else {
-                        (line, column + 1)
-                    };
+                for (at, _) in source[from..start].match_indices('\n') {
+                    (line, begin) = (line + 1, from + at + 1);
                 }
                 from = start;
-                (line, column)
+                let before = lines
+                    .get(line - 1)
+                    .and_then(|text| text.get(..start - begin));
+                let before = before.unwrap_or(&source[begin..start]);
+                (line, before.chars().count() + 1)
             })
             .collect();
         Ok(Self {
+            files: Vec::new(),
+            declarations: scope == Scope::Declarations,
+            kinds: HashMap::new(),
+            module: None,
             positions,
             source: source.into(),
             starts: starts.to_vec(),
@@ -213,10 +264,72 @@ impl Plan {
 }
 
 impl Parser {
+    /// Numbers the functions of an imported file after those of the files before.
+    pub(super) fn cover_file(&mut self, cover: &mut Option<Plan>, path: &Path) {
+        self.cover = cover.take().map(|mut plan| {
+            plan.files.push((plan.sites.len(), path.to_path_buf()));
+            plan.positions.clear();
+            plan.starts.clear();
+            plan.open.clear();
+            (plan.owner, plan.module, plan.current) = (None, None, None);
+            plan
+        });
+    }
+    /// The plan, if it wants every site and not only functions.
+    fn cover_all(&mut self) -> Option<&mut Plan> {
+        let plan = self.cover.as_mut();
+        plan.filter(|plan| !plan.declarations && plan.files.is_empty())
+    }
+    /// As `cover_entry`, for a method that is declared outside its owner and
+    /// whose parameters have just been read. Ends with `cover_type(None)`.
+    pub(super) fn cover_outside(&mut self, owner: &str, name: &str, arity: usize) -> Option<Stmt> {
+        self.cover.as_ref()?;
+        let mut depth = 0;
+        let open = self.tokens[..self.at].iter().rposition(|token| {
+            depth += usize::from(token == ")");
+            depth -= usize::from(token == "(");
+            depth == 0
+        })?;
+        let named = self.tokens[..open]
+            .iter()
+            .rposition(|token| token == name)?;
+        self.cover_type(Some(("", owner)));
+        self.cover_entry(name, arity, named)
+    }
+    /// Whether the function that ended last is `susp`.
+    pub(super) fn cover_suspends(&mut self, suspends: bool) {
+        if let Some(signature) = self
+            .cover
+            .as_mut()
+            .and_then(|plan| plan.signatures.last_mut())
+        {
+            signature.suspends = suspends;
+        }
+    }
+    /// The body of a function has ended.
+    pub(super) fn cover_end(&mut self) {
+        let last = self.at.saturating_sub(1);
+        if let Some(plan) = self.cover.as_mut() {
+            plan.current = None;
+            let line = plan.positions.get(last).map(|(line, _)| *line);
+            if let (Some(line), Some(signature)) = (line, plan.signatures.last_mut()) {
+                signature.end = line;
+            }
+        }
+    }
+    /// The functions that follow are in this module, or in none.
+    pub(super) fn cover_module(&mut self, name: Option<&str>) {
+        if let Some(plan) = self.cover.as_mut() {
+            plan.module = name.map(str::to_owned);
+        }
+    }
     /// The functions that follow belong to this class or actor, or to none.
     pub(super) fn cover_type(&mut self, owner: Option<(&'static str, &str)>) {
         if let Some(plan) = self.cover.as_mut() {
             plan.owner = owner.map(|(kind, name)| (kind, name.to_owned()));
+            if let Some((kind, name)) = owner.filter(|(kind, _)| !kind.is_empty()) {
+                plan.kinds.insert(name.to_owned(), kind);
+            }
         }
     }
     /// Starts a function whose name is at `token`, and counts its entry.
@@ -226,8 +339,16 @@ impl Parser {
             Some((_, owner)) => format!("{owner}.{name}/{arity}"),
             None => format!("{name}/{arity}"),
         };
+        if let Some(module) = &plan.module {
+            plan.function = format!("{module}.{}", plan.function);
+        }
         plan.next = Ordinals::default();
-        Some(plan.hit("function", String::new(), token))
+        let entry = plan.hit("function", String::new(), token);
+        // Without statements, the calls of a function belong to its entry.
+        if plan.declarations && plan.files.is_empty() {
+            plan.current = Some(plan.sites.len() - 1);
+        }
+        Some(entry)
     }
     /// Where the next statement is reported: `do if` and `do match` after `do`.
     pub(super) fn cover_head(&self) -> usize {
@@ -238,10 +359,10 @@ impl Parser {
         self.at + usize::from(self.peek() == "do" && conditional)
     }
     pub(super) fn cover_statement(&mut self, token: usize) -> Option<Stmt> {
-        let plan = self.cover.as_mut()?;
+        let throws = self.tokens.get(token).is_some_and(|word| word == "throw!");
+        let plan = self.cover_all()?;
         let key = format!("/site/{}", plan.next.statement);
         plan.next.statement += 1;
-        let throws = self.tokens.get(token).is_some_and(|word| word == "throw!");
         let hit = plan.hit(if throws { "error" } else { "region" }, key, token);
         plan.current = Some(plan.sites.len() - 1);
         Some(hit)
@@ -279,7 +400,7 @@ impl Parser {
             return;
         }
         let at = self.cover_condition(start);
-        if let Some(plan) = self.cover.as_mut()
+        if let Some(plan) = self.cover_all()
             && let (Some(site), Some(&position)) = (plan.sites.last_mut(), plan.positions.get(at))
         {
             (site.line, site.column) = position;
@@ -375,7 +496,7 @@ impl Parser {
     /// its body.
     pub(super) fn cover_arm(&mut self, guard: usize, token: usize, body: &mut Vec<Stmt>) {
         self.cover_close();
-        if let Some(plan) = self.cover.as_mut() {
+        if let Some(plan) = self.cover_all() {
             let key = format!("/g{}", plan.guards[guard].number);
             let hit = plan.hit("branch", key, token);
             body.insert(0, hit);
@@ -398,11 +519,14 @@ impl Parser {
                     .map(|param| (param.name.clone(), type_name(&param.ty)))
                     .collect(),
                 result: result.map_or_else(|| "void".into(), type_name),
+                end: 0,
+                suspends: false,
             });
         }
     }
     pub(super) fn cover_missing_else(&mut self, token: usize) -> Vec<Stmt> {
-        self.cover.as_mut().map_or_else(Vec::new, |plan| {
+        let plan = self.cover_all();
+        plan.map_or_else(Vec::new, |plan| {
             vec![plan.hit("branch", format!("/coverage/{}", plan.next.event), token)]
         })
     }
@@ -465,26 +589,127 @@ impl Parser {
 /// The same program as `parse`, with an `Instruction::Cover` at every site.
 pub(crate) fn parse_covered(source: &str) -> Result<(Program, Inventory), String> {
     let (tokens, starts) = lex_at(source)?;
-    let mut parser = Parser::new(source, &[])?;
+    let parser = Parser::new(source, &[])?;
     if parser.tokens != tokens {
         return Err(unsupported("module declarations"));
     }
-    parser.cover = Some(Plan::new(source, &tokens, &starts)?);
+    let plan = Plan::new(source, source, &tokens, &starts, Scope::Source)?;
+    covered(parser, plan, &[], true)
+}
+
+/// As `parse_covered`, for a source that imports files or holds modules.
+/// `written` is the file as it is and `source` what is left without its imports.
+/// A `library` has no `main`. The program is only for `resolved_calls`.
+pub(crate) fn parse_linked(
+    source: &str,
+    written: &str,
+    imports: &[LinkedUnit],
+    library: bool,
+) -> Result<(Program, Inventory), String> {
+    let entry = if library {
+        "\npub fnc main(): int { return 0; }\n"
+    } else {
+        ""
+    };
+    let source = format!("{source}{entry}");
+    let dotted = namespace::DottedModules::of(imports)?;
+    let scope = imports
+        .iter()
+        .find_map(|unit| unit.importer_scope.as_deref());
+    let attempt = |declarations: bool, files: bool| {
+        let (tokens, starts) = lex_at(&source)?;
+        let parser = Parser::with_modules(&source, imports, dotted.seen_from(scope))?;
+        let starts = starts_of(&parser.tokens, &tokens, &starts)
+            .ok_or_else(|| unsupported("a module name has no place in the source"))?;
+        let scope = match declarations {
+            true => Scope::Declarations,
+            false => Scope::Linked,
+        };
+        let plan = Plan::new(&source, written, &parser.tokens, &starts, scope)?;
+        covered(parser, plan, imports, files)
+    };
+    // An imported function may have no place for a counter. Without counters
+    // there, calls into other files stay unresolved. A source with statements
+    // that have no counter yet still has functions and calls.
+    let found = attempt(false, true)
+        .or_else(|_| attempt(false, false))
+        .or_else(|_| attempt(true, true))
+        .or_else(|_| attempt(true, false));
+    found.map(|(program, mut inventory)| {
+        if library {
+            inventory.signatures.pop();
+            let sites = inventory.sites[..inventory.own].iter();
+            let added = sites.rev().take_while(|site| site.function == "main/0");
+            inventory.own -= added.count();
+        }
+        (program, inventory)
+    })
+}
+
+/// Where each token of the parser starts: it joins dotted module names, and
+/// reads the braces of a module as `as` and `end`.
+fn starts_of(joined: &[String], tokens: &[String], starts: &[usize]) -> Option<Vec<usize>> {
+    let mut at = 0;
+    let places = joined.iter().map(|word| {
+        let start = *starts.get(at)?;
+        let mut whole = tokens.get(at)?.clone();
+        at += 1;
+        while whole != *word && !matches!((&*whole, &**word), ("{", "as") | ("}", "end")) {
+            if !word.starts_with(&whole) {
+                return None;
+            }
+            whole += tokens.get(at)?;
+            at += 1;
+        }
+        Some(start)
+    });
+    let places = places.collect::<Option<Vec<_>>>()?;
+    (at == tokens.len()).then_some(places)
+}
+
+/// With `files`, the functions of imported files are numbered too.
+fn covered(
+    mut parser: Parser,
+    plan: Plan,
+    imports: &[LinkedUnit],
+    files: bool,
+) -> Result<(Program, Inventory), String> {
+    parser.cover = Some(plan);
     let root = parser.unit_body(false, false)?;
-    let plan = parser.cover.take().expect("the plan stays until here");
-    if let Some(what) = plan.refused {
+    let mut plan = parser.cover.take().expect("the plan stays until here");
+    if let Some(what) = plan.refused.take().filter(|_| !plan.declarations) {
         return Err(unsupported(&what));
     }
+    let own = plan.sites.len();
+    let declarations = plan.declarations;
+    let mut guards = std::mem::take(&mut plan.guards);
+    let mut signatures = std::mem::take(&mut plan.signatures);
+    let mut calls = std::mem::take(&mut plan.calls);
+    if declarations {
+        guards.clear();
+        calls.iter_mut().for_each(|call| call.guard = None);
+    }
+    for (kind, name) in signatures.iter_mut().filter_map(|one| one.owner.as_mut()) {
+        if kind.is_empty() {
+            *kind = plan.kinds.get(name).copied().unwrap_or("class");
+        }
+    }
+    let (mut kept, mut numbered) = (None, None);
+    *(if files { &mut numbered } else { &mut kept }) = Some(plan);
     // The plain program has passed these checks, so a counter is in the way.
-    let program = checked_root(root, &[], true, None)
+    let program = checked_root(root, imports, true, None, &mut numbered)
         .map_err(|e| unsupported(&format!("no place for a counter: {e}")))?
         .ok_or_else(|| error("main is missing"))?;
-    require_all(&program, &plan.sites)?;
+    let plan = numbered.or(kept).expect("the plan stays until here");
+    require_all(&program, &plan.sites, own)?;
     let inventory = Inventory {
+        declarations,
+        own,
+        files: plan.files,
         sites: plan.sites,
-        guards: plan.guards,
-        signatures: plan.signatures,
-        calls: plan.calls,
+        guards,
+        signatures,
+        calls,
     };
     Ok((program, inventory))
 }
@@ -497,13 +722,15 @@ fn bodies(program: &Program) -> impl Iterator<Item = &Function> {
 
 /// A function that counts its entry must count all of its sites. Otherwise a
 /// lost site would read as "never ran".
-fn require_all(program: &Program, sites: &[CoverSite]) -> Result<(), String> {
+/// Only the first `own` sites are of this source.
+fn require_all(program: &Program, sites: &[CoverSite], own: usize) -> Result<(), String> {
     let mut placed = vec![false; sites.len()];
     for function in bodies(program) {
         for site in purity::covers(&function.body) {
             placed[site as usize] = true;
         }
     }
+    let sites = &sites[..own];
     let entered: HashSet<&str> = sites
         .iter()
         .zip(&placed)
@@ -558,32 +785,81 @@ pub(crate) fn entry_sites(program: &Program, sites: &[CoverSite]) -> Vec<Option<
         .map(|function| function.body.iter().find_map(entry))
         .collect()
 }
-/// What a call reaches, by function key, or the name of the actor it spawns.
+/// How a call names what it reaches, without the module, the class of a method,
+/// or the other name that an import gave it in `renamed`.
+fn call_name(name: &str, renamed: &HashMap<&str, &str>) -> String {
+    let (path, arity) = name.rsplit_once('/').unwrap_or((name, ""));
+    let (path, member) = match path.strip_suffix(".constructor") {
+        Some(class) => (class, ".constructor"),
+        None => (path, ""),
+    };
+    let last = path.rsplit('.').next().unwrap_or(path);
+    let last = match renamed.get(path) {
+        Some(original) => original,
+        None => last,
+    };
+    format!("{last}{member}/{arity}")
+}
+
+/// What a call reaches, by function key, or the name of the actor it spawns,
+/// each with the imported file that declares it.
 #[derive(Clone, PartialEq)]
 pub(crate) struct CallTarget {
     /// `call`, `spawn` or `send`.
     pub(crate) kind: &'static str,
     /// More than one for an interface method.
-    pub(crate) reached: Vec<String>,
+    pub(crate) reached: Vec<(Option<PathBuf>, String)>,
+}
+
+impl Inventory {
+    /// The imported file that a site is in.
+    fn file(&self, site: usize) -> Option<PathBuf> {
+        let after = self.files.partition_point(|(first, _)| *first <= site);
+        after.checked_sub(1).map(|at| self.files[at].1.clone())
+    }
+    /// The file of an actor, or `None` when that is not certain.
+    fn actor_file(&self, name: &str) -> Option<Option<PathBuf>> {
+        if self.files.is_empty() {
+            return Some(None);
+        }
+        let key = format!("{name}.receive/1");
+        let sites = self.sites.iter().enumerate();
+        let mut found = sites.filter(|(_, site)| site.kind == "function" && site.key == key);
+        let (site, _) = found.next()?;
+        found.next().is_none().then(|| self.file(site))
+    }
 }
 
 /// What each written call reaches; `None` for a builtin and for a call that cannot be told apart. The
 /// checked program has the targets but no positions, so a written call is known
 /// only when all calls of its name in the statement reach the same functions.
-pub(crate) fn resolved_calls(program: &Program, inventory: &Inventory) -> Vec<Option<CallTarget>> {
-    let names: Vec<Option<String>> = entry_sites(program, &inventory.sites)
-        .into_iter()
-        .map(|entry| entry.map(|site| inventory.sites[site].function.clone()))
-        .collect();
-    // How a call of this function is written.
-    let written_as = |key: &String| match key.split_once('.') {
-        Some((_, method)) if !method.starts_with("constructor/") => method.to_owned(),
-        _ => key.clone(),
+pub(crate) fn resolved_calls(
+    program: &Program,
+    inventory: &Inventory,
+    imports: &[LinkedUnit],
+) -> Vec<Option<CallTarget>> {
+    let single = |unit: &&LinkedUnit| {
+        matches!(
+            unit.kind,
+            LinkedImportKind::Function | LinkedImportKind::Type(_)
+        )
     };
+    let renamed: HashMap<&str, &str> = imports
+        .iter()
+        .filter(single)
+        .map(|unit| (unit.local_name.as_str(), unit.exported_name.as_str()))
+        .collect();
+    let place = |site: usize| (inventory.file(site), inventory.sites[site].function.clone());
+    let names: Vec<Option<(Option<PathBuf>, String)>> = entry_sites(program, &inventory.sites)
+        .into_iter()
+        .map(|entry| entry.map(place))
+        .collect();
+    let own = HashMap::new();
+    let written_as = |(_, key): &(Option<PathBuf>, String)| call_name(key, &own);
     let target = |reach: purity::Reach| {
         let (kind, written, mut reached) = match reach {
             purity::Reach::Functions(targets) => {
-                let keys: Option<Vec<String>> = targets
+                let keys: Option<Vec<_>> = targets
                     .iter()
                     .map(|&target| names.get(target).cloned().flatten())
                     .collect();
@@ -591,19 +867,22 @@ pub(crate) fn resolved_calls(program: &Program, inventory: &Inventory) -> Vec<Op
                 ("call", written_as(keys.first()?), keys)
             }
             purity::Reach::Member(entry) => {
-                let site = &inventory.sites[entry as usize];
-                if site.kind != "function" {
+                if inventory.sites[entry as usize].kind != "function" {
                     return None;
                 }
-                ("call", written_as(&site.key), vec![site.key.clone()])
+                let reached = place(entry as usize);
+                ("call", written_as(&reached), vec![reached])
             }
             purity::Reach::Spawn(actor) => {
                 let name = &program.mail_actors.get(actor)?.name;
-                ("spawn", format!("spawn {name}"), vec![name.clone()])
+                let reached = (inventory.actor_file(name)?, name.clone());
+                let written = call_name(name, &own);
+                ("spawn", format!("spawn {written}"), vec![reached])
             }
             purity::Reach::Send(actor) => {
                 let name = &program.mail_actors.get(actor)?.name;
-                ("send", "send/1".into(), vec![format!("{name}.receive/1")])
+                let reached = (inventory.actor_file(name)?, format!("{name}.receive/1"));
+                ("send", "send/1".into(), vec![reached])
             }
         };
         reached.sort_unstable();
@@ -623,7 +902,13 @@ pub(crate) fn resolved_calls(program: &Program, inventory: &Inventory) -> Vec<Op
             }
         }
     }
-    let key = |call: &CoverCall| Some((call.site?, call.written.clone()));
+    let key = |call: &CoverCall| {
+        let written = match call.written.strip_prefix("spawn ") {
+            Some(actor) => format!("spawn {}", call_name(actor, &renamed)),
+            None => call_name(&call.written, &renamed),
+        };
+        Some((call.site?, written))
+    };
     let mut written: HashMap<(usize, String), usize> = HashMap::new();
     for key in inventory.calls.iter().filter_map(key) {
         *written.entry(key).or_default() += 1;

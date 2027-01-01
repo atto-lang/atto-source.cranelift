@@ -1,0 +1,10 @@
+// if c then a else b fi is a value.
+fnc pick(int x): int {
+    const int y = if x > 1 then 42 else 1 fi;
+    return y;
+}
+
+pub susp fnc main(): int {
+    await process.sleep_async(1);
+    return pick(5);
+}

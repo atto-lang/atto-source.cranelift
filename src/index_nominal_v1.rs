@@ -4,11 +4,17 @@
 //! positions that coverage objects count (`frontend/nominal_coverage.rs`). The
 //! ordinary checker accepts the program first. No code is generated. Every
 //! function is partial: what is not exported is listed in its `gaps`.
-use crate::{index_declarations_v1::logical_unit, nominal_frontend as nominal};
+use crate::{
+    functional_pipelines::LinkedUnit,
+    index_declarations_v1::logical_unit,
+    module_link::{Reads, WholeProgram, absolute_entry, load_for_index},
+    nominal_frontend as nominal,
+};
 use orescranelift::sha256::hex_digest;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write,
+    path::{Path, PathBuf},
 };
 
 /// As atto-source.rs words it.
@@ -34,13 +40,109 @@ fn guard_key(function: &str, number: Option<usize>) -> String {
     number.map_or_else(|| "null".into(), |n| quoted(&format!("{function}/g{n}")))
 }
 
+/// The unit that the facts describe.
+struct Header<'a> {
+    source: &'a str,
+    unit: &'a str,
+    revision: Option<&'a str>,
+    /// The other files that were read, by their path and their unit.
+    files: BTreeMap<PathBuf, String>,
+    reads: Reads,
+}
+
 pub(crate) fn emit(source: &str, unit: &str) -> Result<String, String> {
-    emit_by(source, unit, None)
+    admit(source, unit)?;
+    // Facts never accept more than the ordinary compiler does.
+    nominal::parse(source, &[])?;
+    let (program, inventory) = nominal::parse_covered(source).map_err(unsupported)?;
+    let calls = nominal::resolved_calls(&program, &inventory, &[]);
+    let (files, reads) = Default::default();
+    let header = Header {
+        source,
+        unit,
+        revision: None,
+        files,
+        reads,
+    };
+    facts(&header, &inventory, &calls)
+}
+
+fn admit(source: &str, unit: &str) -> Result<(), String> {
+    if !logical_unit(unit) || source.starts_with('\u{feff}') || source.contains('\0') {
+        return Err("invalid source or logical unit identity".into());
+    }
+    Ok(())
+}
+fn unsupported(why: String) -> String {
+    why.replace("E_COVERAGE_UNSUPPORTED", "E_INDEX_UNSUPPORTED")
+}
+
+/// A source that the ordinary compiler accepts, as it reads it.
+struct Accepted {
+    body: String,
+    imports: Vec<LinkedUnit>,
+    /// It has no `main`, so it is only for others to import.
+    library: bool,
+}
+
+/// Loads the files that `source` imports and checks the program. As for every
+/// other command, the files of a namespace come in only when it needs them.
+fn accept(path: &Path, source: &str, reads: &mut Reads) -> Result<Accepted, String> {
+    let checked = |program: WholeProgram| {
+        let (body, imports) = (program.body, program.units);
+        let library = match nominal::parse(&body, &imports) {
+            Ok(_) => false,
+            Err(_) => nominal::check(&body, &imports).map(|()| true)?,
+        };
+        Ok(Accepted {
+            body,
+            imports,
+            library,
+        })
+    };
+    let why = match checked(load_for_index(path, source, false, reads)?) {
+        Ok(accepted) => return Ok(accepted),
+        Err(why) => why,
+    };
+    let mut others = Reads::new();
+    match load_for_index(path, source, true, &mut others) {
+        Ok(program) if !program.siblings.is_empty() => {
+            reads.append(&mut others);
+            checked(program)
+        }
+        _ => Err(why),
+    }
+}
+
+/// The units of the files that were read. `unit` says where the tree starts
+/// that units are named in; a file outside of it has no name.
+fn units_of(path: &Path, unit: &str, reads: &Reads) -> Result<BTreeMap<PathBuf, String>, String> {
+    let entry = absolute_entry(path)?;
+    let mut files = BTreeMap::new();
+    for file in reads.keys().filter(|file| **file != entry) {
+        let root = entry.ends_with(unit).then(|| {
+            let parts = Path::new(unit).components().count();
+            entry.ancestors().nth(parts)
+        });
+        let name = root.flatten().and_then(|root| file.strip_prefix(root).ok());
+        let name = name
+            .and_then(Path::to_str)
+            .filter(|name| logical_unit(name));
+        let Some(name) = name else {
+            return Err(format!(
+                "E_INDEX_DEPENDENCY_UNVERIFIED: {} has no unit name beside {unit}",
+                file.display()
+            ));
+        };
+        files.insert(file.clone(), name.to_owned());
+    }
+    Ok(files)
 }
 
 /// What `--check SOURCE --index FILE` writes: the facts, or for a source that
 /// has none the unit as rejected, and why. Only a wrong `unit` is an error.
 pub(crate) fn check(
+    path: &Path,
     source: &str,
     unit: &str,
     revision: Option<&str>,
@@ -48,7 +150,24 @@ pub(crate) fn check(
     if !logical_unit(unit) {
         return Err("invalid logical unit identity".into());
     }
-    let why = match emit_by(source, unit, revision) {
+    let mut reads = Reads::new();
+    let accepted = admit(source, unit).and_then(|()| accept(path, source, &mut reads));
+    let mut header = Header {
+        source,
+        unit,
+        revision,
+        files: BTreeMap::new(),
+        reads,
+    };
+    let named = units_of(path, unit, &header.reads).map(|files| header.files = files);
+    let found = named.and(accepted).and_then(|accepted| {
+        let Accepted { body, imports, .. } = &accepted;
+        let (program, inventory) =
+            nominal::parse_linked(body, source, imports, accepted.library).map_err(unsupported)?;
+        let calls = nominal::resolved_calls(&program, &inventory, imports);
+        facts(&header, &inventory, &calls)
+    });
+    let why = match found {
         Ok(facts) => return Ok((facts, None)),
         Err(why) => why,
     };
@@ -65,47 +184,41 @@ pub(crate) fn check(
         quoted(code),
         quoted(message)
     );
-    let facts = unit_record(source, unit, revision, "rejected", &diagnostic);
+    let facts = unit_record(&header, "rejected", &diagnostic);
     Ok((facts + "\n", Some(why)))
 }
 
-fn unit_record(
-    source: &str,
-    unit: &str,
-    revision: Option<&str>,
-    outcome: &str,
-    diagnostic: &str,
-) -> String {
+fn unit_record(header: &Header<'_>, outcome: &str, diagnostic: &str) -> String {
+    let files = header.files.iter().map(|(path, unit)| {
+        let hash = header.reads[path].as_deref();
+        let hash = hash.map_or_else(|| "null".into(), quoted);
+        (
+            unit,
+            format!(r#"{{"unit":{},"sha256":{hash}}}"#, quoted(unit)),
+        )
+    });
+    let files: BTreeMap<_, _> = files.collect();
+    let files: Vec<_> = files.into_values().collect();
+    let dependencies = match files.is_empty() {
+        true => String::new(),
+        false => format!(r#","dependencies":[{}]"#, files.join(",")),
+    };
     format!(
-        r#"{{"kind":"unit","schema":"atto-index-facts-v1","unit":{},"source_sha256":"{}","compiler":"atto-source.cranelift","compiler_version":"cranelift-nominal-sites-v1","compiler_git_sha":{},"outcome":"{outcome}","diagnostic":{diagnostic},"precision":"start-pos","lines":{}}}"#,
-        quoted(unit),
-        hex_digest(source.as_bytes()),
-        revision.map_or_else(|| "null".into(), quoted),
-        source.lines().count(),
+        r#"{{"kind":"unit","schema":"atto-index-facts-v1","unit":{},"source_sha256":"{}","compiler":"atto-source.cranelift","compiler_version":"cranelift-nominal-sites-v2","compiler_git_sha":{},"outcome":"{outcome}","diagnostic":{diagnostic},"precision":"start-pos","lines":{}{dependencies}}}"#,
+        quoted(header.unit),
+        hex_digest(header.source.as_bytes()),
+        header.revision.map_or_else(|| "null".into(), quoted),
+        header.source.lines().count(),
     )
 }
 
-fn emit_by(source: &str, unit: &str, revision: Option<&str>) -> Result<String, String> {
-    if !logical_unit(unit) || source.starts_with('\u{feff}') || source.contains('\0') {
-        return Err("invalid source or logical unit identity".into());
-    }
-    // Facts never accept more than the ordinary compiler does.
-    nominal::parse(source, &[])?;
-    let (program, inventory) = nominal::parse_covered(source)
-        .map_err(|e| e.replace("E_COVERAGE_UNSUPPORTED", "E_INDEX_UNSUPPORTED"))?;
-    let calls = nominal::resolved_calls(&program, &inventory);
-    facts(source, unit, revision, &inventory, &calls)
-}
-
 fn facts(
-    source: &str,
-    unit: &str,
-    revision: Option<&str>,
+    header: &Header<'_>,
     inventory: &nominal::Inventory,
     reached: &[Option<nominal::CallTarget>],
 ) -> Result<String, String> {
     let mut sites: BTreeMap<&str, Vec<&nominal::CoverSite>> = BTreeMap::new();
-    for site in &inventory.sites {
+    for site in &inventory.sites[..inventory.own] {
         sites.entry(&site.function).or_default().push(site);
     }
     let mut guards: BTreeMap<&str, Vec<&nominal::CoverGuard>> = BTreeMap::new();
@@ -114,6 +227,13 @@ fn facts(
     }
     let mut calls: BTreeMap<&str, Vec<_>> = BTreeMap::new();
     for (call, reached) in inventory.calls.iter().zip(reached) {
+        // A file of the shared library comes with the compiler. It is no unit
+        // of the project, so a call into it stays a gap.
+        let named =
+            |file: &Option<PathBuf>| file.as_ref().is_none_or(|f| header.files.contains_key(f));
+        let reached = reached
+            .as_ref()
+            .filter(|targets| targets.reached.iter().all(|(file, _)| named(file)));
         calls
             .entry(&call.function)
             .or_default()
@@ -126,10 +246,7 @@ fn facts(
             out.push('\n');
         }};
     }
-    record!(
-        "{}",
-        unit_record(source, unit, revision, "accepted", "null")
-    );
+    record!("{}", unit_record(header, "accepted", "null"));
     let mut known = BTreeSet::new();
     for signature in &inventory.signatures {
         let id = signature.function.as_str();
@@ -146,6 +263,9 @@ fn facts(
         let statements: Vec<_> = sites.iter().filter(|site| site.kind != "branch").collect();
         let calls = calls.get(id).map_or(&[][..], Vec::as_slice);
         let mut gaps = vec!["locals-and-references-not-exported"];
+        if inventory.declarations {
+            gaps.push("statements-and-guards-not-exported");
+        }
         if calls.iter().any(|(_, reached)| reached.is_none()) {
             gaps.push("builtin-or-unresolved-calls-not-exported");
         }
@@ -163,7 +283,7 @@ fn facts(
         }
         let (line, column) = (entry.line, entry.column);
         record!(
-            r#"{{"kind":"function","id":{},"qname":{},"arity":{},"owner":{},"ret":{},"suspends":false,"line":{line},"col":{column},"end_line":{},"coverage":"partial","gaps":{},"rejected":null}}"#,
+            r#"{{"kind":"function","id":{},"qname":{},"arity":{},"owner":{},"ret":{},"suspends":{},"line":{line},"col":{column},"end_line":{},"coverage":"partial","gaps":{},"rejected":null}}"#,
             quoted(id),
             quoted(id.rsplit_once('/').map_or(id, |(name, _)| name)),
             signature.params.len(),
@@ -172,7 +292,12 @@ fn facts(
                 |(kind, name)| quoted(&format!("{kind}:{name}"))
             ),
             quoted(&signature.result),
-            statements.last().map_or(line, |site| site.line),
+            signature.suspends,
+            if inventory.declarations {
+                signature.end.max(line)
+            } else {
+                statements.last().map_or(line, |site| site.line)
+            },
             list(gaps.into_iter().map(String::from)),
         );
         let receiver = signature.receiver.as_ref().zip(signature.owner.as_ref());
@@ -216,7 +341,11 @@ fn facts(
                 continue;
             };
             let args = vec![r#"{"reads":[],"direct":false}"#; call.arity].join(",");
-            for target in &targets.reached {
+            for (file, target) in &targets.reached {
+                let file = file
+                    .as_ref()
+                    .map(|file| format!("{}::", header.files[file]));
+                let file = file.unwrap_or_default();
                 let actor = if targets.kind == "spawn" {
                     "actor:"
                 } else {
@@ -225,7 +354,7 @@ fn facts(
                 record!(
                     r#"{{"kind":"call","fn":{},"callee":{},"call_kind":"{}","certainty":"{}","line":{},"col":{},"guard":{},"args":[{args}]}}"#,
                     quoted(id),
-                    quoted(&format!("{actor}{target}")),
+                    quoted(&format!("{file}{actor}{target}")),
                     targets.kind,
                     if targets.reached.len() == 1 {
                         "EXACT"

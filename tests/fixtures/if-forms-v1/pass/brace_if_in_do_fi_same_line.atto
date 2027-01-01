@@ -1,0 +1,10 @@
+// The fi ends the outer if. The braces of the inner one need none.
+fnc pick(int x): int {
+    if x > 1 do if x > 2 { return 42; } fi
+    return 1;
+}
+
+pub susp fnc main(): int {
+    await process.sleep_async(1);
+    return pick(5);
+}

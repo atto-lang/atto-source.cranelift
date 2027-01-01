@@ -270,6 +270,9 @@ impl Checker<'_> {
         flavor: BindingFlavor,
     ) -> Result<Vec<Instruction>, String> {
         let pair = self.expression(scope, value)?;
+        if self.declarations.unfinished(pair.ty).is_some() {
+            return self.bind_step(scope, names, pair, flavor);
+        }
         if let Ty::Product(product) = pair.ty {
             let (element, count) = self.declarations.product_types.borrow()[product];
             if names.len() != count {

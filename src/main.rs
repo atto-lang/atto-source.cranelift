@@ -242,7 +242,7 @@ fn check_index(args: Vec<std::ffi::OsString>) -> Result<(), String> {
             return Err("source exceeds 1 MiB limit".to_string());
         }
         let source = std::str::from_utf8(&bytes).map_err(|_| "source is not valid UTF-8")?;
-        let checked = index_nominal_v1::check(source, unit, revision)?;
+        let checked = index_nominal_v1::check(std::path::Path::new(path), source, unit, revision)?;
         std::fs::File::create_new(facts)
             .and_then(|mut file| file.write_all(checked.0.as_bytes()))
             .map_err(|e| format!("index file: {e}"))?;
@@ -257,9 +257,22 @@ fn check_index(args: Vec<std::ffi::OsString>) -> Result<(), String> {
 fn run() -> Result<(), String> {
     let mut argv = std::env::args_os();
     let _ = argv.next();
-    let mode = argv.next().ok_or(
+    let mut mode = argv.next().ok_or(
         "usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-hosted-text-object-v1|emit-hosted-http-actor-object-v1|emit-hosted-http-actor-inventory-v1|emit-hosted-nominal-object-v1|emit-fuzz-nominal-object-v1|emit-race-nominal-object-v1|emit-fuzz-race-nominal-object-v1|check-nominal-source-v1|check-source-http-graph-v1|emit-object-i32|emit-object-static-i32|emit-object-static-i32-scale|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-contextual-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object|emit-sequence-object|emit-sequence-heap32-object-v1|emit-growing-array-object-v1 <file.atto|file.ores> [i64 args...] or hotload-capabilities",
     )?.into_string().map_err(|_| "invalid command mode encoding")?;
+    // `--select-arms-v1 MODE FILE`: check portable static select arms first,
+    // then treat the lowered scalar program like any other source.
+    let select_arms = mode == "--select-arms-v1";
+    if select_arms {
+        mode = argv
+            .next()
+            .ok_or("usage: orescranelift --select-arms-v1 run|ir|check|emit-object <file.atto>")?
+            .into_string()
+            .map_err(|_| "invalid command mode encoding")?;
+        if !matches!(mode.as_str(), "run" | "ir" | "check" | "emit-object") {
+            return Err("E_SELECT_ARMS_MODE: expected run, ir, check or emit-object".into());
+        }
+    }
     if mode == "--emit-borrow-report" {
         let usage = "--emit-borrow-report SOURCE.atto... --out REPORT --compiler-git-sha SHA";
         let args = argv.collect::<Vec<_>>();
@@ -783,6 +796,13 @@ fn run() -> Result<(), String> {
         return Err("source exceeds 1 MiB limit".into());
     }
     let source = std::str::from_utf8(&bytes).map_err(|_| "source is not valid UTF-8")?;
+    let lowered;
+    let source = if select_arms {
+        lowered = select_arms_v1::lower(source)?;
+        &lowered
+    } else {
+        source
+    };
     if matches!(
         mode.as_str(),
         "emit-hosted-nominal-object-v1"
@@ -1483,6 +1503,9 @@ fn portable_jsonl(args: &[std::ffi::OsString]) -> i32 {
 mod native_session;
 
 mod machine_v1;
+// Vendored byte for byte, so it keeps its own formatting.
+#[rustfmt::skip]
+mod select_arms_v1;
 
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();

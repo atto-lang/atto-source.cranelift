@@ -178,5 +178,6 @@ These limits are checked and give `E_CAPTURE` or `E_FUNCTION_TYPE`:
 - The function cannot suspend.
 - A parameter of a class type inside a function type is a read loan.
 
-Coverage and index facts refuse a program with a lambda. Passing a named function
-is fine.
+Coverage and `--index-nominal-facts-v1` refuse a program with a lambda. `--check
+--index` gives its functions and calls, without statements. Passing a named
+function is fine.

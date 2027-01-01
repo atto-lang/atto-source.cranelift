@@ -794,7 +794,6 @@ impl Checker<'_> {
         self.uses_arrays |= inner.uses_arrays;
         self.uses_channel_probe |= inner.uses_channel_probe;
         self.uses_cleanup |= inner.uses_cleanup;
-        self.uses_task_scopes |= inner.uses_task_scopes;
         self.uses_nio |= inner.uses_nio;
         self.uses_stdout |= inner.uses_stdout;
         self.uses_process |= inner.uses_process;

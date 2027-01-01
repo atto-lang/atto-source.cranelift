@@ -1,0 +1,346 @@
+//! `--emit-borrow-report` exports an ownership graph, which
+//! atto-borrow-checker.rs checks on its own. A graph must show every ownership
+//! event of its function; a function with one that the recorder does not know
+//! has to say so instead of exporting a graph without it.
+use std::process::Command;
+
+const COMMON: &str = r#"
+define class Box as
+  pub let int value = 1;
+  pub grow(): int { set self.value <- self.value + 1; return self.value; }
+  pub add(int n): int { set self.value <- self.value + n; return self.value; }
+end
+define enum Shape { Empty, Count { n: int } }
+fnc show(Box b): int { return b.value; }
+fnc eat(rebind Box b): int { return b.value; }
+"#;
+
+/// The record of `main` for each body.
+fn records(bodies: &[&str]) -> Vec<String> {
+    records_of("main", bodies)
+}
+/// The record of `function` in the program with each body of `main`.
+fn records_of(function: &str, bodies: &[&str]) -> Vec<String> {
+    let dir = std::env::temp_dir().join(format!(
+        "atto-borrow-graphs-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    std::fs::create_dir(&dir).unwrap();
+    let out = dir.join("report.jsonl");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_attoc-cranelift"));
+    command.arg("--emit-borrow-report");
+    for (index, body) in bodies.iter().enumerate() {
+        let path = dir.join(format!("{index}.atto"));
+        let kind = if body.contains("await") {
+            "susp fnc"
+        } else {
+            "fnc"
+        };
+        let source = format!("{COMMON}pub {kind} main(): int {{ {body} }}");
+        std::fs::write(&path, source).unwrap();
+        command.arg(path);
+    }
+    let run = command
+        .arg("--out")
+        .arg(&out)
+        .args(["--compiler-git-sha", &"0".repeat(40)])
+        .output()
+        .unwrap();
+    let report = std::fs::read_to_string(&out)
+        .unwrap_or_else(|error| panic!("{error}: {}", String::from_utf8_lossy(&run.stderr)));
+    std::fs::remove_dir_all(&dir).unwrap();
+    (0..bodies.len())
+        .map(|index| {
+            let file = format!("/{index}.atto\"");
+            let wanted = format!("\"function\":\"{function}\"");
+            report
+                .lines()
+                .find(|line| line.contains(&file) && line.contains(&wanted))
+                .unwrap_or_else(|| panic!("no record of {function}: {}\n{report}", bodies[index]))
+                .to_owned()
+        })
+        .collect()
+}
+/// The text between `start` and the next `end`.
+fn between<'a>(text: &'a str, start: &str, end: &str) -> &'a str {
+    let rest = text
+        .split_once(start)
+        .unwrap_or_else(|| panic!("no {start} in {text}"))
+        .1;
+    rest.split_once(end).unwrap().0
+}
+fn blocks(record: &str) -> impl Iterator<Item = &str> {
+    assert!(record.contains("\"mir\":"), "no graph: {record}");
+    record.split("\"instructions\":[").skip(1)
+}
+/// The blocks that each block leads to.
+fn successors(record: &str) -> Vec<Vec<&str>> {
+    blocks(record)
+        .map(|block| {
+            between(block, "\"successors\":[", "]")
+                .split(", ")
+                .collect()
+        })
+        .collect()
+}
+/// The operations of a graph, block by block, without reads and loan ends.
+fn operations(record: &str) -> Vec<Vec<&str>> {
+    blocks(record)
+        .map(|block| {
+            block
+                .split("\"op\":{\"op\":\"")
+                .skip(1)
+                .map(|node| match node.split_once('"').unwrap().0 {
+                    "Borrow" => between(node, "\"kind\":\"", "\""),
+                    op => op,
+                })
+                .filter(|op| !matches!(*op, "Read" | "ReadThrough" | "EndBorrow"))
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn a_replaced_owner_is_dropped_and_filled_again() {
+    let records = records(&[
+        "let a = new Box(); set a <- new Box(); return a.value;",
+        "let a = new Box(); let b = new Box(); set a <- take! b; return a.value;",
+    ]);
+    assert_eq!(
+        operations(&records[0]),
+        [["Init", "DropIfOwned", "Init", "Return"]]
+    );
+    assert_eq!(
+        operations(&records[1]),
+        [["Init", "Init", "Move", "DropIfOwned", "Move", "Return"]]
+    );
+}
+
+#[test]
+fn a_field_write_and_a_changing_method_need_a_write_loan() {
+    let records = records(&[
+        "let mut a = new Box(); set a.value <- 3; return a.value;",
+        "let mut a = new Box(); let int n = a.grow(); return n;",
+        "let int n = 1; set n <- 2; return n;",
+    ]);
+    for record in &records[..2] {
+        assert_eq!(operations(record), [["Init", "Mutable", "Return"]]);
+    }
+    assert_eq!(operations(&records[2]), [["Return"]]);
+}
+
+#[test]
+fn every_match_arm_is_a_path_of_its_own() {
+    let records = records(&["let a = new Box(); val s = 2; let int n = 0; \
+         match s over on 1 -> { set n <- eat(take! a); } on 2 -> { set n <- show(a); } on _ -> { } end return n;"]);
+    let moves = operations(&records[0]).concat();
+    assert_eq!(moves.iter().filter(|op| **op == "Move").count(), 1);
+    // All three arms lead to the block with the return.
+    let edges = successors(&records[0]).concat();
+    let into = |block: &&str| edges.iter().filter(|next| *next == block).count();
+    assert_eq!(edges.iter().map(into).max(), Some(3), "{}", records[0]);
+}
+
+#[test]
+fn a_refused_write_is_in_the_graph() {
+    let records = records(&[
+        "let mut a = new Box(); val v = borrow! a; set a.value <- 3; return show(v);",
+        "let mut a = new Box(); val v = borrow! a; let int n = a.grow(); return n + show(v);",
+        "let a = new Box(); val v = borrow! a; set a <- new Box(); return show(v);",
+    ]);
+    for (record, last) in records.iter().zip(["Mutable", "Mutable", "DropIfOwned"]) {
+        assert!(record.contains("\"code\":\"E_BORROW\""), "{record}");
+        let operations = operations(record).concat();
+        assert!(operations.contains(&"Shared"), "{record}");
+        assert!(operations.contains(&last), "{record}");
+    }
+}
+
+#[test]
+fn what_the_recorder_does_not_know_has_no_graph() {
+    let records = records(&[
+        "let a = new Box(); let b = new Box(); let c <- a; set c <- b; return show(c);",
+        "let mut a = new Box(); let int n = a.add(2); return n;",
+        "let a = new Box(); let int n = 0; try { set n <- show(a); } finally { set n <- n + 1; } return n;",
+    ]);
+    for record in &records {
+        assert!(record.contains("\"verdict\":\"accept\""), "{record}");
+        assert!(!record.contains("\"mir\":"), "{record}");
+        assert!(record.contains("\"mirUnavailable\":"), "{record}");
+    }
+}
+
+#[test]
+fn a_sent_object_is_moved() {
+    let sink = "define actor Sink as receive(ActorMail<Box> mail): void { return; } end ";
+    let body = |rest: &str| format!("{rest} return 0; }} {sink} fnc unused(): int {{ return 0;");
+    let (moved, used, loan) = (
+        body("val sink = await spawn Sink(); let a = new Box(); sink.send(take! a);"),
+        body("val sink = await spawn Sink(); let a = new Box(); sink.send(take! a); show(a);"),
+        body("val sink = await spawn Sink(); let a = new Box(); sink.send(a);"),
+    );
+    let records = records(&[&moved, &used, &loan]);
+    for record in &records[..2] {
+        let operations = operations(record).concat();
+        assert!(operations.contains(&"Move"), "{record}");
+    }
+    assert!(records[0].contains("\"verdict\":\"accept\""));
+    assert!(records[1].contains("\"code\":\"E_MOVED\""));
+    // The compiler wants `take!` here, which a graph cannot say.
+    assert!(!records[2].contains("\"mir\":"), "{}", records[2]);
+}
+
+/// The records of a receive of `Box` with each body.
+fn receives(bodies: &[&str]) -> Vec<String> {
+    let sources: Vec<_> = bodies
+        .iter()
+        .map(|body| {
+            format!(
+                "return 0; }} define actor Sink as receive(ActorMail<Box> mail): void {{ return; }} end \
+                 define actor Worker as let int total = 0; let ActorRef<Sink> sink; \
+                 init(ActorRef<Sink> to): void using state.write {{ \
+                 self.handle_state(critical-write |s| -> {{ s.sink = to; }}); }} \
+                 receive(ActorMail<Box> mail): void using state.read, state.write {{ \
+                 val sink = self.handle_state(critical-read |s| -> s.sink); {body} }} end \
+                 fnc unused(): int {{ return 0;"
+            )
+        })
+        .collect();
+    let sources: Vec<_> = sources.iter().map(String::as_str).collect();
+    records_of("$actor_1", &sources)
+}
+
+#[test]
+fn a_receive_owns_its_message() {
+    let records = receives(&[
+        "show(mail.value);",
+        "sink.send(take! mail.value);",
+        "val lent = borrow! mail.value; show(lent); sink.send(take! mail.value);",
+        "if mail.value.value > 3 { sink.send(take! mail.value); } else { eat(take! mail.value); }",
+        "self.handle_state(critical-write |s| -> { s.total = mail.value.value; }); eat(take! mail.value);",
+    ]);
+    for (record, moves) in records.iter().zip([0, 1, 1, 2, 1]) {
+        assert!(record.contains("\"verdict\":\"accept\""), "{record}");
+        let operations = operations(record).concat();
+        let found = operations.iter().filter(|op| **op == "Move").count();
+        assert_eq!(found, moves, "{record}");
+        // The message is there when the receive starts.
+        assert_eq!(operations.first(), Some(&"Init"), "{record}");
+    }
+}
+
+#[test]
+fn a_refused_use_of_a_message_is_in_the_graph() {
+    let records = receives(&[
+        "sink.send(take! mail.value); show(mail.value);",
+        "sink.send(take! mail.value); sink.send(take! mail.value);",
+        "if mail.value.value > 3 { sink.send(take! mail.value); } show(mail.value);",
+        "let int n = 0; while n < 2 do n = n + 1; sink.send(take! mail.value); done",
+        "val lent = borrow! mail.value; sink.send(take! mail.value); show(lent);",
+    ]);
+    let codes = ["E_MOVED", "E_MOVED", "E_MOVED", "E_MOVED", "E_BORROW"];
+    for (record, code) in records.iter().zip(codes) {
+        assert!(record.contains(&format!("\"code\":\"{code}\"")), "{record}");
+        assert!(
+            operations(record).concat().contains(&"Move"),
+            "the graph lacks the move: {record}"
+        );
+    }
+}
+
+#[test]
+fn state_that_owns_objects_has_no_graph() {
+    let source = "return 0; } define actor Keeper as let Array<int> kept = [1, 2]; \
+                  receive(ActorMail<Box> mail): void { show(mail.value); } end \
+                  fnc unused(): int { return 0;";
+    for record in records_of("$actor_0", &[source]) {
+        assert!(!record.contains("\"mir\":"), "{record}");
+    }
+}
+
+#[test]
+fn a_throw_can_leave_a_try_between_any_two_statements() {
+    let records = records(&[
+        "let a = new Box(); try { eat(take! a); } catch (Error e) { } return 0;",
+        "let a = new Box(); try { set a <- new Box(); let b = take! a; } catch (Error e) { show(a); } return 0;",
+        // The name is empty for a moment, and filled again at the end.
+        "let a = new Box(); try { let b = take! a; set a <- new Box(); } catch (Error e) { show(a); } return 0;",
+        // The inner handler can throw too.
+        "let a = new Box(); try { try { let b = take! a; set a <- new Box(); } catch (Error e) { set a <- new Box(); } } \
+         catch (Error e) { show(a); } return 0;",
+    ]);
+    assert!(
+        records[0].contains("\"verdict\":\"accept\""),
+        "{}",
+        records[0]
+    );
+    for record in &records[1..] {
+        assert!(record.contains("\"code\":\"E_MOVED\""), "{record}");
+    }
+    for record in &records {
+        // The block that ends with the move leads on, and to the handler.
+        let edges = blocks(record)
+            .zip(successors(record))
+            .find(|(block, _)| block.contains("\"op\":\"Move\""))
+            .unwrap_or_else(|| panic!("no move: {record}"))
+            .1;
+        assert_eq!(edges.len(), 2, "{record}");
+    }
+}
+
+#[test]
+fn a_typed_handler_has_a_graph() {
+    let types = "define class Missing extends Error as end define class Late extends Error as end";
+    let body = format!(
+        "let a = new Box(); try {{ if a.value > 3 {{ throw! new Missing(\"m\"); }} eat(take! a); }} \
+         catch (Missing e) {{ }} catch (Late e) {{ }} return 0; }} {types} fnc unused(): int {{ return 0;"
+    );
+    for record in records(&[&body]) {
+        assert!(record.contains("\"verdict\":\"accept\""), "{record}");
+        assert!(operations(&record).concat().contains(&"Move"), "{record}");
+    }
+}
+
+#[test]
+fn a_function_that_returns_an_object_has_a_graph() {
+    let of = |function: &str| {
+        let source = format!("return 0; }} {function} fnc unused(): int {{ return 0;");
+        records_of("give", &[&source]).remove(0)
+    };
+    let made = of("fnc give(): Box { let a = new Box(); return a; }");
+    let kept = of("fnc give(rebind Box b): Box { return b; }");
+    let twice = of("fnc give(rebind Box b): Box { eat(take! b); return b; }");
+    for record in [&made, &kept] {
+        assert!(record.contains("\"verdict\":\"accept\""), "{record}");
+        assert!(record.contains("\"mir\":"), "{record}");
+    }
+    assert!(twice.contains("\"code\":\"E_MOVED\""), "{twice}");
+    assert!(operations(&twice).concat().contains(&"Move"), "{twice}");
+    // The value is only lent, so nothing happens to an owner.
+    let lent = of("fnc give(Box b): Box { return b; }");
+    assert!(lent.contains("\"code\":\"E_BORROW\""), "{lent}");
+    assert!(!lent.contains("\"mir\":"), "{lent}");
+}
+
+#[test]
+fn a_parameter_that_is_used_after_a_move_says_so() {
+    for (body, code) in [
+        ("eat(take! b); return show(b);", "E_MOVED"),
+        ("eat(take! b); return eat(take! b);", "E_MOVED"),
+        // A move that a loan forbids is about the loan.
+        (
+            "val lent = borrow! b; eat(take! b); return show(lent);",
+            "E_BORROW",
+        ),
+    ] {
+        let source = format!(
+            "return 0; }} fnc give(rebind Box b, rebind Box other): int {{ {body} }} \
+             fnc call(): int {{ let a = new Box(); return give(new Box(), a); }} \
+             fnc unused(): int {{ return 0;"
+        );
+        for record in records_of("give", &[&source]) {
+            assert!(record.contains(&format!("\"code\":\"{code}\"")), "{record}");
+        }
+    }
+}

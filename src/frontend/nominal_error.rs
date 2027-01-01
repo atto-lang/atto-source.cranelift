@@ -523,7 +523,11 @@ impl Checker<'_> {
                 "E_CATCH_TYPE: a catch clause names Error or a class that can be thrown",
             ));
         }
-        let failure = Self::local(scope, name)?.index;
+        let binding = Self::local(scope, name)?;
+        let failure = binding.index;
+        if let Some(audit) = &mut self.audit {
+            audit.read(binding);
+        }
         // Errors the runtime makes have no class here, so for Error the test
         // rules out the classes that are not one.
         let every = selected == Ty::Error;

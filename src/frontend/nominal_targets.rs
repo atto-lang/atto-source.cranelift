@@ -407,6 +407,7 @@ impl Checker<'_> {
             if name != "reserve" || !args.is_empty() {
                 return Err(error("ActorSlot<A> has reserve()"));
             }
+            self.only_started(actor)?;
             let ordinal = self.declarations.mail_index(actor);
             let slot = self
                 .cli_value(declared, CliOp::MailReserve(ordinal), vec![])
@@ -739,6 +740,7 @@ impl Checker<'_> {
     ) -> Result<Option<Stmt>, String> {
         let mut statement = statement.clone();
         let (Stmt::Let(_, _, value, _)
+        | Stmt::TupleLet(_, value, _)
         | Stmt::Set(_, value)
         | Stmt::InitField(_, value)
         | Stmt::Eval(value)
@@ -772,6 +774,8 @@ impl Checker<'_> {
                 self.hoist_early(scope, operand, code, moved, effects)?;
                 (*moved, *effects) = (true, false);
                 let (before, value) = self.early_return(scope, operand)?;
+                // The failure leaves the callable here.
+                self.require_consumed_try_writes(scope, 0)?;
                 code.extend(before);
                 if value.ty == Ty::Void {
                     *expr = Expr::Int(0);

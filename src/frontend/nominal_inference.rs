@@ -163,7 +163,7 @@ impl Declarations {
         }
     }
     /// `ty` as a type argument. `None` for a type that has no written form.
-    fn written(&self, ty: Ty) -> Option<TypeSyntax> {
+    pub(super) fn written(&self, ty: Ty) -> Option<TypeSyntax> {
         let (name, args) = match self.parts(ty) {
             Some((head, parts)) => (
                 head,
@@ -299,6 +299,28 @@ impl Declarations {
         let copy = self.declared(ty);
         let origin = copy.and_then(|copy| self.templates.origins.get(&copy));
         origin.is_some_and(|(origin, _)| Some(origin) == self.generic_named(unit, path).as_ref())
+    }
+    /// Whether an owner that waits for its type arguments can become `ty`: the
+    /// same enum, with every argument that is written.
+    pub(super) fn site_allows(&self, site: usize, ty: Ty) -> Result<bool, String> {
+        let (_, Target::Enum(key, written)) = &self.templates.sites[site] else {
+            return Ok(false);
+        };
+        let Some(arguments) = self.arguments_of(ty, key) else {
+            return Ok(false);
+        };
+        let item = &self.templates.enums[key];
+        let mut known = Known {
+            owner: key.0,
+            parameters: &item.type_parameters,
+            types: HashMap::new(),
+        };
+        self.give(&mut known, &key.1, written)?;
+        let mut pairs = item.type_parameters.iter().zip(arguments);
+        Ok(pairs.all(|(parameter, ty)| {
+            let given = known.types.get(parameter.name.as_str());
+            given.is_none_or(|given| *given == ty)
+        }))
     }
     /// `T: Eq` takes the types that `eq` compares by value.
     pub(super) fn check_equalities(&self) -> Result<(), String> {
@@ -687,7 +709,11 @@ impl Checker<'_> {
         let ty = declarations
             .close(&known, &whole)
             .ok_or_else(|| error(format!("{} has no copy for these types yet", key.1)))?;
-        Ok(Some(TypedValue::plain(ty, Value::Int(0))))
+        Ok(Some(if ty.owner() {
+            TypedValue::owned(ty, Value::Int(0))
+        } else {
+            TypedValue::plain(ty, Value::Int(0))
+        }))
     }
 }
 /// The argument without the words that lend, move or copy it.

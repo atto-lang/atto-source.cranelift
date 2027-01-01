@@ -386,8 +386,8 @@ pub(super) trait Control<'a, 'b: 'a> {
         let core = self.core();
         core.builder.ins().band_imm_s(core.depth, IN_ACTOR)
     }
-    /// Tells the runtime that a cleanup begins or is over: a failed task does
-    /// not stop the body of its scope in the middle of one.
+    /// Tells the runtime that a cleanup begins or is over. Neither a cancellation
+    /// nor a failed task of a scope stops the body in the middle of one.
     fn cleanup_running(&mut self, _begins: bool) {}
     /// Waits for the tasks of a scope whose body is over, and fails as they did.
     fn close_task_scope(&mut self, _scope: &Guest, _cancel: Value) -> Result<(), String> {

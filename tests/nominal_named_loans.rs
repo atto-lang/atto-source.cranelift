@@ -254,3 +254,20 @@ fn a_loan_of_an_element_keeps_the_array_lent() {
          items.add(new Box(9)); return show(v);",
     );
 }
+
+#[test]
+fn a_loop_over_a_borrowed_array_keeps_it_lent() {
+    let numbers = "let mut b = new Array<int>(); b.add(1); b.add(2); let a <- b; let int n = 0;";
+    accept(
+        &format!(
+            "{numbers} for (val x of a) {{ set n <- n + x; }} b.add(3); return n * 10 + b[2];"
+        ),
+        33,
+    );
+    refuse(&format!(
+        "{numbers} for (val x of a) {{ b.add(x); }} return n;"
+    ));
+    refuse(&format!(
+        "{numbers} for (val x of a) {{ set n <- n + x; }} b.add(3); return n + a[0];"
+    ));
+}

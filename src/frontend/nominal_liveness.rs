@@ -252,6 +252,7 @@ fn names(value: &Expr, name: &str) -> bool {
             body_names(body, name) || value.as_deref().is_some_and(inside)
         }
         Expr::Task(_, body) => body_names(body, name),
+        Expr::Arm(before, value) => body_names(before, name) || inside(value),
         Expr::Function(lambda) => body_names(&lambda.body, name),
         Expr::SelectStatic(_, arms) => arms
             .iter()
@@ -638,6 +639,23 @@ impl Checker<'_> {
     ) -> Result<(Vec<Instruction>, bool), String> {
         let needs = self.handler_needs.clone();
         self.block(scope, body, needs)
+    }
+    /// The bindings before the value of an arm of a value `if`. The value comes
+    /// after them and may use what they lend.
+    pub(super) fn arm_bindings(
+        &mut self,
+        scope: &mut Scope,
+        before: &[Stmt],
+        value: &Expr,
+    ) -> Result<Vec<Instruction>, String> {
+        let mut needs = self.needs.clone();
+        let bound = before.iter().filter_map(|statement| match statement {
+            Stmt::Let(name, ..) => Some(name),
+            _ => None,
+        });
+        let used = scope.keys().chain(bound).filter(|name| names(value, name));
+        needs.after.extend(used.cloned());
+        Ok(self.block(scope, before, needs)?.0)
     }
     fn block(
         &mut self,

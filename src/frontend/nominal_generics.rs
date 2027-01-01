@@ -594,6 +594,13 @@ pub(super) fn walk_expr(expr: &mut Expr, visit: &mut Visit<'_>) -> Result<(), St
             walk_expr(yes, visit)?;
             walk_expr(no, visit)
         }
+        Expr::Arm(before, value) => {
+            // The value sees what the arm binds.
+            visit(Node::Open)?;
+            walk_statements(before, visit)?;
+            walk_expr(value, visit)?;
+            visit(Node::Close)
+        }
         Expr::StateGuard(_, name, body, result) => {
             // The result sees what the body binds.
             visit(Node::Open)?;

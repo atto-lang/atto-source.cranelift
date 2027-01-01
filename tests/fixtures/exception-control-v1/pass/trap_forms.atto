@@ -1,0 +1,117 @@
+// out: ok 4
+// out: ok 4
+// out: err negative
+// out: err returned
+// out: ok 3
+// out: ok 42
+// out: err value is None
+// out: err lookup failed
+// out: text
+// out: true
+// out: ok 7
+// out: err value is None
+// out: true
+// out: lookup failed
+// out: ok 6
+// out: err negative
+// out: err negative
+// out: 7
+// out: ok 42
+// out: err value is None
+// out: err lookup failed
+// exit: 0
+// `trap` and `trap!` mean the same: a Result with the value or the thrown Error.
+// An Option is taken apart once, and None becomes an Err. `trap!?` keeps the Option.
+fnc half(int n): int {
+  if n < 0 do
+    throw! new Error("negative");
+  fi
+  return Integer.div_trunc(n, 2);
+}
+fnc checked(int n): Result<int, Error> {
+  if n < 0 do
+    return Err(new Error("returned"));
+  fi
+  return Ok(half(n));
+}
+fnc find(int key): Option<int> {
+  if key eq 9 do
+    throw! new Error("lookup failed");
+  fi
+  if key eq 1 do
+    return Some(42);
+  fi
+  return None;
+}
+fnc nested(): Option<Option<int>> { return Some(None); }
+fnc inside(bool present): Result<Option<int>, Error> {
+  if present do
+    return Ok(Some(7));
+  fi
+  return Ok(None);
+}
+fnc word(): Option<String> { return Some("text"); }
+susp fnc later(int key): Option<int> {
+  await process.sleep_async(1);
+  return find(key);
+}
+fnc given(int n): Result<int, Error> { return trap half(n); }
+fnc text(Result<int, Error> r): String {
+  return match r over
+    on Ok(v) -> "ok " + to_string(v),
+    on Err(e) -> "err " + e.message,
+  end;
+}
+
+pub susp fnc main(): int {
+  // A plain value, a thrown Error and a returned Result.
+  stdio.println(text(trap! half(8)));
+  stdio.println(text(trap half(8)));
+  stdio.println(text(given(-1)));
+  stdio.println(text(trap! checked(-1)));
+  stdio.println(text(trap checked(6)));
+
+  // An Option.
+  stdio.println(text(trap! find(1)));
+  stdio.println(text(trap find(2)));
+  stdio.println(text(trap! find(9)));
+  val Result<String, Error> found = trap word();
+  stdio.println(found.unwrap());
+
+  // Only one layer.
+  val Result<Option<int>, Error> one = trap! nested();
+  stdio.println(one.unwrap().is_none());
+
+  // An Option inside a Result.
+  stdio.println(text(trap! inside(true)));
+  stdio.println(text(trap inside(false)));
+
+  // trap!? keeps the Option.
+  val Result<Option<int>, Error> kept = trap!? find(2);
+  stdio.println(kept.unwrap().is_none());
+  val Result<Option<int>, Error> failed = trap!? find(9);
+  stdio.println(match failed over
+    on Ok(v) -> "WRONG",
+    on Err(e) -> e.message,
+  end);
+
+  // Positions of the plain spelling.
+  stdio.println(text(trap trap half(12)));
+  stdio.println(text(trap! trap half(-12)));
+  val Result<int, Error> again = trap half(-3);
+  stdio.println(text(again));
+  val int chosen = match trap half(14) over
+    on Ok(v) -> v,
+    on Err(e) -> 0,
+  end;
+  stdio.println(chosen);
+
+  // A call that waits.
+  val Result<int, Error> a = trap await later(1);
+  stdio.println(text(a));
+  val Result<int, Error> b = trap! await later(2);
+  stdio.println(text(b));
+  val Result<int, Error> c = trap! await later(9);
+  stdio.println(text(c));
+  return 0;
+}

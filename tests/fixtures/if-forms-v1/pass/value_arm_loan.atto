@@ -1,0 +1,14 @@
+// A binding of an arm may be a loan that the value of the arm still uses.
+define class Box as
+    val int n;
+    constructor(int n) { self.n = n; }
+    pub get(): int { return self.n; }
+end
+
+pub susp fnc main(): int {
+    await process.sleep_async(1);
+    val Box outer = new Box(40);
+    val int got = if outer.get() == 40 then val Box b = borrow! outer; val int two = 2; b.get() + two; else 0 fi;
+    val int again = if got == 42 then val Box b = new Box(1); val Box c = borrow! b; c.get() - 1; else 5 fi;
+    return got + again + outer.get() - 40;
+}

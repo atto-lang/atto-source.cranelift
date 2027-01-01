@@ -405,11 +405,6 @@ fn the_index_tool_gets_facts_or_the_reason_why_not() {
     for (name, source, code) in [
         ("type", "pub fnc main(): int { return true; }", None),
         (
-            "generic",
-            "fnc same<T>(T x): T { return x; }\npub fnc main(): int { return same<int>(0); }",
-            Some("E_INDEX_UNSUPPORTED"),
-        ),
-        (
             "import",
             "import { fnc f } from \"./f.atto\";\npub fnc main(): int { return f(); }",
             None,

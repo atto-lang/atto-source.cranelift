@@ -1,0 +1,10 @@
+// expect: expected identifier, found }
+fnc pick(int x): int {
+    if x > 1 do
+        return 42;
+    return 1;
+}
+
+pub fnc main(): int {
+    return pick(5);
+}

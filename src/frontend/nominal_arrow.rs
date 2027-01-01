@@ -262,6 +262,13 @@ impl Checker<'_> {
         } else {
             value
         };
+        if let Some(audit) = &mut self.audit {
+            let source = match &value.value {
+                Value::Local(source) => Some(*source),
+                _ => None,
+            };
+            audit.replace(&scope[name], source, value.access == Access::Own);
+        }
         if let Some(borrower) = Self::lent_to(scope, index) {
             return Err(error(format!(
                 "E_BORROW: {name} cannot be set while {borrower} borrows it"
@@ -294,6 +301,12 @@ impl Checker<'_> {
         };
         let mut value = self.hoist_numeric_continuations(value.value, code)?;
         let old = &scope[name];
+        if old.access == Access::Own
+            && !old.moved
+            && let Some(unused) = self.unfinished(ty)
+        {
+            return Err(error(format!("{unused} before {name} is set")));
+        }
         if matches!(ty, Ty::Array(_)) && old.access == Access::Own && !old.moved {
             // The right side may still read the old array.
             let new = self.bind(

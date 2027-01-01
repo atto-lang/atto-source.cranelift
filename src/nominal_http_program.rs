@@ -2301,8 +2301,7 @@ impl<'a, 'b: 'a> Control<'a, 'b> for RootLower<'a, 'b, '_> {
         in_actor
     }
     fn cleanup_running(&mut self, begins: bool) {
-        let Some(cli) = (self.lower.imports.cli.as_ref()).filter(|_| self.program.uses_task_scopes)
-        else {
+        let Some(cli) = &self.lower.imports.cli else {
             return;
         };
         let runtime = cli.cleanup_running;

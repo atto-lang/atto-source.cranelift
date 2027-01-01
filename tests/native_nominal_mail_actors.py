@@ -57,6 +57,7 @@ EXPECTED = {
     "spawn-inside-actor": (0, ["true"]),
     "start-hooks-and-methods": (0, ["ready", "spawned", "small -1", "tens 121", "large 178"]),
     "supervised-children": (0, ("started", "360")),
+    "take-mail": (0, ("odd 11", "loop 129", "even+ 1023")),
     "text-state": (0, ["ab", LONG, LONG]),
 }
 # Another correct result, where the order depends on timing.
@@ -82,6 +83,9 @@ REJECTED = {
     "integer-match-no-default": "E_EXHAUSTIVE", "ordinary-assign-val": "rebindable",
     "postfix-error-type": "postfix ?", "receives-mismatch": "declared type",
     "slot-spawned-twice": "use after move", "targets-field-unset": "E_INIT",
+    "take-mail-in-loop": "loop-carried", "take-mail-read-after-branch": "use after move",
+    "take-mail-twice": "use after move", "take-mail-while-lent": "E_BORROW",
+    "take-stage-mail-in-loop": "loop-carried",
     "targets-in-critical": "inside a critical state loan", "targets-owned-payload": "E_TYPE",
     "targets-read-field": "unbound name self", "targets-replaced": "exclusive critical-write loan",
     "targets-state-read": "E_SEALED", "targets-unused-report": "E_UNUSED",

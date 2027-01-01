@@ -1,0 +1,5 @@
+// expect: unbound name m
+pub fnc main(): int {
+    val int n = if true then val int m = 42; m else 0 fi;
+    return m;
+}

@@ -652,6 +652,106 @@ impl Declarations {
         }
         Ok(Some(self.enum_type(id)))
     }
+    /// The enum that `expr` names in `unit`, unless a local hides the name.
+    fn enum_at(
+        &self,
+        unit: usize,
+        expr: &Expr,
+        hidden: &dyn Fn(&str) -> bool,
+    ) -> Result<Option<Ty>, String> {
+        match expr {
+            // `Poll<int>`, which stands for one copy of a generic enum.
+            Expr::Type(ty) if ty.name.first().is_some_and(|name| name == generics::UNIT) => {
+                self.resolve_type(unit, ty).map(Some)
+            }
+            Expr::Name(name) if !hidden(name) => self.named_enum(unit, name, unit),
+            Expr::Member(module, name) => match module.as_ref() {
+                Expr::Name(alias) if !hidden(alias) => match self.units[unit].imports.get(alias) {
+                    Some(owner) => self.named_enum(*owner, name, unit),
+                    None => Ok(None),
+                },
+                _ => Ok(None),
+            },
+            _ => Ok(None),
+        }
+    }
+    /// The default of an enum field, such as `Tree.Leaf` or
+    /// `Poll.Ready { value: 1 }`. The type of the field decides the type
+    /// arguments. The result names the enum in a way that holds in every
+    /// module, because a caller in another module may build the object.
+    pub(super) fn default_variant(&self, unit: usize, init: &Expr, ty: Ty) -> Result<Expr, String> {
+        let (Ty::Enum(id) | Ty::Data(id) | Ty::Owning(id)) = ty else {
+            let fits = match init {
+                Expr::Prefix(op, operand) if op == "-" => matches!(
+                    (operand.as_ref(), ty),
+                    (Expr::Int(_), Ty::Int) | (Expr::Double(_), Ty::Double)
+                ),
+                Expr::Name(name) => name == "None" && matches!(ty, Ty::Option(_)),
+                init => matches!(
+                    (init, ty),
+                    (Expr::Int(_), Ty::Int)
+                        | (Expr::Double(_), Ty::Double)
+                        | (Expr::Bool(_), Ty::Bool)
+                        | (Expr::Text(_), Ty::Text)
+                ),
+            };
+            return if fits {
+                Ok(init.clone())
+            } else {
+                Err(error(
+                    "a field of a default variant is a literal, None or another variant of the declared type",
+                ))
+            };
+        };
+        let path = match init {
+            Expr::Call(callee, _) | Expr::Variant(callee, _) => callee.as_ref(),
+            init => init,
+        };
+        let Expr::Member(owner, name) = path else {
+            return Err(error("unsupported field initializer"));
+        };
+        let same = match inference::open_site(owner) {
+            Some((_, site)) => self.site_allows(site, ty)?,
+            None => self.enum_at(unit, owner, &|_| false)? == Some(ty),
+        };
+        if !same {
+            return Err(error("field initializer type mismatch"));
+        }
+        let fields = self.enums[id]
+            .variants
+            .iter()
+            .find(|variant| variant.name == *name)
+            .map(|variant| &variant.fields)
+            .ok_or_else(|| error(format!("unknown enum variant {name}")))?;
+        let owner = match self.written(ty) {
+            Some(ty) => Expr::Type(ty),
+            None => owner.as_ref().clone(),
+        };
+        let path = Box::new(Expr::Member(Box::new(owner), name.clone()));
+        let count = || error(format!("E_TYPE: enum variant {name} field count"));
+        Ok(match init {
+            Expr::Call(_, args) => {
+                if args.len() != fields.len() {
+                    return Err(count());
+                }
+                let args = args.iter().zip(fields);
+                let args = args.map(|(arg, (_, ty, _))| self.default_variant(unit, arg, *ty));
+                Expr::Call(path, args.collect::<Result<_, _>>()?)
+            }
+            Expr::Variant(_, given) => {
+                let given = given.iter().map(|(field, value)| {
+                    let (_, ty, _) = fields
+                        .iter()
+                        .find(|(known, _, _)| known.as_ref() == Some(field))
+                        .ok_or_else(|| error(format!("E_TYPE: enum variant {name} field")))?;
+                    Ok((field.clone(), self.default_variant(unit, value, *ty)?))
+                });
+                Expr::Variant(path, given.collect::<Result<_, String>>()?)
+            }
+            _ if !fields.is_empty() => return Err(count()),
+            _ => *path,
+        })
+    }
 }
 
 pub(super) fn cell_of(ty: Ty, count: usize, value: Value, at: usize) -> Value {
@@ -682,26 +782,10 @@ impl Checker<'_> {
         )
     }
     pub(super) fn enum_of(&self, scope: &Scope, expr: &Expr) -> Result<Option<usize>, String> {
-        let unit = self.signature.unit;
-        let ty = match expr {
-            // `Poll<int>`, which stands for one copy of a generic enum.
-            Expr::Type(ty) if ty.name.first().is_some_and(|name| name == generics::UNIT) => {
-                Some(self.declarations.resolve_type(unit, ty)?)
-            }
-            Expr::Name(name) if !scope.contains_key(name) => {
-                self.declarations.named_enum(unit, name, unit)?
-            }
-            Expr::Member(module, name) => match module.as_ref() {
-                Expr::Name(alias) if !scope.contains_key(alias) => {
-                    match self.declarations.units[unit].imports.get(alias) {
-                        Some(owner) => self.declarations.named_enum(*owner, name, unit)?,
-                        None => None,
-                    }
-                }
-                _ => None,
-            },
-            _ => None,
-        };
+        let hidden = |name: &str| scope.contains_key(name);
+        let ty = self
+            .declarations
+            .enum_at(self.signature.unit, expr, &hidden)?;
         Ok(match ty {
             Some(Ty::Enum(id) | Ty::Data(id) | Ty::Owning(id)) => Some(id),
             _ => None,

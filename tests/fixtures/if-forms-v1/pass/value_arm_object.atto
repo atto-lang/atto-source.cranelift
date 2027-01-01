@@ -1,0 +1,21 @@
+// What an arm of a value if makes for itself is freed, also in a long loop.
+define class Box as
+    val int n;
+    constructor(int n) { self.n = n; }
+    pub twice(): int { return self.n * 2; }
+end
+
+fnc work(): int {
+    let int total = 0;
+    for (let int i = 0; i < 20000; set i <- i + 1) do
+        val int part = if (i & 1) == 0 then val Box b = new Box(i); b.twice(); elif i < 10000 then 1 else const int k = 2; k + 1 fi;
+        set total <- total + part;
+    done
+    // The even ones give 2i. Of the odd ones, 5000 are below 10000 and give 1, the others 3.
+    return total == 199980000 + 5000 + 15000 ? 42 : 1;
+}
+
+pub susp fnc main(): int {
+    await process.sleep_async(1);
+    return work();
+}
