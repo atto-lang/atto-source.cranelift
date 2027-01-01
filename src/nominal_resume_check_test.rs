@@ -355,7 +355,15 @@ fn probe() {
     for file in path.split(',').filter(|file| !file.is_empty()) {
         let source = std::fs::read_to_string(file).unwrap();
         match compile(&source) {
-            Err(error) => println!("{file}: refused: {error}"),
+            Err(error) => {
+                println!("{file}: refused: {error}");
+                if std::env::var("ATTO_SHOW").is_ok() {
+                    EMITTED.with_borrow(|all| {
+                        let last = all.last().unwrap();
+                        println!("{}\n{:?}", last.func, last.names);
+                    });
+                }
+            }
             Ok(all) => {
                 for code in &all {
                     if std::env::var("ATTO_SHOW").is_ok() {
@@ -978,6 +986,63 @@ fn mutants(whole: &Emitted) -> Vec<(String, Emitted)> {
 /// Runs code that may be broken. None if it did something impossible.
 fn attempt(code: &Emitted, parks: u32) -> Option<Outcome> {
     std::panic::catch_unwind(|| Run::new(code, parks, None).finish()).ok()
+}
+
+/// The programs above are small. These are the ones in the repository: whatever
+/// else the compiler says about them, this check has nothing against them.
+#[test]
+fn no_fixture_is_refused() {
+    fn collect(dir: &std::path::Path, all: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                collect(&path, all);
+            } else if path.extension().is_some_and(|end| end == "atto") {
+                all.extend(std::fs::read_to_string(path));
+            }
+        }
+    }
+    // The LLVM compiler keeps its manifest one directory further down.
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .map(|dir| dir.join("tests/fixtures"))
+        .find(|dir| dir.is_dir())
+        .unwrap();
+    let mut all = Vec::new();
+    collect(&fixtures, &mut all);
+    all.retain(|source| source.contains("await ") || source.contains("susp "));
+    let workers = std::thread::available_parallelism().map_or(4, usize::from);
+    let (steps, refused) = std::thread::scope(|scope| {
+        let parts: Vec<_> = all
+            .chunks(all.len().div_ceil(workers).max(1))
+            .map(|part| {
+                scope.spawn(move || {
+                    let (mut steps, mut refused) = (0, Vec::new());
+                    for source in part {
+                        match compile(source) {
+                            Ok(made) => steps += made.len(),
+                            Err(error) if error.contains("E_RESUME_CHECK") => {
+                                let start: String = source.chars().take(200).collect();
+                                refused.push(format!("{error}\n{start}\n"));
+                            }
+                            Err(_) => {}
+                        }
+                    }
+                    (steps, refused)
+                })
+            })
+            .collect();
+        parts.into_iter().map(|part| part.join().unwrap()).fold(
+            (0, Vec::new()),
+            |(steps, mut all), (more, refused)| {
+                all.extend(refused);
+                (steps + more, all)
+            },
+        )
+    });
+    println!("{} fixtures, {steps} step functions", all.len());
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
+    assert!(steps > 100, "only {steps} step functions were checked");
 }
 
 /// What the verifier promises: whatever it accepts behaves, under every

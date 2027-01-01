@@ -64,11 +64,17 @@ every pattern. A cancelled entry is the same argument with rule 7.
   enters a step once for each suspension, on one thread at a time. The result
   of a request is the same whether it was ready at once or later. The loan
   rules for suspension are checked before this, by the borrow checker.
+- **The frame starts as the lowering says.** The runtime hands it out zeroed;
+  only the words listed in `RootLayout::checked` rely on that. For a pipe stage
+  and for a task with values, a prepare callback starts the array context
+  before the first entry (`ARRAY_CONTEXT_START`).
 - **The code before the dispatcher gives the same values in every entry**: the
   address of the frame, and whether an actor runs it.
 - **The list of requests is complete.** The lowering reports each request. A
   resume point without one is refused.
-- Cranelift translates the CLIF correctly.
+- The step from CLIF to the finished program is correct: Cranelift's code
+  generation here, `src/nominal_llvm_ir.rs` and LLVM in atto-source.llvm. Both
+  compilers have the same check, tests and document.
 
 ## What is not covered
 
@@ -77,7 +83,7 @@ every pattern. A cancelled entry is the same argument with rule 7.
   request, but not that it comes back into the same variable. The tests below
   do cover that.
 - Recursion copies whole frames, with slots that have no value yet. Such a word
-  may be moved, not used.
+  may be moved or ignored, not used.
 - Handles in the frame can name memory that the runtime owns. Whether that
   memory still lives is the business of the region and loan checks.
 - This is an argument on paper about a small checker, not a machine-checked
@@ -97,7 +103,10 @@ runtime. Each entry starts with new registers and with garbage on the stack.
 - **Broken code.** 15,441 variants of step functions, each with one change: a
   call or store left out, another number, another register, a branch turned
   round. Whatever the check still accepts must behave the same under every
-  answer. It refuses 4,024, and none of the others depends on the answers.
+  answer. It refuses 4,023, and none of the others depends on the answers.
+- **Every fixture.** All programs under `tests/fixtures` that suspend are
+  compiled, and the check must not refuse any. It must never stand in the way of
+  a correct program.
 
 `cargo test resume_check -- --ignored --nocapture cost` measures the cost. It
 grows with the size of the program. When every second statement suspends, the

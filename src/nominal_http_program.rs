@@ -78,7 +78,7 @@ impl ResumeTable {
             cancels: self.cancels.clone(),
             sites: self.sites,
             storage: None,
-            zeroed: Vec::new(),
+            given: Vec::new(),
             unset: Vec::new(),
             suspended: None,
             slot_calls: None,
@@ -140,14 +140,19 @@ type InlineSlots = BTreeMap<usize, (i32, usize)>;
 type RoundSlots = BTreeMap<*const Instruction, (RoundFrees, i32)>;
 impl RootLayout {
     /// Completes what the check needs to know about a frame of this layout.
-    fn checked(&self, mut machine: Machine, storage: Value) -> Machine {
+    /// `prepared`: a callback started the array context before the first entry.
+    fn checked(&self, mut machine: Machine, storage: Value, prepared: bool) -> Machine {
         machine.storage = Some(storage);
         // The runtime hands out zeroed storage. Only these words rely on it.
-        machine.zeroed = vec![
+        machine.given = vec![
             i64::from(self.scratch)..i64::from(self.initialized) + 8,
             i64::from(self.select_cursors)
                 ..i64::from(self.select_cursors) + MAX_RESUME_POINTS as i64 * 8,
         ];
+        if let (true, Some(arrays)) = (prepared, self.array_offset) {
+            let started = ARRAY_CONTEXT_START.map(|at| i64::from(arrays) + i64::from(at));
+            machine.given.extend(started.map(|at| at..at + 8));
+        }
         machine.suspended = Some(ROOT_SUSPENDED);
         machine
     }
@@ -2635,7 +2640,7 @@ fn emit_root(
     }
     let resumes = root.resumes;
     let machine = resumes.dispatch(&mut builder, dispatch, start, pc, cancelled, fail)?;
-    let machine = layout.checked(machine, storage);
+    let machine = layout.checked(machine, storage, false);
     builder.switch_to_block(fail);
     builder.seal_block(fail);
     let failed = constant(&mut builder, ROOT_FAILED);
@@ -2843,7 +2848,7 @@ fn emit_serve_lane(
     }
     let resumes = lane.resumes;
     let machine = resumes.dispatch(&mut builder, dispatch, start, pc, None, fail)?;
-    let machine = layout.checked(machine, storage);
+    let machine = layout.checked(machine, storage, false);
     builder.switch_to_block(fail);
     builder.seal_block(fail);
     let failed = constant(&mut builder, ROOT_FAILED);
@@ -3188,6 +3193,8 @@ struct ActorLower<'a, 'b, 'p> {
     record_open: Value,
     invocation: Option<Value>,
     break_reads: Vec<BTreeSet<usize>>,
+    /// Where the step itself fails. `lower.fail` may be a `finally` of the guest.
+    fail: Block,
 }
 impl<'a, 'b: 'a> Control<'a, 'b> for ActorLower<'a, 'b, '_> {
     fn core(&mut self) -> &mut Lower<'a, 'b> {
@@ -3377,9 +3384,10 @@ impl ActorLower<'_, '_, '_> {
             .frame_pop;
         let status = call(self.lower.builder, pop, &[]);
         // The step is over: it parked or returned. A refusal here must not
-        // reach a handler of the guest, which would run the frame again.
+        // reach a handler or a `finally` of the guest, which would run the
+        // frame again.
         let closed = self.lower.builder.ins().icmp_imm_s(IntCC::Equal, status, 1);
-        guard(self.lower.builder, closed, self.lower.fail);
+        guard(self.lower.builder, closed, self.fail);
         let done = constant(self.lower.builder, 0);
         self.lower.builder.ins().return_(&[done]);
         Ok(())
@@ -4224,6 +4232,7 @@ fn emit_actor<'a>(
         record_open,
         invocation,
         break_reads: Vec::new(),
+        fail,
     };
     // The native actor ingress authenticates the exact mailbox String through
     // its invocation-owned logical frame. Unary receive also consumes that
@@ -4903,7 +4912,7 @@ fn emit_task(
     let machine = root
         .resumes
         .dispatch(&mut b, dispatch, start, pc, cancelled, fail)?;
-    let machine = layout.checked(machine, storage);
+    let machine = layout.checked(machine, storage, task.layout.is_some());
     b.switch_to_block(fail);
     b.seal_block(fail);
     let failed = constant(&mut b, ROOT_FAILED);
@@ -5161,7 +5170,7 @@ pub(super) fn emit_pipe_receive(
     let machine = root
         .resumes
         .dispatch(&mut b, dispatch, start, pc, None, fail)?;
-    let machine = layout.checked(machine, storage);
+    let machine = layout.checked(machine, storage, true);
     b.switch_to_block(fail);
     b.seal_block(fail);
     let failed = constant(&mut b, ROOT_FAILED);

@@ -63,10 +63,10 @@ pub(super) struct Machine {
     pub(super) cancelled: Option<Value>,
     pub(super) cancels: Vec<(Block, Block)>,
     pub(super) sites: Vec<Site>,
-    /// The frame storage, and its bytes that are zero before the first entry
-    /// and may be read before a store.
+    /// The frame storage, and its bytes that have a value before the first
+    /// entry: zero from the runtime, or stored by a callback that ran first.
     pub(super) storage: Option<Value>,
-    pub(super) zeroed: Vec<std::ops::Range<i64>>,
+    pub(super) given: Vec<std::ops::Range<i64>>,
     /// Stand-ins for variables that have no value yet.
     pub(super) unset: Vec<Value>,
     /// The status that reports a suspension, if the step has one of its own.
@@ -105,9 +105,9 @@ impl<'f> Reader<'f> {
         };
         for block in func.layout.blocks() {
             let last = reader.last(block)?;
-            if func.dfg.insts[last].opcode() == Opcode::Brif
-                && let Some(test) = reader.equality(func.dfg.inst_args(last)[0])
-            {
+            let test = (func.dfg.insts[last].opcode() == Opcode::Brif)
+                .then(|| reader.equality(func.dfg.inst_args(last)[0]));
+            if let Some(Some(test)) = test {
                 reader.tests.entry(test).or_default().push(block);
             }
             for target in reader.targets(block)? {
@@ -258,9 +258,8 @@ impl Reader<'_> {
             InstructionData::Call { func_ref, .. } => {
                 let args = dfg.inst_args(inst);
                 let mut steps = Vec::new();
-                if let Some((save, restore)) = self.machine.slot_calls
-                    && let Some(index) = args.first().and_then(|index| self.number(*index))
-                {
+                let index = args.first().and_then(|index| self.number(*index));
+                if let (Some((save, restore)), Some(index)) = (self.machine.slot_calls, index) {
                     if func_ref == save {
                         steps.push(Step::Writes(Place::Saved(index), 8, args.get(1).copied()));
                     } else if func_ref == restore {
@@ -520,10 +519,10 @@ fn returns_after_parking(reader: &Reader<'_>, parks: &BTreeMap<i64, Block>) -> R
                     }
                 }
             }
-            if let Some(suspended) = reader.machine.suspended
-                && let Some(status) = returned(block)?
-                && status != Some(suspended)
-            {
+            let suspended = reader.machine.suspended;
+            let other = returned(block)?
+                .filter(|status| suspended.is_some_and(|number| *status != Some(number)));
+            if let Some(status) = other {
                 return Err(format!("suspension {pc} reports {status:?}"));
             }
         }
@@ -809,7 +808,10 @@ fn definite_places(
                             Written::Word(word, number)
                         }));
                     }
-                    Step::Lends(place) => writes.push(Written::Object(place)),
+                    // A call fills the stack slot it gets. What it does to the
+                    // frame is its own business, so that proves nothing.
+                    Step::Lends(place @ Place::Stack(..)) => writes.push(Written::Object(place)),
+                    Step::Lends(_) => {}
                 }
             }
         }
@@ -817,15 +819,15 @@ fn definite_places(
             history.writes.insert(block, writes);
         }
     }
-    let mut moved = None;
+    let mut needed = None;
     for (place, reads) in open {
         let mut written = BTreeSet::new();
         for (block, inst) in reads {
             if history.always_written(place, block, &mut written)? {
                 continue;
             }
-            let stored = moved.get_or_insert_with(|| only_stored(reader));
-            if !stored.contains(&reader.func.dfg.inst_results(inst)[0]) {
+            let needed = needed.get_or_insert_with(|| used(reader));
+            if needed.contains(&reader.func.dfg.inst_results(inst)[0]) {
                 return Err(format!(
                     "{inst} in {block} reads {place:?}, which may be unwritten"
                 ));
@@ -834,25 +836,19 @@ fn definite_places(
     }
     Ok(())
 }
-/// Registers that are only stored. Recursion copies whole frames, with slots
-/// that have no value yet; to move such a word is not to use it.
-fn only_stored(reader: &Reader<'_>) -> BTreeSet<Value> {
+/// Registers that something computes with. Recursion copies whole frames, with
+/// slots that have no value yet; to store or to ignore such a word is not a use.
+fn used(reader: &Reader<'_>) -> BTreeSet<Value> {
     let func = reader.func;
-    let (mut stored, mut used) = (BTreeSet::new(), BTreeSet::new());
+    let mut used = BTreeSet::new();
     for block in func.layout.blocks() {
         for inst in func.layout.block_insts(block) {
             let store = matches!(func.dfg.insts[inst], InstructionData::Store { .. });
-            for (position, value) in func.dfg.inst_values(inst).enumerate() {
-                let into = if store && position == 0 {
-                    &mut stored
-                } else {
-                    &mut used
-                };
-                into.insert(reader.real(value));
-            }
+            let values = func.dfg.inst_values(inst).skip(usize::from(store));
+            used.extend(values.map(|value| reader.real(value)));
         }
     }
-    stored.difference(&used).copied().collect()
+    used
 }
 enum Written {
     /// A word, and its part of the number it got if that is known.
@@ -887,10 +883,10 @@ impl History<'_, '_> {
     /// None: it also arrives here from outside the step, without a value.
     fn before(&self, place: Place, block: Block) -> Option<Vec<Block>> {
         let frame = !matches!(place, Place::Stack(..));
-        let zeroed = matches!(place, Place::Frame(at)
-            if self.reader.machine.zeroed.iter().any(|zero| zero.contains(&at)));
+        let given = matches!(place, Place::Frame(at)
+            if self.reader.machine.given.iter().any(|range| range.contains(&at)));
         if block == self.entry {
-            return zeroed.then(Vec::new);
+            return given.then(Vec::new);
         }
         let mut before = Vec::new();
         for from in self.reader.before.get(&block).into_iter().flatten() {
@@ -899,7 +895,7 @@ impl History<'_, '_> {
                 before.push(*from);
             } else if let Some(park) = self.parked.get(&block) {
                 before.push(*park);
-            } else if !zeroed {
+            } else if !given {
                 return None;
             }
         }

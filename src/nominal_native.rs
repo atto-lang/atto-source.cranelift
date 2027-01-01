@@ -2905,27 +2905,32 @@ fn first_array_generation() -> i64 {
 fn first_array_generation() -> i64 {
     1
 }
+/// What every array context starts with, zero but for the generation.
+const ARRAY_CONTEXT_START: [i32; 10] = [
+    ARRAY_GENERATION,
+    ARRAY_COUNT,
+    REGION_COUNT,
+    ARRAY_MARK_COUNT,
+    ARRAY_MARK_REGIONS,
+    ARRAY_SCRATCH_ACTIVE,
+    ARRAY_CLI_ROOT,
+    ARRAY_CLI_SCRATCH,
+    ARRAY_ACTOR_STATE,
+    ARRAY_SCRATCH_GENERATION,
+];
 fn init_array_context(builder: &mut FunctionBuilder<'_>, context: Value) {
     let zero = constant(builder, 0);
     let first = constant(builder, first_array_generation());
-    for offset in [
-        ARRAY_COUNT,
-        REGION_COUNT,
-        ARRAY_MARK_COUNT,
-        ARRAY_MARK_REGIONS,
-        ARRAY_SCRATCH_ACTIVE,
-        ARRAY_CLI_ROOT,
-        ARRAY_CLI_SCRATCH,
-        ARRAY_ACTOR_STATE,
-        ARRAY_SCRATCH_GENERATION,
-    ] {
+    for offset in ARRAY_CONTEXT_START {
+        let value = if offset == ARRAY_GENERATION {
+            first
+        } else {
+            zero
+        };
         builder
             .ins()
-            .store(MemFlagsData::new(), zero, context, offset);
+            .store(MemFlagsData::new(), value, context, offset);
     }
-    builder
-        .ins()
-        .store(MemFlagsData::new(), first, context, ARRAY_GENERATION);
 }
 
 fn emit_wrapper(
