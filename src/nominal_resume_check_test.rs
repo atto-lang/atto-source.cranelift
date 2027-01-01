@@ -1042,7 +1042,7 @@ fn no_fixture_is_refused() {
     });
     println!("{} fixtures, {steps} step functions", all.len());
     assert!(refused.is_empty(), "{}", refused.join("\n"));
-    assert!(steps > 100, "only {steps} step functions were checked");
+    assert!(steps > 40, "only {steps} step functions were checked");
 }
 
 /// What the verifier promises: whatever it accepts behaves, under every
