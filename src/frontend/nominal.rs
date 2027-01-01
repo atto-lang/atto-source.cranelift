@@ -232,7 +232,28 @@ fn lex_at(source: &str) -> Result<(Vec<String>, Vec<usize>), String> {
     }
     tokens.push("<eof>".into());
     starts.push(source.len());
+    async_is_susp(&mut tokens)?;
     Ok((tokens, starts))
+}
+
+/// `async` is another spelling of `susp` (atto-spec decision 2026-12-31). It is the
+/// modifier only in front of a name, a keyword or a lambda, so a member can be called
+/// `async`.
+fn async_is_susp(tokens: &mut [String]) -> Result<(), String> {
+    for at in 0..tokens.len().saturating_sub(1) {
+        let next = tokens[at + 1].as_str();
+        let modifies = next.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            || matches!(next, "|" | "||");
+        if tokens[at] == "async" && modifies && (at == 0 || tokens[at - 1] != ".") {
+            tokens[at] = "susp".into();
+        }
+        if at > 0 && tokens[at] == "susp" && tokens[at - 1] == "susp" {
+            return Err(error(
+                "E_CALLABLE_MODIFIERS: async and susp are one modifier; write it once",
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The length of a `do` that belongs to the `else` before it (atto-spec 27): on the
