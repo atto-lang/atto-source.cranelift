@@ -1,0 +1,279 @@
+actors 1
+outputs
+restarts 3
+cleanup limit
+fewer states
+
+actor Shelf serial started
+list parts_0
+starting __again
+  if __again
+  else
+    new __l3_0
+    copy parts_0 __l3_0
+  end
+end
+receive __m0
+  let __10_0 __m0
+  let __10_3 __10_0
+  push parts_0 __10_3
+  let __10_5_0 0
+  let __10_8_0 0
+  let __t12 parts_0.size
+  let __10_13 __t12
+  label __top13
+  if (__10_8_0 < __10_13)
+  else
+    goto __done15
+  end
+  let __e16_0 parts_0[__10_8_0]
+  let __10_9 __e16_0
+  let __10_5_0 ((__10_5_0 * 100) + __10_9)
+  label __next14
+  let __10_8_0 (__10_8_0 + 1)
+  goto __top13
+  label __done15
+  let __10_10 __10_5_0
+  print "shelf ", __10_10, "\n"
+end
+
+actor Boss concurrent started
+var shelf 0
+starting __again __a_0
+  let __4_0 __a_0
+  if __again
+  else
+    set shelf __4_0
+    goto __end18
+  end
+  goto __end18
+  label __end18
+end
+receive __m0
+  let __5_0 __m0
+  let __5_3 shelf
+  let __5_4 __5_0
+  label __top21
+  if (__5_4 < 4)
+  else
+    goto __done23
+  end
+  spawn __a24 Worker __5_3
+  await ready @__a24
+  let __5_5 __a24
+  send Worker@__5_5 __5_4
+  label __next22
+  let __5_4 (__5_4 + 1)
+  goto __top21
+  label __done23
+end
+
+actor Worker concurrent started
+var shelf 0
+starting __again __a_0
+  let __6_0 __a_0
+  if __again
+  else
+    set shelf __6_0
+    goto __end25
+  end
+  goto __end25
+  label __end25
+end
+receive __m0
+  let __7_0 __m0
+  let __7_3 __7_0
+  let __7_4 shelf
+  handler __fault28 __f
+  handler __fault29 __f
+  handler __fault30 __f
+  let __8_0 __7_3
+  handler __fault31 __f
+  let __c32 __8_0
+  task __j33 31
+    handler __fault34 __f
+    let __9_0 __c32
+    await
+    let __r36 (__9_0 * 10)
+    give __r36
+    label __fault34
+    if __f == 1
+      let __x34_0 1
+      let __x34_1 4
+    else
+      let __x34_0 1
+      let __x34_1 5
+    end
+    let __x34r 0
+    label __caught34
+    handler none
+    throw __x34r, __x34_0, __x34_1
+  end
+  let __8_1 __j33
+  if (__8_0 == 3)
+    join __s37 "no paint for ", __8_0
+    let __x31_0 0
+    let __x31_1 __s37
+    let __x31r 0
+    goto __caught31
+  else
+  end
+  await task __8_1 else __cancel28
+  take __8_1 __e38_0 else __lost39 __x39r __x39_0 __x39_1
+  goto __got39
+  label __lost39
+  let __x31_0 __x39_0
+  let __x31_1 __x39_1
+  let __x31r __x39r
+  goto __caught31
+  label __got39
+  let __r40 __e38_0
+  handler __fault30 __f
+  cancel-tasks 31
+  await tasks 31 else __cancel28
+  hear 31 else __lost31 __x31r __x31_0 __x31_1
+  goto __over31
+  label __lost31
+  let __x30_0 __x31_0
+  let __x30_1 __x31_1
+  let __x30r __x31r
+  goto __caught30
+  label __fault31
+  if __f == 1
+    let __x31_0 1
+    let __x31_1 4
+  else
+    let __x31_0 1
+    let __x31_1 5
+  end
+  let __x31r 0
+  label __caught31
+  handler __fault30 __f
+  cancel-tasks 31
+  await tasks 31 else __cancel28
+  hear 31 else __less31
+  label __less31
+  let __x30_0 __x31_0
+  let __x30_1 __x31_1
+  let __x30r __x31r
+  goto __caught30
+  label __over31
+  let __t41 __r40
+  handler __fault29 __f
+  await else __cancel28
+  goto __past30
+  label __fault30
+  if __f == 1
+    let __x30_0 1
+    let __x30_1 4
+  else
+    let __x30_0 1
+    let __x30_1 5
+  end
+  let __x30r 0
+  label __caught30
+  handler __fault29 __f
+  await else __cancel28
+  if __x30r
+    let __x28_0 __x30_0
+    let __x28_1 __x30_1
+    let __x28r 1
+    goto __caught28
+  else
+    let __x29_0 __x30_0
+    let __x29_1 __x30_1
+    let __x29r 0
+    goto __caught29
+  end
+  label __past30
+  let __7_7 __t41
+  send Shelf@__7_4 __7_7
+  handler __fault28 __f
+  goto __tried29
+  label __fault29
+  if __f == 1
+    let __x29_0 1
+    let __x29_1 4
+  else
+    let __x29_0 1
+    let __x29_1 5
+  end
+  let __x29r 0
+  label __caught29
+  handler __fault28 __f
+  let __7_8_0 __x29_0
+  let __7_8_1 __x29_1
+  print text __7_8_1, "\n"
+  label __tried29
+  let __k28 0
+  goto __clean28
+  label __fault28
+  if __f == 1
+    let __x28_0 1
+    let __x28_1 4
+  else
+    let __x28_0 1
+    let __x28_1 5
+  end
+  let __x28r 0
+  label __caught28
+  handler none
+  let __k28 1000 + __x28r
+  goto __clean28
+  label __cancel28
+  let __k28 1002
+  label __clean28
+  handler __fault43 __f
+  print "done ", __7_3, "\n"
+  handler none
+  goto __swept28
+  label __fault43
+  if __f == 1
+    let __x43_0 1
+    let __x43_1 4
+  else
+    let __x43_0 1
+    let __x43_1 5
+  end
+  let __x43r 0
+  label __caught43
+  handler none
+  fail
+  label __swept28
+  if __k28 == 1002
+    quit
+  end
+  if __k28 >= 1000
+    throw
+  end
+end
+text 0 ""
+text 1 "FULL: mailbox of actor Boss is full"
+text 2 "CLOSED: actor Boss is stopping"
+text 3 "TERMINATED: actor Boss has ended"
+text 4 "integer overflow"
+text 5 "division by zero"
+
+actor main serial program
+receive __start
+  spawn __a1 Shelf 
+  await ready @__a1
+  let __1_0 __a1
+  spawn __a2 Boss __1_0
+  await ready @__a2
+  let __1_1 __a2
+  send Boss@__1_1 2
+  stop @__1_1
+  await done @__1_1
+  try-send __q5 Boss@__1_1 2
+  if ((__q5 == 0) == 0)
+    print "the boss has left\n"
+  else
+  end
+  await drain
+  label __left
+  await rest
+  stop-newest __left
+end
+
+mail main 0

@@ -19,13 +19,16 @@ fn model(name: &str, source: &str) -> Result<String, String> {
     }
 }
 
-/// An enum with Strings, a function, a loop, a failure, a stop and a stop hook.
+/// Each program says what it shows.
 #[test]
-fn a_whole_program() {
+fn whole_programs() {
     let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/actor-models");
     let read = |name: &str| fs::read_to_string(base.join(name)).unwrap();
-    let printed = model("till", &read("till.atto")).unwrap();
-    assert_eq!(printed, read("till.actors"), "the model of till.atto");
+    for name in ["till", "workshop", "broken"] {
+        let printed = model(name, &read(&format!("{name}.atto"))).unwrap();
+        let expected = read(&format!("{name}.actors"));
+        assert_eq!(printed, expected, "the model of {name}.atto");
+    }
 }
 
 fn program(fields: &str, receive: &str, main: &str) -> String {
@@ -48,18 +51,20 @@ pub susp fnc main(): int {{
 fn says_what_it_cannot_express() {
     let send = "box.send(1);";
     assert!(model("plain", &program("", "stdio.println(\"got\");", send)).is_ok());
-    let many = "for (let int i = 0; i < 2; set i <- i + 1) { val more = await spawn Box(); }";
-    let joined = "val String s = \"n\" + to_string(mail.value); self.handle_state(critical-write |s2| -> { s2.last = s; });";
     for (name, source, reason) in [
         (
-            "loop",
-            program("", "stdio.println(\"got\");", many),
-            "an actor that is started in a loop",
+            "scope",
+            program("", "task scope { val t = task<int> { return 1; }; }", send),
+            "task scope",
         ),
         (
-            "joined",
-            program("let String last = \"\";", joined, send),
-            "a String that is put together and then kept, sent or compared",
+            "characters",
+            program(
+                "",
+                "val String s = to_string(mail.value); stdio.println(s.length);",
+                send,
+            ),
+            "the contents of a String",
         ),
         (
             "none",

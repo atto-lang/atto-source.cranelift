@@ -1,87 +1,107 @@
 actors 1
 outputs
 restarts 3
+cleanup limit
+fewer states
 
-actor Till concurrent
-var balance 10
-var last 1
-receive __m0 __m1 __m2
-  if (__m0 == 0)
-    let __10_6 0
+actor Till concurrent started
+var balance 0
+var last 0
+starting __again
+  if __again
   else
-    let __10_5 __m1
-    let __10_6 __10_5
+    set balance 10
+    set last 4
   end
-  let __10_7 __10_6
-  if (__10_7 == 13)
+end
+receive __m0 __m1 __m2
+  let __3_0_0 __m0
+  let __3_0_1 __m1
+  let __3_0_2 __m2
+  let __3_3_0 __3_0_0
+  let __3_3_1 __3_0_1
+  let __3_3_2 __3_0_2
+  let __3_4_0 __3_3_0
+  let __3_4_1 __3_3_1
+  let __3_4_2 __3_3_2
+  if (__3_4_0 == 0)
+    let __3_6_0 0
+  else
+    let __3_5 __3_4_1
+    let __3_6_0 __3_5
+  end
+  let __3_7 __3_6_0
+  if (__3_7 == 13)
     fail
   else
   end
-  let __10_8 balance
+  let __3_8 balance
   await
-  let __12_0 __10_8
-  let __12_1 __10_7
-  if (__12_1 > __12_0)
-    let __r12 0
-    goto __end13
+  let __4_0 __3_8
+  let __4_1 __3_7
+  if (__4_1 > __4_0)
+    let __r4_0 0
+    goto __end12
   else
   end
-  let __r12 (__12_0 - __12_1)
-  goto __end13
-  label __end13
-  let __10_9 __r12
-  if (__m0 == 0)
-    let __10_12 5
+  let __r4_0 (__4_0 - __4_1)
+  goto __end12
+  label __end12
+  let __3_9 __r4_0
+  let __3_10_0 __3_3_0
+  let __3_10_1 __3_3_1
+  let __3_10_2 __3_3_2
+  if (__3_10_0 == 0)
+    let __3_12_0 5
   else
-    let __10_11 __m2
-    let __10_12 __10_11
+    let __3_11 __3_10_2
+    let __3_12_0 __3_11
   end
-  let __10_13 __10_12
-  set balance __10_9
-  set last __10_13
-  print text __10_13, ": ", __10_9, "\n"
+  let __3_13 __3_12_0
+  set balance __3_9
+  set last __3_13
+  print text __3_13, ": ", __3_9, "\n"
 end
 stopping
-  let __14_0 last
-  print "last: ", text __14_0, "\n"
+  let __5_0 last
+  print "last: ", text __5_0, "\n"
 end
 text 0 ""
-text 1 "nothing"
-text 2 "tea \h1"
-text 3 "cake"
-text 4 "pie"
+text 1 "tea \h1"
+text 2 "cake"
+text 3 "pie"
+text 4 "nothing"
 text 5 "closing"
 
-actor main serial
+actor main serial program
 receive __start
-  await
-  send Till 1, 3, 2
-  await
-  send Till 1, 4, 3
-  await
-  send Till 1, 13, 4
-  await
-  let __1_1 0
-  label __top5
-  if (__1_1 < 2)
+  spawn __a1 Till 
+  await ready @__a1
+  let __1_0 __a1
+  send Till@__1_0 1, 3, 1
+  send Till@__1_0 1, 4, 2
+  send Till@__1_0 1, 13, 3
+  let __1_1_0 0
+  label __top2
+  if (__1_1_0 < 2)
   else
-    goto __done7
+    goto __done4
   end
-  if (__1_1 == 1)
-    send Till 0, 0, 0
-    await
+  if (__1_1_0 == 1)
+    send Till@__1_0 0, 0, 0
   else
   end
-  label __next6
-  let __1_1 (__1_1 + 1)
-  goto __top5
-  label __done7
-  stop Till
-  done Till
+  label __next3
+  let __1_1_0 (__1_1_0 + 1)
+  goto __top2
+  label __done4
+  stop @__1_0
+  await done @__1_0
   print "closed\n"
-  drain
-  stop Till
-  done Till
+  await drain
+  label __left
+  await rest
+  stop-newest __left
 end
 
 mail main 0

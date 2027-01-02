@@ -3,8 +3,10 @@
 //!
 //! Each program has a sender and one or two sinks. Their receives read and write
 //! state, wait, send, print, loop, call functions and fail, in any order, so the
-//! result often depends on the schedule. Some sinks take an enum with a String,
-//! some actors have a stop hook, and some are stopped by `main`.
+//! result often depends on the schedule. They also start tasks and other actors,
+//! clean up, catch errors, keep numbers in an Array and look at refused mail.
+//! Some sinks take an enum with a String, some actors have hooks, some are started
+//! in a loop, some fail until they end, and some are stopped by `main`.
 
 struct Random(u64);
 
@@ -28,11 +30,11 @@ fn write(field: &str, value: &str) -> String {
     format!("self.handle_state(critical-write |s| -> {{ s.{field} = {value}; }});")
 }
 
-/// A number that the receive can use. `locals` are `v0`, `v1`, ...
-fn number(r: &mut Random, locals: usize) -> String {
+/// A number that the code can use. `names` are its locals.
+fn number(r: &mut Random, names: &[String]) -> String {
     match r.below(5) {
         0 => r.below(4).to_string(),
-        1 | 2 if locals > 0 => format!("v{}", r.below(locals as u64)),
+        1 | 2 if !names.is_empty() => names[r.below(names.len() as u64) as usize].clone(),
         3 => format!("twice(n, {})", r.below(3)),
         _ => "n".into(),
     }
@@ -50,39 +52,170 @@ fn job(r: &mut Random, value: &str, jobs: bool) -> String {
     }
 }
 
-fn statements(r: &mut Random, sender: bool, jobs: bool) -> String {
+/// Where statements are written.
+struct Place {
+    sender: bool,
+    jobs: bool,
+    /// Tasks and some cleanups cannot use the state.
+    state: bool,
+    /// Blocks around it.
+    depth: u32,
+    /// The names that are used up, and how many parts with many schedules may
+    /// still come.
+    used: u32,
+    left: u32,
+}
+
+/// A few statements, each on a line of its own.
+fn statements(r: &mut Random, at: &mut Place, names: &[String], count: u64) -> String {
+    let mut names = names.to_vec();
     let mut out = String::new();
-    let mut locals = 0;
-    for _ in 0..2 + r.below(5) {
-        let value = number(r, locals);
+    for _ in 0..count {
+        let value = number(r, &names);
         let few = 1 + r.below(3);
-        let line = match r.below(if sender { 9 } else { 7 }) {
-            0 | 1 => {
-                locals += 1;
+        let fresh = |at: &mut Place| {
+            at.used += 1;
+            format!("v{}", at.used)
+        };
+        let line = match r.below(if at.sender { 20 } else { 17 }) {
+            0 | 1 if at.state => {
+                let name = fresh(at);
                 let field = read(r.of(&["a", "b"]));
-                format!("val int v{} = {field};", locals - 1)
+                names.push(name.clone());
+                format!("val int {name} = {field};")
             }
-            2 => {
+            2 if at.state => {
                 let (field, other) = (r.of(&["a", "b"]), r.of(&["s.a", "s.b", "0"]));
                 write(field, &format!("{other} + {value}"))
             }
             3 => format!("await process.sleep_async({few});"),
-            4 => {
+            4 if at.state => {
                 let compare = r.of(&["<", ">", "eq"]);
                 let then = write("a", "s.a * 2 + 1");
                 format!("if {value} {compare} {few} {{ {then} }}")
             }
-            5 => {
+            5 if at.state => {
                 let body = write("b", "s.b + i + n");
                 format!("for (let int i = 0; i < {few}; set i <- i + 1) {{ {body} }}")
             }
             6 => format!("if n eq {few} do panic! new Error(\"planned\"); fi"),
-            _ => format!("to.send({});", job(r, &value, jobs)),
+            7 => format!("if n eq {few} do throw! new Error(\"asked \" + to_string({value})); fi"),
+            8 => {
+                let name = fresh(at);
+                names.push(name.clone());
+                format!("val int {name} = Integer.div_trunc(6, {value});")
+            }
+            9 if at.state => {
+                let name = fresh(at);
+                names.push(name.clone());
+                format!(
+                    "self.handle_state(critical-write |s| -> {{ s.seen.add({value}); }});\n    val int {name} = {};",
+                    "self.handle_state(critical-read |s| -> { let int sum = 0; for (const x of s.seen) { set sum <- sum * 10 + x; } return sum; })"
+                )
+            }
+            10 if at.depth < 2 => {
+                let body = block(r, at, &names);
+                let message = "stdio.println(\"caught \" + e.message);";
+                format!("try {{\n{body}    }} catch (e) {{ {message} }}")
+            }
+            11 if at.depth < 2 && at.left > 0 => {
+                at.left -= 1;
+                let body = block(r, at, &names);
+                let waits = match r.below(3) {
+                    0 => "await process.sleep_async(1); ",
+                    _ => "",
+                };
+                format!(
+                    "try {{\n{body}    }} finally {{ {waits}stdio.println(\"finally \" + to_string({value})); }}"
+                )
+            }
+            12 => format!("defer {{ stdio.println(\"leaves \" + to_string({value})); }};"),
+            13 if at.left > 0 => {
+                at.left -= 1;
+                let (task, name) = (fresh(at), fresh(at));
+                let state = std::mem::replace(&mut at.state, false);
+                let mut body = block(r, at, &names);
+                at.state = state;
+                if r.below(3) == 0 {
+                    // What it sent counts only after an error, and not after a panic.
+                    let send = if at.sender {
+                        format!("to.send({}); ", job(r, &value, at.jobs))
+                    } else {
+                        String::new()
+                    };
+                    let fails = r.of(&[
+                        "throw! new Error(\"lost\")",
+                        "panic! new Error(\"planned\")",
+                    ]);
+                    body += &format!("    {send}if n > {} do {fails}; fi\n", r.below(3));
+                }
+                let between = block(r, at, &names);
+                names.push(name.clone());
+                let wait = match r.below(4) {
+                    // Nobody waits for it, so an error of it is found at the end.
+                    3 => format!("await process.sleep_async(1);\n    val int {name} = {value};"),
+                    0 => format!("val int {name} = {value};"),
+                    1 => format!(
+                        "val got{name} = trap! await {task};\n    let int {name} = 5;\n    if got{name}.is_ok() do set {name} <- got{name}.unwrap(); fi"
+                    ),
+                    _ => format!("val int {name} = await {task};"),
+                };
+                format!(
+                    "val {task} = task<int> {{\n{body}    return {value};\n    }};\n{between}    {wait}"
+                )
+            }
+            14 if at.left > 0 => {
+                at.left -= 1;
+                let name = fresh(at);
+                names.push(name.clone());
+                format!("val int {name} = await slow({value});")
+            }
+            15 if at.left > 0 => {
+                at.left -= 1;
+                let name = fresh(at);
+                format!("val leaf{name} = await spawn Leaf({value});\n    leaf{name}.send({few});")
+            }
+            16 => format!("stdio.println(\"at \" + to_string({value}));"),
+            17 => {
+                let job = job(r, &value, at.jobs);
+                format!("if to.send({job}).is_err() do stdio.println(\"refused\"); fi")
+            }
+            18 | 19 => format!("to.send({});", job(r, &value, at.jobs)),
+            _ => continue,
         };
         out += &format!("    {line}\n");
     }
     out
 }
+
+fn block(r: &mut Random, at: &mut Place, names: &[String]) -> String {
+    at.depth += 1;
+    let count = 1 + r.below(2);
+    let out = statements(r, at, names, count);
+    at.depth -= 1;
+    out
+}
+
+/// Functions and an actor that the others use.
+const SHARED: &str = r#"fnc twice(int x, int y): int {
+  if y eq 0 do return x; fi
+  return x * 2 + y;
+}
+susp fnc slow(int x): int {
+  val later = task<int> { await process.sleep_async(1); return x + 1; };
+  if x eq 2 do throw! new Error("too slow"); fi
+  await process.sleep_async(1);
+  return await later;
+}
+define actor Leaf as
+  state { let int id = 0; }
+  init(int id): void using state.write { self.handle_state(critical-write |s| -> { s.id = id; }); }
+  receive(ActorMail<int> mail): void using state.read {
+    val int id = self.handle_state(critical-read |s| -> s.id);
+    stdio.println("leaf " + to_string(id) + ": " + to_string(Integer.div_trunc(4, mail.value - id)));
+  }
+end
+"#;
 
 fn actor(r: &mut Random, name: &str, sender: bool, jobs: bool) -> String {
     let form = r.of(&["serial actor", "actor"]);
@@ -93,7 +226,7 @@ fn actor(r: &mut Random, name: &str, sender: bool, jobs: bool) -> String {
         ""
     };
     let mut out = format!(
-        "define {form} {name} as\n  state {{ let int a = {first}; let int b = 0;{peer} }}\n"
+        "define {form} {name} as\n  state {{ let int a = {first}; let int b = 0; let Array<int> seen = new Array<int>();{peer} }}\n"
     );
     if sender {
         let keep = write("to", "sink");
@@ -115,7 +248,16 @@ fn actor(r: &mut Random, name: &str, sender: bool, jobs: bool) -> String {
     if sender {
         out += &format!("    val to = {};\n", read("to"));
     }
-    out += &statements(r, sender, jobs);
+    let mut place = Place {
+        sender,
+        jobs,
+        state: true,
+        depth: 0,
+        used: 0,
+        left: 2,
+    };
+    let count = 2 + r.below(4);
+    out += &statements(r, &mut place, &[], count);
     let (a, b) = (read("a"), read("b"));
     out += &format!("    val int a = {a};\n    val int b = {b};\n");
     out += &format!(
@@ -131,9 +273,7 @@ fn actor(r: &mut Random, name: &str, sender: bool, jobs: bool) -> String {
 
 fn program(r: &mut Random) -> String {
     let (jobs, two) = (r.below(2) == 0, r.below(3) == 0);
-    let mut out = String::from(
-        "fnc twice(int x, int y): int {\n  if y eq 0 do return x; fi\n  return x * 2 + y;\n}\n",
-    );
+    let mut out = String::from(SHARED);
     if jobs {
         out += "define enum Job { Skip, Do { n: int, word: String } }\n";
     }
@@ -145,8 +285,25 @@ fn program(r: &mut Random) -> String {
         out += &format!("  second.send({});\n", r.below(4));
     }
     out += "  val sender = await spawn Sender(sink);\n";
-    for _ in 0..if two { 1 } else { 2 } {
-        out += &format!("  sender.send({});\n", r.below(4));
+    match r.below(4) {
+        // Two of them, or one that gets the same message until it has had enough.
+        0 if !two => {
+            let job = job(r, "i", jobs);
+            out += &format!(
+                "  for (let int i = 0; i < 2; i++) {{ val one = await spawn Sink(); one.send({job}); }}\n"
+            );
+        }
+        1 if !two => {
+            out += &format!(
+                "  for (let int i = 0; i < 5; i++) {{ sender.send({}); }}\n",
+                r.below(4)
+            );
+        }
+        _ => {
+            for _ in 0..if two { 1 } else { 2 } {
+                out += &format!("  sender.send({});\n", r.below(4));
+            }
+        }
     }
     if r.below(2) == 0 {
         let value = r.below(4).to_string();

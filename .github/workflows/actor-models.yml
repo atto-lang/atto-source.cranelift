@@ -42,4 +42,4 @@ jobs:
           (cd "$RUNNER_TEMP/checker" && cargo build --release --locked)
           mkdir "$RUNNER_TEMP/programs"
           cargo run --locked --example random_actor_programs -- "$RUNNER_TEMP/programs" 40 "$GITHUB_RUN_NUMBER"
-          RUNS=3 scripts/check-actor-models.sh target/debug/orescranelift "$RUNNER_TEMP/checker/target/release/atto-model-checker" "$RUNNER_TEMP/native/scripts/build-native-source-cli.sh" "$RUNNER_TEMP/models" "$RUNNER_TEMP"/programs/*.atto tests/fixtures/actor-models/till.atto
+          RUNS=3 scripts/check-actor-models.sh target/debug/orescranelift "$RUNNER_TEMP/checker/target/release/atto-model-checker" "$RUNNER_TEMP/native/scripts/build-native-source-cli.sh" "$RUNNER_TEMP/models" "$RUNNER_TEMP"/programs/*.atto tests/fixtures/actor-models/*.atto

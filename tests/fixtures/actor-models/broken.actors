@@ -1,0 +1,99 @@
+actors 1
+outputs
+restarts 3
+cleanup limit
+fewer states
+
+actor Broken serial started
+var tries 0
+starting __again
+  if __again
+  else
+    set tries 0
+  end
+  set tries (tries + 1)
+  let __2_0 tries
+  print "up ", __2_0, "\n"
+end
+receive __m0
+  let __3_0 __m0
+  handler __fault9 __f
+  await else __cancel9
+  let __3_5 (1 / __3_0)
+  print "never\n"
+  let __k9 0
+  goto __clean9
+  label __fault9
+  if __f == 1
+    let __x9_0 1
+    let __x9_1 1
+  else
+    let __x9_0 1
+    let __x9_1 2
+  end
+  let __x9r 0
+  label __caught9
+  handler none
+  let __k9 1000 + __x9r
+  goto __clean9
+  label __cancel9
+  let __k9 1002
+  label __clean9
+  handler __fault12 __f
+  await kept
+  print "down\n"
+  handler none
+  goto __swept9
+  label __fault12
+  if __f == 1
+    let __x12_0 1
+    let __x12_1 1
+  else
+    let __x12_0 1
+    let __x12_1 2
+  end
+  let __x12r 0
+  label __caught12
+  handler none
+  if __k9 >= 1000
+    fail
+  end
+  throw
+  label __swept9
+  if __k9 == 1002
+    quit
+  end
+  if __k9 >= 1000
+    throw
+  end
+end
+stopping
+  print "ends well\n"
+end
+text 0 ""
+text 1 "integer overflow"
+text 2 "division by zero"
+
+actor main serial program
+receive __start
+  spawn __a1 Broken 
+  await ready @__a1
+  let __1_0 __a1
+  let __1_1_0 0
+  label __top2
+  if (__1_1_0 < 4)
+  else
+    goto __done4
+  end
+  send Broken@__1_0 0
+  label __next3
+  let __1_1_0 (__1_1_0 + 1)
+  goto __top2
+  label __done4
+  await drain
+  label __left
+  await rest
+  stop-newest __left
+end
+
+mail main 0

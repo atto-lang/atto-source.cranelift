@@ -76,6 +76,8 @@ mod messages;
 mod migration;
 #[path = "nominal_model.rs"]
 mod model;
+#[path = "nominal_model_flow.rs"]
+mod model_flow;
 #[path = "nominal_names.rs"]
 mod names;
 #[path = "nominal_namespace.rs"]
