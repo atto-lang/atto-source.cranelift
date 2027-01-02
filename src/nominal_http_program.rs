@@ -112,10 +112,11 @@ struct RootLayout {
 }
 /// The functions that run inside this frame: where their slots are, and how many.
 type InlineSlots = BTreeMap<usize, (i32, usize)>;
-/// The loops whose rounds free their text and objects: which, and where the
-/// marks are. A loop is known by its place in the program.
+/// The loops whose rounds free what they made. A loop is known by its place in the
+/// program.
 #[derive(Default)]
 struct RoundSlots {
+    /// Those that free text and objects: which, and where the marks are.
     handles: BTreeMap<*const Instruction, (RoundFrees, i32)>,
     /// The loops whose rounds free their arrays, and the objects that stay.
     arrays: BTreeMap<*const Instruction, Vec<KeptObject>>,

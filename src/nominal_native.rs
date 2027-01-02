@@ -3611,7 +3611,7 @@ fn young_arrays(
     // Without a generation left to hand out, the arrays stay until the end.
     let first = builder.ins().iadd_imm_s(generation, 1);
     let limit = constant(builder, ARRAY_GENERATION_LIMIT);
-    let next = builder.ins().umin(first, limit);
+    let next = lower_of(builder, first, limit);
     builder
         .ins()
         .store(flags(), next, context, ARRAY_GENERATION);
@@ -3630,7 +3630,7 @@ fn young_arrays(
     builder.switch_to_block(look);
     builder.seal_block(look);
     let slot = builder.ins().iadd_imm_s(listed, -1);
-    let low = builder.ins().umin(lowest, slot);
+    let low = lower_of(builder, lowest, slot);
     let address = indexed_address(builder, context, ARRAY_GENERATIONS, slot);
     let rest = builder.ins().load(I64, flags(), address, 0);
     builder.ins().jump(walk, &[rest.into(), low.into()]);
@@ -3642,6 +3642,10 @@ fn young_arrays(
         low: lowest,
         kept,
     }
+}
+fn lower_of(builder: &mut FunctionBuilder<'_>, a: Value, b: Value) -> Value {
+    let less = builder.ins().icmp(IntCC::UnsignedLessThan, a, b);
+    builder.ins().select(less, a, b)
 }
 /// Frees every array made since the mark. The caller has shown that none can be
 /// reached any more. The next arrays get a new generation, so a handle that
