@@ -247,50 +247,68 @@ impl Parser {
     pub(super) fn at_lambda(&self) -> bool {
         let bar = |token: &str| matches!(token, "|" | "||");
         bar(self.peek())
+            || self.brace_head_at(self.at)
             || (matches!(self.peek(), "susp" | "suspends")
-                && self.tokens.get(self.at + 1).is_some_and(|next| bar(next)))
+                && (self.tokens.get(self.at + 1).is_some_and(|next| bar(next))
+                    || self.brace_head_at(self.at + 1)))
     }
-    pub(super) fn lambda(&mut self, depth: usize) -> Result<Expr, String> {
+    /// What stands between two bars, after the first one.
+    pub(super) fn pipe_params(&mut self) -> Result<Vec<(Option<TypeSyntax>, String)>, String> {
+        let mut params = Vec::new();
+        loop {
+            let at = self.at;
+            let next = self.tokens.get(at + 1).map(String::as_str);
+            params.push(match next {
+                Some("," | "|") => (None, self.parameter_name()?),
+                Some(":") => {
+                    let name = self.parameter_name()?;
+                    self.need(":")?;
+                    (Some(self.single_ty(0)?), name)
+                }
+                _ => {
+                    let ty = self.single_ty(0)?;
+                    (Some(ty), self.parameter_name()?)
+                }
+            });
+            if let Some((_, name)) = params.last() {
+                self.names_parameter(at, name);
+            }
+            if params.len() > MAX_FIELDS {
+                return Err(error("lambda parameter limit"));
+            }
+            if !self.eat(",") {
+                break;
+            }
+        }
+        self.need("|")?;
+        Ok(params)
+    }
+    pub(super) fn lambda_syntax(&mut self, depth: usize) -> Result<LambdaSyntax, String> {
         let (names, start) = (self.names_begin(), self.at);
         self.names_lambda();
         let suspends = self.eat_suspends();
-        let mut params = Vec::new();
-        if !self.eat("||") {
+        let inside = self.eat("{");
+        let params = if inside {
+            self.brace_params()?
+        } else if self.eat("||") {
+            Vec::new()
+        } else {
             self.need("|")?;
-            loop {
-                let at = self.at;
-                let next = self.tokens.get(at + 1).map(String::as_str);
-                params.push(match next {
-                    Some("," | "|") => (None, self.name()?),
-                    Some(":") => {
-                        let name = self.name()?;
-                        self.need(":")?;
-                        (Some(self.single_ty(0)?), name)
-                    }
-                    _ => {
-                        let ty = self.single_ty(0)?;
-                        (Some(ty), self.name()?)
-                    }
-                });
-                if let Some((_, name)) = params.last() {
-                    self.names_parameter(at, name);
-                }
-                if params.len() > MAX_FIELDS {
-                    return Err(error("lambda parameter limit"));
-                }
-                if !self.eat(",") {
-                    break;
-                }
-            }
-            self.need("|")?;
-        }
-        let result = if self.eat(":") {
+            self.pipe_params()?
+        };
+        let mut result = if self.eat(":") {
             Some(self.result_ty()?)
         } else {
             None
         };
         self.need("->")?;
-        let mut body = if self.eat("{") {
+        let named = usize::from(params.iter().any(|(_, name)| name == "val"));
+        self.val_parameters += named;
+        let braced = inside || self.peek() == "{";
+        let body = if inside {
+            let implicit = self.body_result(&mut result)?;
+            self.callback_body(result.as_ref(), implicit, depth)?
+        } else if self.eat("{") {
             let body = Parser::statements(self, &["}"], depth + 1)?;
             self.need("}")?;
             body
@@ -299,7 +317,28 @@ impl Parser {
             let value = self.cover_value(self.at, true, |parser| parser.expr(0, depth + 1))?;
             vec![Stmt::Return(Some(value))]
         };
+        self.val_parameters -= named;
         self.names_lambda_end(names, start);
+        let mut lambda = LambdaSyntax {
+            suspends,
+            worker: false,
+            params,
+            result,
+            body,
+        };
+        if braced && self.peek() == "as" {
+            self.callback_cast(&mut lambda)?;
+        }
+        Ok(lambda)
+    }
+    pub(super) fn lambda(&mut self, depth: usize) -> Result<Expr, String> {
+        let LambdaSyntax {
+            suspends,
+            params,
+            result,
+            mut body,
+            ..
+        } = self.lambda_syntax(depth)?;
         // The stages of a stream take this form and read its type off the stream.
         if let ([(None, name)], None, [Stmt::Return(Some(_))]) =
             (params.as_slice(), &result, body.as_slice())
@@ -401,6 +440,16 @@ pub(super) fn stays_here(ty: Ty) -> Result<(), String> {
 }
 pub(super) fn is_function(ty: &TypeSyntax) -> bool {
     matches!(ty.name.as_slice(), [name] if name == ORDINARY || name == SUSPENDING || name == SENDABLE)
+}
+/// Whether a written function type says `susp`, its result and its parameters.
+pub(super) fn function_parts(ty: TypeSyntax) -> Option<(bool, TypeSyntax, Vec<TypeSyntax>)> {
+    let suspends = match ty.name.as_slice() {
+        [name] if name == ORDINARY => false,
+        [name] if name == SUSPENDING => true,
+        _ => return None,
+    };
+    let mut types = ty.args.into_iter();
+    Some((suspends, types.next()?, types.collect()))
 }
 fn function_syntax(result: TypeSyntax, params: Vec<TypeSyntax>) -> TypeSyntax {
     let mut args = vec![result];
@@ -656,6 +705,7 @@ fn await_results(body: &mut [Stmt]) {
             | Stmt::ForEach(_, _, _, body)
             | Stmt::Loop(body)
             | Stmt::TaskScope(body)
+            | Stmt::Callback(_, body)
             | Stmt::Protect(body, _) => await_results(body),
             Stmt::If(_, yes, no) | Stmt::Try(yes, _, no) => {
                 await_results(yes);

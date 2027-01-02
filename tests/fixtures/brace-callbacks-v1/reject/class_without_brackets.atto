@@ -1,0 +1,6 @@
+// expect: expected
+pub susp fnc main(): int {
+  val Channel<int> ch = Channel<int>.bounded(1);
+  val f = { |int n| -> User :: n };
+  return 42;
+}

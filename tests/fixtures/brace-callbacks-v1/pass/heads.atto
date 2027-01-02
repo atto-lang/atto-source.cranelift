@@ -1,0 +1,22 @@
+// Every way to write the parameters and the result of a callback in braces.
+define class User as
+  pub val int id;
+  pub constructor(int id) { self.id = id; }
+end
+fnc apply(fnc(int) => int f, int n): int { return f(n); }
+fnc run(fnc() => int f): int { return f(); }
+fnc make(int id): User { return new User(id); }
+fnc id_of(fnc(int) => User f): int { val u = f(5); return u.id; }
+pub susp fnc main(): int {
+  val a = { |int n|: int -> ^ n + 1; };
+  val b = { |n: int|: int -> ^ n + 1; };
+  val c = { |int n| -> int :: n + 1 };
+  val d = { |int n| -> <int> :: n + 1; };
+  val e = { |int x, int y|: int -> ^ x + y; };
+  val int pipes = a(0) + b(0) + c(0) + d(0) + e(1, 1);
+  val int given = apply({ n -> ^ n + 1; }, 0) + apply({ n -> int :: n + 1 }, 0);
+  val int none = run({ -> ^ 1; }) + run({ -> int :: 1 });
+  val int user = id_of({ n -> <User> :: make(n) });
+  val int branch = apply({ n -> int :: if n > 0 then 20 else 0 fi }, 1);
+  return pipes + given + none + user + branch + 7;
+}

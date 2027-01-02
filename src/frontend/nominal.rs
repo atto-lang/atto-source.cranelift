@@ -36,6 +36,8 @@ mod alias;
 mod arrow;
 #[path = "nominal_try.rs"]
 mod attempts;
+#[path = "nominal_callback.rs"]
+mod callback;
 #[path = "nominal_columns.rs"]
 mod columns;
 #[path = "nominal_const.rs"]
@@ -555,6 +557,8 @@ enum Stmt {
     Protect(Vec<Stmt>, Cleanup),
     /// `task scope { }`: waits for the tasks that its body starts.
     TaskScope(Vec<Stmt>),
+    /// The callback of `do readch` that runs. The flag is set for `susp { … }`.
+    Callback(bool, Vec<Stmt>),
     ActorMatch(Expr, Vec<(TypeSyntax, String, Vec<Stmt>)>),
     TryWriteMatch(Expr, Vec<OutcomeArm>),
     EnumMatch(Expr, Vec<(enums::Pattern, Vec<Stmt>)>),
@@ -589,7 +593,9 @@ fn leaves_guard(body: &[Stmt]) -> bool {
     match body.last() {
         Some(Stmt::Return(_) | Stmt::Break | Stmt::Continue) => true,
         Some(Stmt::If(_, yes, no)) => leaves_guard(yes) && leaves_guard(no),
-        Some(Stmt::Protect(body, _) | Stmt::TaskScope(body)) => leaves_guard(body),
+        Some(Stmt::Protect(body, _) | Stmt::TaskScope(body) | Stmt::Callback(_, body)) => {
+            leaves_guard(body)
+        }
         _ => false,
     }
 }
@@ -614,6 +620,7 @@ fn returns_value(body: &[Stmt]) -> bool {
         | Stmt::ForEach(_, _, _, body)
         | Stmt::Loop(body)
         | Stmt::Protect(body, _)
+        | Stmt::Callback(_, body)
         | Stmt::TaskScope(body) => returns_value(body),
         Stmt::ActorMatch(_, arms) => arms.iter().any(|arm| returns_value(&arm.2)),
         Stmt::TryWriteMatch(_, arms) => arms.iter().any(|arm| returns_value(&arm.2)),
@@ -634,7 +641,9 @@ fn fails(statement: &Stmt) -> bool {
         Stmt::EnumMatch(_, arms) => arms.iter().any(|arm| arm.1.iter().any(fails)),
         // The body's own `throw!` is caught.
         Stmt::Try(_, _, catch) => catch.iter().any(fails),
-        Stmt::Protect(body, _) | Stmt::TaskScope(body) => body.iter().any(fails),
+        Stmt::Protect(body, _) | Stmt::TaskScope(body) | Stmt::Callback(_, body) => {
+            body.iter().any(fails)
+        }
         _ => false,
     }
 }
@@ -761,6 +770,8 @@ struct Parser {
     guard_binding: Option<String>,
     /// The next list of statements ends in the value of a `try`.
     gives_value: bool,
+    /// How many lambdas around this place have a parameter called `val`.
+    val_parameters: usize,
     targets: Vec<TypeSyntax>,
     stores: Vec<TypeSyntax>,
     named_signature: bool,
@@ -853,6 +864,7 @@ impl Parser {
             at: 0,
             guard_binding: None,
             gives_value: false,
+            val_parameters: 0,
             targets: Vec::new(),
             stores: Vec::new(),
             named_signature: false,
@@ -1645,6 +1657,10 @@ impl Parser {
             };
             self.at += 1;
             value
+        } else if self.at_val_parameter() {
+            self.at += 1;
+            self.names_read();
+            Expr::Name("val".into())
         } else {
             let name = self.name()?;
             self.names_read();
@@ -2147,7 +2163,9 @@ impl Parser {
                 body.push(value);
                 continue;
             }
-            let statement = if matches!(self.peek(), "val" | "const" | "let") {
+            let statement = if matches!(self.peek(), "val" | "const" | "let")
+                && !self.val_parameter_statement()
+            {
                 self.cover_binds(head);
                 let stmt = self.binding_decl()?;
                 self.need(";")?;
@@ -2269,15 +2287,8 @@ impl Parser {
                     body.push(self.do_try(head, depth)?);
                     continue;
                 }
-                // Waits, and `do readch ch;` drops the message that it takes.
-                if self.peek() == "readch" {
-                    let message = self.expr(0, depth + 1)?;
-                    self.need(";")?;
-                    body.push(Stmt::Eval(message));
-                    continue;
-                }
-                if self.eat("writech") {
-                    body.push(self.write_channel()?);
+                if matches!(self.peek(), "readch" | "writech") {
+                    body.extend(self.do_channel(depth)?);
                     continue;
                 }
                 self.need("match")?;
@@ -6945,6 +6956,8 @@ struct Checker<'a> {
     around_value: liveness::Needs,
     /// False inside a cleanup that must finish without suspending.
     cleanup_suspends: bool,
+    /// Cleared in a callback of `do readch` that is not marked `susp`.
+    callback_waits: bool,
     uses_cleanup: bool,
     /// Inside a cleanup, which may not return from its function.
     in_cleanup: bool,
@@ -7078,6 +7091,7 @@ impl<'d> Checker<'d> {
             value_needs: None,
             around_value: liveness::Needs::default(),
             cleanup_suspends: true,
+            callback_waits: true,
             uses_cleanup: false,
             in_cleanup: false,
             loan_control_depth: 0,
@@ -7585,6 +7599,7 @@ impl<'d> Checker<'d> {
     // its loan at the park boundary. A later use fails, while a last use
     // before the boundary does not prevent subsequent owner operations.
     fn expire_local_loans(&mut self, scope: &mut Scope) -> Result<(), String> {
+        self.require_waiting_callback()?;
         if let Some(audit) = &mut self.audit {
             audit.park(scope, self.loan_control_depth != 0);
         }
@@ -7625,6 +7640,7 @@ impl<'d> Checker<'d> {
         Ok(())
     }
     fn require_suspendable_cleanup(&self) -> Result<(), String> {
+        self.require_waiting_callback()?;
         if self.cleanup_suspends {
             return Ok(());
         }
@@ -11878,6 +11894,7 @@ impl<'d> Checker<'d> {
                         | Stmt::Raise(..)
                         | Stmt::Panic(..)
                         | Stmt::TaskScope(..)
+                        | Stmt::Callback(..)
                         | Stmt::Eval(..)
                         | Stmt::Set(..)
                         | Stmt::EnumMatch(..)
@@ -12573,6 +12590,11 @@ impl<'d> Checker<'d> {
                 }
                 Stmt::Protect(body, cleanup) => {
                     returned = self.protect(scope, body, cleanup, None, &mut result)?;
+                }
+                Stmt::Callback(suspends, body) => {
+                    let (mut code, ends) = self.callback(scope, *suspends, body)?;
+                    returned = ends;
+                    result.append(&mut code);
                 }
                 Stmt::TaskScope(body) => {
                     returned = self.task_scope(scope, body, &mut result)?;

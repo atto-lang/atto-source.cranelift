@@ -28,7 +28,7 @@ fn jumps(body: &[Stmt]) -> bool {
         Stmt::Break | Stmt::Continue => true,
         Stmt::If(_, yes, no) | Stmt::Try(yes, _, no) => jumps(yes) || jumps(no),
         Stmt::Protect(body, cleanup) => jumps(body) || jumps(&cleanup.body),
-        Stmt::TaskScope(body) => jumps(body),
+        Stmt::TaskScope(body) | Stmt::Callback(_, body) => jumps(body),
         Stmt::ActorMatch(_, arms) => arms.iter().any(|arm| jumps(&arm.2)),
         Stmt::TryWriteMatch(_, arms) => arms.iter().any(|arm| jumps(&arm.2)),
         Stmt::EnumMatch(_, arms) => arms.iter().any(|arm| jumps(&arm.1)),

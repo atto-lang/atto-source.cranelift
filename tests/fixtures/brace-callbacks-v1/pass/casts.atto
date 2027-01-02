@@ -1,0 +1,12 @@
+// `as Fnc<(T)>` gives the result, and any other function type gives both.
+fnc apply(fnc(int) => int f, int n): int { return f(n); }
+pub susp fnc main(): int {
+  val int a = apply({ n -> ^ n + 1; } as Fnc<(int)>, 9);
+  val f = { n -> ^ n + 1; } as Fnc<int, (int)>;
+  val g = { n -> ^ n + 1; } as fnc(int) => int;
+  val h = |n| -> { return n + 1; } as Fnc<int, (int)>;
+  val k = { |int n| -> ^ n + 2; } as Fnc<(int)>;
+  // A type may be repeated when it is the same.
+  val m = { |int n|: int -> int :: n } as Fnc<int, (int)>;
+  return m(0) + a + f(9) + g(9) + h(9) + k(0);
+}
