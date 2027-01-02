@@ -25,7 +25,10 @@ const AGENT: &str = r#"
 #include <unistd.h>
 typedef struct Frame { const struct Frame *previous; uint32_t function_site, current_site; } Frame;
 typedef struct { uint32_t abi_version, site_count; uint8_t *armed; const char *manifest; uint64_t manifest_len; } Image;
+typedef struct { const char *data; uint64_t size; } Text;
 static const Image *image;
+/* For each value of each site, whether it is text. */
+static uint8_t (*texts)[64];
 static FILE *out;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static void arm(const char *line) {
@@ -40,9 +43,17 @@ static void arm(const char *line) {
 }
 static void *late(void *line) { usleep(50000); arm(line); return NULL; }
 void __atto_dbg_start_v1(const Image *given) {
-    if (image || given->abi_version != 1 || strlen(given->manifest) != given->manifest_len) abort();
+    if (image || given->abi_version < 1 || given->abi_version > 2 || strlen(given->manifest) != given->manifest_len) abort();
     image = given;
     for (uint32_t site = 0; site < given->site_count; site++) if (given->armed[site]) abort();
+    if (given->abi_version == 1 && strstr(given->manifest, "\"ty\":\"str\"")) abort();
+    texts = calloc(given->site_count + 1, sizeof *texts);
+    const char *at = given->manifest;
+    for (uint32_t site = 0; site < given->site_count; site++) {
+        at = strstr(at, "{\"ordinal\":") + 1;
+        const char *next = strstr(at, "{\"ordinal\":"), *field = at;
+        for (int i = 0; (field = strstr(field, "\"ty\":\"")) && (!next || field < next); i++) texts[site][i] = (field += 6)[0] == 's';
+    }
     if (!getenv("TRACE")) return;
     out = fopen(getenv("TRACE"), "w");
     fprintf(out, "%s\n", given->manifest); fflush(out);
@@ -54,7 +65,12 @@ void __atto_dbg_fire_v1(uint32_t site, const int64_t *values, uint32_t count, co
     pthread_mutex_lock(&lock);
     fprintf(out, "%u", site);
     for (const Frame *f = frame; f; f = f->previous) fprintf(out, " %u:%u", f->function_site, f->current_site);
-    for (uint32_t i = 0; i < count; i++) fprintf(out, " =%lld", (long long)values[i]);
+    for (uint32_t i = 0; i < count; i++) {
+        const Text *text = (const Text *)(intptr_t)values[i];
+        if (!texts[site][i]) fprintf(out, " =%lld", (long long)values[i]);
+        else if (!text) fprintf(out, " =none");
+        else fprintf(out, " ='%.*s'", (int)text->size, text->size ? text->data : "");
+    }
     fputc('\n', out); fflush(out);
     if (getenv("ARM_LATE")) _exit(77);
     pthread_mutex_unlock(&lock);
@@ -257,6 +273,31 @@ fn every_statement_names_its_place() {
     assert_eq!(hits.join("\n") + "\n", fixture("calls.expected"));
 }
 
+/// Text, and the fields of objects, as they are when the line stops. `values.atto` has
+/// more, with the runtime of atto-source.llvm.
+#[test]
+fn text_and_objects_are_shown() {
+    let source = "define class Order as
+  pub let int total;
+  val String note;
+  pub constructor(int total, String note) { self.total = total; self.note = note; }
+end
+pub fnc main(): int {
+  let note = \"new\";
+  let mut order = new Order(5, note);
+  set note <- \"\";
+  set order.total <- 6;
+  return order.total;
+}
+";
+    let dir = Dir::new("values", source);
+    dir.build();
+    let (_, hits) = stopped(&dir, "9");
+    assert_eq!(hits, ["main:9 note='new' order.total=5 order.note='new'"]);
+    let (_, hits) = stopped(&dir, "11");
+    assert_eq!(hits, ["main:11 note='' order.total=6 order.note='new'"]);
+}
+
 #[test]
 fn ordinary_objects_have_no_breakpoints() {
     let dir = Dir::new("plain", SHOP);
@@ -354,6 +395,7 @@ fn waiting_functions_keep_their_frames() {
     for (name, source, code) in [
         ("nested", fixture("nested.atto"), 1),
         ("function_values", fixture("function_values.atto"), 56),
+        ("values", fixture("values.atto"), 24),
         ("cancelled", fixture(cancelled), 1),
     ] {
         let dir = Dir::new(name, &source);

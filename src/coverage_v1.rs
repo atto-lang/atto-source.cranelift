@@ -364,6 +364,7 @@ pub(crate) fn emit_breakpoints(path: &Path, source: &str, unit: &str) -> Result<
         hex_digest(source.as_bytes()),
     );
     let mut rows: Vec<_> = sites.iter().map(|_| None).collect();
+    let mut texts = false;
     for (at, (&number, readable)) in placed.iter().enumerate() {
         let site = &sites[number as usize];
         let kind = match (
@@ -377,11 +378,9 @@ pub(crate) fn emit_breakpoints(path: &Path, source: &str, unit: &str) -> Result<
         let readable = &readable[..readable.len().min(nominal_native::MAX_FIELDS)];
         let fields: Vec<_> = readable
             .iter()
-            .map(|(name, bool)| {
-                let ty = if *bool { "bool" } else { "int" };
-                format!(r#"{{"name":"{name}","ty":"{ty}"}}"#)
-            })
+            .map(|(name, kind)| format!(r#"{{"name":"{name}","ty":"{}"}}"#, kind.name()))
             .collect();
+        texts |= readable.iter().any(|(_, kind)| kind.name() == "str");
         let symbol = site.function.rsplit_once('/');
         write!(
             manifest,
@@ -409,6 +408,7 @@ pub(crate) fn emit_breakpoints(path: &Path, source: &str, unit: &str) -> Result<
     let table = nominal_native::ProbeTable {
         rows,
         count,
+        texts,
         manifest,
     };
     nominal_native::emit_probed(&found.program, &table)

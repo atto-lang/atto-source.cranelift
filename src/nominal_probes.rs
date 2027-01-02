@@ -7,18 +7,22 @@
 //! The layouts and the two calls are those of `runtime/debug_probes_v1.h` in
 //! atto-source.llvm, so the agent of atto-debugger works for both compilers.
 use super::{Counters, LocalStorage, Lower, ObjectModule};
-use crate::nominal_frontend::Readable;
+use crate::nominal_frontend::{Readable, ReadableKind};
 use cranelift_codegen::cursor::{Cursor, FuncCursor};
 use cranelift_codegen::ir::types::{I32, I64};
 use cranelift_codegen::ir::{
-    AbiParam, Function, GlobalValue, InstBuilder, MemFlagsData, Opcode, StackSlot, StackSlotData,
-    StackSlotKey, StackSlotKind, types,
+    AbiParam, BlockArg, Function, GlobalValue, InstBuilder, MemFlagsData, Opcode, StackSlot,
+    StackSlotData, StackSlotKey, StackSlotKind, Value, condcodes::IntCC, types,
 };
 use cranelift_codegen::{Context, ir::FuncRef};
 use cranelift_frontend::FunctionBuilder;
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module};
 
 const ABI_VERSION: u32 = 1;
+/// The same with text. An agent that does not know text must not show its addresses.
+const ABI_VERSION_TEXT: u32 = 2;
+/// `AttoDbgTextV1`: an address and a length.
+const TEXT_BYTES: usize = 16;
 /// The most variables of one site.
 pub(crate) const MAX_FIELDS: usize = 64;
 
@@ -38,6 +42,8 @@ pub(crate) struct ProbeTable {
     pub(crate) rows: Vec<Option<ProbeRow>>,
     /// How many of them there are.
     pub(crate) count: usize,
+    /// Some variable is text.
+    pub(crate) texts: bool,
     /// The table for the agent, as JSON.
     pub(crate) manifest: String,
 }
@@ -58,6 +64,7 @@ pub(super) struct Places<T> {
     armed: T,
     top: T,
     image: T,
+    texts: bool,
 }
 impl<T> Places<T> {
     pub(super) fn map<U>(self, mut each: impl FnMut(T) -> U) -> Places<U> {
@@ -65,6 +72,7 @@ impl<T> Places<T> {
             armed: each(self.armed),
             top: each(self.top),
             image: each(self.image),
+            texts: self.texts,
         }
     }
 }
@@ -73,9 +81,25 @@ impl<T> Places<T> {
 pub(super) struct Hooks<T> {
     start: T,
     fire: T,
+    /// Where a text is, without a change of the program's memory.
+    view: Option<T>,
+    /// The same for a text that an object keeps for itself.
+    kept: Option<T>,
 }
 impl Hooks<FuncId> {
-    pub(super) fn declare(module: &mut ObjectModule) -> Result<Self, String> {
+    /// `keeps`: objects of the program may keep text for themselves.
+    pub(super) fn declare(
+        module: &mut ObjectModule,
+        counters: Counters<'_, DataId>,
+        keeps: bool,
+    ) -> Result<Self, String> {
+        let texts = matches!(counters, Counters::Probes(places, _) if places.texts);
+        let mut text = |needed, name, arguments| {
+            let import = || super::declare(module, name, Linkage::Import, arguments, &[I32]);
+            bool::then(needed, import).transpose()
+        };
+        let view = text(texts, "ores_string_region_view", 3)?;
+        let kept = text(texts && keeps, "ores_record_region_retained_text", 5)?;
         let mut import = |name, arguments: &[types::Type]| {
             let mut signature = module.make_signature();
             let arguments = arguments.iter().map(|ty| AbiParam::new(*ty).uext());
@@ -87,12 +111,17 @@ impl Hooks<FuncId> {
         Ok(Self {
             start: import("__atto_dbg_start_v1", &[I64])?,
             fire: import("__atto_dbg_fire_v1", &[I32, I64, I32, I64])?,
+            view,
+            kept,
         })
     }
     pub(super) fn references(self, module: &mut ObjectModule, ctx: &mut Context) -> Hooks<FuncRef> {
+        let mut reference = |id| module.declare_func_in_func(id, &mut ctx.func);
         Hooks {
-            start: module.declare_func_in_func(self.start, &mut ctx.func),
-            fire: module.declare_func_in_func(self.fire, &mut ctx.func),
+            start: reference(self.start),
+            fire: reference(self.fire),
+            view: self.view.map(&mut reference),
+            kept: self.kept.map(&mut reference),
         }
     }
 }
@@ -121,7 +150,11 @@ pub(super) fn define(
     let manifest = add("__atto_dbg_manifest", (false, false), 1, &mut manifest)?;
     // `AttoDbgImageV1`. The two addresses are filled in when the program is loaded.
     let mut words = [0; 32];
-    words[..4].copy_from_slice(&ABI_VERSION.to_ne_bytes());
+    let version = match table.texts {
+        true => ABI_VERSION_TEXT,
+        false => ABI_VERSION,
+    };
+    words[..4].copy_from_slice(&version.to_ne_bytes());
     words[4..8].copy_from_slice(&(table.count as u32).to_ne_bytes());
     words[24..].copy_from_slice(&(table.manifest.len() as u64).to_ne_bytes());
     let mut image = DataDescription::new();
@@ -140,6 +173,7 @@ pub(super) fn define(
         armed,
         top,
         image: id,
+        texts: table.texts,
     })
 }
 
@@ -179,7 +213,7 @@ pub(super) struct Frames {
     called: bool,
     /// How many values the checks of the function have. None is used after its check.
     brief: usize,
-    /// Where the variables are copied to, and how many fit.
+    /// Where the variables are copied to, and how many words fit.
     values: Option<(StackSlot, usize)>,
 }
 /// What the frames were when a list of statements began.
@@ -238,14 +272,33 @@ impl Lower<'_, '_> {
         self.builder.ins().brif(armed, hit, &[], go, &[]);
         self.builder.switch_to_block(hit);
         self.builder.seal_block(hit);
-        let values = self.values_slot(row.fields.len());
-        for (at, name) in row.fields.iter().enumerate() {
+        let found = row.fields.iter().map(|name| {
             let variable = readable.iter().find(|one| one.name == *name);
-            let variable = variable.ok_or("E_DEBUG_INVENTORY: no such variable (compiler bug)")?;
+            variable.ok_or("E_DEBUG_INVENTORY: no such variable (compiler bug)")
+        });
+        let found = found.collect::<Result<Vec<_>, _>>()?;
+        // The texts are behind the values.
+        let mut end = found.len() * 8;
+        let texts = |one: &&&Readable| one.kind == ReadableKind::Text;
+        let values = self.values_slot(end + found.iter().filter(texts).count() * TEXT_BYTES);
+        for (at, variable) in found.into_iter().enumerate() {
             let before = self.builder.func.dfg.num_values();
             let value = self.load_local(variable.local)?;
             // Around a loop this may add a value that lasts as long as the variable.
             others += self.builder.func.dfg.num_values() - before;
+            let value = if variable.kind == ReadableKind::Text {
+                end += TEXT_BYTES;
+                let text = self
+                    .builder
+                    .ins()
+                    .stack_addr(I64, values, (end - TEXT_BYTES) as i32);
+                self.probe_text(value, variable.field, text)?
+            } else if let Some((class, field)) = variable.field {
+                let field = self.builder.ins().iconst(I64, field as i64);
+                self.read_field(value, class as i64 + 1, None, field)
+            } else {
+                value
+            };
             self.builder
                 .ins()
                 .stack_store(I64, value, values, (at * 8) as i32);
@@ -303,9 +356,55 @@ impl Lower<'_, '_> {
         self.frames.slots.push(slot);
         slot
     }
+    /// Writes where a text is to `text`, and gives `text`, or 0 if there is none.
+    fn probe_text(
+        &mut self,
+        value: Value,
+        field: Option<(usize, usize)>,
+        text: Value,
+    ) -> Result<Value, String> {
+        let hooks = self.imports.probes.ok_or("E_DEBUG_INVENTORY")?;
+        let view = hooks.view.ok_or("E_DEBUG_INVENTORY: no text")?;
+        let size = self.builder.ins().iadd_imm_s(text, 8);
+        let done = self.builder.create_block();
+        self.builder.append_block_param(done, I64);
+        let handle = match field {
+            None => value,
+            Some((class, field)) => {
+                let schema = class as i64 + 1;
+                let index = self.builder.ins().iconst(I64, field as i64);
+                if let Some(kept) = hooks.kept {
+                    let of = self.builder.ins().iconst(I64, schema);
+                    let found = super::call(self.builder, kept, &[value, of, index, text, size]);
+                    let known = self.builder.ins().icmp_imm_s(IntCC::Equal, found, 1);
+                    let other = self.builder.create_block();
+                    let known_text = [BlockArg::Value(text)];
+                    self.builder
+                        .ins()
+                        .brif(known, done, &known_text, other, &[]);
+                    self.builder.switch_to_block(other);
+                    self.builder.seal_block(other);
+                }
+                self.read_field(value, schema, None, index)
+            }
+        };
+        let none = self.builder.ins().iconst(I64, 0);
+        let look = self.builder.create_block();
+        self.builder
+            .ins()
+            .brif(handle, look, &[], done, &[BlockArg::Value(none)]);
+        self.builder.switch_to_block(look);
+        self.builder.seal_block(look);
+        let known = super::call(self.builder, view, &[handle, text, size]);
+        let found = self.builder.ins().select(known, text, none);
+        self.builder.ins().jump(done, &[BlockArg::Value(found)]);
+        self.builder.switch_to_block(done);
+        self.builder.seal_block(done);
+        Ok(self.builder.block_params(done)[0])
+    }
     /// A slot for the variables of one site. All sites of the function share it.
-    fn values_slot(&mut self, fields: usize) -> StackSlot {
-        let fields = fields.max(1);
+    fn values_slot(&mut self, bytes: usize) -> StackSlot {
+        let fields = bytes.div_ceil(8).max(1);
         let (slot, fit) = self.frames.values.unwrap_or_else(|| {
             let data = StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 3);
             (self.builder.create_sized_stack_slot(data), 1)

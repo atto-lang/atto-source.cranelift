@@ -34,13 +34,40 @@ impl CoverSite {
     }
 }
 
-/// A variable that a debugger can read at a site.
+/// A variable, or a field of the object in one, that a debugger can read at a site.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Readable {
+    /// `order`, or `order.total`.
     pub(crate) name: String,
     pub(crate) local: usize,
-    /// It is a `bool`, and not an `int`.
-    pub(crate) bool: bool,
+    /// The class of the object and the number of its field.
+    pub(crate) field: Option<(usize, usize)>,
+    pub(crate) kind: ReadableKind,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum ReadableKind {
+    Int,
+    Bool,
+    Text,
+}
+impl ReadableKind {
+    fn of(ty: Ty) -> Option<Self> {
+        match ty {
+            Ty::Int => Some(Self::Int),
+            Ty::Bool => Some(Self::Bool),
+            Ty::Text => Some(Self::Text),
+            _ => None,
+        }
+    }
+    /// Its name in the table of sites.
+    #[allow(dead_code)] // used by the CLI, not the library build
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Int => "int",
+            Self::Bool => "bool",
+            Self::Text => "str",
+        }
+    }
 }
 
 /// The condition of an arm, a loop or a match: `<fn>/g<number>`.
@@ -743,24 +770,54 @@ impl Parser {
 }
 
 impl Checker<'_> {
-    /// The `int` and `bool` variables in scope, in the order of their declarations.
-    /// Those that a function value keeps are in its record and not in a local.
+    /// The `int`, `bool` and text variables in scope, in the order of their declarations,
+    /// then such fields of the objects in scope. Those that a function value keeps are in
+    /// its record and not in a local.
     pub(super) fn readable(&self, scope: &super::Scope) -> Vec<Readable> {
-        let mut found: Vec<_> = scope
-            .iter()
-            .filter(|(name, binding)| {
-                matches!(binding.ty, Ty::Int | Ty::Bool)
-                    && !binding.moved
-                    && !name.contains(['$', '\0'])
-                    && !self.kept_variables.contains(&binding.index)
-            })
-            .map(|(name, binding)| Readable {
-                name: name.clone(),
-                local: binding.index,
-                bool: binding.ty == Ty::Bool,
-            })
-            .collect();
-        found.sort_unstable_by_key(|variable| variable.local);
+        let mut found = Vec::new();
+        for (name, binding) in scope {
+            if binding.moved
+                || name.contains(['$', '\0'])
+                || self.kept_variables.contains(&binding.index)
+            {
+                continue;
+            }
+            let local = binding.index;
+            if let Some(kind) = ReadableKind::of(binding.ty) {
+                found.push(Readable {
+                    name: name.clone(),
+                    local,
+                    field: None,
+                    kind,
+                });
+                continue;
+            }
+            // A loan that has ended may name an object that is gone.
+            let ended = binding.loan_expired || binding.loan_ended || binding.lender_gone;
+            let Ty::Class(class) = binding.ty else {
+                continue;
+            };
+            let Some(declared) = self.declarations.classes.get(class).filter(|_| !ended) else {
+                continue;
+            };
+            // The rows of an `InvertedArray` are no objects.
+            if declared.rows.is_some() {
+                continue;
+            }
+            for (at, field) in declared.fields.iter().enumerate() {
+                let shown = ReadableKind::of(field.ty);
+                let hidden = field.name.contains(['$', '\0']) || binding.moved_fields.contains(&at);
+                if let (Some(kind), false) = (shown, hidden) {
+                    found.push(Readable {
+                        name: format!("{name}.{}", field.name),
+                        local,
+                        field: Some((class, at)),
+                        kind,
+                    });
+                }
+            }
+        }
+        found.sort_unstable_by_key(|one| (one.field.is_some(), one.local, one.field));
         found
     }
 }
@@ -941,10 +998,10 @@ pub(crate) fn placed_sites(program: &Program) -> BTreeSet<u32> {
 }
 
 /// The placed sites with the variables that a debugger can read there, by name and
-/// whether it is a `bool`. Code that the program has several times, such as a generic
+/// kind. Code that the program has several times, such as a generic
 /// function, lists those that all of its copies have.
 #[allow(dead_code)] // used by the CLI, not the library build
-pub(crate) fn readable_sites(program: &Program) -> BTreeMap<u32, Vec<(String, bool)>> {
+pub(crate) fn readable_sites(program: &Program) -> BTreeMap<u32, Vec<(String, ReadableKind)>> {
     let mut sites = BTreeMap::new();
     let functions = program.functions.iter();
     let functions = functions.map(|function| (function, BTreeSet::new()));
@@ -955,7 +1012,7 @@ pub(crate) fn readable_sites(program: &Program) -> BTreeMap<u32, Vec<(String, bo
     for (function, mut given) in functions.chain(tasks) {
         given.extend(0..function.parameters);
         for (site, readable) in purity::readable(&function.body, given) {
-            let here = || readable.iter().map(|one| (one.name.clone(), one.bool));
+            let here = || readable.iter().map(|one| (one.name.clone(), one.kind));
             sites
                 .entry(site)
                 .and_modify(|known: &mut Vec<_>| known.retain(|one| here().any(|it| it == *one)))

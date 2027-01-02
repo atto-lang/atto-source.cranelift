@@ -1,0 +1,65 @@
+// Text, and fields of objects that change, are lent, are given away or go out of scope.
+define class Buyer as
+  pub val String name;
+  val bool member;
+  val Array<int> visits;
+  pub constructor(String name, bool member) {
+    self.name = name;
+    self.member = member;
+    self.visits = Array.of(1, 2);
+  }
+  pub fnc seen(): int { return self.visits.get(1); }
+  pub fnc fee(): int { return if self.member then 1 else 3 fi; }
+end
+define class Order as
+  pub let int total;
+  pub let String note;
+  pub constructor(int total, String note) { self.total = total; self.note = note; }
+  pub fnc double(): int {
+    return self.total * 2;
+  }
+end
+fnc label(Buyer buyer, String title): String {
+  val shown = title + buyer.name;
+  return shown;
+}
+fnc spend(rebind Order order): int {
+  return order.total;
+}
+susp fnc later(Buyer buyer, String note): String {
+  val before = note + "!";
+  await process.sleep_async(1);
+  return before + buyer.name;
+}
+define actor Clerk receives String as
+  state { let String last = "none"; let int count = 0; }
+  susp receive(ActorMail<String> mail): void using state.read, state.write {
+    val text = mail.value;
+    await process.sleep_async(1);
+    val longer = text + "+";
+    self.handle_state(critical-write |s| -> { set s.last <- longer; set s.count <- s.count + 1; });
+  }
+end
+pub susp fnc main(): int {
+  val clerk = spawn Clerk();
+  clerk.send("mail");
+  stop! clerk;
+  await clerk.get_done();
+  val buyer = new Buyer("Zoë", true);
+  let name = label(buyer, "Dr.");
+  let mut order = new Order(5, "");
+  let i = 0;
+  while i < 2 {
+    val text = "n" + to_string(i);
+    set order.total <- order.total + 1;
+    set order.note <- text;
+    set name <- name + text;
+    set i <- i + 1;
+  }
+  val waited = await later(buyer, name);
+  if waited != "Dr.Zoën0n1!Zoë" do return 2; fi
+  val twice = order.double();
+  val left = spend(take! order);
+  if name != "Dr.Zoën0n1" do return 1; fi
+  return twice + left + buyer.seen() + buyer.fee();
+}

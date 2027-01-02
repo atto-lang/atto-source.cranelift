@@ -39,7 +39,12 @@ stack and calls the agent, which may hold the thread.
 | `__atto_dbg_start_v1` | Imported. Gets the table once, before any code of the program |
 | `__atto_dbg_fire_v1` | Imported. Called by an armed line |
 
-The layouts are those of `runtime/debug_probes_v1.h` in atto-source.llvm.
+The layouts are those of `runtime/debug_probes_v1.h` in atto-source.llvm. The value of a
+text is the address of its address and its length, both on the stack, or 0 if there is
+none. A stop makes no text or object in the program's memory. The table of a program that
+lists text has version 2, which needs an agent of atto-debugger.rs that knows text
+([PR 46](https://github.com/atto-lang/atto-debugger.rs/pull/46)). An older one says that it
+does not support the version, and the program runs without it.
 
 A function that waits returns to the scheduler and goes on in a new call, perhaps on
 another thread. It then puts its frames on the list again. Waiting functions that are
@@ -47,12 +52,13 @@ called with `await` run inside the code of their caller and still have a frame o
 
 ## Limits
 
-- `int` and `bool` variables only, at most 64 for each line. Others are not listed,
-  rather than shown wrongly. The fields of an object or of an actor's state are not
-  listed either.
+- `int`, `bool` and text variables, and such fields of the objects in them, as
+  `order.total`. Private fields too. At most 64 for each line, first the variables.
+  Others are not listed, rather than shown wrongly: lists, options, objects inside
+  objects, and the state of an actor.
 - Inside a `task` and a function value, only the variables that it took along are listed.
 - A generic function has one site for all of its copies. It lists the variables that
-  are an `int` or a `bool` in every copy.
+  have the same type in every copy.
 - Values are copies. A debugger cannot change the program.
 - A waiting function that calls itself is one frame, whatever its depth, and the
   functions between two of its calls are not listed. That also holds for a waiting

@@ -4141,7 +4141,11 @@ fn build<'a>(
         mail.declare_sites(&mut module, says)?;
     }
     if let Counters::Probes(..) = counters {
-        imports.probes = Some(probes::Hooks::declare(&mut module)?);
+        imports.probes = Some(probes::Hooks::declare(
+            &mut module,
+            counters,
+            imports.cli.is_some(),
+        )?);
     }
     let mut texts = BTreeMap::new();
     for (index, (text, ())) in literals.into_iter().enumerate() {
