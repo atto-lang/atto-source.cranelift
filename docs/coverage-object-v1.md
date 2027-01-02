@@ -32,7 +32,7 @@ fail with `E_COVERAGE_UNSUPPORTED`, and nothing is written.
 ## Nominal programs
 
 `orescranelift emit-coverage-nominal-object-v1 SOURCE.atto UNIT MAP.json > OBJECT`
-does the same for `emit-hosted-nominal-object-v1`: one file with classes, actors,
+does the same for `emit-hosted-nominal-object-v1`: a program with classes, actors,
 enums, `Option`, `Result`, arrays, text, loops, `guard` and `match`. The entry
 point is that of the ordinary object, and the counters, their limit and the map
 are as above. The map target ends in `-nominal-object`.
@@ -67,8 +67,26 @@ are as above. The map target ends in `-nominal-object`.
 - Each build also compiles the program without its counters and requires the
   bytes of the ordinary object.
 
-These fail with `E_COVERAGE_UNSUPPORTED`: imports, modules and namespaces;
-HTTP servers and streams; `rt cooperate`; and `recover`.
+### Programs of several files
+
+`SOURCE.atto` is the file with `main`. Every file of the project that it imports,
+directly or not, has its own sites, also those that are only read because they are in
+its namespace:
+
+- A site is `<unit>::<key>`, with the unit of its own file. `UNIT` names the source
+  from the root of the project, as for `--index-unit`, and the other files are named
+  from the same root. A file outside of it fails with
+  `E_COVERAGE_DEPENDENCY_UNVERIFIED`.
+- Keys and positions are those of the index of each file, so a map fits the index that
+  `atto-index update` makes of the project.
+- The map is sorted by `<unit>::<key>`. Functions of two files can have one name.
+- Modules are part of the key: `m.one/1`.
+- Libraries of the compiler, such as `atto.std`, have no sites.
+- `source_tree` of the map is the digest of the source when that is the only file.
+  For more files it is the SHA-256 of what `sha256sum` prints for all of them, sorted
+  by unit: `sha256sum src/lib/util.atto src/main.atto | sha256sum`.
+
+Event-sourced actors are refused, and so is `recover` (`E_COVERAGE_UNSUPPORTED`).
 
 ## Objects for debugging
 
@@ -76,7 +94,8 @@ This is about the events of actors. To stop a running program at a line, see
 [LIVE_BREAKPOINTS.md](LIVE_BREAKPOINTS.md).
 
 `orescranelift emit-debug-nominal-object-v1 SOURCE.atto UNIT MAP.json > OBJECT`
-compiles the same nominal programs for atto-debugger. Nothing is counted.
+compiles the same nominal programs for atto-debugger, but only of one file
+(`E_DEBUG_UNSUPPORTED`). Nothing is counted.
 Instead, each spawn, send and broadcast of a general actor first calls
 `atto_source_mail_site_v1(SITES, ROW)`, which the native runtime of
 atto-source.llvm stores with the event (its `docs/ACTOR_EVENTS_V1.md`). And each

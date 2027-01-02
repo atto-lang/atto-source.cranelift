@@ -208,6 +208,8 @@ impl Lower<'_, '_> {
     ) -> Result<(), String> {
         let frame = self.frame_of(row);
         let address = self.builder.ins().symbol_value(I64, places.armed);
+        // An ordinary load, as the debugger only ever changes this one byte. The frame is
+        // written right before it, so no earlier load can stand in for it, in a loop either.
         let flags = MemFlagsData::new();
         let armed = self
             .builder

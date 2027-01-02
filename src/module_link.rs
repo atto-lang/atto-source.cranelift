@@ -92,9 +92,20 @@ include!(concat!(env!("OUT_DIR"), "/shared_units.rs"));
 /// .atto source without special rights.
 fn shared_unit(specifier: &str) -> Option<(&'static str, &'static str)> {
     let selector = specifier.strip_prefix("atto.").unwrap_or(specifier);
-    let selector = selector.strip_suffix(".atto").unwrap_or(selector);
+    let selector = match selector.strip_suffix(".atto").unwrap_or(selector) {
+        // The specification and the other compilers call this file std.task.
+        "std/task" => "alloc/task",
+        selector => selector,
+    };
     let found = SHARED_UNITS.binary_search_by_key(&selector, |(name, _)| name);
     found.ok().map(|index| SHARED_UNITS[index])
+}
+
+/// The one module of a library file that has no module `name`.
+fn only_module(source: &str, name: &str) -> Result<Option<String>, String> {
+    let modules = declared_names(source)?.1;
+    let other = modules.len() == 1 && !modules.contains(name);
+    Ok(other.then(|| modules.into_iter().next()).flatten())
 }
 
 /// The path of a library name with dots: `std.future` is `atto.std/future`
@@ -335,6 +346,11 @@ fn parse_import_line(line: &str) -> Result<NamedImport, String> {
     } else {
         shared_unit(raw)
     };
+    // `import task from std.task;` names the file. Its module has another name.
+    let only_module = match shared_unit {
+        Some((_, source)) if namespace => only_module(source, exported_name)?,
+        _ => None,
+    };
     if !package
         && library_source.is_none()
         && shared_unit.is_none()
@@ -349,7 +365,7 @@ fn parse_import_line(line: &str) -> Result<NamedImport, String> {
     }
     Ok(NamedImport {
         kind,
-        exported_name: exported_name.to_owned(),
+        exported_name: only_module.unwrap_or_else(|| exported_name.to_owned()),
         local_name: local_name.to_owned(),
         specifier: raw.to_owned(),
         package,

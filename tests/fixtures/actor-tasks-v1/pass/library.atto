@@ -1,0 +1,33 @@
+// order: shared 1 | own 2
+// std.task under its own name, next to `task<T> { }`, outside and inside actors.
+import task from std.task;
+define actor Common as
+  susp receive(ActorMail<int> mail): void {
+    val t = task<int> { await process.sleep_async(1); return 2; };
+    val int two = await t;
+    if task.can_admit(0, two) do stdio.println("shared " + to_string(task.remaining_slots(1, two))); fi
+  }
+end
+define isolated actor Own as
+  susp receive(ActorMail<int> mail): void {
+    val t = task<int> { return 3; };
+    val int three = await t;
+    if task.deadline_reached(three, 2) do stdio.println("own " + to_string(task.remaining_slots(1, three))); fi
+  }
+end
+pub susp fnc main(): int {
+  let mut task.GroupPolicy group = task.group_policy(1, 2);
+  if !group.try_admit(1) do return 1; fi
+  val s = await spawn Common();
+  s.send(1);
+  stop! s;
+  await s.get_done();
+  val o = await spawn Own();
+  o.send(1);
+  stop! o;
+  await o.get_done();
+  val inside = task<int> { return task.remaining_slots(0, 41); };
+  val int slots = await inside;
+  if !group.finish(1) do return 2; fi
+  return slots + group.finished();
+}

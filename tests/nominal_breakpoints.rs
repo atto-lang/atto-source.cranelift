@@ -71,7 +71,9 @@ impl Dir {
     fn new(name: &str, source: &str) -> Self {
         let path = std::env::temp_dir().join(format!("atto-breaks-{name}-{}", std::process::id()));
         fs::create_dir(&path).expect("exclusive test directory");
-        fs::write(path.join("p.atto"), source).unwrap();
+        let path = path.canonicalize().unwrap();
+        fs::create_dir(path.join("shop")).unwrap();
+        fs::write(path.join("shop/p.atto"), source).unwrap();
         Dir(path)
     }
     fn run(&self, program: &str, args: &[&str]) -> Output {
@@ -82,7 +84,11 @@ impl Dir {
         self.run(env!("CARGO_BIN_EXE_orescranelift"), args)
     }
     fn object(&self) -> Vec<u8> {
-        ok(self.compiler(&["emit-breakpoint-nominal-object-v1", "p.atto", "shop/p.atto"]))
+        ok(self.compiler(&[
+            "emit-breakpoint-nominal-object-v1",
+            "shop/p.atto",
+            "shop/p.atto",
+        ]))
     }
     /// The program with the agent, as `guest`.
     fn build(&self) {
@@ -107,7 +113,8 @@ fn fixture(name: &str) -> String {
 struct Site {
     kind: String,
     symbol: String,
-    line: String,
+    /// `SYMBOL:LINE`, and `SYMBOL@FILE:LINE` in an imported file.
+    place: String,
     fields: Vec<String>,
 }
 fn sites(manifest: &str) -> Vec<Site> {
@@ -120,12 +127,16 @@ fn sites(manifest: &str) -> Vec<Site> {
     parts
         .map(|(at, part)| {
             assert!(part.starts_with(&format!("{at},")), "{part}");
-            assert_eq!(text(part, "file"), "shop/p.atto");
+            let (symbol, line) = (text(part, "symbol"), text(part, "line"));
+            let place = match text(part, "file").as_str() {
+                "shop/p.atto" => format!("{symbol}:{line}"),
+                file => format!("{symbol}@{file}:{line}"),
+            };
             let fields = part.split("{\"name\":").skip(1);
             Site {
                 kind: text(part, "kind"),
-                symbol: text(part, "symbol"),
-                line: text(part, "line"),
+                symbol,
+                place,
                 fields: fields
                     .map(|one| one.split('"').nth(1).unwrap().into())
                     .collect(),
@@ -151,7 +162,7 @@ fn stops(trace: &str) -> Vec<String> {
                     if frames.is_empty() {
                         assert_eq!(current, here, "{row}");
                     }
-                    frames.push(format!("{}:{}", site(current).symbol, site(current).line));
+                    frames.push(site(current).place.clone());
                 }
             }
         }
@@ -249,33 +260,68 @@ fn every_statement_names_its_place() {
 #[test]
 fn ordinary_objects_have_no_breakpoints() {
     let dir = Dir::new("plain", SHOP);
-    let plain = ok(dir.compiler(&["emit-hosted-nominal-object-v1", "p.atto"]));
+    let plain = ok(dir.compiler(&["emit-hosted-nominal-object-v1", "shop/p.atto"]));
     let has = |object: &[u8]| object.windows(11).any(|part| part == b"__atto_dbg_");
     assert!(has(&dir.object()) && !has(&plain));
 }
 
+/// Two functions may have one name in two files.
+#[test]
+fn imported_files_have_their_own_lines() {
+    let source = "import fnc total from \"./lib/price.atto\";
+fnc rate(int n): int { return n * 2; }
+pub fnc main(): int {
+  return total(rate(2));
+}
+";
+    let price = "fnc rate(int n): int {
+  return n * 20;
+}
+pub fnc total(int count): int {
+  return rate(count) - 5;
+}
+";
+    let dir = Dir::new("files", source);
+    fs::write(
+        dir.0.join(".atto.pkg.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::create_dir(dir.0.join("shop/lib")).unwrap();
+    fs::write(dir.0.join("shop/lib/price.atto"), price).unwrap();
+    dir.build();
+    let (out, hits) = stopped(&dir, "2");
+    assert_eq!(out, "75\n");
+    let expected = [
+        "rate:2 n=2 < main:4",
+        "rate:2 n=2 < main:4",
+        "rate@shop/lib/price.atto:2 n=4 < total@shop/lib/price.atto:5 < main:4",
+    ];
+    assert_eq!(hits, expected);
+}
+
 #[test]
 fn what_has_no_sites_is_refused() {
-    let source = format!("import {{ Box }} from \"./box.atto\";\n{SHOP}");
-    let dir = Dir::new("refused", &source);
-    let usage = ["emit-breakpoint-nominal-object-v1", "p.atto"];
-    for (args, code) in [
+    let mode = "emit-breakpoint-nominal-object-v1";
+    for (source, args, code) in [
         (
-            &[usage[0], usage[1], "p.atto"][..],
-            "E_COVERAGE_UNSUPPORTED",
+            "fnc f(): int { recover { return 1; } }",
+            &[mode, "shop/p.atto", "shop/p.atto"][..],
+            "E_",
         ),
-        (&[usage[0], usage[1], "../p.atto"], "logical unit"),
-        (&usage, "<source.atto> <logical-unit>"),
+        (
+            include_str!("fixtures/exception-control-v1/http/failures.atto"),
+            &[mode, "shop/p.atto", "shop/p.atto"],
+            "E_DEBUG_UNSUPPORTED: HTTP programs",
+        ),
+        (
+            SHOP,
+            &[mode, "shop/p.atto", "../shop/p.atto"],
+            "logical unit",
+        ),
+        (SHOP, &[mode, "shop/p.atto"], "<source.atto> <logical-unit>"),
     ] {
-        fs::write(
-            dir.0.join("p.atto"),
-            if args.len() == 3 && args[2] == "p.atto" {
-                &source
-            } else {
-                SHOP
-            },
-        )
-        .unwrap();
+        let dir = Dir::new("refused", source);
         let out = dir.compiler(args);
         let error = String::from_utf8_lossy(&out.stderr);
         assert!(!out.status.success() && out.stdout.is_empty());
@@ -310,7 +356,7 @@ fn waiting_functions_keep_their_frames() {
         ("cancelled", fixture(cancelled), 1),
     ] {
         let dir = Dir::new(name, &source);
-        let plain = ok(dir.compiler(&["emit-hosted-nominal-object-v1", "p.atto"]));
+        let plain = ok(dir.compiler(&["emit-hosted-nominal-object-v1", "shop/p.atto"]));
         let plain = native(&dir, "plain", plain, false);
         let probed = native(&dir, "probed", dir.object(), true);
         for carriers in ["1", "4"] {

@@ -1,0 +1,7 @@
+// expect: unbound name task
+// Starting a task needs no import, but the functions of std.task do.
+pub susp fnc main(): int {
+  val t = task<int> { return 2; };
+  val int two = await t;
+  return task.can_admit(0, two) ? 42 : 1;
+}

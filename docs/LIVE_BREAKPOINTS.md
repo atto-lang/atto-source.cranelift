@@ -14,14 +14,16 @@ atto-debug attach pid:$! -c 'break shop.atto:12 where subtotal > 5000' -c 'sleep
 ```
 
 `cargo build --release -p atto-debug-native` in atto-debugger.rs builds
-`libatto_debug_native.a`. The second argument of the command is the name of the file
-in the debugger. Without `ATTO_DEBUG` the agent does nothing. An object with
-breakpoints does not link without an agent.
+`libatto_debug_native.a`. The second argument of the command is the path of the source
+from the root of the project, which is its name in the debugger. Without `ATTO_DEBUG`
+the agent does nothing. An object with breakpoints does not link without an agent.
 
 The command takes the programs of `emit-coverage-nominal-object-v1`
-([coverage-object-v1.md](coverage-object-v1.md)) and refuses the same ones. As there,
+([coverage-object-v1.md](coverage-object-v1.md)) and refuses the same ones, and HTTP servers. As there,
 each build also proves that the program without its breakpoints is byte for byte the
-ordinary object. Ordinary objects contain nothing of this.
+ordinary object. Ordinary objects contain nothing of this. In a program of several
+files each has its own lines, named from the root of the project:
+`break src/lib/price.atto:12`. Libraries of the compiler have none.
 
 ## How it works
 
@@ -54,9 +56,19 @@ called with `await` run inside the code of their caller and still have a frame o
 - Values are copies. A debugger cannot change the program.
 - A waiting function that calls itself is one frame, whatever its depth.
 - A `task` and a function value are named after the function they are written in.
-- One file only, and no HTTP servers.
+- A line with only a `catch`, a `match` pattern or a brace is not a statement. A
+  breakpoint on such a line never stops.
 - Each call needs more stack, so very deep recursion ends earlier.
 
 ## Cost of a build with nothing armed
 
-BENCH
+Processor time on an Apple silicon Mac, the median of five runs each, against the
+ordinary object. The machine was busy with other work.
+
+| Program | Ordinary | With breakpoints |
+| --- | --- | --- |
+| A loop of 400 million rounds of arithmetic | 2.08 s | 2.01 s |
+| Prime numbers up to 1.5 million, a call and a short loop for each | 0.23 s | 0.28 s |
+| `fib(40)`, which is nothing but calls of a tiny function | 0.73 s | 1.74 s |
+
+So a statement costs next to nothing and a call about 3 ns, for the list of frames.

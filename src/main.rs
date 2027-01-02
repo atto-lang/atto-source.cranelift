@@ -489,22 +489,24 @@ fn run() -> Result<(), String> {
         if source.len() > 65536 {
             return Err("source exceeds 64 KiB limit".into());
         }
-        if module_link::source_with_import_header(&source)?.is_some() {
+        if mode == "emit-coverage-object-v1"
+            && module_link::source_with_import_header(&source)?.is_some()
+        {
             return Err("E_COVERAGE_UNSUPPORTED: imported modules are not instrumented".into());
         }
         let Some(map_path) = map_path else {
-            let object = coverage_v1::emit_breakpoints(&source, &unit)?;
+            let object = coverage_v1::emit_breakpoints(&path, &source, &unit)?;
             return std::io::stdout()
                 .lock()
                 .write_all(&object)
                 .map_err(|e| e.to_string());
         };
         let (object, map) = if mode == "emit-coverage-nominal-object-v1" {
-            coverage_v1::emit_nominal(&source, &unit)?
+            coverage_v1::emit_nominal(&path, &source, &unit)?
         } else if mode == "emit-profile-nominal-object-v1" {
-            coverage_v1::emit_calls(&source, &unit)?
+            coverage_v1::emit_calls(&path, &source, &unit)?
         } else if mode == "emit-debug-nominal-object-v1" {
-            coverage_v1::emit_actor_sites(&source, &unit)?
+            coverage_v1::emit_actor_sites(&path, &source, &unit)?
         } else {
             coverage_v1::emit(&source, &unit, |functions, named| {
                 if selects_linked_lane(&source, functions, named) {

@@ -10,6 +10,8 @@ use super::*;
 use std::path::{Path, PathBuf};
 
 pub(crate) struct CoverSite {
+    /// 0 for the source, or the number of the imported file, from 1.
+    pub(crate) file: usize,
     pub(crate) kind: &'static str,
     pub(crate) function: String,
     pub(crate) key: String,
@@ -59,6 +61,8 @@ pub(crate) struct CoverGuard {
 
 /// A function as it was declared.
 pub(crate) struct Signature {
+    /// As `CoverSite::file`.
+    pub(crate) file: usize,
     pub(crate) function: String,
     /// `class` or `actor`, and its name.
     pub(crate) owner: Option<(&'static str, String)>,
@@ -125,7 +129,7 @@ pub(crate) struct Inventory {
     /// that it imports.
     pub(crate) own: usize,
     /// The first site of each imported file.
-    files: Vec<(usize, PathBuf)>,
+    pub(crate) files: Vec<(usize, PathBuf)>,
     pub(crate) sites: Vec<CoverSite>,
     pub(crate) guards: Vec<CoverGuard>,
     pub(crate) signatures: Vec<Signature>,
@@ -134,15 +138,7 @@ pub(crate) struct Inventory {
 }
 
 /// Words with no facts and no counters yet. A source that uses one is refused.
-const REFUSED: &[&str] = &[
-    "Stream",
-    "HttpServer",
-    "recover",
-    "module",
-    "import",
-    "namespace",
-    "rt",
-];
+const REFUSED: &[&str] = &["recover", "module", "import", "namespace"];
 
 /// Those that the index reads in a source with imports.
 const LINKED: &[&str] = &["module", "import", "namespace"];
@@ -171,12 +167,15 @@ struct Ordinals {
 }
 
 pub(super) struct Plan {
-    /// The first site of each imported file. In those only functions count.
+    /// The first site of each imported file.
     pub(super) files: Vec<(usize, PathBuf)>,
+    /// For counters, the imported files whose sites all count, as they are
+    /// written. Without it only the functions of every imported file count.
+    written: Option<HashMap<PathBuf, String>>,
     /// Only functions and calls are wanted, so nothing is refused.
     pub(super) declarations: bool,
-    /// The kind of each class and actor of the source, by its name.
-    kinds: HashMap<String, &'static str>,
+    /// The kind of each class and actor, by its file and name.
+    kinds: HashMap<(usize, String), &'static str>,
     /// The module that the functions are in.
     pub(super) module: Option<String>,
     /// Line and column of every token, counted from 1.
@@ -243,6 +242,37 @@ fn unsupported(what: &str) -> String {
     format!("E_COVERAGE_UNSUPPORTED: {what}")
 }
 
+/// Refuses a source with a word that the plan has nothing for.
+fn admitted(tokens: &[String], scope: Scope) -> Result<(), String> {
+    let refused = |word: &&String| match scope {
+        Scope::Source => REFUSED.contains(&word.as_str()),
+        Scope::Linked => REFUSED.contains(&word.as_str()) && !LINKED.contains(&word.as_str()),
+        Scope::Declarations => false,
+    };
+    match tokens.iter().find(refused) {
+        Some(word) => Err(unsupported(&format!("'{word}' has no coverage lowering"))),
+        None => Ok(()),
+    }
+}
+
+/// Line and column of every token, as in `Plan::new`.
+fn positions(source: &str, written: &str, starts: &[usize]) -> Vec<(usize, usize)> {
+    let lines: Vec<&str> = written.split('\n').collect();
+    let (mut line, mut begin, mut from) = (1, 0, 0);
+    let places = starts.iter().map(|&start| {
+        for (at, _) in source[from..start].match_indices('\n') {
+            (line, begin) = (line + 1, from + at + 1);
+        }
+        from = start;
+        let before = lines
+            .get(line - 1)
+            .and_then(|text| text.get(..start - begin));
+        let before = before.unwrap_or(&source[begin..start]);
+        (line, before.chars().count() + 1)
+    });
+    places.collect()
+}
+
 impl Plan {
     /// `source` is `written` without its imports and block comments, line by line
     /// and byte by byte at the same places.
@@ -253,36 +283,14 @@ impl Plan {
         starts: &[usize],
         scope: Scope,
     ) -> Result<Self, String> {
-        let refused = |word: &&String| match scope {
-            Scope::Source => REFUSED.contains(&word.as_str()),
-            Scope::Linked => REFUSED.contains(&word.as_str()) && !LINKED.contains(&word.as_str()),
-            Scope::Declarations => false,
-        };
-        if let Some(word) = tokens.iter().find(refused) {
-            return Err(unsupported(&format!("'{word}' has no coverage lowering")));
-        }
-        let lines: Vec<&str> = written.split('\n').collect();
-        let (mut line, mut begin, mut from) = (1, 0, 0);
-        let positions = starts
-            .iter()
-            .map(|&start| {
-                for (at, _) in source[from..start].match_indices('\n') {
-                    (line, begin) = (line + 1, from + at + 1);
-                }
-                from = start;
-                let before = lines
-                    .get(line - 1)
-                    .and_then(|text| text.get(..start - begin));
-                let before = before.unwrap_or(&source[begin..start]);
-                (line, before.chars().count() + 1)
-            })
-            .collect();
+        admitted(tokens, scope)?;
         Ok(Self {
             files: Vec::new(),
+            written: None,
             declarations: scope == Scope::Declarations,
             kinds: HashMap::new(),
             module: None,
-            positions,
+            positions: positions(source, written, starts),
             source: source.into(),
             starts: starts.to_vec(),
             sites: Vec::new(),
@@ -305,6 +313,7 @@ impl Plan {
         self.next.event += 1;
         let (line, column) = self.positions.get(token).copied().unwrap_or((0, 0));
         self.sites.push(CoverSite {
+            file: self.files.len(),
             kind,
             function: self.function.clone(),
             key: format!("{}{key}", self.function),
@@ -326,20 +335,40 @@ impl Plan {
 
 impl Parser {
     /// Numbers the functions of an imported file after those of the files before.
-    pub(super) fn cover_file(&mut self, cover: &mut Option<Plan>, path: &Path) {
+    /// For counters, every site of a file of the project, and nothing of a library.
+    pub(super) fn cover_file(
+        &mut self,
+        cover: &mut Option<Plan>,
+        path: &Path,
+        source: &str,
+    ) -> Result<(), String> {
+        let written = cover.as_ref().and_then(|plan| plan.written.as_ref());
+        let places = match written {
+            Some(files) => {
+                let Some(written) = files.get(path) else {
+                    return Ok(());
+                };
+                let (tokens, starts) = lex_at(source)?;
+                let starts = starts_of(&self.tokens, &tokens, &starts)
+                    .ok_or_else(|| unsupported("a module name has no place in the source"))?;
+                admitted(&self.tokens, Scope::Linked)?;
+                (positions(source, written, &starts), starts, source.into())
+            }
+            None => Default::default(),
+        };
         self.cover = cover.take().map(|mut plan| {
             plan.files.push((plan.sites.len(), path.to_path_buf()));
-            plan.positions.clear();
-            plan.starts.clear();
+            (plan.positions, plan.starts, plan.source) = places;
             plan.open.clear();
             (plan.owner, plan.module, plan.current) = (None, None, None);
             plan
         });
+        Ok(())
     }
     /// The plan, if it wants every site and not only functions.
     pub(super) fn cover_all(&mut self) -> Option<&mut Plan> {
         let plan = self.cover.as_mut();
-        plan.filter(|plan| !plan.declarations && plan.files.is_empty())
+        plan.filter(|plan| !plan.declarations && (plan.files.is_empty() || plan.written.is_some()))
     }
     /// As `cover_entry`, for a method that is declared outside its owner and
     /// whose parameters have just been read. Ends with `cover_type(None)`.
@@ -391,7 +420,7 @@ impl Parser {
             plan.owner = owner.map(|(kind, name)| (kind, name.to_owned()));
             plan.generic_owner = false;
             if let Some((kind, name)) = owner.filter(|(kind, _)| !kind.is_empty()) {
-                plan.kinds.insert(name.to_owned(), kind);
+                plan.kinds.insert((plan.files.len(), name.to_owned()), kind);
             }
         }
     }
@@ -647,6 +676,7 @@ impl Parser {
             let mail = params.len() == 1 && params[0].1.starts_with("ActorMail<");
             plan.enter(receiver.map(|one| one.name.as_str()), &params, mail);
             plan.signatures.push(Signature {
+                file: plan.files.len(),
                 function: plan.function.clone(),
                 owner: plan.owner.clone(),
                 receiver: receiver.map(|receiver| receiver.name.clone()),
@@ -795,6 +825,27 @@ pub(crate) fn parse_linked(
     })
 }
 
+/// As `parse_covered`, for a program of several files or with modules. `files`
+/// has the imported files of the project as they are written. Libraries have no sites.
+pub(crate) fn parse_covered_files(
+    source: &str,
+    written: &str,
+    imports: &[LinkedUnit],
+    files: HashMap<PathBuf, String>,
+) -> Result<(Program, Inventory), String> {
+    let dotted = namespace::DottedModules::of(imports)?;
+    let scope = imports
+        .iter()
+        .find_map(|unit| unit.importer_scope.as_deref());
+    let (tokens, starts) = lex_at(source)?;
+    let parser = Parser::with_modules(source, imports, dotted.seen_from(scope))?;
+    let starts = starts_of(&parser.tokens, &tokens, &starts)
+        .ok_or_else(|| unsupported("a module name has no place in the source"))?;
+    let mut plan = Plan::new(source, written, &parser.tokens, &starts, Scope::Linked)?;
+    plan.written = Some(files);
+    covered(parser, plan, imports, true)
+}
+
 /// Where each token of the parser starts: it joins dotted module names, and
 /// reads the braces of a module as `as` and `end`.
 fn starts_of(joined: &[String], tokens: &[String], starts: &[usize]) -> Option<Vec<usize>> {
@@ -841,11 +892,6 @@ fn covered(
         guards.clear();
         calls.iter_mut().for_each(|call| call.guard = None);
     }
-    for (kind, name) in signatures.iter_mut().filter_map(|one| one.owner.as_mut()) {
-        if kind.is_empty() {
-            *kind = plan.kinds.get(name).copied().unwrap_or("class");
-        }
-    }
     let (mut kept, mut numbered) = (None, None);
     *(if files { &mut numbered } else { &mut kept }) = Some(plan);
     // The plain program has passed these checks, so a counter is in the way.
@@ -853,7 +899,19 @@ fn covered(
         .map_err(|e| unsupported(&format!("no place for a counter: {e}")))?
         .ok_or_else(|| error("main is missing"))?;
     let plan = numbered.or(kept).expect("the plan stays until here");
-    require_all(&program, &plan.sites, own)?;
+    let counted = if plan.written.is_some() {
+        signatures.extend(plan.signatures);
+        plan.sites.len()
+    } else {
+        own
+    };
+    for one in &mut signatures {
+        if let Some((kind, name)) = one.owner.as_mut().filter(|(kind, _)| kind.is_empty()) {
+            let found = plan.kinds.get(&(one.file, name.clone()));
+            *kind = found.copied().unwrap_or("class");
+        }
+    }
+    require_all(&program, &plan.sites, counted)?;
     found_names.resolve(&program);
     let inventory = Inventory {
         declarations,
@@ -909,7 +967,7 @@ pub(crate) fn readable_sites(program: &Program) -> BTreeMap<u32, Vec<(String, bo
 
 /// A function that counts its entry must count all of its sites. Otherwise a
 /// lost site would read as "never ran".
-/// Only the first `own` sites are of this source.
+/// Only the first `own` sites must be there.
 fn require_all(program: &Program, sites: &[CoverSite], own: usize) -> Result<(), String> {
     let mut placed = vec![false; sites.len()];
     for function in bodies(program) {
@@ -918,16 +976,16 @@ fn require_all(program: &Program, sites: &[CoverSite], own: usize) -> Result<(),
         }
     }
     let sites = &sites[..own];
-    let entered: HashSet<&str> = sites
+    let entered: HashSet<(usize, &str)> = sites
         .iter()
         .zip(&placed)
         .filter(|(site, placed)| site.kind == "function" && **placed)
-        .map(|(site, _)| site.function.as_str())
+        .map(|(site, _)| (site.file, site.function.as_str()))
         .collect();
     let lost = sites
         .iter()
         .zip(&placed)
-        .find(|(site, placed)| !**placed && entered.contains(site.function.as_str()));
+        .find(|(site, placed)| !**placed && entered.contains(&(site.file, site.function.as_str())));
     match lost {
         Some((site, _)) => Err(format!(
             "E_COVERAGE_INVENTORY: no counter for {} (compiler bug)",
