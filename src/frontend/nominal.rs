@@ -12724,10 +12724,9 @@ impl<'d> Checker<'d> {
                 }
                 Stmt::Eval(value) => {
                     let value = self.expression(scope, value)?;
-                    // A send or a reply is also written as a statement of its own.
-                    let sent = [(Ty::SendAck, Ty::SendError), (Ty::Void, Ty::ReplyError)]
-                        .into_iter()
-                        .any(|(ok, failed)| value.ty == self.declarations.result_type(ok, failed));
+                    // A send is also written as a statement of its own.
+                    let sent =
+                        value.ty == self.declarations.result_type(Ty::SendAck, Ty::SendError);
                     // The answer to a send has no name and holds no loan.
                     if value.ty.owner()
                         && !sent
@@ -14501,8 +14500,8 @@ pub fnc main(): int { return 0; }";
                     "{head} {first} -> {{ {one} }} {second} -> {{ {other} }} end {after}"
                 ))
             };
-            let reply = "mail.respond_with(new R(1));";
-            let leaving = "mail.respond_with(new R(1)); return;";
+            let reply = "mail.respond_with(new R(1)).unwrap();";
+            let leaving = "mail.respond_with(new R(1)).unwrap(); return;";
             for accepted in [
                 both(reply, reply, ""),
                 both(leaving, "", reply),

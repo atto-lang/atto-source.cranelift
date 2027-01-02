@@ -345,6 +345,33 @@ fn a_result_may_not_be_dropped() {
     assert_eq!(run(&source), Some(42));
 }
 
+/// The answer to a request can fail too (owner ruling of 2027-01-02).
+#[test]
+fn the_result_of_a_reply_may_not_be_dropped() {
+    for name in ["respond_with", "reply"] {
+        let actor = |after: &str| {
+            format!(
+                "define class N implements UnaryRequest<R> as pub val int n; end
+                define class R as pub val int r; end
+                define serial actor A receives N sends R as
+                  receive(ActorMail<N> mail): void {{ {} }}
+                end
+                pub fnc main(): int {{ return 42; }}",
+                after.replace("REPLY", &format!("mail.{name}(new R(1))"))
+            )
+        };
+        let error = compile(&actor("REPLY;")).expect_err("nobody looks at the error");
+        assert!(error.contains("E_UNUSED: a Result must be used"), "{error}");
+        for used in [
+            "REPLY.unwrap();",
+            "if REPLY.is_err() do stdio.println(\"late\"); fi",
+            "do match REPLY over on Ok() -> {} on Err(e) -> { stdio.println(\"late\"); } end",
+        ] {
+            compile(&actor(used)).unwrap_or_else(|error| panic!("{used}: {error}"));
+        }
+    }
+}
+
 #[test]
 fn unwrap_or_works_on_a_result_as_on_an_option() {
     let half = "fnc half(int value): Result<int, String> {
