@@ -445,6 +445,13 @@ impl Binding {
         self.index != index && self.borrows(index)
     }
 }
+/// A report bound in this block must have a possible use before it
+/// is overwritten or goes out of scope. Reuse the loan checker's
+/// control-flow walk, including reads inside guarded callbacks.
+pub(super) fn reads_binding(rest: &[Stmt], name: &str) -> bool {
+    needed(rest, name, Needs::default().of(name))
+}
+
 impl Checker<'_> {
     /// End the named loans that nothing in `rest`, the code from here to the end
     /// of the block, or after it still needs.

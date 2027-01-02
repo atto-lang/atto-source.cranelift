@@ -10424,6 +10424,13 @@ impl<'d> Checker<'d> {
                         .map(|ty| self.declarations.resolve_type(self.signature.unit, ty))
                         .transpose()?;
                     let value = self.expression_expected(scope, expression, annotation)?;
+                    if self.declarations.is_report(value.ty)
+                        && !liveness::reads_binding(&body[statement_index + 1..], name)
+                    {
+                        return Err(error(format!(
+                            "E_UNUSED: a DeliveryReport must be used (binding {name})"
+                        )));
+                    }
                     let ty = match (value.ty, annotation) {
                         (Ty::Row(row), Some(Ty::Class(class))) if row == class => value.ty,
                         (found, annotation) => annotation.unwrap_or(found),
