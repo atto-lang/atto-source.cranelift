@@ -23,7 +23,7 @@ const INVALID: &str = "E_EFFECT_HEADER: unknown or misplaced effect";
 fn decode(entry: Spelling<'_>) -> Result<u16, &'static str> {
     match entry.form {
         Form::Prefix => match entry.token {
-            "susp" | "suspends" | "⧖" | "∂" => Ok(1 << 3),
+            "susp" | "suspends" | "async" | "⧖" | "∂" => Ok(1 << 3),
             _ => Err(INVALID),
         },
         Form::Trailing if entry.token == "susp" => Ok(1 << 3),
@@ -83,7 +83,7 @@ mod tests {
 
     #[test]
     fn aliases_and_malformed_entries() {
-        for token in ["susp", "suspends", "⧖", "∂"] {
+        for token in ["susp", "suspends", "async", "⧖", "∂"] {
             let entry = Spelling { form: Form::Prefix, token };
             assert_eq!(normalize(&[entry]).unwrap().bits(), 8);
             assert!(normalize(&[entry, Spelling { form: Form::Trailing, token: "susp" }]).is_err());
