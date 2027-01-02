@@ -260,6 +260,19 @@ fn run() -> Result<(), String> {
     let mut mode = argv.next().ok_or(
         "usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-hosted-text-object-v1|emit-hosted-http-actor-object-v1|emit-hosted-http-actor-inventory-v1|emit-hosted-nominal-object-v1|emit-fuzz-nominal-object-v1|emit-race-nominal-object-v1|emit-fuzz-race-nominal-object-v1|check-nominal-source-v1|print-actor-code-v1|check-source-http-graph-v1|emit-object-i32|emit-object-static-i32|emit-object-static-i32-scale|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-contextual-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object|emit-sequence-object|emit-sequence-heap32-object-v1|emit-growing-array-object-v1 <file.atto|file.ores> [i64 args...] or hotload-capabilities",
     )?.into_string().map_err(|_| "invalid command mode encoding")?;
+    if matches!(mode.as_str(), "--list-tests" | "--select-test") {
+        let args = argv.collect::<Vec<_>>();
+        let (selected, path) = match args.as_slice() {
+            [path] if mode == "--list-tests" => (None, path),
+            [name, path] if mode == "--select-test" => (Some(name.to_str().ok_or("invalid test name")?), path),
+            _ => return Err("expected --list-tests FILE or --select-test NAME FILE".into()),
+        };
+        let mut source = String::new();
+        open_source_file(std::path::Path::new(path))?.take(65537)
+            .read_to_string(&mut source).map_err(|e| e.to_string())?;
+        print!("{}", nominal_frontend::test_blocks(&source, selected)?);
+        return Ok(());
+    }
     // `--select-arms-v1 MODE FILE`: check portable static select arms first,
     // then treat the lowered scalar program like any other source.
     let select_arms = mode == "--select-arms-v1";

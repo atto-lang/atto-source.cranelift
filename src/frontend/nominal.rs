@@ -6,6 +6,9 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
+#[path = "nominal_test_blocks.rs"]
+mod test_blocks;
+pub use test_blocks::test_blocks;
 #[path = "nominal_borrow_audit.rs"]
 mod borrow_audit;
 use borrow_audit::Audit;
