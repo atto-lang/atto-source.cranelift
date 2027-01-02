@@ -25,7 +25,7 @@ jobs:
         env:
           # Commits of atto-source.llvm, which holds the runtime, and of atto-model-checker.rs.
           RUNTIME_COMMIT: 02eb1ae0b1641e6853cc8e2c79e40eb8fceff38e
-          CHECKER_COMMIT: db38f8aba7b70aea8260a3fcc3464a74fb35561f
+          CHECKER_COMMIT: d4d0f8c35e5a1a6d55d95c5b0c8bfce288f3309d
         run: |
           set -euo pipefail
           fetch() {
