@@ -12,9 +12,9 @@ susp fnc both(): void {
   stdio.println("both");
 }
 susp fnc returns(): int {
-  val done = Channel<int>.bounded(1);
+  val answers = Channel<int>.bounded(1);
   task scope {
-    val a = task<void> { await process.sleep_async(20); writech done, 3; };
+    val a = task<void> { await process.sleep_async(20); writech answers, 3; };
     return 3;
   }
 }

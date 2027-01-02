@@ -31,7 +31,7 @@ impl GenericActorImports<FuncId> {
             request_result: import("ores_source_cli_actor_request_result", 1)?,
             stop: import("ores_source_cli_actor_stop", 1)?,
             await_done: import("ores_source_cli_actor_await_done", 2)?,
-            done_result: import("ores_source_cli_actor_done_result", 0)?,
+            done_result: import("ores_source_cli_actor_done_result_v2", 1)?,
         })
     }
     pub(super) fn references(
@@ -197,7 +197,7 @@ fn receive_wrapper(
     let count = constant(&mut b, 2);
     let mail = call(&mut b, refs.new, &[schema, count, fields]);
     one_guard(&mut b, mail, fail);
-    let depth = constant(&mut b, 0);
+    let depth = control::entry_depth(&mut b, &refs, 0);
     let arrays = if refs.arrays.is_some() {
         let slot = b.create_sized_stack_slot(StackSlotData::new(
             StackSlotKind::ExplicitSlot,

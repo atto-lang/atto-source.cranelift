@@ -1,10 +1,10 @@
 define serial actor Worker as
-  state { let int done = 0; }
+  state { let int ended = 0; }
   susp receive(ActorMail<int> mail): void using state.write {
     val int n = mail.value;
     stdio.println("start " + to_string(n));
     await process.sleep_async(n);
-    val int d = self.handle_state(critical-write |s| -> { s.done = s.done + 1; return s.done; });
+    val int d = self.handle_state(critical-write |s| -> { s.ended = s.ended + 1; return s.ended; });
     stdio.println("end " + to_string(n) + " done " + to_string(d));
     return;
   }

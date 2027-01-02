@@ -24,7 +24,7 @@ const neg=[
  ['stray-fi',wrap('if true { return 42; } fi return 0;')],
  ['missing-fi',wrap('if true then return 42; return 0;')],
  ['missing-return',wrap('if a > 0 { return 42; }')],
- ['unsupported-set',wrap('if a > 0 { set a = 42; } return a;')]
+ ['unsupported-set',wrap('if a > 0 { set a <- 42; } return a;')]
 ];
 try{
  for(const [id,source] of pos){const input=join(dir,id+'.atto');writeFileSync(input,source);

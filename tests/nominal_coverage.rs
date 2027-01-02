@@ -110,7 +110,126 @@ fn conditional_forms_count_as_in_the_reference_compiler() {
 
 #[test]
 fn loops_and_classes_count_as_in_the_reference_compiler() {
-    ["loops", "class"].into_iter().for_each(check);
+    ["loops", "class", "outside-method"]
+        .into_iter()
+        .for_each(check);
+}
+
+#[test]
+fn failures_and_cleanups_count_as_in_the_reference_compiler() {
+    ["try", "defer"].into_iter().for_each(check);
+}
+
+/// The keys and hits are those of atto-source.rs.
+#[test]
+fn a_deferred_block_with_values_of_its_own_counts_once_per_exit() {
+    let source = "fnc note(int a): int { return a; }
+fnc given(int a): int {
+  let mut n = 1;
+  defer (|int x| -> || -> { note(x); })(a + 1);
+  set n <- a;
+  return n;
+}
+pub fnc main(): int { return given(4) + given(5); }
+";
+    let counts = counted("given", source);
+    let given: Vec<_> = counts
+        .lines()
+        .filter(|row| row.starts_with("given/1"))
+        .collect();
+    assert_eq!(
+        given,
+        [
+            "given/1 function 2:5 2",
+            "given/1/coverage/4 cleanup 4:3 2",
+            "given/1/site/0 region 3:3 2",
+            "given/1/site/1 region 4:3 2",
+            "given/1/site/2 region 4:29 2",
+            "given/1/site/3 region 5:3 2",
+            "given/1/site/4 region 6:3 2",
+        ]
+    );
+}
+
+/// Each clause counts on its own. atto-source.rs has no second clause.
+#[test]
+fn a_try_value_counts_like_the_statement() {
+    let counts = counted(
+        "try-value",
+        "fnc checked(int x): int { if x < 0 { throw! Error(\"negative\"); } return x; }
+fnc value(int a): int {
+  val int r = try
+    checked(a);
+  catch (e)
+    7;
+  finally
+    checked(1);
+  end;
+  return r;
+}
+fnc statement(int a): int {
+  let mut r = 0;
+  do try
+    set r <- checked(a);
+  catch (e)
+    set r <- 7;
+  finally
+    checked(1);
+  end
+  return r;
+}
+pub fnc main(): int { return value(3) + value(-1) + statement(3) + statement(-1); }
+",
+    );
+    assert!(counts.starts_with("20\n"), "{counts}");
+    for wanted in [
+        "value/1/coverage/4 error 3:15 1",
+        "value/1/coverage/6 cleanup 3:15 2",
+        "value/1/site/1 region 4:5 2",
+        "value/1/site/2 region 6:5 1",
+        "value/1/site/3 region 8:5 2",
+        "statement/1/coverage/5 error 14:3 1",
+        "statement/1/coverage/7 cleanup 14:3 2",
+        "statement/1/site/2 region 15:5 2",
+        "statement/1/site/3 region 17:5 1",
+        "statement/1/site/4 region 19:5 2",
+    ] {
+        assert!(
+            counts.lines().any(|line| line == wanted),
+            "{wanted}\n{counts}"
+        );
+    }
+}
+#[test]
+fn every_catch_clause_has_a_counter() {
+    let source = "define class Missing extends Error as pub val int id; end
+fnc find(int a): int {
+  if a == 1 { throw new Missing(\"no\", 5); }
+  if a == 2 { throw new Error(\"bad\"); }
+  return a;
+}
+fnc f(int a): int {
+  try { return find(a); }
+  catch (Missing e) { return e.id; }
+  catch (e) { return 7; }
+}
+pub fnc main(): int { return f(1) + f(2) + f(2) + f(3); }
+";
+    let counts = counted("clauses", source);
+    let errors: Vec<_> = counts
+        .lines()
+        .filter(|row| row.contains(" error "))
+        .collect();
+    assert_eq!(
+        errors,
+        [
+            "f/1/coverage/4 error 9:3 1",
+            "f/1/coverage/6 error 10:3 2",
+            "find/1/site/1 error 3:15 1",
+            "find/1/site/3 error 4:15 2",
+        ]
+    );
+    assert!(counts.starts_with("22\n"), "{counts}");
 }
 
 #[test]
@@ -121,6 +240,7 @@ fn matches_count_as_in_the_reference_compiler() {
         "returned-match",
         "returned-blocks",
         "early-return",
+        "bound-match",
     ]
     .into_iter()
     .for_each(check);
@@ -185,34 +305,141 @@ pub fnc main(): int { return f(1); }
 
 #[test]
 fn programs_without_a_counter_lowering_are_refused() {
-    let main = "pub fnc main(): int { return 0; }";
-    for (name, source) in [
-        (
-            "try",
-            "fnc f(int a): int { try { return a; } catch (e) { return 7; } }",
-        ),
-        ("generic", "fnc first<T>(T a, T b): T { return a; }"),
-        (
-            "value-match",
-            "fnc f(Option<int> o): int { val int x = match o over on Some(v) -> v, on None -> 1, end; return x; }",
-        ),
-        (
-            "receiver",
-            "define class C as pub let int v = 0; end pub mtd (C self) get(): int { return self.v; }",
-        ),
-    ] {
-        let dir = dir(name, &format!("{source}\n{main}\n"));
-        ok(compiler(&dir, &["emit-hosted-nominal-object-v1", "p.atto"]));
-        let refused = cover(&dir);
-        let message = String::from_utf8_lossy(&refused.stderr).into_owned();
-        assert!(
-            !refused.status.success() && refused.stdout.is_empty(),
-            "{name}"
-        );
-        assert!(
-            message.contains("E_COVERAGE_UNSUPPORTED"),
-            "{name}: {message}"
-        );
-        assert!(!dir.0.join("map.json").exists(), "{name}");
+    let source = "define module m as pub fnc one(): int { return 1; } end
+pub fnc main(): int { return 0; }
+";
+    let dir = dir("module", source);
+    ok(compiler(&dir, &["emit-hosted-nominal-object-v1", "p.atto"]));
+    let refused = cover(&dir);
+    let message = String::from_utf8_lossy(&refused.stderr).into_owned();
+    assert!(!refused.status.success() && refused.stdout.is_empty());
+    assert!(message.contains("E_COVERAGE_UNSUPPORTED"), "{message}");
+    assert!(!dir.0.join("map.json").exists());
+}
+
+/// A generic function or class is one declaration, so the hits of its copies are
+/// added up. One that is never used has no copy and no hits.
+#[test]
+fn the_copies_of_a_generic_declaration_count_together() {
+    let source = "define class Pair<T> as
+  pub val T left;
+  pub val T right;
+  pub pick(bool first): T {
+    if first { return self.left; }
+    return self.right;
+  }
+end
+fnc choose<T>(bool first, T a, T b): T {
+  return new Pair<T>(a, b).pick(first);
+}
+fnc never<T>(T a): T { return a; }
+pub fnc main(): int {
+  val s = choose<String>(false, \"a\", \"bcd\");
+  return choose<int>(true, 1, 2) + choose(false, 4, 5) + s.length;
+}
+";
+    let counts = counted("copies", source);
+    assert_eq!(
+        counts.lines().collect::<Vec<_>>(),
+        [
+            "9",
+            "Pair.pick/1 function 4:7 3",
+            "Pair.pick/1/coverage/4 branch 5:5 2",
+            "Pair.pick/1/g0 branch 5:8 1",
+            "Pair.pick/1/site/0 region 5:5 3",
+            "Pair.pick/1/site/1 region 5:16 1",
+            "Pair.pick/1/site/2 region 6:5 2",
+            "choose/3 function 9:5 3",
+            "choose/3/site/0 region 10:3 3",
+            "main/0 function 13:9 1",
+            "main/0/site/0 region 14:3 1",
+            "main/0/site/1 region 15:3 1",
+            "never/1 function 12:5 0",
+            "never/1/site/0 region 12:24 0",
+        ]
+    );
+}
+
+/// The statements of a lambda count for the function that it is written in, and a
+/// value after the arrow is a statement.
+#[test]
+fn the_statements_of_a_lambda_count_when_it_is_called() {
+    let source = "fnc twice(fnc(int) => int f, int n): int {
+  return f(f(n));
+}
+pub fnc main(): int {
+  val base = 10;
+  val add = |int x| -> x + base;
+  val pick = |int a, int b|: int -> {
+    if a > b {
+      return a;
     }
+    return b;
+  };
+  val never = || -> 7;
+  val t = twice(|x| -> x * 2, 3);
+  return add(1) + add(2) + pick(1, 5) + pick(6, 5) + t;
+}
+";
+    let counts = counted("lambdas", source);
+    assert_eq!(
+        counts.lines().collect::<Vec<_>>(),
+        [
+            "46",
+            "main/0 function 4:9 1",
+            "main/0/coverage/8 branch 8:5 1",
+            "main/0/g0 branch 8:10 1",
+            "main/0/site/0 region 5:3 1",
+            "main/0/site/1 region 6:3 1",
+            "main/0/site/10 region 14:24 2",
+            "main/0/site/11 region 15:3 1",
+            "main/0/site/2 region 6:24 2",
+            "main/0/site/3 region 7:3 1",
+            "main/0/site/4 region 8:5 2",
+            "main/0/site/5 region 9:7 1",
+            "main/0/site/6 region 11:5 1",
+            "main/0/site/7 region 13:3 1",
+            "main/0/site/8 region 13:21 0",
+            "main/0/site/9 region 14:3 1",
+            "twice/2 function 1:5 1",
+            "twice/2/site/0 region 2:3 1",
+        ]
+    );
+}
+
+/// The arms of a `match` count wherever its value goes. atto-source.rs has only
+/// those that are returned or bound to a local.
+#[test]
+fn the_arms_of_a_match_in_an_expression_are_statements() {
+    let source = "fnc twice(int n): int { return n * 2; }
+fnc f(Option<int> o, int k): int {
+  let int sum = k + twice(match o over on Some(v) -> v, on None -> 1, end);
+  set sum <- match o over
+    on Some(v) -> sum + v,
+    on None -> match k over on 1 -> sum, on _ -> 0, end,
+  end;
+  return sum;
+}
+pub fnc main(): int { return f(Some(4), 1) + f(None, 1) + f(None, 2); }
+";
+    assert_eq!(
+        counted("inner-match", source).lines().collect::<Vec<_>>(),
+        [
+            "16",
+            "f/2 function 2:5 3",
+            "f/2/site/0 region 3:3 3",
+            "f/2/site/1 region 3:40 1",
+            "f/2/site/2 region 3:57 2",
+            "f/2/site/3 region 4:3 3",
+            "f/2/site/4 region 5:5 1",
+            "f/2/site/5 region 6:5 2",
+            "f/2/site/6 region 6:29 1",
+            "f/2/site/7 region 6:42 1",
+            "f/2/site/8 region 8:3 3",
+            "main/0 function 10:9 1",
+            "main/0/site/0 region 10:23 1",
+            "twice/1 function 1:5 3",
+            "twice/1/site/0 region 1:25 3",
+        ]
+    );
 }

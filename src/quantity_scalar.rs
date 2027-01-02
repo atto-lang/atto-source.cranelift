@@ -1,7 +1,8 @@
 //! Bounded rational-scale quantity admission on the existing stage-0 lexer and native Expr IR.
 //! Dimensions are erased only after the entire closed expression is type checked.
 use super::{
-    Expr, LoopStep, MAX_DEPTH, Parser, Program, Token, integer_digits, validate_ast_depth,
+    Expr, LoopStep, MAX_DEPTH, Parser, Program, Token, integer_digits, old_write,
+    validate_ast_depth,
 };
 type Dim = [i16; 8];
 type GuardFacts = (Expr, Vec<(String, Binding)>, Vec<(String, Binding)>);
@@ -1197,12 +1198,10 @@ impl<'a> Quantities<'a> {
                     .iter()
                     .position(|(n, _)| n == &name)
                     .ok_or("E_VERIFY_UNSUPPORTED: assignment outside scope")?;
-                if arrowed {
-                    self.p.expect(Token::Word("<-"))?;
-                } else {
-                    self.p.next()?;
-                    self.p.expect(Token::Punct(b'='))?;
+                if !arrowed {
+                    return Err(old_write(&name));
                 }
+                self.p.expect(Token::Word("<-"))?;
                 let value = self.expr(0, 0)?;
                 self.p.expect(Token::Punct(b';'))?;
                 Self::boundary(want, &value, "E_REFINEMENT_BINDING")?;

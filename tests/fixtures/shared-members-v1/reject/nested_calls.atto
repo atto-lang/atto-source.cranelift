@@ -1,0 +1,4 @@
+// E_INTRINSIC: put parentheses around one
+fnc inc(int n): int { return n + 1; }
+fnc twice(int n): int { return n * 2; }
+pub fnc main(): int { val f = inc::compose twice::compose inc; return f(5); }

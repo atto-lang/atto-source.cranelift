@@ -227,7 +227,7 @@ fn what_is_not_supported_is_rejected() {
             "int is already a type",
         ),
         (class("fnc id<T, T>(T v): T { return v; }"), "duplicate type parameter T"),
-        (class("fnc id<T: Any>(T v): T { return v; }"), "Eq is the only limit"),
+        (class("fnc id<T: Any>(T v): T { return v; }"), "the only limits"),
         (
             class("define class T as pub val int x; end fnc id<T>(T v): T { return v; }"),
             "type parameter T is also a declared type",
@@ -315,4 +315,56 @@ fn unwritten_receivers_of_generic_methods_are_inferred() {
     // Both writes reach the caller, so a read-only borrow cannot call them.
     let error = compile(&source("h.refill(1);")).unwrap_err();
     assert!(error.contains("E_BORROW"), "{error}");
+}
+
+#[test]
+fn a_result_may_not_be_dropped() {
+    let risky = "fnc risky(int value): Result<int, String> {
+          if value > 3 do return Err(\"too big\"); fi
+          return Ok(value);
+        }
+        fnc plain(int value): int { return value; }";
+    let source = format!("{risky} pub fnc main(): int {{ risky(5); return 42; }}");
+    let error = compile(&source).expect_err("nobody looks at the error");
+    assert!(error.contains("E_UNUSED: a Result must be used"), "{error}");
+    // Every way to look at it is fine, and so is an unused int or Option.
+    let source = format!(
+        "{risky}
+        fnc pass_on(int value): Result<int, String> {{ return risky(value); }}
+        pub fnc main(): int {{
+          risky(3).unwrap();
+          risky(5).is_err();
+          plain(1);
+          let mut Array<int> values = new Array<int>();
+          values.add(1);
+          values.pop();
+          val Result<int, String> kept = pass_on(5);
+          return kept.is_err() ? 42 : 1;
+        }}"
+    );
+    assert_eq!(run(&source), Some(42));
+}
+
+#[test]
+fn unwrap_or_works_on_a_result_as_on_an_option() {
+    let half = "fnc half(int value): Result<int, String> {
+          if (value & 1) == 1 do return Err(\"odd number\"); fi
+          return Ok(value >>> 1);
+        }";
+    let source = format!(
+        "{half}
+        pub fnc main(): int {{
+          if half(6).unwrap_or(0) != 3 || half(7).unwrap_or(-1) != -1 do return 1; fi
+          val Result<bool, int> flag = Err(5);
+          if flag.unwrap_or(false) || flag.is_ok() do return 2; fi
+          return 42;
+        }}"
+    );
+    assert_eq!(run(&source), Some(42));
+    let source = format!("{half} pub fnc main(): int {{ return half(6).unwrap_or(); }}");
+    let error = compile(&source).expect_err("no fallback");
+    assert!(
+        error.contains("E_ARITY: unwrap_or takes 1 argument(s), found 0"),
+        "{error}"
+    );
 }

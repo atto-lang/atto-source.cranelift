@@ -44,19 +44,19 @@ const UNSUPPORTED: &[Case] = &[
         id: "range_exclusive_count",
         kind: "accept_execute",
         source: "pub fnc main(): int {\n  let int sum = 0;\n  let int needs_comma = 0;\n  stdio.stdout.write(\"[\");\n  for id in 1..5 {\n    if needs_comma eq 1 then\n      stdio.stdout.write(\",\");\n    fi\n    stdio.stdout.write(id);\n    set needs_comma <- 1;\n    set sum <- sum + id;\n  }\n  stdio.stdout.write(\"]\");\n  return sum;\n}",
-        json_source: "\"pub fnc main(): int {\\n  let int sum = 0;\\n  let int needs_comma = 0;\\n  stdio.stdout.write(\\\"[\\\");\\n  for id in 1..5 {\\n    if needs_comma eq 1 then\\n      stdio.stdout.write(\\\",\\\");\\n    fi\\n    stdio.stdout.write(id);\\n    needs_comma = 1;\\n    sum = sum + id;\\n  }\\n  stdio.stdout.write(\\\"]\\\");\\n  return sum;\\n}\"",
+        json_source: "\"pub fnc main(): int {\\n  let int sum = 0;\\n  let int needs_comma = 0;\\n  stdio.stdout.write(\\\"[\\\");\\n  for id in 1..5 {\\n    if needs_comma eq 1 then\\n      stdio.stdout.write(\\\",\\\");\\n    fi\\n    stdio.stdout.write(id);\\n    set needs_comma <- 1;\\n    set sum <- sum + id;\\n  }\\n  stdio.stdout.write(\\\"]\\\");\\n  return sum;\\n}\"",
     },
     Case {
         id: "range_inclusive_count",
         kind: "accept_execute",
         source: "pub fnc main(): int {\n  let int sum = 0;\n  let int needs_comma = 0;\n  stdio.stdout.write(\"[\");\n  for id in 1..=5 {\n    if needs_comma eq 1 then\n      stdio.stdout.write(\",\");\n    fi\n    stdio.stdout.write(id);\n    set needs_comma <- 1;\n    set sum <- sum + id;\n  }\n  stdio.stdout.write(\"]\");\n  return sum;\n}",
-        json_source: "\"pub fnc main(): int {\\n  let int sum = 0;\\n  let int needs_comma = 0;\\n  stdio.stdout.write(\\\"[\\\");\\n  for id in 1..=5 {\\n    if needs_comma eq 1 then\\n      stdio.stdout.write(\\\",\\\");\\n    fi\\n    stdio.stdout.write(id);\\n    needs_comma = 1;\\n    sum = sum + id;\\n  }\\n  stdio.stdout.write(\\\"]\\\");\\n  return sum;\\n}\"",
+        json_source: "\"pub fnc main(): int {\\n  let int sum = 0;\\n  let int needs_comma = 0;\\n  stdio.stdout.write(\\\"[\\\");\\n  for id in 1..=5 {\\n    if needs_comma eq 1 then\\n      stdio.stdout.write(\\\",\\\");\\n    fi\\n    stdio.stdout.write(id);\\n    set needs_comma <- 1;\\n    set sum <- sum + id;\\n  }\\n  stdio.stdout.write(\\\"]\\\");\\n  return sum;\\n}\"",
     },
     Case {
         id: "empty_descending_range",
         kind: "accept_execute",
         source: "pub fnc main(): int { let int count = 0; for id in 5..1 { set count <- count + 1; } return count; }",
-        json_source: "\"pub fnc main(): int { let int count = 0; for id in 5..1 { count = count + 1; } return count; }\"",
+        json_source: "\"pub fnc main(): int { let int count = 0; for id in 5..1 { set count <- count + 1; } return count; }\"",
     },
     Case {
         id: "block_lexical_shadowing",
@@ -68,7 +68,7 @@ const UNSUPPORTED: &[Case] = &[
         id: "unselected_arm_not_evaluated",
         kind: "accept_execute",
         source: "pub fnc main(): int { let int n = 0; const int a = true ? { set n <- n + 1; 42 } : { set n <- n + 100; 7 }; return a + n; }",
-        json_source: "\"pub fnc main(): int { let int n = 0; const int a = true ? { n = n + 1; 42 } : { n = n + 100; 7 }; return a + n; }\"",
+        json_source: "\"pub fnc main(): int { let int n = 0; const int a = true ? { set n <- n + 1; 42 } : { set n <- n + 100; 7 }; return a + n; }\"",
     },
     Case {
         id: "empty_collection_context",
@@ -104,13 +104,13 @@ const UNSUPPORTED: &[Case] = &[
         id: "inclusive_max_endpoint",
         kind: "accept_execute",
         source: "pub fnc main(): int { let int count = 0; for n in 9223372036854775807..=9223372036854775807 { set count <- count + 1; } return count; }",
-        json_source: "\"pub fnc main(): int { let int count = 0; for n in 9223372036854775807..=9223372036854775807 { count = count + 1; } return count; }\"",
+        json_source: "\"pub fnc main(): int { let int count = 0; for n in 9223372036854775807..=9223372036854775807 { set count <- count + 1; } return count; }\"",
     },
     Case {
         id: "range_bounds_eval_once",
         kind: "accept_execute",
-        source: "pub fnc main(): int { let int x = 0; const int low = { x = x + 1; 1 }; const int high = { x = x + 1; 3 }; for id in low..=high { } return x; }",
-        json_source: "\"pub fnc main(): int { let int x = 0; const int low = { x = x + 1; 1 }; const int high = { x = x + 1; 3 }; for id in low..=high { } return x; }\"",
+        source: "pub fnc main(): int { let int x = 0; const int low = { set x <- x + 1; 1 }; const int high = { set x <- x + 1; 3 }; for id in low..=high { } return x; }",
+        json_source: "\"pub fnc main(): int { let int x = 0; const int low = { set x <- x + 1; 1 }; const int high = { set x <- x + 1; 3 }; for id in low..=high { } return x; }\"",
     },
 ];
 

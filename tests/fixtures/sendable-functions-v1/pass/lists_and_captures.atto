@@ -1,0 +1,26 @@
+// lists of functions, copies, strings and channels as captures, a function that keeps another
+susp fnc all(rebind Array<Sendable<fnc(int) -> string>> fs, int n): string {
+  let string s = "";
+  let mut Array<Sendable<fnc(int) -> string>> rest = take! fs;
+  while rest.size > 0 do
+    val f = rest.pop().unwrap();
+    val Future<string> a = task { return f(n) + f(n + 1); };
+    set s <- s + await a + f(0);
+  done
+  return s;
+}
+fnc wrap(Sendable<fnc(int) -> string> f, string with): Sendable<fnc(int) -> string> {
+  return |int n| -> with + f(n) + with;
+}
+pub susp fnc main(): int {
+  val string word = "w";
+  val Channel<int> ch = Channel.new<int>(9);
+  let mut Array<Sendable<fnc(int) -> string>> fs = new Array<Sendable<fnc(int) -> string>>();
+  fs.add(|int n| -> word + n.to_string());
+  fs.add(wrap(|int n| -> n.to_string(), "-"));
+  fs.add(|int n| -> { writech ch, n; return "c"; });
+  val s = await all(take! fs, 5);
+  stdio.println(s);
+  val int got = (readch ch) + (readch ch) + (readch ch);
+  return if s == "ccc-5--6--0-w5w6w0" && got == 11 then 42 else 1 fi;
+}

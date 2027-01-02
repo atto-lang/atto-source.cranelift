@@ -7,7 +7,7 @@
 //
 // A lane says what a connection is used for: 1 ordinary requests, 2 a transaction,
 // 3 blocking requests, 4 a subscription, 5 control.
-import module backoff from "atto.core/backoff";
+import module backoff from core.backoff;
 
 define module data_pool as
   pub fnc valid_lane(int lane): bool { return lane >= 1 && lane <= 5; }

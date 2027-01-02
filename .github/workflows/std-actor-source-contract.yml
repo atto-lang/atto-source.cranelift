@@ -40,7 +40,7 @@ jobs:
           test "$(git write-tree)" = "$(git rev-parse 'HEAD^{tree}')"
           git diff --exit-code --quiet HEAD --
           test -z "$(git ls-files --others --exclude-standard)"
-          for file in stdlib/actor/policy.atto stdlib/actor/future.atto stdlib/actor/guest_smoke.atto stdlib/actor/guest_edges.atto stdlib/actor/guest_namespace_only.atto; do
+          for file in stdlib/actor/policy.atto stdlib/actor/future.atto stdlib/actor/guest_namespace_only.atto; do
             test -f "$file" && test ! -L "$file"
             test "$(git hash-object --no-filters "$file")" = "$(git rev-parse "HEAD:$file")"
           done

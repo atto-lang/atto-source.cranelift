@@ -267,7 +267,7 @@ fn bounded_reusable_slots_native_cli() {
     }
     for body in [
         "val x = deref! p; return x;",
-        "p = null; return 42;",
+        "set p <- null; return 42;",
         "ref! p to a; unref! p; unref! p; return 42;",
         "ref! p to a; ref! p to a; unref! p; return 42;",
         "ref! p to a; return 42;",
@@ -469,7 +469,7 @@ int main(void){
     }
 
     for (from, to) in [
-        ("unref! p;", "p = null;"),
+        ("unref! p;", "set p <- null;"),
         ("self.y = y;", "self.x = y;"),
         ("self.y = y;", ""),
         ("int y;", "int x;"),
@@ -1183,7 +1183,7 @@ fn binding_arrow_scalar_ssa_guest() {
         "let a=0; let b=21; set a <- b; return a+b;",
         "let a=0; set a <- 21+21; return a;",
         "let a=21; let a <- a; return a+a;",
-        "let a=21; let b <- a; set a=42; return b+b;",
+        "let a=21; let b <- a; set a <- 42; return b+b;",
         "let a=1; let a <- 42; return a;",
         "let a <- 42; return a;",
     ] {
@@ -1276,7 +1276,7 @@ int main(int argc,char **argv) {
     )
     .unwrap();
     for (body, expected) in [
-        ("let a=21; let b <- a; set a=42; return b+b;", "42"),
+        ("let a=21; let b <- a; set a <- 42; return b+b;", "42"),
         ("let a=23; let b <- a; set a <- 25; return a+b;", "48"),
     ] {
         let source = format!("fnc main():int{{{body}}}");

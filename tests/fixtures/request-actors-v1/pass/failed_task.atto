@@ -1,0 +1,25 @@
+// order: asked | 42
+// A task that fails cannot stop its request actor any more, so the runtime does.
+// flags: --threads 1
+// flags: --threads 8
+define class Add implements UnaryRequest<int> as pub val int n; end
+define serial actor Adder receives Add sends int as
+  receive(ActorMail<Add> mail): void { mail.respond_with(mail.value.n + 2).unwrap(); }
+end
+susp fnc ask(int n): int {
+  val adder = await spawn Adder();
+  val got = await adder.request(new Add(n));
+  if n == 0 do throw! new Error("asked"); fi
+  stop! adder;
+  await adder.get_done();
+  return got.unwrap();
+}
+pub susp fnc main(): int {
+  for (let int i = 0; i < 2000; set i <- i + 1) {
+    try { val t = task<int> { return await ask(0); }; val n = await t; } catch (Error e) { if i == 0 do stdio.println(e.message); fi }
+  }
+  val t = task<int> { return await ask(40); };
+  val n = await t;
+  stdio.println(to_string(n));
+  return n;
+}

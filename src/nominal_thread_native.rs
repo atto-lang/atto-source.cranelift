@@ -11,10 +11,6 @@ const PANICKED: i64 = 1;
 const DESCRIPTOR_BYTES: usize = 88;
 const ARGUMENT: usize = 8;
 const RESULT: usize = 48;
-/// A call is taken to need 4096 bytes, as a shift, when the depth limit is fitted
-/// to a small stack. The thread's own frames need the reserved bytes.
-const CALL_BYTES_LOG2: i64 = 12;
-const RESERVED_BYTES: i64 = 64 * 1024;
 
 pub(super) fn declare_descriptors(
     module: &mut ObjectModule,
@@ -96,7 +92,8 @@ fn emit_entry(
     b.append_block_params_for_function_params(entry);
     b.switch_to_block(entry);
     b.seal_block(entry);
-    let (thread, stack) = (b.block_params(entry)[0], b.block_params(entry)[1]);
+    // The size of the stack comes second. Code asks for what is left of it instead.
+    let thread = b.block_params(entry)[0];
     let mut words = |bytes: i32| {
         let slot = b.create_sized_stack_slot(StackSlotData::new(
             StackSlotKind::ExplicitSlot,
@@ -110,13 +107,7 @@ fn emit_entry(
     let out = words(8);
     init_array_context(&mut b, context);
     access.store(&mut b, context, table);
-    // A small stack holds fewer calls, so the thread starts further down.
-    let room = b.ins().iadd_imm_s(stack, -RESERVED_BYTES);
-    let calls = b.ins().ushr_imm_u(room, CALL_BYTES_LOG2);
-    let limit = constant(&mut b, MAX_NATIVE_CALL_DEPTH);
-    let fits = b.ins().icmp(IntCC::UnsignedLessThan, calls, limit);
-    let calls = b.ins().select(fits, calls, limit);
-    let depth = b.ins().isub(limit, calls);
+    let depth = control::entry_depth(&mut b, &refs, 0);
 
     let panicked = b.ins().iconst(I32, PANICKED);
     let next = |b: &mut FunctionBuilder<'_>, ok: Value, status: Value| {

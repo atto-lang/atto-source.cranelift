@@ -1,0 +1,13 @@
+// exit 42
+susp fnc run(Array<susp fnc(int) => int> steps, int start): int {
+  let int x = start;
+  for (let int i = 0; i < steps.size; set i <- i + 1) { set x <- await steps[i](x); }
+  return x;
+}
+pub susp fnc main(): int {
+  let mut Array<susp fnc(int) => int> steps = new Array<susp fnc(int) => int>();
+  steps.add(susp |x| -> x + 1);
+  steps.add(susp |int x| : int -> { await process.sleep_async(1); return x * 2; });
+  steps.add(susp |x| -> x - 2);
+  return await run(steps, 21);
+}

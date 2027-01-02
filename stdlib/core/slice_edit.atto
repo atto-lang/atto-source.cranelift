@@ -1,6 +1,6 @@
 // Changing a range of an array that the caller owns, in place and without
 // allocating. A wrong range changes nothing and gives false.
-import module slice from "atto.core/slice";
+import module slice from core.slice;
 
 define module slice_edit as
   pub fnc swap_int(mut Array<int> values, int a, int b): bool {

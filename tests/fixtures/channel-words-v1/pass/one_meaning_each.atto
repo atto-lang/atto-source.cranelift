@@ -1,0 +1,61 @@
+// says: each word did its own thing
+// atto-spec decisions/2027-01-02-channel-words.md: do waits and drops, nb gives a
+// Future, and try makes one attempt.
+susp fnc reads(): int {
+  val Channel<int> ch = Channel<int>.bounded(3);
+  val Option<int> none = try readch ch;
+  do writech ch, 1;
+  do writech ch, 2;
+  writech ch, 3;
+  do readch ch;
+  val int second = readch ch;
+  val Option<int> third = try readch ch;
+  val int a = match none over on Some(v) -> 1000, on None -> 0 end;
+  val int b = match third over on Some(v) -> v, on None -> 500 end;
+  return a + second * 10 + b;
+}
+susp fnc later(): int {
+  val Channel<int> ch = Channel<int>.bounded(2);
+  val Future<int> first = nb readch ch;
+  val Future<int> second = nb! readch ch;
+  do writech ch, 4;
+  do writech ch, 5;
+  val int b = await second;
+  val int a = await first;
+  return a * 10 + b;
+}
+susp fnc full(): int {
+  val Channel<int> ch = Channel<int>.bounded(1);
+  val Future<void> one = nb writech ch, 6;
+  val Future<void> two = nb! writech ch, 7;
+  do readch ch;
+  val int last = readch ch;
+  await one;
+  await two;
+  return last;
+}
+susp fnc attempt(): int {
+  val Channel<int> ch = Channel<int>.bounded(1);
+  let int n = 0;
+  do match try writech ch, 8 over
+    on Accepted -> { set n <- 1; }
+    on Full(v) -> { set n <- 100; }
+    on Closed(v) -> { set n <- 200; }
+  end
+  do match try writech ch, 9 over
+    on Accepted -> { set n <- n + 1000; }
+    on Full(v) -> { set n <- n + v; }
+    on Closed(v) -> { set n <- n + 2000; }
+  end
+  do readch ch;
+  val Option<int> empty = try readch ch;
+  return n + match empty over on Some(v) -> 5000, on None -> 0 end;
+}
+pub susp fnc main(): int {
+  if await reads() != 23 do return 1; fi
+  if await later() != 45 do return 2; fi
+  if await full() != 7 do return 3; fi
+  if await attempt() != 10 do return 4; fi
+  stdio.println("each word did its own thing");
+  return 42;
+}

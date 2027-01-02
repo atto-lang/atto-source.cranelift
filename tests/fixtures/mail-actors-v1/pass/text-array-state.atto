@@ -15,7 +15,7 @@ fnc joined(Array<String> words): String {
 define actor Todo as
   state {
     let String draft = "";
-    let bool done = false;
+    let bool ended = false;
     let Array<String> log = new Array<String>();
     let InvertedArray<Item> items = new InvertedArray<Item>();
   }
@@ -40,7 +40,7 @@ define actor Todo as
       fi
     });
     // The first receive goes on after all the others. Its text is still its own.
-    while first eq "牛乳を買う!" && !self.handle_state(critical-read |s| -> s.done) do await process.sleep_async(5); done
+    while first eq "牛乳を買う!" && !self.handle_state(critical-read |s| -> s.ended) do await process.sleep_async(5); done
     stdio.println("first was " + first);
     stdio.println(self.handle_state(critical-read |s| -> {
       let String all = "";
@@ -54,7 +54,7 @@ define actor Todo as
         set s.log <- take! fresh;
         s.log.add("three");
         val last = s.log.pop();
-        set s.done <- true;
+        set s.ended <- true;
         return joined(s.log);
       }));
     fi

@@ -13,6 +13,14 @@ fn program(state: &str, blocks: &str) -> String {
         define enum Mode {{ Idle, Busy }}
         define enum Shape {{ Dot, Named {{ name: String, size: int }} }}
         define enum Link {{ Nobody, To {{ sink: ActorRef<Sink>, tries: int }} }}
+        define class Spot as
+          pub let int x; pub let String name;
+          constructor(int x) {{ self.x = x; self.name = ""; }}
+        end
+        define inverted class Row as
+          pub let int id; pub let String name;
+          pub constructor(int id) {{ self.id = id; self.name = ""; }}
+        end
         define actor Sink as
           receive(ActorMail<int> mail): void {{ return; }}
         end
@@ -147,6 +155,174 @@ fn an_actor_ref_moves_into_an_enum_and_between_enums() {
     assert_eq!(cells(&program), [&[(3, None)], carried.as_slice()].concat());
 }
 
+/// An `Option` is carried as it is, made from a value, and taken apart.
+#[test]
+fn an_option_moves_with_the_cells_of_its_value() {
+    let held =
+        "let Option<int> held = None; let Option<ActorRef<Sink>> sink = None; let int total = 0;";
+    let program = accepted(
+        held,
+        r#"upgrade from (int total, Option<ActorRef<Sink>> sink, int count) as |old, s| -> { s.held = Some(old.count); }"#,
+    );
+    let all = cells(&program);
+    // `held` is written in cells 0 and 1; the other fields are carried.
+    assert_eq!(
+        &all[all.len() - 3..],
+        &[(2, Some(1)), (3, Some(2)), (4, Some(0))]
+    );
+    accepted(
+        held,
+        r#"upgrade from (Option<int> held, ActorRef<Sink> sink) as |old, s| -> {
+             s.held = None;
+             s.sink = Some(old.sink);
+             s.total = match old.held over on Some(v) -> v, on None -> 0 end;
+           }"#,
+    );
+    refused(
+        held,
+        "upgrade from (int count) as |old, s| -> { s.held = Some(later(old.count)); s.sink = None; }",
+        "E_UPGRADE_MIGRATE_IMPURE",
+    );
+}
+
+/// An object is carried with the cells of its fields, and a block can read them.
+#[test]
+fn an_object_moves_with_the_cells_of_its_fields() {
+    let held = "let Spot at = new Spot(1); let int total = 0;";
+    let program = accepted(
+        held,
+        "upgrade from (int count, Spot at) as |old, s| -> { s.total = old.count; }",
+    );
+    let all = cells(&program);
+    // The block writes `total`, cell 2; `at` was in cells 1 and 2 and goes to 0 and 1.
+    assert_eq!(all, [(2, None), (0, Some(1)), (1, Some(2))]);
+    // Next to an array, which is one cell here: `kept` 2 to 0, `at` 0 and 1 to 1 and 2.
+    let program = accepted(
+        "let Array<int> kept = new Array<int>(); let Spot at = new Spot(1); let int total = 0;",
+        "upgrade from (Spot at, Array<int> kept) as |old, s| -> { s.total = old.at.x; }",
+    );
+    let all = cells(&program);
+    assert_eq!(all, [(3, None), (0, None), (1, Some(0)), (2, Some(1))]);
+    accepted(
+        held,
+        "upgrade from (Spot place) as |old, s| -> { s.at = old.place; }",
+    );
+    accepted(
+        "let int total = 0;",
+        "upgrade from (Spot at) as |old, s| -> { s.total = old.at.x + old.at.x; }",
+    );
+    refused(
+        "let int total = 0;",
+        "upgrade from (Spot at) as |old, s| -> { s.total = 1; }",
+        "E_UPGRADE_FIELD_UNDISPOSED",
+    );
+}
+
+/// An array is carried whole, one cell for each column. Cells: `kept` is 0, `rows`
+/// 1 and 2, `total` 3. A new array needs no write.
+#[test]
+fn an_array_moves_whole() {
+    let state = "let Array<int> kept = new Array<int>(); let InvertedArray<Row> rows = new InvertedArray<Row>(); let int total = 0;";
+    let moved = |program: &Program| -> Vec<(usize, i64)> {
+        let block = &program.mail_actors[1].migrations[0];
+        let code = &program.tasks[block.task].function.body;
+        code.iter()
+            .filter_map(|step| match step {
+                Instruction::Eval(Value::Cli(CliOp::MailStateSet(to), values)) => {
+                    match values.as_slice() {
+                        [Value::Int(from)] => Some((*to, *from)),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    for (block, expected) in [
+        // Carried, as it has the same name and type.
+        (
+            "upgrade from (int count, InvertedArray<Row> rows) as |old, s| -> { s.total = old.count; }",
+            vec![(1, 1), (2, 2)],
+        ),
+        (
+            "upgrade from (InvertedArray<Row> list, Array<int> kept) as |old, s| -> { s.rows = take! old.list; }",
+            vec![(1, 0), (2, 1), (0, 2), (3, 0)],
+        ),
+        (
+            "upgrade from (Array<int> a, int total) as |old, s| -> { s.kept = copy! old.a; drop! old.a; }",
+            vec![(0, 0)],
+        ),
+        (
+            "upgrade from (InvertedArray<Row> rows, Array<int> gone) as |old, s| -> { drop! old.gone; s.kept = new Array<int>(); s.total = 7; }",
+            vec![(3, 7), (1, 0), (2, 1)],
+        ),
+        (
+            "downgrade to (Array<int> log, int total) as |cur, s| -> { s.log = take! cur.kept; drop! cur.rows; }",
+            vec![(0, 0)],
+        ),
+    ] {
+        assert_eq!(moved(&accepted(state, block)), expected, "{block}");
+    }
+    for (header, body, expected) in [
+        ("Array<int> a", "", "E_UPGRADE_FIELD_UNDISPOSED"),
+        ("Array<int> a", "s.kept = old.a;", "write take! old.a"),
+        (
+            "Array<int> a",
+            "s.kept = take! old.a; drop! old.a;",
+            "after take!",
+        ),
+        (
+            "Array<int> kept",
+            "s.total = old.kept.size;",
+            "E_UPGRADE_MIGRATE_IMPURE",
+        ),
+        (
+            "Array<int> kept",
+            "s.total = old.kept;",
+            "only carry it whole",
+        ),
+        (
+            "Array<int> a, Array<bool> b",
+            "s.kept = take! old.b; drop! old.a;",
+            "another type",
+        ),
+        (
+            "Array<int> a",
+            "s.kept = new Array<bool>(); drop! old.a;",
+            "another type",
+        ),
+        (
+            "Array<int> a",
+            "s.kept = take! s.kept;",
+            "E_UPGRADE_MIGRATE_IMPURE",
+        ),
+        (
+            "Array<int> kept",
+            "s.total = 1; s.kept = [1];",
+            "E_UPGRADE_MIGRATE_IMPURE",
+        ),
+    ] {
+        let block = format!("upgrade from ({header}) as |old, s| -> {{ {body} }}");
+        refused(state, &block, expected);
+    }
+    // Two arrays must not become one.
+    let two = "let Array<int> x = new Array<int>(); let Array<int> y = new Array<int>();";
+    refused(
+        two,
+        "upgrade from (Array<int> a) as |old, s| -> { s.x = take! old.a; s.y = take! old.a; }",
+        "E_UPGRADE_STATE_DUPLICATED",
+    );
+    // A start hook that uses a new array can give it elements.
+    let filled = "state { let Array<int> x = new Array<int>(); let int total = 0; }
+         on_start(): void using state.write { self.handle_state(critical-write |s| -> { s.x.add(1); }); return; }";
+    let block = "upgrade from (int count) as |old, s| -> { s.total = old.count; }";
+    refused(filled, block, "E_UPGRADE_FIELD_UNSOURCED");
+    accepted(
+        two,
+        "upgrade from (int count) as |old, s| -> { drop! old.count; }",
+    );
+}
+
 #[test]
 fn a_literal_counts_only_while_no_start_hook_replaces_it() {
     let started = |body: &str| {
@@ -272,7 +448,11 @@ fn blocks_that_lose_invent_or_reuse_state_are_refused() {
         ),
         ("int count, int count", "", "duplicate field"),
         ("bool open, int total, String label", "", "own fields"),
-        ("int total, String label, Array<int> open", "", "E_STATE"),
+        (
+            "int total, String label, Array<int> open",
+            "",
+            "E_UPGRADE_FIELD_UNDISPOSED",
+        ),
     ] {
         let block = format!("upgrade from ({header}) as |old, s| -> {{ {body} }}");
         if expected.is_empty() {
@@ -338,7 +518,7 @@ fn a_conditional_value_takes_every_head_and_needs_an_else() {
 
 /// The runtime refuses an image whose fields do not add up to its cells.
 #[test]
-fn arrays_have_one_cell_per_column_and_no_blocks_yet() {
+fn arrays_have_one_cell_per_column_and_start_empty() {
     let state = "let int total = 0;
         let Array<bool> open = new Array<bool>();
         let InvertedArray<Item> items = new InvertedArray<Item>();";
@@ -351,14 +531,7 @@ fn arrays_have_one_cell_per_column_and_no_blocks_yet() {
     let cells: Vec<_> = actor.fields.iter().map(|field| field.cells).collect();
     assert_eq!(cells, [1, 1, 3]);
     assert_eq!(actor.state_kinds, [1, 4, 4, 4, 4]);
-    assert!(
-        actor
-            .fields
-            .iter()
-            .skip(1)
-            .all(|field| field.default.is_none())
-    );
-    let block = "upgrade from (int count) as |old, s| -> { s.total = old.count; }";
-    let failure = check(&(item.to_string() + &program(state, block)), &[]).unwrap_err();
-    assert!(failure.contains("'open' is an array"), "{failure}");
+    let defaults: Vec<_> = actor.fields.iter().map(|field| &field.default).collect();
+    let empty = Some(MailDefault::Empty);
+    assert_eq!(defaults, [&Some(MailDefault::Word(0)), &empty, &empty]);
 }

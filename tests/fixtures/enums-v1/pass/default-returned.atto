@@ -1,0 +1,10 @@
+// A returned match whose block arms each end with return, and one that only has a default arm.
+define enum Color { Red, Green, Blue }
+fnc code(Color c): int {
+  return match c over
+    on Color.Red -> { return 30; }
+    default -> { return 6; }
+  end
+}
+fnc always(Color c): int { return match c over default -> { return 0; } end }
+pub susp fnc main(): int { return code(Color.Red) + code(Color.Green) + code(Color.Blue) + always(Color.Red); }

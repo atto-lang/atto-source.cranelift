@@ -1,0 +1,8 @@
+// expect: E_ACTOR_PERSISTENCE_MODIFIER
+// Not supported yet: a saved actor that takes requests.
+define class Add implements UnaryRequest<int> as pub val int n; end
+define durable actor Echo receives Add sends int as
+  state { let int sum = 0; }
+  susp receive(ActorMail<Add> mail): void { await process.sleep_async(1); mail.respond_with(1).unwrap(); }
+end
+pub susp fnc main(): int { return 42; }

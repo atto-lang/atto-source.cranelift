@@ -1,0 +1,4 @@
+// E_MOVED
+fnc inc(int n): int { return n + 1; }
+fnc twice(int n): int { return n * 2; }
+pub fnc main(): int { val f = inc::and_then twice; val g = f::compose inc; return f(5) + g(5); }

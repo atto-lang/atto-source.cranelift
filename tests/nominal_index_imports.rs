@@ -98,7 +98,9 @@ fn calls(facts: &str) -> Vec<String> {
     let mut calls: Vec<_> = rows(facts, "call")
         .into_iter()
         .map(|row| {
-            assert_eq!(field(row, "certainty"), "EXACT", "{row}");
+            let value = field(row, "call_kind") == "value";
+            let certainty = if value { "MAY" } else { "EXACT" };
+            assert_eq!(field(row, "certainty"), certainty, "{row}");
             let place = ["line", "col"].map(|name| field(row, name).parse::<u32>().unwrap());
             let [from, kind, to] = ["fn", "call_kind", "callee"].map(|name| field(row, name));
             (
@@ -203,14 +205,56 @@ fn an_uncertain_call_has_no_record() {
     let facts = tree.accepted("main.atto");
     assert!(calls(&facts).is_empty(), "{facts}");
     let main = rows(&facts, "function")[1];
+    assert!(main.contains("unresolved-calls-not-exported"), "{main}");
+}
+
+/// A constant of another file is not listed, and the function says so.
+#[test]
+fn constants_and_function_values_of_other_files() {
+    let tree = Tree::new(&[
+        (
+            "a.atto",
+            "import const LIMIT from \"./b.atto\";
+import twice from \"./b.atto\";
+define module text as
+  define pub const int WIDTH = 8;
+  pub fnc half(): int { return WIDTH - 4; }
+end
+fnc apply(fnc(int)=>int f, int n): int { return f(n); }
+fnc cap(): int { return LIMIT; }
+pub fnc main(): int { return apply(twice, text.WIDTH) + cap() + text.half(); }
+",
+        ),
+        (
+            "b.atto",
+            "define pub const int LIMIT = 3;\npub fnc twice(int x): int { return x + x; }\n",
+        ),
+    ]);
+    let facts = tree.accepted("a.atto");
     assert!(
-        main.contains("builtin-or-unresolved-calls-not-exported"),
-        "{main}"
+        calls(&facts).contains(&"main/0 value b.atto::twice/1 9:36".to_owned()),
+        "{facts}"
     );
+    let gaps = |id: &str| {
+        let all = rows(&facts, "function");
+        let id = format!("\"id\":\"{id}\"");
+        let row = all.into_iter().find(|row| row.contains(&id)).unwrap();
+        row.contains("constants-and-function-names-not-exported")
+    };
+    assert!(gaps("cap/0") && !gaps("main/0") && !gaps("text.half/0"));
+    let fields: Vec<_> = rows(&facts, "field_ref");
+    let of = |function: &str| {
+        let function = format!("\"fn\":\"{function}\"");
+        let fields = fields.iter().filter(|row| row.contains(&function));
+        fields
+            .filter(|row| row.contains("field:text.WIDTH"))
+            .count()
+    };
+    assert_eq!((of("text.half/0"), of("main/0")), (1, 1), "{facts}");
 }
 
 #[test]
-fn a_call_into_the_shared_library_is_a_gap() {
+fn a_call_into_the_shared_library_is_one_of_a_built_in() {
     let tree = Tree::new(&[
         (
             "a.atto",
@@ -231,15 +275,28 @@ pub fnc twice(int x): int { stdio.println(severity_name(9)); return x + x; }
 ",
         ),
     ]);
-    let gap = "builtin-or-unresolved-calls-not-exported";
+    let gap = "unresolved-calls-not-exported";
     let facts = tree.accepted("a.atto");
-    assert_eq!(calls(&facts), ["main/0 call b.atto::twice/1 5:12"]);
+    assert_eq!(
+        calls(&facts),
+        [
+            "main/0 builtin builtin:valid_index 4:12",
+            "main/0 call b.atto::twice/1 5:12"
+        ]
+    );
     assert!(
-        facts.contains(gap) && !facts.contains("atto.core"),
+        !facts.contains(gap) && !facts.contains("atto.core"),
         "{facts}"
     );
     let facts = tree.accepted("b.atto");
-    assert!(calls(&facts).is_empty() && facts.contains(gap), "{facts}");
+    assert_eq!(
+        calls(&facts),
+        [
+            "twice/1 builtin builtin:stdio.println 2:34",
+            "twice/1 builtin builtin:severity_name 2:43"
+        ]
+    );
+    assert!(!facts.contains(gap), "{facts}");
     assert!(!facts.contains("dependencies"), "{facts}");
 }
 
@@ -289,16 +346,18 @@ pub fnc main(): int {
   c.add(same<int>(2));
   try { return checked(c.count); } catch (e) { return 1; }
 }
+susp fnc pause(): void { rt cooperate; return; }
 ";
     let tree = Tree::new(&[("main.atto", source)]);
     let facts = tree.accepted("main.atto");
     assert_eq!(
         functions(&facts),
-        ["Counter.add/1", "checked/1", "same/1", "main/0"]
+        ["Counter.add/1", "checked/1", "same/1", "main/0", "pause/0"]
     );
     assert_eq!(
         calls(&facts),
         [
+            "checked/1 builtin builtin:Error.constructor 6:21",
             "main/0 call Counter.add/1 12:4",
             "main/0 call same/1 12:9",
             "main/0 call checked/1 13:16",
@@ -313,7 +372,16 @@ pub fnc main(): int {
         .iter()
         .map(|row| (field(row, "line"), field(row, "end_line")))
         .collect();
-    assert_eq!(places, [("4", "4"), ("5", "8"), ("9", "9"), ("10", "14")]);
+    assert_eq!(
+        places,
+        [
+            ("4", "4"),
+            ("5", "8"),
+            ("9", "9"),
+            ("10", "14"),
+            ("15", "15")
+        ]
+    );
 }
 
 #[test]
@@ -328,4 +396,36 @@ fnc now(): int { return 1; }
         .map(|row| field(row, "suspends"))
         .collect();
     assert_eq!(suspends, ["true", "true", "false"]);
+}
+
+#[test]
+fn a_type_has_one_spelling() {
+    let shapes = "define module shapes as
+  define pub class Square as
+    pub let int side = 2;
+  end
+  pub fnc square(): Square { return new Square(); }
+end
+";
+    let main = "import module shapes from \"./shapes.atto\";
+fnc wider(shapes.Square given, Array<int> by): Option<shapes.Square> {
+  val kept = shapes.square();
+  return Some(take! kept);
+}
+pub fnc main(): int { return wider(shapes.square(), [1]).is_some() ? 42 : 1; }
+";
+    let tree = Tree::new(&[("shapes.atto", shapes), ("main.atto", main)]);
+    let facts = tree.accepted("main.atto");
+    let types: Vec<_> = (rows(&facts, "binding").iter())
+        .map(|row| (field(row, "name"), field(row, "type")))
+        .collect();
+    assert_eq!(
+        types,
+        [
+            ("given", "Square"),
+            ("by", "Array<int>"),
+            ("kept", "Square")
+        ]
+    );
+    assert_eq!(field(rows(&facts, "function")[0], "ret"), "Option<Square>");
 }

@@ -1,4 +1,4 @@
-// expect: unbound name a
+// expect: E_TASK_CAPTURE
 pub susp fnc main(): int {
   val a = task<int> { return 1; };
   val b = task<int> { return await a; };

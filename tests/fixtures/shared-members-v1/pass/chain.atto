@@ -1,0 +1,12 @@
+// exit 42
+// A long chain reads every link once.
+pub fnc main(): int {
+  let mut int calls = 0;
+  val Option<int> start = Some(30);
+  val int size = start
+    .map(|int n| -> n + 1).map(|int n| -> n + 1).map(|int n| -> n + 1).map(|int n| -> n + 1)
+    .map(|int n| -> n + 1).map(|int n| -> n + 1).map(|int n| -> n + 1).map(|int n| -> n + 1)
+    .map(|int n| -> n + 1).map(|int n| -> n + 1).map(|int n| -> n + 1).map(|int n| -> n + 1)
+    .ok_or("none").map(|int n| -> n == 42 ? "42" : "other").ok().map(|String s| -> s == "42" ? 2 : 0).unwrap_or(0);
+  return size + 40;
+}

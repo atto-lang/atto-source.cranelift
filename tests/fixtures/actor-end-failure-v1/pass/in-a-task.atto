@@ -1,0 +1,23 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// exit: 2
+// order: error: actor Worker failed: in a task
+// never: fine
+// Nobody awaits the task, so its error becomes the one of the receive when that ends.
+// It is serial, or the first failure would cancel the other three receives.
+define serial actor Worker as
+  susp receive(ActorMail<int> mail): void {
+    val a = task<int> { await process.sleep_async(1); throw! new Error("in a task"); };
+    await process.sleep_async(100);
+  }
+end
+pub susp fnc main(): int {
+  val w = await spawn Worker();
+  w.send(1);
+  w.send(2);
+  w.send(3);
+  w.send(4);
+  val outcome = trap! await w.get_done();
+  do match outcome over on Err(e) -> { stdio.println("error: " + e.message); } on _ -> { stdio.println("fine"); } end
+  return 7;
+}

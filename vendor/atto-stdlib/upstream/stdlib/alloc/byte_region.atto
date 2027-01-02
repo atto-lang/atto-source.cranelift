@@ -3,7 +3,7 @@
 // account for it, and no compiler needs a special type for raw memory.
 // Failures throw an Error whose message starts with the error name of
 // atto-spec language/byte-buffer-v1.md.
-import module io from "atto.core/io";
+import module io from core.io;
 
 define pub module byte_region as
   define pub class ByteRegion implements io.ByteBlock as
@@ -33,10 +33,12 @@ define pub module byte_region as
     // False, and no change, when offset or value is out of range.
     pub set_byte(mut self)(int offset, int value): bool {
       if !io.range_valid(self.size, offset, 1) || value < 0 || value > 255 do return false; fi
+      val int at = offset >>> 3;
       val int shift = (offset & 7) * 8;
+      val int word = self.words.get(at);
       // Take the old byte out first, so that adding the new one never carries.
-      val int cleared = self.words.get(offset >>> 3) - (self.byte_at(offset) <<< shift);
-      self.words.set(offset >>> 3, cleared + (value <<< shift));
+      val int cleared = word - (((word >>> shift) & 255) <<< shift);
+      self.words.set(at, cleared + (value <<< shift));
       return true;
     }
 
@@ -67,12 +69,11 @@ define pub module byte_region as
     }
 
     pub write_byte(mut self)(int offset, int value): void {
+      if self.set_byte(offset, value) do return; fi
       if !io.range_valid(self.size, offset, 1) do
         throw! new Error("BufferBoundsError: region byte offset out of bounds");
       fi
-      if !self.set_byte(offset, value) do
-        throw! new Error("BufferValueError: region byte value out of range");
-      fi
+      throw! new Error("BufferValueError: region byte value out of range");
     }
   end
 

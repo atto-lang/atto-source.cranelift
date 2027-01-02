@@ -1,0 +1,5 @@
+// expect: can never run
+define enum Side { Left, Right }
+pub fnc main(): int {
+  return match Side.Left over on Side.Left -> 1, on Side.Right -> 2, default -> 3, end;
+}

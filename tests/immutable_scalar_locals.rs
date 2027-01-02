@@ -315,7 +315,7 @@ fn explicit_scalar_parameter_rebind_preserves_prior_versions() {
         ),
         (
             "fnc main(rebind int n):int{n=42;return n;}",
-            "E_EXPLICIT_REBIND",
+            "E_ASSIGN_NEEDS_ARROW",
         ),
         (
             "fnc main(rebind int n):int{set missing <- 42;return n;}",
@@ -364,7 +364,7 @@ fn set_parameter_and_checked_compound_versions() {
         ),
         (
             "fnc main(set int n):int{n=42;return n;}",
-            "E_EXPLICIT_REBIND",
+            "E_ASSIGN_NEEDS_ARROW",
         ),
         (
             "fnc main(set int n):int{set missing <- 42;return n;}",

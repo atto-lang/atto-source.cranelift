@@ -1,0 +1,37 @@
+// order: kept 3062
+// An actor keeps the text in its state in another form than other arrays. Functions may be
+// given both, and read the same text.
+define inverted class Named as
+  pub let String name;
+  pub let int number;
+end
+fnc places(InvertedArray<Named> rows, String wanted): int {
+  let int sum = 0;
+  for (let int i = 0; i < rows.size; set i <- i + 1) {
+    if rows[i].name == wanted || rows[i].name == "both" do set sum <- sum + rows[i].number; fi
+  }
+  for (const row of rows) { if row.name == "both" do set sum <- sum + 1000; fi }
+  return sum;
+}
+define actor Keeper receives int as
+  state { let InvertedArray<Named> rows = new InvertedArray<Named>(); }
+  receive(ActorMail<int> mail): void using state.write {
+    val int n = mail.value;
+    val int sum = self.handle_state(critical-write |s| -> {
+      if n > 0 do s.rows.push("row" + to_string(n), n); s.rows.push("both", 10 * n); fi
+      return places(s.rows, "row2");
+    });
+    if n eq 0 do stdio.println("kept " + to_string(sum)); fi
+  }
+end
+pub susp fnc main(): int {
+  const mut own = new InvertedArray<Named>();
+  own.push("row" + "2", 5);
+  own.push("both", 7);
+  if places(own, "row2") != 1012 do return 1; fi
+  val keeper = spawn Keeper();
+  keeper.send(1); keeper.send(2); keeper.send(3); keeper.send(0);
+  stop! keeper;
+  await keeper.get_done();
+  return 42;
+}

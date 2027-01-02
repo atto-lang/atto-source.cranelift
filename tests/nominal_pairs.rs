@@ -42,7 +42,7 @@ fn the_left_name_is_the_key_and_is_not_read() {
         ("val n = 21; val x := n + n; return x.value;", 42),
         ("val x := 1 < 2 ? 3 : 4; return x.value;", 3),
         (
-            "let x := 5; x = y := 6; return x.key == \"y\" ? x.value : 99;",
+            "let x := 5; set x <- y := 6; return x.key == \"y\" ? x.value : 99;",
             6,
         ),
     ] {
@@ -112,7 +112,7 @@ fn a_pair_is_not_its_value() {
         ("const x := 5; const int n = x; return n;", "expected Int"),
         ("const x := 5; return x + 1;", "E_NOMINAL_SOURCE"),
         ("const Pair<bool> x = x := 5; return 0;", "E_NOMINAL_SOURCE"),
-        ("let x := 5; x = 6; return 0;", "E_NOMINAL_SOURCE"),
+        ("let x := 5; set x <- 6; return 0;", "E_NOMINAL_SOURCE"),
     ] {
         refused(&main_of(body), code);
     }

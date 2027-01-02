@@ -1,0 +1,23 @@
+// Shared AttoLang actor source: stdlib/actor/actor_result_policy.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+// Checks for collecting the answers of several actors. The ids are small local
+// numbers, not actor addresses; the runtime checks who really answered.
+define module actor_result_policy as
+  pub fnc valid_fan_in(int count): bool {
+    return count >= 0 && count <= 65536;
+  }
+
+  // True if all ids are positive and different. It compares every pair, so it
+  // takes at most 256 ids.
+  pub fnc distinct_local_ids(Array<int> ids): bool {
+    if ids.size > 256; do return false; fi
+    for (let int i = 0; i < ids.size; set i <- i + 1) {
+      val int candidate = ids.get(i);
+      if candidate < 1; do return false; fi
+      for (let int j = 0; j < i; set j <- j + 1) {
+        if ids.get(j) == candidate; do return false; fi
+      }
+    }
+    return true;
+  }
+end

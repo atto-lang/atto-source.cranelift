@@ -1,0 +1,70 @@
+// order: pending read fails | read after close fails | write after close fails | pending write fails | accepted value stays | nobody awaited it
+// scheduled: yes
+// A started operation fails where it is awaited, never where it is started, and an
+// end that nobody awaits is not an error of the program.
+susp fnc pending_read(): int {
+  val Channel<int> ch = Channel<int>.bounded(1);
+  val Future<int> f = nb readch ch;
+  ch.close();
+  let int r = 1;
+  try { set r <- await f; } catch (e) { stdio.println("pending read fails"); set r <- 0; }
+  return r;
+}
+susp fnc read_after(): int {
+  val Channel<int> ch = Channel<int>.bounded(1);
+  ch.close();
+  val Future<int> f = nb readch ch;
+  let int r = 1;
+  try { set r <- await f; } catch (e) { stdio.println("read after close fails"); set r <- 0; }
+  return r;
+}
+susp fnc write_after(): int {
+  val Channel<int> ch = Channel<int>.bounded(1);
+  ch.close();
+  val Future<void> f = nb writech ch, 1;
+  let int r = 1;
+  try { await f; } catch (e) { stdio.println("write after close fails"); set r <- 0; }
+  return r;
+}
+susp fnc pending_write(): int {
+  val Channel<int> ch = Channel<int>.bounded(1);
+  writech ch, 1;
+  val Future<void> f = nb writech ch, 2;
+  ch.close();
+  val int a = readch ch;
+  let int r = 1;
+  try { await f; } catch (e) { stdio.println("pending write fails"); set r <- a - 1; }
+  return r;
+}
+susp fnc accepted(): int {
+  val Channel<int> ch = Channel<int>.bounded(1);
+  val Future<void> w = nb writech ch, 5;
+  ch.close();
+  await w;
+  val Future<int> f = nb readch ch;
+  if await f == 5 do stdio.println("accepted value stays"); fi
+  return 0;
+}
+susp fnc unheard(): int {
+  val Channel<int> ch = Channel<int>.bounded(1);
+  nb readch ch;
+  val Future<int> f = nb readch ch;
+  ch.close();
+  await process.sleep_async(5);
+  stdio.println("nobody awaited it");
+  return 0;
+}
+pub susp fnc main(): int {
+  let int bad = await pending_read();
+  set bad <- bad + await read_after();
+  set bad <- bad + await write_after();
+  set bad <- bad + await pending_write();
+  set bad <- bad + await accepted();
+  set bad <- bad + await unheard();
+  val Channel<int> open = Channel<int>.bounded(1);
+  nb readch open;
+  writech open, 1;
+  nb writech open, 2;
+  nb writech open, 3;
+  return 42 + bad;
+}

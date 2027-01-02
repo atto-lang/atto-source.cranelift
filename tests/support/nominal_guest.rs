@@ -3,6 +3,8 @@
 #![allow(dead_code)] // each test file uses its own part of this module
 use std::{
     fs,
+    os::{fd::OwnedFd, unix::net::UnixDatagram},
+    path::PathBuf,
     process::Command,
     sync::atomic::{AtomicUsize, Ordering},
 };
@@ -24,6 +26,7 @@ static Record *find(int64_t handle, int64_t schema) {
 }
 int64_t ores_record_region_begin(void) { return 0; }
 int64_t ores_record_region_end(void) { return 0; }
+int64_t atto_native_stack_limit_v1(void) { return 0; }
 /* Handles are never used again, so a released one stays refused. */
 int64_t ores_record_region_mark(void) { return count; }
 int32_t ores_record_region_release(int64_t mark) {
@@ -54,6 +57,13 @@ int64_t ores_record_get(int64_t handle, int64_t schema, int64_t field) {
     Record *record = find(handle, schema);
     if (field < 0 || field >= record->fields) abort();
     return record->values[field];
+}
+typedef struct { int64_t value; int64_t status; } OresRecordField;
+OresRecordField ores_record_read(int64_t handle, int64_t schema, int64_t fields, int64_t field) {
+    OresRecordField read = {0, 0};
+    read.status = fields < 0 ? ores_record_check(handle, schema) : ores_record_check_shape(handle, schema, fields);
+    if (!read.status) read.value = ores_record_get(handle, schema, field);
+    return read;
 }
 int64_t ores_record_set(int64_t handle, int64_t schema, int64_t field, int64_t value) {
     Record *record = find(handle, schema);
@@ -163,6 +173,16 @@ int32_t ores_string_split_literal(void *region, int64_t handle, int64_t text, in
     return oreslang_int_array_try_add(region, handle,
         ores_string_literal(texts[text - 1].data + from, texts[text - 1].size - from));
 }
+int32_t ores_string_region_decode_codepoints(int64_t text, void *region, int64_t handle) {
+    const unsigned char *at = (const unsigned char *)texts[text - 1].data, *end = at + texts[text - 1].size;
+    while (at < end) {
+        int more = *at < 0x80 ? 0 : *at < 0xe0 ? 1 : *at < 0xf0 ? 2 : 3;
+        int64_t point = more ? *at & (0x3f >> more) : *at;
+        for (++at; more-- > 0; ++at) point = point << 6 | (*at & 0x3f);
+        oreslang_int_array_try_add(region, handle, point);
+    }
+    return 1;
+}
 int32_t oreslang_nominal_entry_v1(int64_t *);
 #ifdef COVERAGE_SITES
 /* Exits normally after a checked failure, to show the counts before it. */
@@ -253,7 +273,42 @@ pub fn run_object(object: Vec<u8>) -> Option<i64> {
     Some(print_object(object)?.trim().parse().unwrap())
 }
 
+/// What each single write of the program holds. Every write to a datagram socket arrives alone.
+pub fn writes(source: &str) -> Vec<String> {
+    let object = compile(source).unwrap_or_else(|error| panic!("{source}\n{error}"));
+    let directory = link(object);
+    let (here, there) = UnixDatagram::pair().unwrap();
+    let status = Command::new(directory.join("guest"))
+        .stdout(OwnedFd::from(there))
+        .status()
+        .unwrap();
+    fs::remove_dir_all(&directory).unwrap();
+    assert!(status.success(), "{status:?}");
+    here.set_nonblocking(true).unwrap();
+    let mut bytes = [0; 4096];
+    let mut found = Vec::new();
+    while let Ok(size) = here.recv(&mut bytes) {
+        if size == 0 {
+            break; // macOS: the other end is closed
+        }
+        found.push(String::from_utf8(bytes[..size].to_vec()).unwrap());
+    }
+    found
+}
+
 fn print_object(object: Vec<u8>) -> Option<String> {
+    let directory = link(object);
+    let out = Command::new(directory.join("guest")).output().unwrap();
+    fs::remove_dir_all(&directory).unwrap();
+    if out.status.code() == Some(9) {
+        return None;
+    }
+    assert!(out.status.success(), "{out:?}");
+    Some(String::from_utf8(out.stdout).unwrap())
+}
+
+/// A new folder that holds the program `guest`.
+fn link(object: Vec<u8>) -> PathBuf {
     let directory = scratch();
     let file = |name: &str| directory.join(name);
     fs::write(file("host.c"), HOST).unwrap();
@@ -269,11 +324,5 @@ fn print_object(object: Vec<u8>) -> Option<String> {
         "{}",
         String::from_utf8_lossy(&link.stderr)
     );
-    let out = Command::new(file("guest")).output().unwrap();
-    fs::remove_dir_all(&directory).unwrap();
-    if out.status.code() == Some(9) {
-        return None;
-    }
-    assert!(out.status.success(), "{out:?}");
-    Some(String::from_utf8(out.stdout).unwrap())
+    directory
 }

@@ -23,9 +23,8 @@ pub susp fnc main(): int {
       on Err(failure) -> { set failed <- failed + 1; }
     end
   }
-  let small = thread.create(deep, 400) with { stack_size = 256 * 1024; };
-  let shallow = small.run();
-  match trap! await shallow.join() over
+  let endless = thread.create(deep, 100000).run();
+  match trap! await endless.join() over
     on Ok(value) -> { return 2; }
     on Err(failure) -> { set failed <- failed + 1; }
   end

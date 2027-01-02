@@ -1,0 +1,60 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// order: 14 | 12 | left is cleaned up | returned | block: boom | ended
+// never: late
+// A receive gets tasks from the functions it calls, and ends them when it ends.
+susp fnc later(int n): Future<int> {
+  val unused = task<int> { await process.sleep_async(600000); return 1; };
+  await process.sleep_async(1);
+  return task { await process.sleep_async(1); return n * 2; };
+}
+fnc start(int n): Future<int> {
+  return task { await process.sleep_async(1); return n * 2; };
+}
+susp fnc endless(String name): int {
+  try { await process.sleep_async(600000); stdio.println("late"); }
+  finally { stdio.println(name + " is cleaned up"); }
+  return 1;
+}
+fnc start_endless(String name): Future<int> {
+  return task { return await endless(name); };
+}
+susp fnc failing(): Future<int> {
+  val f = task<int> { throw! new Error("boom"); };
+  await process.sleep_async(20);
+  return f;
+}
+define serial actor Worker as
+  susp receive(ActorMail<int> mail): void {
+    if mail.value == 1 do
+      val a = await later(7);
+      val first = await a;
+      stdio.println(to_string(first));
+      val b = start(6);
+      val second = await b;
+      stdio.println(to_string(second));
+      val c = start_endless("left");
+      await process.sleep_async(20);
+      c.cancel();
+      await process.sleep_async(20);
+      stdio.println("returned");
+      return;
+    fi
+    try {
+      task scope {
+        val f = await failing();
+        await process.sleep_async(600000);
+        stdio.println("late");
+      }
+    } catch (Error e) { stdio.println("block: " + e.message); }
+  }
+  tear_down(): void { stdio.println("ended"); }
+end
+pub susp fnc main(): int {
+  val w = await spawn Worker();
+  w.send(1);
+  w.send(2);
+  stop! w;
+  await w.get_done();
+  return 42;
+}

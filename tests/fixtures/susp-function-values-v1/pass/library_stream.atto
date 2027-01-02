@@ -1,0 +1,33 @@
+// exit 42
+define module stream as
+  define pub class Step<T> as
+    pub let bool ended;
+    pub let Option<T> item;
+    pub constructor(bool ended, rebind Option<T> item) { self.ended = ended; self.item = take! item; }
+  end
+  define pub class Stream<T> as
+    let (susp fnc(int, Option<Channel<int>>) => Step<T>) pull;
+    pub constructor(rebind (susp fnc(int, Option<Channel<int>>) => Step<T>) pull) { self.pull = take! pull; }
+    pub susp fnc next(): Step<T> { return await self.pull(0, None); }
+  end
+  pub fnc count(int first): Stream<int> {
+    return new Stream<int>(susp |int due_ns, Option<Channel<int>> bell| : Step<int> -> {
+      await process.sleep_async(1);
+      return new Step<int>(false, Some(first));
+    });
+  }
+  pub fnc filter<T: Sendable>(rebind Stream<T> source, rebind (fnc(int) => bool) keep): Stream<T> {
+    return new Stream<T>(susp |int due_ns, Option<Channel<int>> bell| : Step<T> -> {
+      val kept = keep(1);
+      return await source.next();
+    });
+  }
+end
+pub susp fnc main(): int {
+  val s = stream.filter<int>(stream.count(42), |int n| -> n > 0);
+  val step = await s.next();
+  match step.item over
+    on Some(v) -> { return v; }
+    on None -> { return 1; }
+  end
+}

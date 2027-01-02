@@ -1,0 +1,10 @@
+// 42
+define class Box as
+  pub let int value;
+  constructor(int value) { self.value = value; }
+end
+pub fnc main(): int {
+  let mut b = new Box(1); let n = 1;
+  b.value = 40; n++;
+  return b.value + n;
+}

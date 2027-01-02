@@ -1,0 +1,49 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// exit: 143
+// stop: waiting 1
+// says: Plain is done
+// says: Own is done
+// says: Late is done
+// says: 2 messages were not handled, because the program was stopped
+// never: woke
+// never: waiting 2
+// never: main went on
+// Told to stop while actors wait and have mail left. Waits end, the mail is
+// dropped, and each actor still gets its tear_down.
+define serial actor Plain as
+  susp receive(ActorMail<int> mail): void {
+    await process.sleep_async(600000);
+    stdio.println("woke " + to_string(mail.value));
+  }
+  tear_down(): void { stdio.println("Plain is done"); }
+end
+define isolated actor Own as
+  susp receive(ActorMail<int> mail): void {
+    await process.sleep_async(600000);
+    stdio.println("woke " + to_string(mail.value));
+  }
+  tear_down(): void { stdio.println("Own is done"); }
+end
+define serial actor Late as
+  susp receive(ActorMail<int> mail): void {
+    await process.sleep_async(200);
+    stdio.println("waiting " + to_string(mail.value));
+    await process.sleep_async(600000);
+    stdio.println("woke " + to_string(mail.value));
+  }
+  tear_down(): void { stdio.println("Late is done"); }
+end
+pub susp fnc main(): int {
+  val late = await spawn Late();
+  val own = await spawn Own();
+  val plain = await spawn Plain();
+  for (let int i = 1; i <= 2; set i <- i + 1) {
+    plain.send(i);
+    own.send(i);
+    late.send(i);
+  }
+  await plain.get_done();
+  stdio.println("main went on");
+  return 42;
+}

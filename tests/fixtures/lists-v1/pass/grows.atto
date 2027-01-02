@@ -1,0 +1,19 @@
+// A List grows, and keeps objects and tasks.
+define class Box as pub let int n; pub constructor(int n) { self.n = n; } end
+define class Shelf as pub let mut List<Box> boxes; pub constructor() { self.boxes = []; } end
+fnc total(List<int> xs): int { let int sum = 0; for (const x of xs) { set sum <- sum + x; } return sum; }
+fnc twice<T>(rebind List<T> xs, rebind T more): List<T> { let mut List<T> out = take! xs; out.push(take! more); return out; }
+pub susp fnc main(): int {
+  let mut List<int> xs = new List<int>();
+  xs.push(1); xs.add(2);
+  val List<int> ys = twice([3, 4], 5);
+  let mut shelf = new Shelf();
+  shelf.boxes.push(new Box(6));
+  let mut List<Future<int>> tasks = [];
+  tasks.push(task { return 7; });
+  val seven = await tasks.pop().unwrap();
+  val Option<List<int>> some = Some([8]);
+  val bool good = total(xs) == 3 && total(ys) == 12 && xs.length + ys.size == 5 && shelf.boxes[0].n == 6
+    && seven == 7 && total(some.unwrap_or([])) == 8;
+  return if good then 42 else 1 fi;
+}

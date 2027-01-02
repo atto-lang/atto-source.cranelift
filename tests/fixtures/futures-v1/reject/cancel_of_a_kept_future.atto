@@ -1,0 +1,9 @@
+// expect: E_TASK_CANCEL_TARGET
+fnc later(int n): Future<int> { return task { await sleep(1); return n; }; }
+pub susp fnc main(): int {
+  val Channel<int> ch = Channel.new<int>(1);
+  let mut List<Future<int>> kept = [later(1), nb readch ch];
+  val Future<int> one = kept.pop().unwrap();
+  one.cancel();
+  return 0;
+}

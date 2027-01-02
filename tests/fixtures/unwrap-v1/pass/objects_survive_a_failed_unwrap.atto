@@ -6,7 +6,7 @@ pub susp fnc main(): int {
   val kept = new Box(5);
   let int rounds = 0;
   while rounds < 20000 do
-    try { val b = box(false).unwrap(); stdio.println("WRONG"); } catch (e) { rounds = rounds + 1; }
+    try { val b = box(false).unwrap(); stdio.println("WRONG"); } catch (e) { set rounds <- rounds + 1; }
   done
   stdio.println("still " + to_string(kept.n));
   val b = box(true).unwrap();

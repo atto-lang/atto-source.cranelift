@@ -1,0 +1,12 @@
+// order: 42
+// The answer is kept until the receive ends, so it may also be given here.
+define class Add implements UnaryRequest<int> as pub val int n; end
+define actor Echo receives Add sends int as
+  state { let int sum = 0; }
+  susp receive(ActorMail<Add> mail): void using state.write {
+    val n = mail.value.n;
+    await process.sleep_async(1);
+    self.handle_state(critical-write |s| -> { set s.sum <- n; mail.respond_with(n).unwrap(); });
+  }
+end
+pub susp fnc main(): int { val echo = await spawn Echo(); val got = await echo.request(new Add(42)); stop! echo; await echo.get_done(); val n = got.unwrap(); stdio.println(to_string(n)); return n; }

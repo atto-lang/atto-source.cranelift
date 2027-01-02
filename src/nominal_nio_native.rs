@@ -24,6 +24,16 @@ nio_imports! {
     write_text_result: "atto_source_fs_write_text_result", 1;
 }
 nio_imports! {
+    DurableCallImports;
+    call: "atto_source_actors_call", 2;
+    call_result: "atto_source_actors_call_result", 2;
+}
+nio_imports! {
+    EnvImports;
+    state: "atto_source_env_state", 2;
+    text: "atto_source_env_text", 2;
+}
+nio_imports! {
     NioImports;
     empty: "ores_source_bytes_empty", 1;
     from_string: "ores_source_bytes_from_string", 2;

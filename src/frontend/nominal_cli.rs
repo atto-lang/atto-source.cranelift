@@ -17,12 +17,11 @@ pub(super) enum Provider {
 impl Provider {
     /// Whether its unit is a file of the library, and the compiler only adds to it.
     pub(super) fn has_source(self) -> bool {
-        self == Self::Fs
+        matches!(self, Self::Fs | Self::HttpClient | Self::Stream)
     }
     pub(super) fn ty(self, name: &str) -> Option<Ty> {
         match (self, name) {
             (Self::Fs, "TextTail") => Some(Ty::TextTail),
-            (Self::HttpClient, "HttpResponse") => Some(Ty::HttpClientResponse),
             (Self::HttpClient, "HttpBodyStream") => Some(Ty::HttpClientBody),
             (Self::Sqlite, "Connection") => Some(Ty::SqliteConnection),
             (Self::Sqlite, "Statement") => Some(Ty::SqliteStatement),
@@ -38,6 +37,10 @@ pub(crate) enum CliOp {
     ByteOptionTake(i64),
     ByteOptionSet(i64),
     Nio(NioOp),
+    /// Whether an environment variable is set, as a number.
+    EnvState,
+    /// Its value, and the empty string if there is none.
+    EnvText,
     /// The entry function, and which options are given: 1 name, 2 stack size.
     ThreadCreate(usize, i64),
     ThreadRun,
@@ -75,8 +78,11 @@ pub(crate) enum CliOp {
     ActorStop,
     ActorAwaitDone,
     TaskAwait,
-    TaskCancel,
+    /// Of a handle whose type says that it is a task, or of a Future.
+    TaskCancel(bool),
     TaskDiscard,
+    /// The task is stored in another value, and comes back.
+    TaskKeep,
     TaskScopeOpen,
     /// The scope and how its body ended. Only the last cleanup of a scope.
     TaskScopeClose,
@@ -88,6 +94,14 @@ pub(crate) enum CliOp {
     ChannelTryWrite(i64),
     ChannelTryRead(i64),
     ChannelTryReadResult(i64, i64),
+    /// `nb readch` and `nb writech`. Each gives the handle that `TaskAwait` takes.
+    /// Of a list of Futures, or of one.
+    FutureWatch(bool),
+    FutureState,
+    EndCancelled,
+    ChannelIsClosed,
+    ChannelStartRead,
+    ChannelStartWrite,
     ChannelDepth,
     ChannelClose,
     StreamSubscribe,
@@ -101,6 +115,12 @@ pub(crate) enum CliOp {
     MailSpawn(usize, SupervisorSelection, Option<u32>, Option<u32>),
     /// The actor, the position of the message in its mail type, and the schema.
     MailSend(usize, usize, i64, Option<u32>),
+    /// A message that waits for its answer: the actor type, the message and the
+    /// statement. Two more operands than a send with a time limit, one without.
+    MailRequest(usize, usize, Option<u32>),
+    /// The answer of the receive that runs: the actor type, the message and the
+    /// schema of the result.
+    MailReply(usize, usize, i64),
     MailReserve(usize),
     /// Whether this start hook follows a restart, and whether its state
     /// writes then outlive the stored state.
@@ -213,7 +233,7 @@ impl Checker<'_> {
                 if let Some(previous) = &mut continuing {
                     self.check_request_join(scope, previous, &arm_scope)?;
                     for (name, binding) in scope.iter() {
-                        if matches!(binding.ty, Ty::TryWrite(_))
+                        if self.declarations.holds_unsent(binding.ty)
                             && previous[name].moved != arm_scope[name].moved
                         {
                             return Err(error(
@@ -375,7 +395,7 @@ impl Checker<'_> {
             return Err(error("Channel type expected"));
         };
         let payload = self.declarations.channel_types.borrow()[id];
-        let layout = self.declarations.actor_value_layout(payload)?;
+        let layout = self.declarations.task_value_layout(payload)?;
         let capacity = self.expression(scope, capacity)?.expect(Ty::Int, false)?;
         self.uses_cli = true;
         Ok(TypedValue::plain(

@@ -327,7 +327,7 @@ fn a_function_value_has_one_owner() {
             "giving away a captured object",
             "",
             format!("{shelf} val g = |int x| -> x + keep(take! shelf); return g(1);"),
-            "E_BORROW",
+            "E_CAPTURE: shelf belongs to the function value",
         ),
         (
             "returning a captured object",
@@ -336,15 +336,9 @@ fn a_function_value_has_one_owner() {
             "E_BORROW",
         ),
         (
-            "changing a captured object",
+            "setting an outer variable that is not `let`",
             "",
-            "let mut shelf = new Shelf(1); val g = |int x| : int -> { shelf.grow(); return x; }; return g(1);".into(),
-            "E_BORROW",
-        ),
-        (
-            "setting an outer variable",
-            "",
-            "let int n = 1; val g = |int x| : int -> { set n <- x; return n; }; return g(1);".into(),
+            "val int n = 1; val g = |int x| : int -> { set n <- x; return n; }; return g(1);".into(),
             "E_CAPTURE: a function value cannot set n",
         ),
         (
@@ -448,10 +442,9 @@ fn stored_rows_work_with_function_values() {
     assert!(error.contains("E_INVERTED_ESCAPE"), "{error}");
 }
 
-/// Coverage and index facts know no lambdas yet, and say so. A program that only
-/// passes named functions has both.
+/// A program has coverage and index facts with a lambda and with a named function.
 #[test]
-fn coverage_and_index_refuse_a_lambda_and_take_a_named_function() {
+fn coverage_and_index_take_a_lambda_and_a_named_function() {
     let directory = std::env::temp_dir().join(format!("atto-fnvalues-{}", std::process::id()));
     fs::create_dir(&directory).unwrap();
     let call = "fnc call((fnc(int) => bool) f): int { if f(3) { return 1; } return 0; }";
@@ -478,18 +471,9 @@ fn coverage_and_index_refuse_a_lambda_and_take_a_named_function() {
         }
     }
     fs::remove_dir_all(&directory).unwrap();
-    for (success, output, error) in &results[..2] {
-        assert!(
-            !success && output.is_empty() && error.contains("a lambda"),
-            "{error}"
-        );
+    for (success, _, error) in &results {
+        assert!(success, "{error}");
     }
-    assert!(
-        results[2].0 && results[3].0,
-        "{}{}",
-        results[2].2,
-        results[3].2
-    );
     assert!(
         results[2].1.contains(r#""type":"fnc(int)=>bool""#),
         "{}",

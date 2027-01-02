@@ -1,0 +1,40 @@
+// The shared file std/env.atto on real variables. A value may be empty, and one that
+// no variable has is None.
+// env: APP_NAME=atto
+// env: APP_EMPTY=
+// env: APP_ON=true
+// env: APP_ODD=yes
+// env: APP_ACCENT=é€😀
+// env: APP_SECRET=hidden
+// flags: --allow-env=APP_* --deny-env=APP_SECRET
+// flags: --allow-env --deny-env=APP_SECRET
+// flags: --allow-env=APP_NAME,APP_EMPTY,APP_ON,APP_ODD,APP_ACCENT,APP_MISSING
+// says: may not read the environment variable APP_SECRET
+// never: hidden
+// never: WRONG
+import module std_env from "atto.std/env";
+fnc denied(): String {
+  val got = trap! std_env.get_or("APP_SECRET", "fallback");
+  do match got over
+    on Ok(text) -> { return "WRONG " + text; }
+    on Err(error) -> { return error.message; }
+  end
+}
+fnc refused(String name): bool {
+  val got = trap! std_env.has(name);
+  return got.is_err();
+}
+pub fnc main(): int {
+  if std_env.get("APP_NAME").unwrap() != "atto" || !std_env.has("APP_NAME") do return 1; fi
+  if std_env.get("APP_EMPTY").unwrap() != "" || !std_env.has("APP_EMPTY") do return 2; fi
+  if std_env.get("APP_MISSING").is_some() || std_env.has("APP_MISSING") do return 3; fi
+  if std_env.get_or("APP_MISSING", "other") != "other" || std_env.get_or("APP_EMPTY", "other") != "" do return 4; fi
+  if std_env.get_nonempty("APP_EMPTY").is_some() || !std_env.get_required("APP_MISSING").is_err() do return 5; fi
+  if !std_env.get_bool("APP_ON").unwrap() || !std_env.get_bool("APP_ODD").is_err() do return 6; fi
+  if !std_env.get_bool_or("APP_MISSING", true).unwrap() do return 7; fi
+  if std_env.get("APP_ACCENT").unwrap() != "é€😀" do return 8; fi
+  if !refused("APP_SECRET") do return 9; fi
+  if !refused("") || !refused("APP NAME") || !refused("1APP") || !refused("APP=NAME") do return 10; fi
+  stdio.println(denied());
+  return 42;
+}

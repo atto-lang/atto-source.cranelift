@@ -1,0 +1,13 @@
+// E_INTERFACE
+// The interface promises a call that never waits.
+define pub interface Source as
+  read(): int;
+end
+define class Slow implements Source as
+  pub susp fnc read(): int { await sleep(1ms); return 42; }
+end
+fnc ask(Source input): int { return input.read(); }
+pub susp fnc main(): int {
+  val Slow input = new Slow();
+  return ask(input);
+}

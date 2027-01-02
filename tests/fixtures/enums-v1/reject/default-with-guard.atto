@@ -1,0 +1,6 @@
+// expect: expected ->, found if
+define enum Color { Red, Green, Blue }
+pub fnc main(): int {
+  val int n = 1;
+  return match Color.Red over on Color.Red -> 1, default if n eq 1 -> 2, end;
+}

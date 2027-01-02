@@ -1,0 +1,2 @@
+// expect: unsupported Array operation push
+pub fnc main(): int { let mut Array<int> xs = [1]; xs.push(2); return xs.size; }

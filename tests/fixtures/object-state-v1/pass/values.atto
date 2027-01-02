@@ -1,0 +1,67 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// exit: 0
+// order: first 1,2 in 7 calm 0.5 none | moved 11,2 in 8 busy 3 0.75 some 4 | new 100,200 in 9 calm 1.5 none | new 100,200 in 9 calm 1.5 none | moved 110,200 in 10 busy 3 1.75 some 4
+// An object field lives in the actor's own memory, with the objects inside it.
+// Ordinary methods and assignments work on it, and a failed step gives back
+// every part as the last finished step left it.
+define enum Mood { Calm, Busy { level: int } }
+define class Inner as
+  pub let int depth;
+  constructor(int depth) { self.depth = depth; }
+  pub deeper(): void { self.depth = self.depth + 1; }
+end
+define class Point as
+  pub let int x;
+  pub let int y;
+  pub let String name;
+  pub let mut Inner inner;
+  pub let Mood mood;
+  pub let double ratio;
+  pub let Option<int> last;
+  constructor(int x, int y, String name, int depth, double ratio) {
+    self.x = x; self.y = y; self.name = name; self.inner = new Inner(depth);
+    self.mood = Mood.Calm; self.ratio = ratio; self.last = None;
+  }
+  pub move(int by): void { self.x = self.x + by; self.inner.deeper(); }
+  pub last_text(): String { return match self.last over on Some(n) -> "some " + to_string(n), on None -> "none" end; }
+  pub text(): String {
+    return self.name + " " + to_string(self.x) + "," + to_string(self.y) + " in " + to_string(self.inner.depth);
+  }
+end
+define actor Keeper as
+  state { let Point at = new Point(1, 2, "first", 7, 0.5); let int steps = 0; }
+  show(): void using state.read {
+    val text = self.handle_state(critical-read |s| -> s.at.text());
+    val mood = self.handle_state(critical-read |s| -> s.at.mood);
+    val ratio = self.handle_state(critical-read |s| -> s.at.ratio);
+    val last = self.handle_state(critical-read |s| -> s.at.last_text());
+    val how = match mood over on Mood.Calm -> "calm", on Mood.Busy { level } -> "busy " + to_string(level) end;
+    stdio.println(text + " " + how + " " + to_string(ratio) + " " + last);
+  }
+  receive(ActorMail<int> mail): void using state.read, state.write {
+    val int n = mail.value;
+    if n eq 1 do
+      self.handle_state(critical-write |s| -> {
+        s.at.move(10); s.at.name = "moved"; s.at.mood = Mood.Busy { level: 3 };
+        s.at.ratio = s.at.ratio + 0.25; s.at.last = Some(4); s.steps = s.steps + 1;
+      });
+    fi
+    if n eq 2 do
+      self.handle_state(critical-write |s| -> { s.at = new Point(100, 200, "new", 9, 1.5); });
+    fi
+    if n eq 3 do
+      self.handle_state(critical-write |s| -> {
+        s.at.move(1000); s.at.name = "lost"; s.at.mood = Mood.Busy { level: 9 }; s.at.last = Some(1);
+      });
+      self.handle_state(critical-write |s| -> { s.at = new Point(0, 0, "lost too", 0, 0.0); });
+      panic! new Error("three");
+    fi
+    self.show();
+  }
+end
+pub fnc main(): int {
+  val keeper = spawn Keeper();
+  keeper.send(0); keeper.send(1); keeper.send(2); keeper.send(3); keeper.send(0); keeper.send(1);
+  return 0;
+}

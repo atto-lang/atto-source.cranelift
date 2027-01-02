@@ -1,0 +1,42 @@
+// A request actor lends the objects and arrays inside of its message, as any other owner does.
+define class Point as pub val int x; pub val Array<int> marks; end
+define class Ask implements UnaryRequest<int> as
+  pub val Point point;
+  pub val Array<int> items;
+  pub val Array<Point> points;
+  pub val Option<int> maybe;
+end
+fnc sum(Array<int> all): int { let int s = 0; for (const x of all) { set s <- s + x; } return s; }
+fnc across(Point p): int { return p.x + sum(p.marks); }
+define unary actor Alone receives Ask sends int as
+  receive(ActorMail<Ask> mail): int {
+    let int s = sum(mail.value.items) + across(mail.value.point) + sum(mail.value.point.marks);
+    for (const x of mail.value.items) { set s <- s + x; }
+    for (let int i = 0; i < mail.value.points.size; i++) { set s <- s + mail.value.points[i].marks.get(0); }
+    return s + mail.value.items[0] + mail.value.items.get(1) + mail.value.maybe.unwrap_or(7);
+  }
+end
+define serial actor Kept receives Ask sends int as
+  state { let int asked = 0; }
+  receive(ActorMail<Ask> mail): void using state.read, state.write {
+    val asked = self.handle_state(critical-write |s| -> { s.asked += 1; return s.asked; });
+    let int s = sum(mail.value.items) + across(mail.value.point) + sum(mail.value.points.get(1).marks);
+    for (const p of mail.value.points) { set s <- s + across(p); }
+    mail.respond_with(s * 10 + asked).unwrap();
+  }
+end
+fnc ask(): Ask {
+  return new Ask(new Point(1, [2, 3]), [4, 5], [new Point(6, [7]), new Point(8, [9])], None);
+}
+pub susp fnc main(): int {
+  // A part of an unnamed object can be read.
+  if ask().point.x + ask().point.marks.size + ask().items.size != 5 do return 4; fi
+  val alone = await spawn Alone();
+  // 9 + 6 + 5, then 9, then 7 + 9, then 4 + 5 + 7.
+  if (await alone.request(ask())).unwrap() != 61 do return 1; fi
+  val kept = await spawn Kept();
+  // 9 + 6 + 9, then 13 + 17.
+  if (await kept.request(ask())).unwrap() != 541 do return 2; fi
+  if (await kept.request(ask())).unwrap() != 542 do return 3; fi
+  return 42;
+}

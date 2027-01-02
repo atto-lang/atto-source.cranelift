@@ -39,6 +39,8 @@ an invocation-lifetime arena without a tracing collector. Long-lived actor or
 server storage needs separate lifetime and ownership retirement lowering.
 Arity-distinct method overloads link independently. Ordinary function and method
 recursion has a checked native call-depth bound; routine recursion rejects.
+A call is also refused when too little of the thread's stack is left. See
+[the stack limit](https://github.com/atto-lang/atto-source.llvm/blob/main/docs/native-stack-limit-v1.md).
 Synchronous routine stdout writes use checked String region views and direct OS
 writes on the current thread. The String region has console capability disabled,
 and no secondary output worker is started.
@@ -165,6 +167,13 @@ type argument, and something that another lambda keeps. Every spelling of a
 function type in the spec is accepted: `fnc(A) => R`, `(A) => R`, `(A) -> R`,
 `(A). => R`, `|A|. => R` and `Fnc<R, (A)>`.
 
+With `susp` or `suspends` before it, each of them is the type of a function that may
+wait, which is another type: an ordinary function is not accepted for it, nor the
+other way round (`E_EFFECT`). `susp |x| -> await read(x)` makes such a value, and so
+does the name of a `susp fnc`. Write `await f(1)` in a function that may wait
+itself. The call borrows the value and its arguments until it ends, so the `await`
+stands directly before it. Such a lambda can start tasks.
+
 A call can name the place: `self.on_press(1)` calls the function in the field
 `on_press`, and `handlers[i](1)` calls an array element. The place is borrowed until
 the call ends. A class cannot have a method and a function field with one name.
@@ -176,23 +185,31 @@ What a lambda uses from outside is decided where it is written:
 
 | From outside | A lambda written as an argument that is only lent | Any other lambda |
 | --- | --- | --- |
-| A copyable value | Copied in | Copied in |
+| A copyable value that the lambda does not set | Copied in | Copied in |
+| A `let` variable with a copyable value that the lambda sets | `E_CAPTURE` | Moves in |
 | An object | Borrowed until the call ends | Moves in |
 | An object that is only lent to the function | Borrowed until the call ends | `E_CAPTURE` |
 
-A function value is one immutable record. Its schema names the compiled body, and
-its fields are the captured values. A call selects the body by schema, as an
-interface call does, so there are no function pointers and no run-time code.
+A variable that moved in keeps its value between calls. The name cannot be used
+outside any more (`E_MOVED`), unless it is set again, which makes another variable.
+
+A function value is one record. Its schema names the compiled body, and its fields
+are the captured values. The body reads and sets a variable directly in the record,
+so a call that starts during another call sees its changes. A call selects the body
+by schema, as an interface call does, so there are no function pointers and no
+run-time code. All calls of one suspending type go through one function that makes this choice, so the
+rest of the compiler sees an ordinary suspending call.
 
 These limits are checked and give `E_CAPTURE`, `E_BORROW` or `E_FUNCTION_TYPE`:
 
 - The body reads the objects that the lambda keeps. It cannot change them, give
-  them away or set an outer variable. A lambda keeps at most 16 values.
+  them away or put another object in their variable. A lambda keeps at most 16
+  values.
 - A lambda cannot keep a socket, a thread, a future or a row of an
   `InvertedArray`.
 - A function value cannot be a member of a union, or be kept in actor state.
   Messages, channels, tasks, threads and futures cannot carry one at any depth.
-- The function cannot suspend.
+- A call of a suspending function is awaited where it is written.
 - A parameter of a class type inside a function type is a read loan.
 
 Coverage and `--index-nominal-facts-v1` refuse a program with a lambda. `--check

@@ -1,0 +1,15 @@
+// exit 42
+// The outcome of an attempt to send a plain value has nothing to give back,
+// so nobody has to match it.
+fnc offer(Channel<int> numbers, int n): void {
+  val written = try writech numbers, n;
+  return;
+}
+
+pub susp fnc main(): int {
+  val Channel<int> numbers = Channel.new<int>(1);
+  offer(numbers, 42);
+  offer(numbers, 7);
+  if true do val again = try writech numbers, 8; fi
+  return readch numbers;
+}

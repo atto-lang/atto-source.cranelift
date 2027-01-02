@@ -477,7 +477,7 @@ mod tests {
         );
         let many_joins = format!(
             "pub fnc main(): int {{ let int x = 42; {} return x; }}",
-            "if false then set x = 0; fi ".repeat(17)
+            "if false then set x <- 0; fi ".repeat(17)
         );
         let inferred_bool = "pub fnc main(): int { const x = true; return 42; }";
         for (source, diagnostic) in [

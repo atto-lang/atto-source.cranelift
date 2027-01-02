@@ -1,0 +1,45 @@
+// exit 42
+// Every shared method once. Each block gives 0 when it is right.
+fnc half(int n): Option<int> { if (n & 1) != 0 do return None; fi return Some(Integer.div_trunc(n, 2)); }
+fnc even(int n): Result<int, String> { if (n & 1) != 0 do return Err("odd"); fi return Ok(n); }
+fnc other(String why): Result<int, int> { if why == "odd" do return Ok(42); fi return Err(7); }
+
+fnc options(): int {
+  val Option<int> some = Some(20);
+  val Option<int> none = None;
+  if some.map(|int n| -> n + 1).unwrap() != 21 || none.map(|int n| -> n + 1).is_some() do return 1; fi
+  if some.and_then(half).unwrap() != 10 || some.map(|int n| -> n + 1).and_then(half).is_some() do return 2; fi
+  if none.or_else(|| -> Some(7)).unwrap() != 7 || some.or_else(|| -> Some(7)).unwrap() != 20 do return 3; fi
+  if none.unwrap_or(5) != 5 || none.unwrap_or_else(|| -> 6) != 6 || some.unwrap_or_else(|| -> 6) != 20 do return 4; fi
+  if none.ok_or("none").is_ok() || some.ok_or("none").unwrap() != 20 do return 5; fi
+  if none.ok_or_else(|| -> 9).map_err(|int code| -> code * 2).unwrap_or_else(|int code| -> code) != 18 do return 6; fi
+  val Option<Option<int>> nested = Some(Some(3));
+  if nested.flatten().unwrap() != 3 do return 7; fi
+  val Option<Result<int, String>> inside = Some(Ok(8));
+  if inside.transpose().unwrap().unwrap() != 8 do return 8; fi
+  return 0;
+}
+
+fnc results(): int {
+  val good = even(20);
+  val bad = even(21);
+  if good.map(|int n| -> n * 2).unwrap() != 40 || bad.map(|int n| -> n * 2).is_ok() do return 11; fi
+  if bad.map_err(|String why| -> why == "odd" ? 3 : 0).unwrap_or_else(|int size| -> size) != 3 do return 12; fi
+  if good.and_then(|int n| -> even(n + 1)).is_ok() || good.and_then(|int n| -> even(n + 2)).unwrap() != 22 do return 13; fi
+  if bad.or_else(other).unwrap() != 42 || good.or_else(other).unwrap() != 20 do return 14; fi
+  if bad.unwrap_or(1) != 1 || good.unwrap_or(1) != 20 do return 15; fi
+  if bad.ok().is_some() || good.ok().unwrap() != 20 do return 16; fi
+  val Result<Result<int, String>, String> nested = Ok(Ok(4));
+  if nested.flatten().unwrap() != 4 do return 17; fi
+  val Result<Option<int>, String> inside = Ok(Some(5));
+  if inside.transpose().unwrap().unwrap() != 5 do return 18; fi
+  return 0;
+}
+
+pub fnc main(): int {
+  val int first = options();
+  if first != 0 do return first; fi
+  val int second = results();
+  if second != 0 do return second; fi
+  return 42;
+}

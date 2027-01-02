@@ -1,6 +1,7 @@
-//! Native code for one event-sourced durable actor.
+//! Native code for event-sourced durable actors: one in an object of its own, or all that
+//! a program uses in the object of that program.
 //!
-//! The object exports one constant, `atto_event_sourced_program_v1`. Its layout is
+//! Each actor is one constant, `atto_event_sourced_program_v1`. Its layout is
 //! `Program` in `src/main/cpp/oreslang/runtime/EventSourcedActorV1.hpp` of
 //! atto-source.llvm, whose runtime runs these actors.
 //!
@@ -9,9 +10,12 @@
 //! is in the i64. A string is its length and its bytes. Strings point into the inputs
 //! or into constants, so the functions do not allocate.
 
+use crate::event_sourced_calls::is_callable;
 use crate::event_sourced_reader::event_sourced::{
     self, Actor, Arm, Case, Expr, Op, Scalar, Shape, Stmt, TypeId,
 };
+use crate::functional_pipelines::LinkedUnit;
+use crate::module_link::load_source;
 use crate::parallel_object::ObjectModule;
 use cranelift_codegen::ir::{
     AbiParam, Block, BlockArg, InstBuilder, MemFlagsData, Signature, Value as Ssa,
@@ -23,6 +27,8 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch};
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module, default_libcall_names};
 use cranelift_object::ObjectBuilder;
 use orescranelift::sha256;
+use std::collections::BTreeSet;
+use std::path::PathBuf;
 
 /// Names this compiler in the replay rules. Change it if the same source would ever
 /// compute a different state, so that owners replay and do not trust a stored state.
@@ -38,15 +44,75 @@ const OVERFLOW: i64 = 1;
 const UNKNOWN_CASE: i64 = 2;
 const REFUSED: i64 = 3;
 
+/// The object of one actor, for a host.
 pub fn compile(source: &str) -> Result<Vec<u8>, String> {
-    emit(&event_sourced::compile(source)?)
+    let mut module = object_module()?;
+    add(
+        &mut module,
+        &event_sourced::compile(source)?,
+        "",
+        Linkage::Export,
+    )?;
+    module.finish().map_err(text)?.emit().map_err(text)
+}
+
+/// The files that define the event-sourced actors of a program. Its units have only what
+/// callers see of them.
+pub fn sources(units: &[LinkedUnit]) -> Result<Vec<String>, String> {
+    fn find(units: &[LinkedUnit], files: &mut BTreeSet<PathBuf>) {
+        for unit in units {
+            if let (true, Some(file)) = (is_callable(&unit.source), &unit.source_identity) {
+                files.insert(file.clone());
+            }
+            find(&unit.imports, files);
+        }
+    }
+    let mut files = BTreeSet::new();
+    find(units, &mut files);
+    files.iter().map(|file| load_source(file)).collect()
+}
+
+/// Adds the actors of a program to its object, with the table that
+/// `NativeSourceRootV1.cpp` of atto-source.llvm reads.
+pub fn add_to_program(module: &mut dyn Module, sources: &[String]) -> Result<(), String> {
+    let mut names = BTreeSet::new();
+    let mut table = DataDescription::new();
+    table.define(vec![0; 8 * sources.len().max(1)].into_boxed_slice());
+    table.set_align(8);
+    for (number, source) in sources.iter().enumerate() {
+        let actor = event_sourced::compile(source)?;
+        let name = format!("{}.{}", actor.namespace, actor.stored_type());
+        if names.contains(&name) {
+            return Err(format!(
+                "E_EVENT_SOURCED_CALL: two files define the actor {name}, and both would use the same stored events"
+            ));
+        }
+        names.insert(name);
+        let prefix = format!("atto_actor{number}.");
+        let program = add(module, &actor, &prefix, Linkage::Local)?;
+        let program = module.declare_data_in_data(program, &mut table);
+        table.write_data_addr(8 * number as u32, program, 0);
+    }
+    let mut count = DataDescription::new();
+    count.define(Box::new((sources.len() as i64).to_ne_bytes()));
+    count.set_align(8);
+    for (name, data) in [
+        ("atto_event_sourced_programs_v1", table),
+        ("atto_event_sourced_program_count_v1", count),
+    ] {
+        let id = module
+            .declare_data(name, Linkage::Export, false, false)
+            .map_err(text)?;
+        module.define_data(id, &data).map_err(text)?;
+    }
+    Ok(())
 }
 
 fn text(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
-fn emit(actor: &Actor) -> Result<Vec<u8>, String> {
+fn object_module() -> Result<ObjectModule, String> {
     let mut flags = settings::builder();
     flags.set("is_pic", "true").map_err(text)?;
     flags.set("opt_level", "speed").map_err(text)?;
@@ -56,15 +122,29 @@ fn emit(actor: &Actor) -> Result<Vec<u8>, String> {
         .map_err(text)?;
     let builder =
         ObjectBuilder::new(isa, "atto_event_sourced_v1", default_libcall_names()).map_err(text)?;
-    let mut module = ObjectModule::new(builder);
+    let module = ObjectModule::new(builder);
     if module.target_config().pointer_type() != I64 {
         return Err("event-sourced actors need a 64-bit target".into());
     }
-    let memcmp = signature(&module, &[I64; 3]);
+    Ok(module)
+}
+
+/// Adds one actor. All its names start with `prefix`, and only the last one is not local
+/// to the object if `linkage` says so.
+fn add(
+    module: &mut dyn Module,
+    actor: &Actor,
+    prefix: &str,
+    linkage: Linkage,
+) -> Result<DataId, String> {
+    let memcmp = signature(module, &[I64; 3]);
     let memcmp = module
         .declare_function("memcmp", Linkage::Import, &memcmp)
         .map_err(text)?;
-    let mut constants = Constants(Vec::new());
+    let mut constants = Constants {
+        prefix: prefix.into(),
+        known: Vec::new(),
+    };
 
     // Each body reads the state and a second value. A list also returns its length.
     let mut methods = vec![
@@ -88,7 +168,7 @@ fn emit(actor: &Actor) -> Result<Vec<u8>, String> {
     let mut functions = Vec::new();
     for (name, parameters, body, result) in methods {
         functions.push(define(
-            &mut module,
+            module,
             memcmp,
             &mut constants,
             actor,
@@ -115,11 +195,11 @@ fn emit(actor: &Actor) -> Result<Vec<u8>, String> {
     program.set_align(8);
     // The effect type stays null if the actor publishes nothing.
     for (i, text) in texts.iter().enumerate() {
-        let data = constants.get(&mut module, text.as_bytes())?;
+        let data = constants.get(module, text.as_bytes())?;
         let data = module.declare_data_in_data(data, &mut program);
         program.write_data_addr(8 * (1 + i) as u32, data, 0);
     }
-    let rules = constants.get(&mut module, &rules)?;
+    let rules = constants.get(module, &rules)?;
     let rules = module.declare_data_in_data(rules, &mut program);
     program.write_data_addr(7 * 8, rules, 0);
     for (i, function) in functions.into_iter().enumerate() {
@@ -128,17 +208,17 @@ fn emit(actor: &Actor) -> Result<Vec<u8>, String> {
     }
     let id = module
         .declare_data(
-            "atto_event_sourced_program_v1",
-            Linkage::Export,
+            &format!("{prefix}atto_event_sourced_program_v1"),
+            linkage,
             false,
             false,
         )
         .map_err(text)?;
     module.define_data(id, &program).map_err(text)?;
-    module.finish().map_err(text)?.emit().map_err(text)
+    Ok(id)
 }
 
-fn signature(module: &ObjectModule, parameters: &[cranelift_codegen::ir::Type]) -> Signature {
+fn signature(module: &dyn Module, parameters: &[cranelift_codegen::ir::Type]) -> Signature {
     let mut signature = module.make_signature();
     signature
         .params
@@ -148,21 +228,28 @@ fn signature(module: &ObjectModule, parameters: &[cranelift_codegen::ir::Type]) 
 }
 
 /// Constant bytes, each followed by a zero byte.
-struct Constants(Vec<(Vec<u8>, DataId)>);
+struct Constants {
+    prefix: String,
+    known: Vec<(Vec<u8>, DataId)>,
+}
 
 impl Constants {
-    fn get(&mut self, module: &mut ObjectModule, bytes: &[u8]) -> Result<DataId, String> {
-        if let Some((_, id)) = self.0.iter().find(|(known, _)| known == bytes) {
+    fn get(&mut self, module: &mut dyn Module, bytes: &[u8]) -> Result<DataId, String> {
+        if let Some((_, id)) = self.known.iter().find(|(known, _)| known == bytes) {
             return Ok(*id);
         }
-        let name = format!("atto_event_sourced_constant_{}", self.0.len());
+        let name = format!(
+            "{}atto_event_sourced_constant_{}",
+            self.prefix,
+            self.known.len()
+        );
         let id = module
             .declare_data(&name, Linkage::Local, false, false)
             .map_err(text)?;
         let mut data = DataDescription::new();
         data.define([bytes, &[0]].concat().into_boxed_slice());
         module.define_data(id, &data).map_err(text)?;
-        self.0.push((bytes.to_vec(), id));
+        self.known.push((bytes.to_vec(), id));
         Ok(id)
     }
 }
@@ -172,7 +259,7 @@ impl Constants {
 type Method<'a> = (&'a str, usize, Option<(&'a Vec<Stmt>, TypeId)>, TypeId);
 
 fn define(
-    module: &mut ObjectModule,
+    module: &mut dyn Module,
     memcmp: FuncId,
     constants: &mut Constants,
     actor: &Actor,
@@ -181,7 +268,7 @@ fn define(
     let signature = signature(module, &vec![I64; parameters]);
     let id = module
         .declare_function(
-            &format!("atto_event_sourced_{name}"),
+            &format!("{}atto_event_sourced_{name}", constants.prefix),
             Linkage::Local,
             &signature,
         )
@@ -246,7 +333,7 @@ enum Value {
 }
 
 struct Lowering<'a, 'f> {
-    module: &'a mut ObjectModule,
+    module: &'a mut dyn Module,
     memcmp: FuncId,
     constants: &'a mut Constants,
     actor: &'a Actor,

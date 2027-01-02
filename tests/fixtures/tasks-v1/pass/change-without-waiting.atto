@@ -1,0 +1,22 @@
+// says: one, then it is empty
+// A method may be declared with susp and never wait. Then it may also change its object.
+define class Page as
+  pub let String body;
+  pub let int reads = 0;
+  fnc empty(): void { set self.body <- ""; }
+  pub susp fnc text(): String {
+    set self.reads <- self.reads + 1;
+    if self.body == "" do throw! new Error("it is empty"); fi
+    val text = self.body;
+    self.empty();
+    return text;
+  }
+end
+pub susp fnc main(): int {
+  val page = new Page("one");
+  val first = await page.text();
+  let String second = "";
+  try { set second <- await page.text(); } catch (Error e) { set second <- e.message; }
+  stdio.println(first + ", then " + second);
+  return 40 + page.reads;
+}

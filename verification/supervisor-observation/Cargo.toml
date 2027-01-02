@@ -5,9 +5,9 @@ edition = "2024"
 publish = false
 
 [dependencies]
-cranelift-codegen = "=0.137.0"
-cranelift-frontend = "=0.137.0"
-cranelift-jit = "=0.137.0"
-cranelift-module = "=0.137.0"
+cranelift-codegen = "=0.137.5"
+cranelift-frontend = "=0.137.5"
+cranelift-jit = "=0.137.5"
+cranelift-module = "=0.137.5"
 
 [workspace]

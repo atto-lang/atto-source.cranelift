@@ -1,0 +1,11 @@
+// exit 42
+susp fnc slow(int x): int { await process.sleep_async(1); return x; }
+susp fnc apply((susp fnc(int) => int) f): int { return await f(20); }
+pub susp fnc main(): int {
+  val k = 1;
+  val a = await apply(susp |int x| : int -> {
+    val t = task<int> { return await slow(x + 1); };
+    return await t;
+  });
+  return a * 2 + await apply(susp |x| -> x) - 20 * k;
+}

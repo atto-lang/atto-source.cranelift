@@ -1,0 +1,18 @@
+// expect: object copy requires
+// `copy!` would share the inner object with the actor's state.
+define class Inner as
+  pub let int n;
+  constructor(int n) { self.n = n; }
+end
+define class Outer as
+  pub let Inner inner;
+  constructor(int n) { self.inner = new Inner(n); }
+end
+define actor Keeper as
+  state { let Outer at = new Outer(1); }
+  receive(ActorMail<int> mail): void using state.read {
+    val Outer mine = self.handle_state(critical-read |s| -> copy! s.at);
+    stdio.println(to_string(mine.inner.n + mail.value));
+  }
+end
+pub fnc main(): int { val k = spawn Keeper(); k.send(1); return 0; }

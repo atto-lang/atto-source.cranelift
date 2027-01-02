@@ -2,6 +2,8 @@
 // Handles are logical metadata, NOT transferable authority or raw pointers.
 // This first version stores int values. Typed/owned payload storage requires
 // compiler-proven move/drop/borrow semantics before generalizing to Slab<T>.
+import module collection from core.collection;
+
 define module slab as
   // Each slab creates a fresh reference-identity token. Public construction of
   // another token does not reveal or reproduce the private instance token.
@@ -28,7 +30,7 @@ define module slab as
     }
   end
 
-  pub define class Slab as
+  pub define class Slab implements collection.Bounded, collection.Clearable as
     let Shared<OwnerToken> owner_token;
     let int domain;
     let int limit;
@@ -139,6 +141,8 @@ define module slab as
     }
 
     pub size(): int { return self.live_count; }
+    pub len(): int { return self.live_count; }
+    pub is_empty(): bool { return self.live_count == 0; }
     pub capacity(): int { return self.limit; }
     pub slots_created(): int { return self.values.size; }
     pub is_closed(): bool { return self.closed; }

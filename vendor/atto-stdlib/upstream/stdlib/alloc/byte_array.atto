@@ -1,6 +1,6 @@
 // A fixed number of bytes held in Array<int>, for compilers without the sealed
 // OwnedBytes storage that alloc/byte_region needs. Each byte takes a whole int.
-import module io from "atto.core/io";
+import module io from core.io;
 
 define pub module byte_array as
   define pub class ByteArray implements io.ByteBlock as

@@ -1,4 +1,4 @@
-// expect: uses channel creation, which general actors do not support yet
+// expect: uses a channel, or a task that takes more than plain values, which general actors do not support yet
 // What a task of an actor does, the actor does.
 define actor Worker as
   susp receive(ActorMail<int> mail): void {

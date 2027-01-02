@@ -199,8 +199,8 @@ fn a_rebind_scalar_is_a_local_copy() {
     );
     assert_eq!(
         run("define class rebind as pub val int x; end
-             fnc of(rebind r): int { return r.x; }
-             pub fnc main(): int { val r = new rebind(8); return of(r); }"),
+             fnc read(rebind r): int { return r.x; }
+             pub fnc main(): int { val r = new rebind(8); return read(r); }"),
         Some(8)
     );
 }

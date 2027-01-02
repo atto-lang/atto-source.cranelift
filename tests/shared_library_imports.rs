@@ -5,21 +5,23 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Files that this compiler cannot compile yet.
-const UNSUPPORTED: [&str; 2] = [
+const UNSUPPORTED: [&str; 1] = [
     // Units of measure exist only in the scalar compiler.
     "core/measure",
-    // Reads the environment through a runtime function that is missing here.
-    "std/env",
 ];
 
 fn check(source: &str) -> Output {
+    compile("check-nominal-source-v1", source)
+}
+
+fn compile(command: &str, source: &str) -> Output {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let name = format!("atto-shared-import-{}-{id}.atto", std::process::id());
     let path = std::env::temp_dir().join(name);
     std::fs::write(&path, source).expect("write program");
     let output = Command::new(env!("CARGO_BIN_EXE_orescranelift"))
-        .arg("check-nominal-source-v1")
+        .arg(command)
         .arg(&path)
         .output()
         .expect("run compiler");
@@ -29,6 +31,13 @@ fn check(source: &str) -> Output {
 
 fn accepts(source: &str) {
     let output = check(source);
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{errors}\n{source}");
+}
+
+/// Accepts the program and makes native code for it.
+fn emits(source: &str) {
+    let output = compile("emit-hosted-nominal-object-v1", source);
     let errors = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{errors}\n{source}");
 }
@@ -174,4 +183,87 @@ fn programs_that_read_and_write_files_compile() {
     let copy = include_str!("fixtures/files-v1/pass/copy.atto");
     assert!(copy.contains("from std.fs;"));
     accepts(copy);
+}
+
+#[test]
+fn programs_that_get_web_pages_compile() {
+    accepts(include_str!("fixtures/http-get-v1/page.atto"));
+}
+
+#[test]
+fn only_the_library_calls_the_web_client_of_the_host() {
+    refuses(
+        "pub susp fnc main(): int {\n  val parts = await host_http.get(\"https://example.com/\");\n  return 42;\n}\n",
+        "E_HOST_OPERATION: only atto.std/http can call host_http.get",
+    );
+    refuses(
+        "import namespace http from std.http;\npub susp fnc main(): int {\n  val text = http.redirect_target(\"a\", \"b\");\n  return 42;\n}\n",
+        "private",
+    );
+}
+
+/// The proxy client of HTTP actors is in the same module and keeps its own rules.
+#[test]
+fn the_proxy_client_keeps_its_rules() {
+    accepts(
+        "import namespace http from std.http;\npub susp fnc main(): int {\n  val pool = http.configure_pool(\"http://127.0.0.1:1\", 1, 1, 1, 1, 1);\n  return 42;\n}\n",
+    );
+    accepts(include_str!("fixtures/http-get-v1/proxy.atto"));
+    refuses(
+        "import namespace http from std.http;\npub susp fnc main(): int {\n  val answer = http.request();\n  return 42;\n}\n",
+        "HTTP client request requires an admitted suspendable HTTP actor",
+    );
+}
+
+#[test]
+fn write_lines_compiles_beside_tasks_and_library_streams() {
+    let program = |other: &str| {
+        format!(
+            "import module stream from std.stream;\n{other}\n\
+             pub susp fnc main(): int {{\n  \
+             await stream.write_lines(stdio.in.stream(), stdio.out);\n  return 0;\n}}\n"
+        )
+    };
+    emits(&program(""));
+    emits(&program(
+        "susp fnc other(): int { val t = task<int> { return 1; }; return await t; }",
+    ));
+    // The functions of the library file and the operation of the compiler in one program.
+    emits(&program(
+        "pub fnc first(): int { val s = stream.yielded<int>(3); return 1; }",
+    ));
+}
+
+/// Until the native runtime has a web client, a program that needs one is refused, and does not
+/// fail later at run time.
+#[test]
+fn native_programs_cannot_get_web_pages_yet() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let output = Command::new(env!("CARGO_BIN_EXE_orescranelift"))
+        .arg("emit-hosted-nominal-object-v1")
+        .arg(root.join("tests/fixtures/http-get-v1/page.atto"))
+        .output()
+        .expect("run compiler");
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success(),
+        "a native program got a web client"
+    );
+    assert!(
+        errors.contains("E_CAPABILITY_UNAVAILABLE: http.get"),
+        "{errors}"
+    );
+    assert!(output.stdout.is_empty());
+}
+
+/// The servers of HTTP actors have a response type of the same name, which needs no import.
+#[test]
+fn programs_name_the_response_of_the_library_through_the_module() {
+    accepts(
+        "import namespace http from std.http;\nsusp fnc page(): http.HttpResponse { return await http.get(\"https://example.com/\"); }\npub susp fnc main(): int {\n  val response = await page();\n  return response.status;\n}\n",
+    );
+    refuses(
+        "import class HttpResponse from std.http;\npub fnc main(): int { return 42; }\n",
+        "E_DUPLICATE_NAME",
+    );
 }

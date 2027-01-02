@@ -13,3 +13,5 @@ mod diag;
 pub mod event_sourced;
 #[rustfmt::skip]
 mod lexer;
+#[rustfmt::skip]
+mod primitive_spelling;

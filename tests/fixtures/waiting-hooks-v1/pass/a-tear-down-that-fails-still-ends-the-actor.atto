@@ -1,0 +1,20 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// exit: 2
+// order: down | failed
+// A tear_down that fails still ends the actor, and whoever waits for that end is told.
+define actor Worker as
+  receive(ActorMail<int> mail): void { }
+  susp tear_down(): void {
+    await process.sleep_async(5);
+    stdio.println("down");
+    if 1 == 1 do throw! new Error("in tear_down"); fi
+  }
+end
+pub susp fnc main(): int {
+  val w = await spawn Worker();
+  stop! w;
+  val r = trap! await w.get_done();
+  if r.is_ok() { stdio.println("fine"); } else { stdio.println("failed"); }
+  return 7;
+}

@@ -1,0 +1,32 @@
+// Shared AttoLang core source: stdlib/core/policy/region_policy.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+// Whether two accesses to parts of a table can run at the same time. The caller
+// must know that both table identities are real; `same_root` is not a permission.
+define module region_policy as
+  // Modes: 1 = read, 2 = write, 3 = discard, 4 = reduce, 5 = atomic.
+  // Rows are a half-open range.
+  pub fnc valid_access(int rows, int fields, int field,
+                       int row_begin, int row_end, int mode): bool {
+    return rows >= 0 && fields > 0 && field >= 0 && field < fields &&
+           row_begin >= 0 && row_begin <= row_end && row_end <= rows &&
+           mode >= 1 && mode <= 5;
+  }
+
+  pub fnc independent_metadata(
+      int rows, int fields, bool same_root,
+      int left_field, int left_begin, int left_end, int left_mode,
+      int right_field, int right_begin, int right_end, int right_mode): bool {
+    // An invalid access is never independent, even in another table.
+    if !valid_access(rows, fields, left_field, left_begin, left_end, left_mode) ||
+       !valid_access(rows, fields, right_field, right_begin, right_end, right_mode); do
+      return false;
+    fi
+    if !same_root || left_field != right_field ||
+       left_begin == left_end || right_begin == right_end ||
+       left_end <= right_begin || right_end <= left_begin; do
+      return true;
+    fi
+    // Two reductions of the same rows still conflict.
+    return left_mode == 1 && right_mode == 1;
+  }
+end

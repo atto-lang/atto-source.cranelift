@@ -19,8 +19,8 @@ define actor Worker as
     do match mail.value over
       on Sum { upto } -> {
         let handle = thread.create(sum, upto) with { name = "sum"; }.run();
-        val done = await handle.join();
-        if done.text == "sum" do self.handle_state(critical-write |s| -> { set s.sums <- s.sums + 1; }); fi
+        val joined = await handle.join();
+        if joined.text == "sum" do self.handle_state(critical-write |s| -> { set s.sums <- s.sums + 1; }); fi
         val notes = self.handle_state(critical-read |s| -> s.notes);
         if notes == 2 do stdio.println("the notes came first"); fi
       }

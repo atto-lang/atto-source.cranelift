@@ -1,0 +1,10 @@
+// E_MOVED
+define class Box as
+  pub val int size;
+  constructor(int size) { self.size = size; }
+end
+pub fnc main(): int {
+  val Option<Box> held = Some(new Box(3));
+  val int three = held.map(|Box box| -> box.size).unwrap();
+  return three + held.map(|Box box| -> box.size).unwrap();
+}

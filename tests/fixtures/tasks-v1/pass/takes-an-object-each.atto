@@ -1,0 +1,11 @@
+// many tasks, one after the other, each with an object
+define class Box as pub let int n; pub constructor(int n) { self.n = n; } end
+pub susp fnc main(): int {
+  let int sum = 0;
+  for (let int i = 0; i < 6000; set i <- i + 1) {
+    val b = new Box(1);
+    val Future<int> t = task { return b.n; };
+    set sum <- sum + await t;
+  }
+  return if sum == 6000 then 42 else 1 fi;
+}

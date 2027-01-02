@@ -9,7 +9,7 @@ pub susp fnc main(): int {
   try { await process.sleep_async(1); }
   finally {
     stdio.println("closes");
-    await process.sleep_async(600);
+    await process.sleep_async(2500);
     await process.sleep_async(1);
     stdio.println("closed");
   }

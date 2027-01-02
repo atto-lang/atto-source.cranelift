@@ -1,0 +1,45 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// order: first ends | second ends | after the block | other is cleaned up | the block failed: boom
+// never: late
+// A task that a call returns inside a `task scope` belongs to that block: the
+// block waits for it, and ends with its failure.
+susp fnc says(String name, int ms): int {
+  await process.sleep_async(ms);
+  stdio.println(name + " ends");
+  return 1;
+}
+fnc start(String name, int ms): Future<int> {
+  return task { return await says(name, ms); };
+}
+susp fnc later(String name, int ms): Future<int> {
+  return task { return await says(name, ms); };
+}
+susp fnc failing(): Future<int> {
+  val f = task<int> { throw! new Error("boom"); };
+  await process.sleep_async(20);
+  return f;
+}
+susp fnc endless(): int {
+  try { await process.sleep_async(600000); stdio.println("late"); }
+  finally { stdio.println("other is cleaned up"); }
+  return 1;
+}
+pub susp fnc main(): int {
+  task scope {
+    val a = start("first", 5);
+    val b = await later("second", 50);
+  }
+  stdio.println("after the block");
+  try {
+    task scope {
+      val other = task<int> { return await endless(); };
+      await process.sleep_async(5);
+      // It has failed already when the call gives it to the block.
+      val f = await failing();
+      await process.sleep_async(600000);
+      stdio.println("late");
+    }
+  } catch (Error e) { stdio.println("the block failed: " + e.message); }
+  return 42;
+}

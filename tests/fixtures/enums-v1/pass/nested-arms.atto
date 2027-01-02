@@ -1,0 +1,29 @@
+// Variants inside variants in the arms of a match: `on Ok(Some(v)) ->`, for values that are copied, lent and taken.
+define class Box as
+  pub let int n;
+  constructor(int n) { self.n = n; }
+end
+define enum Color { red, green, blue }
+fnc keep(rebind Box b): int { return b.n; }
+fnc value(Result<Option<int>, string> r): int {
+  return match r over on Ok(Some(v)) when v > 10 -> 100, on Ok(Some(v)) -> v, on Ok(None) -> 1, on Err(e) -> 2 end;
+}
+fnc color(Option<Color> o): int {
+  return match o over on Some(Color.red) -> 1, on Some(Color.green) -> 2, on Some(c) -> 3, on None -> 4 end;
+}
+fnc read(Option<Result<Box, string>> o): int {
+  do match o over on Some(Ok(b)) -> { return b.n; } on Some(Err(e)) -> { return 1; } on None -> { return 2; } end
+}
+fnc taken(rebind Option<Result<Box, string>> o): int {
+  do match take! o over on Some(Ok(b)) -> { return keep(take! b); } on Some(Err(e)) -> { return 1; } on None -> { return 2; } end
+}
+pub susp fnc main(): int {
+  val Result<Option<int>, string> big = Ok(Some(11));
+  val Result<Option<int>, string> small = Ok(Some(3));
+  val Result<Option<int>, string> none = Ok(None);
+  val Result<Option<int>, string> err = Err("x");
+  if value(big) != 100 || value(small) != 3 || value(none) != 1 || value(err) != 2 do return 1; fi
+  if color(Some(Color.red)) != 1 || color(Some(Color.green)) != 2 || color(Some(Color.blue)) != 3 || color(None) != 4 do return 2; fi
+  val Option<Result<Box, string>> o = Some(Ok(new Box(14)));
+  return read(o) + read(o) + taken(take! o);
+}
