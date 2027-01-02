@@ -134,10 +134,10 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Compare what ended actors release with the recorded results
+      - name: Exercise scheduler policies, retirement and upgrade trials
         env:
           # A commit of atto-source.llvm, which holds the runtime, the test and the results.
-          RUNTIME_COMMIT: 04ec7d85514f9d7cffc09c35f24886f1a54be0ff
+          RUNTIME_COMMIT: a26a1d649d3271da9a358a603ecf1e17916bf5da
         run: |
           set -euo pipefail
           git init -q "$RUNNER_TEMP/native"
@@ -147,6 +147,8 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq libsqlite3-dev
           cargo build --locked --bin orescranelift
+          node "$RUNNER_TEMP/native/tests/compiled_scheduler_v1.mjs" --compiler target/debug/orescranelift \
+            --emit emit-hosted-nominal-object-v1 --sanitize ${{ matrix.sanitize }}
           node "$RUNNER_TEMP/native/tests/actor_retirement_v1.mjs" --compiler target/debug/orescranelift \
             --emit emit-hosted-nominal-object-v1 --sanitize ${{ matrix.sanitize }}
           # Actors that go back to their code and state from before an upgrade.
