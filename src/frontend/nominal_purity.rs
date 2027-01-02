@@ -600,6 +600,21 @@ pub(super) fn called(function: &Function) -> BTreeSet<usize> {
     summary.statements(&function.body);
     summary.calls
 }
+/// Whether code outside `inner` calls a function in it. All other code counts, also what
+/// nothing calls.
+pub(super) fn reaches(
+    functions: &[Function],
+    tasks: &[TaskSignature],
+    inner: &BTreeSet<usize>,
+) -> bool {
+    let tasks = tasks.iter().map(|task| &task.function);
+    let others = functions.iter().enumerate();
+    others
+        .filter(|(index, _)| !inner.contains(index))
+        .map(|(_, function)| function)
+        .chain(tasks)
+        .any(|function| !called(function).is_disjoint(inner))
+}
 /// Functions reached through an interface, whose signature is shared.
 pub(super) fn dispatched(function: &Function) -> BTreeSet<usize> {
     let mut summary = Effects::default();
