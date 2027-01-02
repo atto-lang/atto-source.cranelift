@@ -1,0 +1,10 @@
+// expect: E_TASK_RESULT_CONSUMED
+define class Number as pub val int n; end
+fnc start(): TaskFuture<int> {
+  val data = new Number(42);
+  val t = task { return data.n; };
+  val receipt = t.get_ready();
+  val controls = take! t;
+  return controls;
+}
+pub susp fnc main(): int { return await start(); }

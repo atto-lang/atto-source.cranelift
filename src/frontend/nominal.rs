@@ -548,29 +548,59 @@ const IN_TASK_SCOPE: &str = "E_TASK_OWNER: a `task scope` waits for its tasks be
 fn task_as_future(found: Ty, expected: Ty) -> bool {
     matches!((found, expected), (Ty::TaskFuture(at), Ty::Future(wanted)) if at == wanted)
 }
-/// Whether a task that starts here is given to a `Future` of its result.
-fn fresh_task_as_future(value: &TypedValue, expected: Ty) -> bool {
-    task_as_future(value.ty, expected)
-        && matches!(
-            value.value,
-            Value::TaskSpawn(..) | Value::TaskSpawnV2(..) | Value::TaskSpawnV3(..)
-        )
+/// A move transfers the remaining rights. Only spawning a child creates both
+/// rights anew. At a join only rights present on every path remain available.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct TaskRights {
+    result_consumed: bool,
+    projected: bool,
+    /// The task was actually joined on every path. Splitting a receipt alone
+    /// never makes this true.
+    joined: bool,
+    /// The first local that owned this task. A split receipt keeps the same
+    /// origin even if either half moves again before the join.
+    origin: Option<usize>,
 }
-/// Whether a block returns a value. Tasks and lambdas inside it return their own.
-fn returns_value(body: &[Stmt]) -> bool {
-    body.iter().any(|statement| match statement {
-        Stmt::Return(value) => value.is_some(),
-        Stmt::If(_, yes, no) | Stmt::Try(yes, _, no) => returns_value(yes) || returns_value(no),
-        Stmt::For(_, _, _, body)
-        | Stmt::ForEach(_, _, _, body)
-        | Stmt::Loop(body)
-        | Stmt::Protect(body, _)
-        | Stmt::TaskScope(body) => returns_value(body),
-        Stmt::ActorMatch(_, arms) => arms.iter().any(|arm| returns_value(&arm.2)),
-        Stmt::TryWriteMatch(_, arms) => arms.iter().any(|arm| returns_value(&arm.2)),
-        Stmt::EnumMatch(_, arms) => arms.iter().any(|arm| returns_value(&arm.1)),
-        _ => false,
-    })
+impl TaskRights {
+    fn merge(&mut self, other: Self) {
+        self.result_consumed |= other.result_consumed;
+        self.projected |= other.projected;
+        self.joined &= other.joined;
+        if self.origin != other.origin {
+            self.origin = None;
+        }
+    }
+}
+fn task_origin(scope: &Scope, value: &Value) -> Option<usize> {
+    let Value::Local(index) = value else {
+        return None;
+    };
+    scope.values().find(|b| b.index == *index)?.task.origin
+}
+fn task_rights(scope: &Scope, value: &Value) -> Result<TaskRights, String> {
+    match value {
+        // Only called for a statically checked TaskFuture. Returns must
+        // carry both rights. The callee cannot return spent or projected
+        // controls as a TaskFuture, even through another named local.
+        Value::Call(..)
+        | Value::CallOrdered(..)
+        | Value::Await(Ty::TaskFuture(_), _)
+        | Value::TaskSpawn(..)
+        | Value::TaskSpawnV2(..)
+        | Value::TaskSpawnV3(..) => Ok(TaskRights::default()),
+        Value::Local(index) => scope
+            .values()
+            .find(|binding| binding.index == *index)
+            .map(|binding| binding.task)
+            .ok_or_else(|| error("E_TASK_OWNER: task owner is out of scope")),
+        Value::Choose(_, yes, no) => {
+            let mut rights = task_rights(scope, yes)?;
+            rights.merge(task_rights(scope, no)?);
+            Ok(rights)
+        }
+        Value::Block(_, result) => task_rights(scope, result),
+        _ => Err(error("E_TASK_OWNER: unable to establish task rights")),
+    }
 }
 /// Whether a statement can leave the block by failing, which is not a guard exit.
 fn fails(statement: &Stmt) -> bool {
@@ -6490,7 +6520,7 @@ struct Binding {
     index: usize,
     moved: bool,
     moved_fields: HashSet<usize>,
-    task_result_consumed: bool,
+    task: TaskRights,
     flavor: BindingFlavor,
     loan_root: Option<usize>,
     /// Every lender, when paths that left different values here have joined.
@@ -6506,8 +6536,6 @@ struct Binding {
     widened: bool,
     /// It borrowed a local that has gone out of scope.
     lender_gone: bool,
-    /// A task that was declared as a `Future`, so it has no task controls.
-    task_as_future: bool,
     returned_read_loan: bool,
 }
 type Scope = HashMap<String, Binding>;
@@ -6549,7 +6577,10 @@ struct Checker<'a> {
     pipe_plans: Vec<Option<stream::PipePlan>>,
     task_base: usize,
     capture_limit: Option<usize>,
-    external_reads: HashSet<usize>,
+    // None only until an unconstrained task has its first checked return.
+    return_type: Option<Ty>,
+    // First use determines the order in which captures are evaluated.
+    external_reads: Vec<usize>,
     /// Variables of the function value being checked that live in its record.
     kept_variables: HashSet<usize>,
     /// The lambda that is checked next is only lent to a call.
@@ -6683,7 +6714,8 @@ impl<'d> Checker<'d> {
             pipe_plans: vec![],
             task_base: 0,
             capture_limit: None,
-            external_reads: HashSet::new(),
+            return_type: Some(signature.result),
+            external_reads: Vec::new(),
             kept_variables: HashSet::new(),
             lends_lambda: false,
             uses_pop: false,
@@ -7143,7 +7175,7 @@ impl<'d> Checker<'d> {
                 index,
                 moved: false,
                 moved_fields: HashSet::new(),
-                task_result_consumed: false,
+                task: TaskRights::default(),
                 flavor,
                 loan_root,
                 lenders: BTreeSet::new(),
@@ -7152,7 +7184,6 @@ impl<'d> Checker<'d> {
                 loan_ended: false,
                 widened: false,
                 lender_gone: false,
-                task_as_future: false,
                 returned_read_loan: false,
             },
         );
@@ -7561,6 +7592,13 @@ impl<'d> Checker<'d> {
         matches!(callee, Expr::Member(owner, _)
             if matches!(self.enum_of(scope, owner), Ok(Some(_))))
     }
+    fn note_capture(&mut self, index: usize) {
+        if self.capture_limit.is_some_and(|limit| index < limit)
+            && !self.external_reads.contains(&index)
+        {
+            self.external_reads.push(index);
+        }
+    }
     fn consume(&mut self, scope: &mut Scope, name: &str) -> Result<TypedValue, String> {
         // Recorded first, so that the graph shows a second move as well.
         if let (Some(audit), Some(binding)) = (&mut self.audit, scope.get(name))
@@ -7574,8 +7612,10 @@ impl<'d> Checker<'d> {
         let binding = Self::local(scope, name)?.clone();
         // The controls that are left may move to another name here. Everyone else
         // would expect the result too.
-        if binding.task_result_consumed && !self.moves_controls {
-            return Err(error("task result already consumed"));
+        if binding.task.result_consumed && !self.moves_controls {
+            return Err(error(
+                "E_TASK_RESULT_CONSUMED: task result already consumed",
+            ));
         }
         // `take!` ends the use of a value too, such as a string or an int.
         if binding.access == Access::Copy
@@ -7591,12 +7631,7 @@ impl<'d> Checker<'d> {
                         | Ty::ActorRef(_)
                 ))
         {
-            if self
-                .capture_limit
-                .is_some_and(|limit| binding.index < limit)
-            {
-                self.external_reads.insert(binding.index);
-            }
+            self.note_capture(binding.index);
             scope.get_mut(name).expect("checked binding").moved = true;
             self.record_exceptional_ownership(scope);
             return Ok(TypedValue::plain(binding.ty, Value::Local(binding.index)));
@@ -7616,15 +7651,18 @@ impl<'d> Checker<'d> {
                 "E_BORROW: take requires an owner without any active loans",
             ));
         }
-        if self
-            .capture_limit
-            .is_some_and(|limit| binding.index < limit)
-        {
-            self.external_reads.insert(binding.index);
-        }
+        self.note_capture(binding.index);
         scope.get_mut(name).expect("checked binding").moved = true;
         self.record_exceptional_ownership(scope);
         let value = Value::Local(binding.index);
+        // A projection can be forwarded only as its result receipt. Local
+        // moves keep the original handle and its checked rights together.
+        if !self.moves_controls
+            && binding.task.projected
+            && let Ty::TaskFuture(payload) = binding.ty
+        {
+            return Ok(TypedValue::owned(Ty::Future(payload), value));
+        }
         if binding.flavor.rebinds()
             && let Some(schema) = self.declarations.byte_option_schema(binding.ty)
         {
@@ -7837,7 +7875,7 @@ impl<'d> Checker<'d> {
             (expr, expected)
         {
             let result = self.declarations.future_types.borrow()[at];
-            return self.generic_task(scope, result, body);
+            return self.generic_task(scope, Some(result), body);
         }
         if matches!(expr, Expr::Name(name) if name == "None") {
             let Some(ty @ Ty::Option(_)) = expected else {
@@ -7932,7 +7970,13 @@ impl<'d> Checker<'d> {
         {
             return self.choose_expected(scope, condition, yes, no, expected);
         }
-        let value = self.expression(scope, expr)?;
+        // A suspending helper evaluates to its result in a typed value
+        // position. It is not an independently scheduled task. Only consume a
+        // direct call continuation here, never a user Future or TaskFuture.
+        let immediate = self.can_suspend()
+            && matches!(expr, Expr::Call(..))
+            && expected.is_some_and(|ty| !matches!(ty, Ty::Future(_) | Ty::TaskFuture(_)));
+        let value = self.result_value(scope, expr, immediate)?;
         if let Some(expected) = expected {
             // A row stands for its object as long as it is only borrowed.
             if let (Ty::Row(row), Ty::Class(class)) = (value.ty, expected)
@@ -7944,6 +7988,20 @@ impl<'d> Checker<'d> {
         } else {
             Ok(value)
         }
+    }
+    fn result_value(
+        &mut self,
+        scope: &mut Scope,
+        expr: &Expr,
+        immediate: bool,
+    ) -> Result<TypedValue, String> {
+        let value = self.expression_context(scope, expr, immediate)?;
+        if immediate && matches!(value.ty, Ty::CallFuture(_)) {
+            self.require_suspendable_cleanup()?;
+            self.expire_local_loans(scope)?;
+            return self.generic_await(value);
+        }
+        Ok(value)
     }
     /// The arm's bindings end with the arm, so its value may not borrow from them.
     fn value_arm_block(
@@ -8529,16 +8587,9 @@ impl<'d> Checker<'d> {
             }
             Expr::Task(Some(ty), body) => {
                 let result = self.declarations.resolve_type(self.signature.unit, ty)?;
-                return self.generic_task(scope, result, body);
+                return self.generic_task(scope, Some(result), body);
             }
-            Expr::Task(None, body) => {
-                if returns_value(body) {
-                    return Err(error(
-                        "E_TASK_RETURN_TYPE: write the result type of this task, as in task<int> { … }, or give it to a Future<T>",
-                    ));
-                }
-                return self.generic_task(scope, Ty::Void, body);
-            }
+            Expr::Task(None, body) => return self.generic_task(scope, None, body),
             Expr::ChannelNew(ty, capacity) => return self.cli_channel_new(scope, ty, capacity),
             Expr::TryChannelWrite(channel, value) => {
                 return self.cli_try_channel_write(scope, channel, value);
@@ -8580,7 +8631,7 @@ impl<'d> Checker<'d> {
                             "E_INVERTED_ESCAPE: a task cannot capture a stored row",
                         ));
                     }
-                    self.external_reads.insert(local.index);
+                    self.note_capture(local.index);
                 }
                 let place = match local.ty {
                     Ty::Row(_) => Self::bound_row(local.index),
@@ -8691,6 +8742,7 @@ impl<'d> Checker<'d> {
                 let receiver = if let Some(binding) = &direct
                     && !binding.moved_fields.is_empty()
                 {
+                    self.note_capture(binding.index);
                     let root = binding.loan_root.unwrap_or(binding.index);
                     if self.temporary_exclusive.contains(&root)
                         || scope.values().any(|other| {
@@ -9052,6 +9104,7 @@ impl<'d> Checker<'d> {
                             ));
                         }
                         let ty = field.ty;
+                        self.note_capture(binding.index);
                         let owner = Value::Local(binding.index);
                         scope.get_mut(name).unwrap().moved_fields.insert(index);
                         self.record_exceptional_ownership(scope);
@@ -10358,7 +10411,7 @@ impl<'d> Checker<'d> {
                 binding
                     .moved_fields
                     .extend(other.moved_fields.iter().copied());
-                binding.task_result_consumed |= other.task_result_consumed;
+                binding.task.merge(other.task);
                 binding.join_loans(other);
                 binding.end_lost_loans(&locals);
             }
@@ -10458,8 +10511,7 @@ impl<'d> Checker<'d> {
             if next.moved && !original.moved
                 || next.moved_fields != original.moved_fields
                 || original.ty.owner()
-                    && (next.moved != original.moved
-                        || next.task_result_consumed != original.task_result_consumed)
+                    && (next.moved != original.moved || next.task != original.task)
             {
                 if let Some(audit) = &mut self.audit {
                     audit.needed_later(next);
@@ -10984,15 +11036,41 @@ impl<'d> Checker<'d> {
                         .as_ref()
                         .map(|ty| self.declarations.resolve_type(self.signature.unit, ty))
                         .transpose()?;
+                    // A typed spawn or explicit move has its own type. Check its
+                    // projection here, before coercion could erase task provenance.
+                    let project = matches!(annotation, Some(Ty::Future(_)))
+                        && (matches!(expression, Expr::Task(Some(_), _))
+                            || matches!(expression, Expr::Prefix(op, _) if op == "take!"));
+                    let expected = if project { None } else { annotation };
                     self.moves_controls = !matches!(annotation, Some(Ty::Future(_)))
                         && matches!(expression, Expr::Prefix(op, task)
                             if op == "take!" && matches!(task.as_ref(), Expr::Name(_)));
-                    let value = self.expression_expected(scope, expression, annotation);
+                    let value = self.expression_expected(scope, expression, expected);
                     self.moves_controls = false;
                     let value = value?;
-                    // The name keeps the task, and with it every rule about where
-                    // a task may go. It only loses the controls.
-                    let as_future = annotation.is_some_and(|ty| fresh_task_as_future(&value, ty));
+                    let as_future = annotation.is_some_and(|ty| task_as_future(value.ty, ty))
+                        && value.access == Access::Own;
+                    let mut rights = match value.ty {
+                        Ty::TaskFuture(_) => task_rights(scope, &value.value)?,
+                        Ty::TaskReady(_) | Ty::Future(_) => TaskRights {
+                            origin: task_origin(scope, &value.value),
+                            ..TaskRights::default()
+                        },
+                        _ => TaskRights::default(),
+                    };
+                    if as_future {
+                        if rights.result_consumed {
+                            return Err(error(
+                                "E_TASK_OWNER: E_TASK_RESULT_CONSUMED: task result already consumed",
+                            ));
+                        }
+                        rights.projected = true;
+                    }
+                    if rights.projected && matches!(annotation, Some(Ty::TaskFuture(_))) {
+                        return Err(error(
+                            "E_TASK_CONTROL_TARGET: a projected Future cannot regain task controls",
+                        ));
+                    }
                     let ty = match (value.ty, annotation) {
                         (Ty::Row(row), Some(Ty::Class(class))) if row == class => value.ty,
                         _ if as_future => value.ty,
@@ -11068,8 +11146,12 @@ impl<'d> Checker<'d> {
                         expression = Value::Cli(CliOp::ByteOptionNew(schema), vec![expression]);
                     }
                     let index = self.bind(scope, name.clone(), ty, access, *flavor, root)?;
-                    scope.get_mut(name).expect("checked binding").named_loan = root.is_some();
-                    scope.get_mut(name).expect("checked binding").task_as_future = as_future;
+                    let binding = scope.get_mut(name).expect("checked binding");
+                    binding.named_loan = root.is_some();
+                    if matches!(ty, Ty::TaskFuture(_)) && rights.origin.is_none() {
+                        rights.origin = Some(index);
+                    }
+                    binding.task = rights;
                     if returned_read_loan {
                         scope
                             .get_mut(name)
@@ -11292,8 +11374,8 @@ impl<'d> Checker<'d> {
                         LoopScratch::Tail
                     } else if self.channel_reads != channel_reads_before
                         && matches!(
-                            self.signature.result,
-                            Ty::Void | Ty::Int | Ty::Double | Ty::Bool
+                            self.return_type,
+                            Some(Ty::Void | Ty::Int | Ty::Double | Ty::Bool)
                         )
                         && self.can_scope_channel_loop(
                             &before,
@@ -11439,8 +11521,8 @@ impl<'d> Checker<'d> {
                     returned = statement_index + 1 == statement_count && !loop_can_exit(&body);
                     let scoped = self.channel_reads != channel_reads_before
                         && matches!(
-                            self.signature.result,
-                            Ty::Void | Ty::Int | Ty::Double | Ty::Bool
+                            self.return_type,
+                            Some(Ty::Void | Ty::Int | Ty::Double | Ty::Bool)
                         )
                         && self.can_scope_channel_loop(
                             scope,
@@ -11604,23 +11686,23 @@ impl<'d> Checker<'d> {
                             Some(self.named_lifetime_return(scope, value, contract)?)
                         }
                         Some(value) => {
-                            let value = self.expression_expected(
-                                scope,
-                                &self.returned(scope, value),
-                                Some(self.signature.result),
-                            )?;
+                            let expr = self.returned(scope, value);
+                            let value =
+                                if self.return_type.is_none() && matches!(expr, Expr::Call(..)) {
+                                    self.result_value(scope, &expr, true)?
+                                } else {
+                                    self.expression_expected(scope, &expr, self.return_type)?
+                                };
+                            let expected = *self.return_type.get_or_insert(value.ty);
                             if self.task_blocks > 0
                                 && matches!(value.ty, Ty::Future(_) | Ty::TaskFuture(_))
                                 && held::target(&value.value).is_none()
                             {
                                 return Err(error(IN_TASK_SCOPE));
                             }
-                            Some(
-                                self.share_copy_sum(value)
-                                    .expect(self.signature.result, true)?,
-                            )
+                            Some(self.share_copy_sum(value).expect(expected, true)?)
                         }
-                        None if self.signature.result == Ty::Void => None,
+                        None if *self.return_type.get_or_insert(Ty::Void) == Ty::Void => None,
                         None => return Err(error("missing return value")),
                     };
                     let expression = expression
@@ -11630,11 +11712,12 @@ impl<'d> Checker<'d> {
                     self.drop_slots(scope, 0, &mut leave);
                     let expression = match expression {
                         Some(value) if !leave.is_empty() => {
+                            let ty = self.return_type.expect("checked return");
                             let local = self.bind(
                                 &mut Scope::new(),
                                 format!("$leave{}", self.locals),
-                                self.signature.result,
-                                if self.signature.result.owner() {
+                                ty,
+                                if ty.owner() {
                                     Access::Own
                                 } else {
                                     Access::Copy

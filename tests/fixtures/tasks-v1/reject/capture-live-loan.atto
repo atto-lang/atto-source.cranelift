@@ -1,0 +1,8 @@
+// expect: E_BORROW
+define class Item as pub val int x; end
+pub susp fnc main(): int {
+  val item = new Item(42);
+  val view = borrow! item;
+  val t = task<int> { return item.x; };
+  return view.x;
+}

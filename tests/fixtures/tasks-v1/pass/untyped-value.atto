@@ -1,0 +1,6 @@
+// flags: --carriers 1
+// flags: --carriers 4
+pub susp fnc main(): int {
+  val a = task { return 42; };
+  return await a;
+}

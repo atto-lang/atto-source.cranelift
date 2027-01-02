@@ -1,0 +1,8 @@
+// expect: E_TASK_RESULT_CONSUMED
+fnc start(): TaskFuture<int> { return task { return 42; }; }
+pub susp fnc main(): int {
+  val owner = start();
+  val receipt = owner.get_ready();
+  val controls = take! owner;
+  return await controls;
+}

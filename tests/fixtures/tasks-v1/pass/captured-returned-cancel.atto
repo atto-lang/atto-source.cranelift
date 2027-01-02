@@ -1,0 +1,31 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// order: cleanup | cancelled
+// never: late
+// Wait until the child is inside try, then cancel it via the returned controls.
+define class Work as
+  pub val String message;
+  pub val int value;
+end
+fnc begin(Channel<int> ready): TaskFuture<int> {
+  val work = new Work("clean" + "up", 42);
+  return task {
+    try {
+      writech ready, work.value;
+      await process.sleep_async(600000);
+      stdio.println("late");
+    } finally { stdio.println(work.message); }
+    return 1;
+  };
+}
+pub susp fnc main(): int {
+  val ready = Channel<int>.bounded(1);
+  val t = begin(ready);
+  val result = t.get_ready();
+  val controls = take! t;
+  val n = readch ready;
+  controls.cancel_task();
+  val stopped = trap! await result;
+  if stopped.is_err() do stdio.println("cancelled"); fi
+  return n;
+}

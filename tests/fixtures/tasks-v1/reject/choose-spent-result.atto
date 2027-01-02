@@ -1,0 +1,8 @@
+// expect: E_TASK_RESULT_CONSUMED
+pub susp fnc main(): int {
+  let a = task<int> { return 42; };
+  let b = task<int> { return 43; };
+  val first = await a;
+  val target = first > 42 ? (take! b) : (take! a);
+  return await target;
+}

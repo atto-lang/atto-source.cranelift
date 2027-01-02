@@ -1,0 +1,11 @@
+// expect: E_TASK_CAPTURE: task capture limit
+define class Four as pub val int a; pub val int b; pub val int c; pub val int d; end
+pub susp fnc main(): int {
+  val p = new Four(1, 2, 3, 4);
+  val q = new Four(1, 2, 3, 4);
+  val r = new Four(1, 2, 3, 4);
+  val s = new Four(1, 2, 3, 4);
+  val n = 1;
+  val t = task { return p.a + q.b + r.c + s.d + n; };
+  return await t;
+}

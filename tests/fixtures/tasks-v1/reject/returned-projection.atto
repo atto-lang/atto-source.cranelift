@@ -1,0 +1,7 @@
+// expect: type mismatch
+fnc start(): TaskFuture<int> {
+  val Future<int> result = task { return 42; };
+  val receipt = take! result;
+  return receipt;
+}
+pub susp fnc main(): int { return await start(); }

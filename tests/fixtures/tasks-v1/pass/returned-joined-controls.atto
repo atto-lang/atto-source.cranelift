@@ -1,0 +1,18 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// A split receipt retains its origin after either side changes hands.
+// Cancelling after retirement cannot target a recycled runtime task ID.
+define class Number as pub val int n; end
+fnc start(rebind Number item): TaskFuture<int> {
+  return task { await process.sleep_async(1); return item.n; };
+}
+pub susp fnc main(): int {
+  val item = new Number(42);
+  val t = start(take! item);
+  val first = t.get_ready();
+  val controls = take! t;
+  val receipt = take! first;
+  val result = await receipt;
+  controls.cancel_task();
+  return result;
+}
