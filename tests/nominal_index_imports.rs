@@ -331,7 +331,7 @@ fn a_bad_import_is_rejected_with_the_files_to_watch() {
 }
 
 #[test]
-fn statements_without_a_counter_leave_functions_and_calls() {
+fn a_cooperating_function_has_its_statements() {
     let source = "define class Counter as
   pub let int count = 0;
 end
@@ -363,10 +363,16 @@ susp fnc pause(): void { rt cooperate; return; }
             "main/0 call checked/1 13:16",
         ]
     );
-    assert!(rows(&facts, "site").is_empty() && rows(&facts, "guard").is_empty());
+    let sites: Vec<_> = rows(&facts, "site")
+        .iter()
+        .filter(|row| field(row, "fn") == "pause/0")
+        .map(|row| (field(row, "line"), field(row, "col")))
+        .collect();
+    assert_eq!(sites, [("15", "26"), ("15", "40")]);
+    assert!(!rows(&facts, "guard").is_empty());
     let all = rows(&facts, "function");
     let gap = "statements-and-guards-not-exported";
-    assert!(all.iter().all(|row| row.contains(gap)), "{facts}");
+    assert!(!facts.contains(gap), "{facts}");
     assert!(all[0].contains(r#""owner":"class:Counter""#), "{}", all[0]);
     let places: Vec<_> = all
         .iter()
@@ -376,9 +382,9 @@ susp fnc pause(): void { rt cooperate; return; }
         places,
         [
             ("4", "4"),
-            ("5", "8"),
+            ("5", "7"),
             ("9", "9"),
-            ("10", "14"),
+            ("10", "13"),
             ("15", "15")
         ]
     );
