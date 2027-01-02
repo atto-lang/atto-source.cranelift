@@ -774,7 +774,7 @@ fn signature_operator(token: &str, next: Option<&str>) -> Option<(&'static str, 
 // type and loan checker. Literal defaults have no user-visible effects.
 fn expand_literal_defaults(
     unit: &mut RawUnit,
-    defaults: &HashMap<String, Vec<(String, i64)>>,
+    defaults: &HashMap<String, Vec<(String, Expr)>>,
 ) -> Result<(), String> {
     use generics::{Node, walk_unit};
     let mut signatures = HashMap::new();
@@ -804,7 +804,7 @@ fn expand_literal_defaults(
                         _ => params.get(i) == Some(label),
                     });
                     if !supplied {
-                        args.push(Expr::NamedArg(label.clone(), Box::new(Expr::Int(*value))));
+                        args.push(Expr::NamedArg(label.clone(), Box::new(value.clone())));
                     }
                 }
             }
@@ -1096,10 +1096,34 @@ impl Parser {
         self.parameters_with_defaults(method, None)
     }
 
+    fn literal_default(&mut self, ty: &TypeSyntax) -> Result<Expr, String> {
+        let raw = self.peek();
+        let literal = match ty.name.first().map(String::as_str) {
+            Some("bool") if matches!(raw, "true" | "false") => Expr::Bool(raw == "true"),
+            Some("string") if raw.starts_with(['"', '\'']) => {
+                Expr::Text(crate::frontend::quoted_source::decode_ordinary(raw)?)
+            }
+            Some("int") => {
+                let neg = self.eat("-");
+                let raw = self.peek();
+                if raw.is_empty() || !raw.bytes().all(|c| c.is_ascii_digit()) {
+                    return Err(error("E_DEFAULT_LITERAL: expected integer default"));
+                }
+                let value = format!("{}{raw}", if neg { "-" } else { "" })
+                    .parse::<i64>()
+                    .map_err(|_| error("E_DEFAULT_LITERAL: integer default outside int range"))?;
+                Expr::Int(value)
+            }
+            _ => return Err(error("E_DEFAULT_LITERAL: expected matching int, bool or string literal")),
+        };
+        self.at += 1;
+        Ok(literal)
+    }
+
     fn parameters_with_defaults(
         &mut self,
         method: bool,
-        mut defaults: Option<&mut Vec<(String, i64)>>,
+        mut defaults: Option<&mut Vec<(String, Expr)>>,
     ) -> Result<(Vec<Parameter>, Receiver), String> {
         self.need("(")?;
         let mut receiver = Receiver::implicit();
@@ -1147,21 +1171,25 @@ impl Parser {
                 } else {
                     Loan::Default
                 };
-                let (ty, name) = self.typed_name()?;
-                if self.eat("?") {
+                // The marker belongs to the name in both declaration orders.
+                // `x: int?` is a required Option, never an omittable integer.
+                let (ty, name, omittable) = if token(self, 1) == Some("?") && token(self, 2) == Some(":") {
+                    let name = self.name()?;
+                    self.need("?")?;
+                    self.need(":")?;
+                    (self.ty(0)?, name, true)
+                } else {
+                    let name_first = token(self, 1) == Some(":");
+                    let (ty, name) = self.typed_name()?;
+                    (ty, name, !name_first && self.eat("?"))
+                };
+                if omittable {
                     let out = defaults.as_deref_mut().ok_or_else(|| error("optional parameter outside ordinary free function"))?;
-                    if ty.name.as_slice() != ["int"] || !ty.args.is_empty() || loan != Loan::Default || rebind {
-                        return Err(error("literal defaults require a plain int parameter"));
+                    if ty.name.len() != 1 || !ty.args.is_empty() || loan != Loan::Default || rebind {
+                        return Err(error("E_DEFAULT_LITERAL: defaults require a plain scalar parameter"));
                     }
                     self.need("=")?;
-                    let neg = self.eat("-");
-                    let raw = self.peek();
-                    if raw.is_empty() || !raw.bytes().all(|c| c.is_ascii_digit()) {
-                        return Err(error("expected integer default"));
-                    }
-                    let value = format!("{}{raw}", if neg {"-"} else {""}).parse::<i64>()
-                        .map_err(|_| error("integer default outside int range"))?;
-                    self.at += 1;
+                    let value = self.literal_default(&ty)?;
                     out.push((name.clone(), value));
                 }
                 params.push(Parameter {
@@ -1268,6 +1296,38 @@ impl Parser {
             && (word(i + 1) == "=" || (word(i + 1) == ":" && attached))
     }
 
+    // At the root, require an unambiguous argument start and a label at
+    // the same nesting level. The expression parser owns the actual boundary,
+    // including calls, arithmetic, indexing and conditional expressions.
+    fn positional_before_label(&self, first: usize) -> bool {
+        if self.gaps.get(first) != Some(&Gap::Space) {
+            return false;
+        }
+        let word = self.tokens[first].as_str();
+        if binary_rank(word).is_some()
+            || !(crate::module_names::valid(word)
+                || word.starts_with(['"', '\''])
+                || word.as_bytes().first().is_some_and(u8::is_ascii_digit))
+        {
+            return false;
+        }
+        let mut nesting = 0;
+        for i in first + 1..self.tokens.len() {
+            if matches!(self.gaps[i], Gap::Line(_)) {
+                return false;
+            }
+            match self.tokens[i].as_str() {
+                "(" | "[" | "{" => nesting += 1,
+                ")" | "]" | "}" if nesting == 0 => break,
+                ")" | "]" | "}" => nesting -= 1,
+                ";" | "," if nesting == 0 => break,
+                _ if nesting == 0 && self.line_item(i, Gap::Space) => return true,
+                _ => {}
+            }
+        }
+        false
+    }
+
     // Only statement roots and explicit grouping own a whitespace-separated list.
     fn root_expr(&mut self, depth: usize, grouped: bool) -> Result<Expr, String> {
         let root = self.at;
@@ -1289,11 +1349,9 @@ impl Parser {
             }
             _ => Gap::Space,
         };
-        let positional = gap == Gap::Space && self.gaps.get(first)==Some(&Gap::Space)
-            && self.tokens.get(first).is_some_and(|s| matches!(s.as_str(),"true"|"false") ||
-                s.starts_with(['"', '\'']) || s.as_bytes().first().is_some_and(u8::is_ascii_digit))
-            && self.line_item(first+1, gap);
-        if !(positional || self.line_item(first,gap))
+        let labelled = self.line_item(first, gap);
+        let positional = !labelled && gap == Gap::Space && self.positional_before_label(first);
+        if !(positional || labelled)
             || (!prefix_new && (!crate::module_names::valid(self.peek()) || self.peek()=="new"))
             || matches!(
                 self.peek(),
@@ -1321,7 +1379,19 @@ impl Parser {
         } else { None };
         let mut args = Vec::new();
         let mut places = Vec::new();
-        while (args.is_empty() && positional) || self.line_item(self.at,gap) {
+        if positional {
+            // Parse directly so the detached colon in `f a :b` starts a pun.
+            let value = self.expr(0, depth + 1)?;
+            if !self.line_item(self.at, gap) {
+                return Err(error("E_NAMED_LINE: expected label after positional argument"));
+            }
+            if matches!(&value, Expr::Prefix(op, _) if op == "mut") {
+                return Err(error("E_CALLSITE_MUT_REQUIRES_BORROW: use borrow! for a mutable formal"));
+            }
+            args.push(value);
+            places.push(((first, self.at), None));
+        }
+        while self.line_item(self.at, gap) {
             let start=self.at;
             places.push(self.push_argument(&mut args, depth)?);
             if self.gaps[start+1..self.at].iter().any(|g|matches!(g,Gap::Line(_))) {
@@ -2682,7 +2752,7 @@ impl Parser {
         public: Visibility,
         method: bool,
         routine: bool,
-        defaults: Option<&mut Vec<(String, i64)>>,
+        defaults: Option<&mut Vec<(String, Expr)>>,
     ) -> Result<RawFunction, String> {
         let name_at = self.at - 1;
         let mut lifetimes = Vec::new();
@@ -7243,19 +7313,31 @@ impl<'d> Checker<'d> {
                     let slot = formals
                         .iter()
                         .position(|formal| formal.name == *label)
-                        .ok_or_else(|| error(format!("unknown named argument {label}")))?;
+                        .ok_or_else(|| error(format!(
+                            "E_NAMED_UNKNOWN: unknown named argument {label} at argument {}",
+                            position + 1
+                        )))?;
                     (slot, value.as_ref())
                 }
-                _ if named => return Err(error("positional argument follows named argument")),
+                _ if named => return Err(error(format!(
+                    "E_NAMED_ORDER: positional argument follows named argument at argument {}",
+                    position + 1
+                ))),
                 _ => (position, arg),
             };
-            if slot >= formals.len() || !seen.insert(slot) {
+            if slot >= formals.len() {
                 return Err(error("duplicate or excessive call argument"));
+            }
+            if !seen.insert(slot) {
+                return Err(error(format!(
+                    "E_NAMED_DUPLICATE: duplicate or excessive call argument for {} at argument {}",
+                    formals[slot].name, position + 1
+                )));
             }
             plan.push((slot, value));
         }
-        if seen.len() != formals.len() {
-            return Err(error("missing call argument"));
+        if let Some((_, formal)) = formals.iter().enumerate().find(|(i, _)| !seen.contains(i)) {
+            return Err(error(format!("E_NAMED_MISSING: missing call argument {}", formal.name)));
         }
         Ok(plan)
     }
@@ -8470,6 +8552,19 @@ impl<'d> Checker<'d> {
             return Ok(Some(*index));
         }
         let Some(dispatch) = self.declarations.generic_borrows.get(&key) else {
+            // Exact arity resolution still owns dispatch. A sole visible
+            // declaration at a different arity can explain a failed binding,
+            // but must never turn a rejected call into a successful one.
+            if args.iter().any(|arg| matches!(arg, Expr::NamedArg(..))) {
+                let mut candidates = self.declarations.function_names.iter()
+                    .filter(|((owner, candidate, _), _)| *owner == unit && candidate == name);
+                if let Some((_, &index)) = candidates.next()
+                    && candidates.next().is_none()
+                {
+                    let params = &self.declarations.functions[index].params;
+                    Self::named_argument_plan(args, params)?;
+                }
+            }
             return Ok(None);
         };
         let Some(Expr::Name(local)) = args.get(dispatch.first_type_argument) else {

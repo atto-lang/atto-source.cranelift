@@ -75,6 +75,34 @@ POSITIVES["line-default"] = """
     pub fnc main(): int {val b=2; return combine :b
     }
 """
+for name, call in {
+    "variable-pun": "f a :b",
+    "call-prefix": "f four() b:2",
+    "arithmetic-prefix": "f a+1-1 b=2",
+    "grouped-nested": "f a: (f a=0 b=4) b=(f a=0 :b)",
+}.items():
+    POSITIVES[name] = f"""
+        fnc four(): int {{return 4;}}
+        fnc f(int a,int b):int {{return a*10+b;}}
+        pub fnc main():int {{
+            val a=4; val b=2; return {call}
+        }}
+    """
+POSITIVES["line-text-bool-defaults"] = """
+    fnc connect(string host? = "api.com", int port, bool secure? = true): int {
+        if (secure && host == "api.com") { return port; }
+        return 0;
+    }
+    pub fnc main():int {return connect port=42
+    }
+"""
+POSITIVES["line-name-first-defaults"] = POSITIVES["line-text-bool-defaults"].replace(
+    "string host?", "host?: string"
+).replace("bool secure?", "secure?: bool")
+POSITIVES["line-prefix-effect-order"] = POSITIVES["named-effect-order"].replace(
+    "combine(second: step(borrow! c, 2), first = step(borrow! c, 0));",
+    "combine step(borrow! c, 3) second=step(borrow! c, 6)",
+)
 NEGATIVES = {
     "named-move-then-read": (BOX + """
         fnc inspect(Box first, rebind Box second): int {
@@ -109,6 +137,26 @@ NEGATIVES["line-move-then-read"] = (
         "inspect(second: take! x, first: x);", "inspect second: take! x first=x"
     ), "E_MOVED",
 )
+NEGATIVES["line-read-then-move"] = (
+    NEGATIVES["named-read-then-move"][0].replace(
+        "inspect(second: x, first: take! x);", "inspect second: x first=take! x"
+    ), "E_BORROW",
+)
+for name, call, diagnostic in [
+    ("unknown", "f a=4 c:2", "E_NAMED_UNKNOWN: unknown named argument c at argument 2"),
+    ("duplicate", "f 4 a:2", "E_NAMED_DUPLICATE: duplicate or excessive call argument for a at argument 2"),
+    ("missing", "f a:4", "E_NAMED_MISSING: missing call argument b"),
+    ("order", "f(a:4,2);", "E_NAMED_ORDER: positional argument follows named argument at argument 2"),
+]:
+    NEGATIVES[name] = (
+        "fnc f(int a,int b):int{return a*10+b;} pub fnc main():int{return " + call + "\n}",
+        diagnostic,
+    )
+for ty, default in [("bool", "42"), ("int", "false"), ("string", "1")]:
+    NEGATIVES["invalid-" + ty + "-default"] = (
+        f"fnc f({ty} a? = {default}, int b):int{{return b;}} pub fnc main():int{{return f b=42\n}}",
+        "E_DEFAULT_LITERAL",
+    )
 BRIDGE = """#include <stdint.h>
 extern int32_t oreslang_nominal_entry_v1(int64_t*);
 int main(void) {
@@ -133,6 +181,17 @@ def main():
         work = Path(directory).resolve()
         bridge = work / "bridge.c"
         bridge.write_text(BRIDGE)
+        # Compile the shared runtime once at each optimization level.
+        runtime = args.runtime.resolve()
+        linked = {}
+        for optimization in ("-O0", "-O2"):
+            directory = work / optimization[1:]
+            directory.mkdir()
+            subprocess.run([args.cc, optimization, "-pthread", "-I", runtime.parent.parent,
+                            "-c", bridge, runtime / "NativeRecordRegion.c",
+                            runtime / "NativeIntArrayRegion.c", runtime / "NativeStringRegion.c"],
+                           cwd=directory, check=True, timeout=60)
+            linked[optimization] = list(directory.glob("*.o"))
         cases = {name: (source, None) for name, source in POSITIVES.items()} | NEGATIVES
         for name, (source, diagnostic) in cases.items():
             path = work / f"{name}.atto"
@@ -147,26 +206,22 @@ def main():
             else:
                 check = run(args.compiler, "--check-nominal-source-v1", path)
                 emit = run(args.compiler, "--emit-nominal-llvm-v1", path, "-o", ir)
-                if emit.returncode == 0:
-                    subprocess.run([args.cc, "-c", ir, "-o", obj], check=True, timeout=60)
             if diagnostic:
                 assert check.returncode and diagnostic.encode() in check.stderr, (name, check)
                 assert emit.returncode and diagnostic.encode() in emit.stderr, (name, emit)
                 assert not obj.exists() and not ir.exists() and not emit.stdout, (name, emit)
                 continue
             assert check.returncode == 0 and emit.returncode == 0, (name, check, emit)
-            assert obj.stat().st_size > 0
-            for optimization in ("-O0", "-O2"):
+            artifact = ir if args.backend == "llvm" else obj
+            assert artifact.stat().st_size > 0
+            for optimization, runtime_objects in linked.items():
                 binary = work / f"{name}-{optimization[2:]}"
-                subprocess.run([args.cc, optimization, "-pthread", "-I", args.runtime.parent.parent,
-                                bridge, obj, args.runtime / "NativeRecordRegion.c",
-                                args.runtime / "NativeIntArrayRegion.c",
-                                args.runtime / "NativeStringRegion.c", "-o", binary],
-                               check=True, timeout=60)
+                subprocess.run([args.cc, optimization, "-pthread", artifact, *runtime_objects,
+                                "-o", binary], check=True, timeout=60)
                 guest = run(binary)
                 assert guest.returncode == 0 and not guest.stdout and not guest.stderr, (name, guest)
     print(f"{args.backend}: {len(POSITIVES)} actual native named-call guests at O0/O2, "
-          f"{len(NEGATIVES)} ownership rejections before emission")
+          f"{len(NEGATIVES)} diagnostic rejections before emission")
 
 
 if __name__ == "__main__":
