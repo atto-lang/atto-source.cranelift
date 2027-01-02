@@ -746,6 +746,48 @@ impl Checker<'_> {
             _ => Err(error("unknown actor capability method")),
         }
     }
+    /// Task record handles are local to a task's arena. Submit only scalar
+    /// fields through the existing capture ABI and reconstruct the record in
+    /// the child on entry, without re-running constructors or initializers.
+    /// The caller first proves Sendable and consumes the entire source owner.
+    fn capture_record(
+        &mut self,
+        ty: Ty,
+        source: Value,
+        captures: &mut Vec<(usize, Ty)>,
+        arguments: &mut Vec<Value>,
+    ) -> Result<Value, String> {
+        match ty {
+            Ty::Class(class) => {
+                let mut mask = 0;
+                let mut values = vec![];
+                for (index, field) in self.declarations.classes[class].fields.iter().enumerate() {
+                    if field.mutable {
+                        mask |= 1 << index;
+                    }
+                    let read = if field.ty == Ty::Text {
+                        Value::TextField(class, index, Box::new(source.clone()))
+                    } else {
+                        Value::Field(class, index, Box::new(source.clone()))
+                    };
+                    values.push(self.capture_record(field.ty, read, captures, arguments)?);
+                }
+                Ok(Value::New(class, mask, values))
+            }
+            Ty::Int | Ty::Bool | Ty::Double | Ty::Text => {
+                if self.locals >= MAX_LOCALS {
+                    return Err(error("E_TASK_CAPTURE: child local limit"));
+                }
+                let slot = self.locals;
+                self.locals += 1;
+                self.local_types.push(ty);
+                captures.push((slot, ty));
+                arguments.push(source);
+                Ok(Value::Local(slot))
+            }
+            _ => Err(error("E_TASK_CAPTURE: unsupported owned field transfer")),
+        }
+    }
     pub(super) fn generic_task(
         &mut self,
         scope: &mut Scope,
@@ -782,18 +824,19 @@ impl Checker<'_> {
         let mut task_scope = scope
             .iter()
             .filter(|(_, binding)| {
-                !binding.moved
-                    && (matches!(
-                        binding.ty,
-                        Ty::Int
-                            | Ty::Double
-                            | Ty::Bool
-                            | Ty::Text
-                            | Ty::ActorRef(_)
-                            | Ty::Channel(_)
-                    ) || (binding.ty.nio_capability()
-                        && binding.access == Access::Own
-                        && binding.loan_root.is_none()))
+                matches!(binding.ty, Ty::Class(_))
+                    || !binding.moved
+                        && (matches!(
+                            binding.ty,
+                            Ty::Int
+                                | Ty::Double
+                                | Ty::Bool
+                                | Ty::Text
+                                | Ty::ActorRef(_)
+                                | Ty::Channel(_)
+                        ) || (binding.ty.nio_capability()
+                            && binding.access == Access::Own
+                            && binding.loan_root.is_none()))
             })
             .map(|(name, binding)| {
                 let mut binding = binding.clone();
@@ -830,7 +873,7 @@ impl Checker<'_> {
             pipe_plans: vec![],
             task_base: self.task_base + self.tasks.len(),
             capture_limit: Some(self.locals),
-            external_reads: HashSet::new(),
+            external_reads: Vec::new(),
             lends_lambda: false,
             uses_pop: false,
             uses_codepoints: false,
@@ -883,13 +926,7 @@ impl Checker<'_> {
         if inner.uses_http || !inner.serve_callbacks.is_empty() {
             return Err(error("task HTTP host profile unavailable"));
         }
-        let mut indexes = std::mem::take(&mut inner.external_reads)
-            .into_iter()
-            .collect::<Vec<_>>();
-        indexes.sort_unstable();
-        if indexes.len() > 64 {
-            return Err(error("task capture limit"));
-        }
+        let indexes = std::mem::take(&mut inner.external_reads);
         if let Some(audit) = &mut self.audit
             && (!indexes.is_empty() || inner.local_types[self.locals..].iter().any(|ty| ty.owner()))
         {
@@ -897,10 +934,37 @@ impl Checker<'_> {
                 "task body/owner captures outside bounded scalar task ownership observation",
             );
         }
-        let captures = indexes
-            .iter()
-            .map(|index| (*index, self.local_types[*index]))
-            .collect::<Vec<_>>();
+        let mut captures = vec![];
+        let mut arguments = vec![];
+        let mut entry = vec![];
+        for index in indexes {
+            let ty = self.local_types[index];
+            if matches!(ty, Ty::Class(_)) {
+                let (name, owner) = scope
+                    .iter()
+                    .find(|(_, binding)| binding.index == index)
+                    .ok_or_else(|| error("E_TASK_CAPTURE: missing owner"))?;
+                if owner.access != Access::Own || owner.loan_root.is_some() {
+                    return Err(error(
+                        "E_TASK_BORROW_ESCAPE: task requires an independent owner",
+                    ));
+                }
+                self.declarations.actor_value_layout(ty)?;
+                let name = name.clone();
+                let source = self.consume(scope, &name)?;
+                let record =
+                    inner.capture_record(ty, source.value, &mut captures, &mut arguments)?;
+                entry.push(Instruction::Let(index, record));
+            } else {
+                captures.push((index, ty));
+                arguments.push(Value::Local(index));
+            }
+        }
+        // Both native scheduler entry points admit at most sixteen words.
+        if captures.len() > 16 {
+            return Err(error("E_TASK_CAPTURE: task capture limit"));
+        }
+        entry.append(&mut instructions);
         let mut actor_mask = 0u64;
         let mut text_mask = 0u64;
         let mut channel_mask = 0u64;
@@ -928,9 +992,7 @@ impl Checker<'_> {
                     .ok_or_else(|| error("NIO task capture owner"))?;
                 self.consume(scope, &name)?;
             }
-            if self.capture_limit.is_some_and(|limit| *index < limit) {
-                self.external_reads.insert(*index);
-            }
+            self.note_capture(*index);
         }
         self.adopt_uses(&inner);
         self.uses_cli = true;
@@ -948,7 +1010,7 @@ impl Checker<'_> {
             parameters: 0,
             locals: inner.locals,
             local_types: inner.local_types,
-            body: instructions,
+            body: entry,
         };
         let v3 = nio_masks != [0; 3];
         let v2 = v3
@@ -978,7 +1040,7 @@ impl Checker<'_> {
                     text_mask,
                     channel_mask,
                     nio_masks,
-                    indexes.into_iter().map(Value::Local).collect(),
+                    arguments,
                 )
             } else if v2 {
                 Value::TaskSpawnV2(
@@ -987,16 +1049,10 @@ impl Checker<'_> {
                     actor_mask,
                     text_mask,
                     channel_mask,
-                    indexes.into_iter().map(Value::Local).collect(),
+                    arguments,
                 )
             } else {
-                Value::TaskSpawn(
-                    index,
-                    shape.unwrap(),
-                    actor_mask,
-                    text_mask,
-                    indexes.into_iter().map(Value::Local).collect(),
-                )
+                Value::TaskSpawn(index, shape.unwrap(), actor_mask, text_mask, arguments)
             },
         ))
     }

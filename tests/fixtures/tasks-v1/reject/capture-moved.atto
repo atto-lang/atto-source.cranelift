@@ -1,0 +1,7 @@
+// expect: E_MOVED
+define class Item as pub val int x; end
+pub susp fnc main(): int {
+  val item = new Item(42);
+  val t = task<int> { return item.x; };
+  return item.x + await t;
+}

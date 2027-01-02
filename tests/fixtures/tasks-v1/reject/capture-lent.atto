@@ -1,0 +1,9 @@
+// expect: E_TASK_BORROW_ESCAPE
+define class Item as pub val int x; end
+fnc escape(Item item): Future<int> {
+  return task { return item.x; };
+}
+pub susp fnc main(): int {
+  val item = new Item(42);
+  return await escape(item);
+}

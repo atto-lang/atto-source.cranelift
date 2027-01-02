@@ -1,0 +1,28 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// order: resolved 42
+// The creator returns before the child resumes. Only the task owns the record.
+define class Number as
+  pub val int value;
+end
+define class Packet as
+  pub val Number item;
+  pub val String label;
+  pub val bool ready;
+end
+susp fnc resolve(rebind Packet packet): int {
+  await process.sleep_async(5);
+  if packet.ready do
+    stdio.println(packet.label + " " + to_string(packet.item.value));
+    return packet.item.value;
+  fi
+  return 1;
+}
+fnc begin(rebind Packet packet): Future<int> {
+  return task { return resolve(take! packet); };
+}
+pub susp fnc main(): int {
+  val item = new Number(42);
+  val packet = new Packet(take! item, "resol" + "ved", true);
+  return await begin(take! packet);
+}

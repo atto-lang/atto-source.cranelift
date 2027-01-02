@@ -6445,7 +6445,8 @@ struct Checker<'a> {
     pipe_plans: Vec<Option<stream::PipePlan>>,
     task_base: usize,
     capture_limit: Option<usize>,
-    external_reads: HashSet<usize>,
+    // First use determines the order in which captures are evaluated.
+    external_reads: Vec<usize>,
     /// The lambda that is checked next is only lent to a call.
     lends_lambda: bool,
     uses_pop: bool,
@@ -6575,7 +6576,7 @@ impl<'d> Checker<'d> {
             pipe_plans: vec![],
             task_base: 0,
             capture_limit: None,
-            external_reads: HashSet::new(),
+            external_reads: Vec::new(),
             lends_lambda: false,
             uses_pop: false,
             uses_codepoints: false,
@@ -7444,6 +7445,13 @@ impl<'d> Checker<'d> {
         matches!(callee, Expr::Member(owner, _)
             if matches!(self.enum_of(scope, owner), Ok(Some(_))))
     }
+    fn note_capture(&mut self, index: usize) {
+        if self.capture_limit.is_some_and(|limit| index < limit)
+            && !self.external_reads.contains(&index)
+        {
+            self.external_reads.push(index);
+        }
+    }
     fn consume(&mut self, scope: &mut Scope, name: &str) -> Result<TypedValue, String> {
         // Recorded first, so that the graph shows a second move as well.
         if let (Some(audit), Some(binding)) = (&mut self.audit, scope.get(name))
@@ -7474,12 +7482,7 @@ impl<'d> Checker<'d> {
                         | Ty::ActorRef(_)
                 ))
         {
-            if self
-                .capture_limit
-                .is_some_and(|limit| binding.index < limit)
-            {
-                self.external_reads.insert(binding.index);
-            }
+            self.note_capture(binding.index);
             scope.get_mut(name).expect("checked binding").moved = true;
             self.record_exceptional_ownership(scope);
             return Ok(TypedValue::plain(binding.ty, Value::Local(binding.index)));
@@ -7499,12 +7502,7 @@ impl<'d> Checker<'d> {
                 "E_BORROW: take requires an owner without any active loans",
             ));
         }
-        if self
-            .capture_limit
-            .is_some_and(|limit| binding.index < limit)
-        {
-            self.external_reads.insert(binding.index);
-        }
+        self.note_capture(binding.index);
         scope.get_mut(name).expect("checked binding").moved = true;
         self.record_exceptional_ownership(scope);
         let value = Value::Local(binding.index);
@@ -7815,7 +7813,18 @@ impl<'d> Checker<'d> {
         {
             return self.choose_expected(scope, condition, yes, no, expected);
         }
-        let value = self.expression(scope, expr)?;
+        // A suspending helper evaluates to its result in a typed value
+        // position. It is not an independently scheduled task. Only consume a
+        // direct call continuation here, never a user Future or TaskFuture.
+        let immediate = self.can_suspend()
+            && matches!(expr, Expr::Call(..))
+            && expected.is_some_and(|ty| !matches!(ty, Ty::Future(_) | Ty::TaskFuture(_)));
+        let mut value = self.expression_context(scope, expr, immediate)?;
+        if immediate && matches!(value.ty, Ty::CallFuture(_)) {
+            self.require_suspendable_cleanup()?;
+            self.expire_local_loans(scope)?;
+            value = self.generic_await(value)?;
+        }
         if let Some(expected) = expected {
             // A row stands for its object as long as it is only borrowed.
             if let (Ty::Row(row), Ty::Class(class)) = (value.ty, expected)
@@ -8463,7 +8472,7 @@ impl<'d> Checker<'d> {
                             "E_INVERTED_ESCAPE: a task cannot capture a stored row",
                         ));
                     }
-                    self.external_reads.insert(local.index);
+                    self.note_capture(local.index);
                 }
                 let place = match local.ty {
                     Ty::Row(_) => Self::bound_row(local.index),
@@ -8935,6 +8944,7 @@ impl<'d> Checker<'d> {
                             ));
                         }
                         let ty = field.ty;
+                        self.note_capture(binding.index);
                         let owner = Value::Local(binding.index);
                         scope.get_mut(name).unwrap().moved_fields.insert(index);
                         self.record_exceptional_ownership(scope);
