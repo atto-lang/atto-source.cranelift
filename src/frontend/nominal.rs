@@ -4676,7 +4676,7 @@ impl Declarations {
                 }
                 return Ok(self.result_type(success, failure));
             }
-            if name == "Array" {
+            if name == "Array" || (name == "Vector" && !self.class_names.contains_key(&(unit, name.clone()))) {
                 let [element] = ty.args.as_slice() else {
                     return Err(error("Array requires one element type"));
                 };
@@ -6316,6 +6316,8 @@ struct ReceiverEffects {
 
 #[derive(Clone)]
 struct Binding {
+    // Absolute offset and checked length slots for a borrowed range.
+    window: Option<(usize, usize)>,
     ty: Ty,
     access: Access,
     index: usize,
@@ -6340,6 +6342,15 @@ struct Binding {
     returned_read_loan: bool,
 }
 type Scope = HashMap<String, Binding>;
+
+struct ArrayWindow {
+    owner: TypedValue,
+    element: Ty,
+    count: usize,
+    offset: Value,
+    length: Value,
+}
+
 /// Formals are bound first, so a method's receiver is always local 0.
 const RECEIVER: usize = 0;
 
@@ -6952,6 +6963,7 @@ impl<'d> Checker<'d> {
         scope.insert(
             name,
             Binding {
+                window: None,
                 ty,
                 access,
                 index,
@@ -6975,6 +6987,13 @@ impl<'d> Checker<'d> {
         Ok(index)
     }
     fn local<'a>(scope: &'a Scope, name: &str) -> Result<&'a Binding, String> {
+        let binding = Self::live_binding(scope, name)?;
+        if binding.window.is_some() {
+            return Err(error("E_BORROW: cannot use a slice as its backing array"));
+        }
+        Ok(binding)
+    }
+    fn live_binding<'a>(scope: &'a Scope, name: &str) -> Result<&'a Binding, String> {
         let binding = scope
             .get(name)
             .ok_or_else(|| error(format!("unbound name {name}")))?;
@@ -7584,157 +7603,282 @@ impl<'d> Checker<'d> {
         }
         Ok(value)
     }
-    // Only immediate reads: the view cannot be stored, passed or mutated.
-    // The parser's #slice selector cannot be spelled by a source method.
+    // Only pure integer arithmetic may be duplicated by the range checks.
+    fn window_operand(&mut self, scope: &mut Scope, expr: &Expr) -> Result<Value, String> {
+        fn pure(expr: &Expr) -> bool {
+            match expr {
+                Expr::Name(_) | Expr::Int(_) => true,
+                Expr::Prefix(op, v) if op == "-" => pure(v),
+                Expr::Binary(op, l, r) if matches!(op.as_str(), "+" | "-" | "*") => {
+                    pure(l) && pure(r)
+                }
+                _ => false,
+            }
+        }
+        fn scalar(v: &Value) -> bool {
+            match v {
+                Value::Int(_) | Value::Local(_) => true,
+                Value::Unary(Unary::Negate, v) => scalar(v),
+                Value::Binary(_, a, b) => scalar(a) && scalar(b),
+                _ => false,
+            }
+        }
+        if pure(expr) {
+            let v = self.expression(scope, expr)?.expect(Ty::Int, false)?;
+            if scalar(&v) {
+                return Ok(v);
+            }
+        }
+        Err(error("array window needs pure integer arithmetic"))
+    }
+
+    fn window_at(owner: &TypedValue, count: usize, index: Value) -> Value {
+        match owner.ty {
+            Ty::Array(_) => Value::ArrayGet(Box::new(owner.value.clone()), Box::new(index)),
+            Ty::Product(id) => Value::ProductIndex(
+                Declarations::product_schema(id),
+                count,
+                Box::new(owner.value.clone()),
+                Box::new(index),
+            ),
+            _ => unreachable!(),
+        }
+    }
+
+    // Walk outward from the backing local. Check each range against its
+    // immediate parent, even if a later projection would be empty.
+    fn window_plan(
+        &mut self,
+        scope: &mut Scope,
+        expr: &Expr,
+        operation: &str,
+    ) -> Result<Option<ArrayWindow>, String> {
+        let mut base = expr;
+        let mut ranges = Vec::new();
+        while let Expr::Call(callee, args) = base {
+            let Expr::Member(parent, method) = callee.as_ref() else {
+                return Ok(None);
+            };
+            match (method.as_str(), args.len()) {
+                ("#slice", 1 | 2) | ("slice", 2) => ranges.push((method.as_str(), args.as_slice())),
+                _ => return Ok(None),
+            }
+            base = parent;
+        }
+        let Expr::Name(name) = base else {
+            return Ok(None);
+        };
+        let Some(binding) = scope.get(name) else {
+            return Ok(None);
+        };
+        let ty = binding.ty;
+        if !matches!(ty, Ty::Array(_) | Ty::Product(_)) {
+            return Ok(None);
+        }
+        let stored = binding.window;
+        if ranges.is_empty()
+            && stored.is_none()
+            && (operation == "bind"
+                || operation == "index"
+                || matches!(operation, "get_copy" | "first" | "last")
+                || (operation == "get" && matches!(ty, Ty::Array(_))))
+        {
+            return Ok(None);
+        }
+        if stored.is_none()
+            && (ranges.is_empty() && self.extension(ty, operation).is_some()
+                || ranges.iter().any(|(name, _)| *name == "slice")
+                    && self.extension(ty, "slice").is_some())
+        {
+            return Ok(None);
+        }
+        // Bound expression growth in the expression tree. Stored views
+        // materialize two scalar slots and reset the depth.
+        if ranges.len() > 2 {
+            return Err(error(
+                "bind an intermediate array slice before further slicing",
+            ));
+        }
+        let owner = if stored.is_some() {
+            let binding = Self::live_binding(scope, name)?;
+            if self
+                .capture_limit
+                .is_some_and(|limit| binding.index < limit)
+            {
+                return Err(error("E_BORROW: a slice cannot cross a task boundary"));
+            }
+            if let Some(audit) = &mut self.audit {
+                audit.read(binding);
+            }
+            let mut value = TypedValue::borrowed(ty, Value::Local(binding.index));
+            value.root = binding.loan_root;
+            value.place = Some(binding.index);
+            if let Some(root) = value.root {
+                self.temporary_loans.insert(root);
+            }
+            value
+        } else {
+            self.expression(scope, base)?
+        };
+        let (element, count, size) = match ty {
+            Ty::Array(kind) => {
+                self.uses_arrays = true;
+                (
+                    self.declarations.array_element(kind),
+                    0,
+                    Value::ArraySize(Box::new(owner.value.clone())),
+                )
+            }
+            Ty::Product(id) => {
+                let (t, n) = self.declarations.product_types.borrow()[id];
+                (t, n, Value::Int(n as i64))
+            }
+            _ => unreachable!(),
+        };
+        if element.owner() && !(ranges.is_empty() && operation == "len") {
+            return Err(error("array window requires Copy elements"));
+        }
+        let (mut offset, mut length) = stored
+            .map(|(o, n)| (Value::Local(o), Value::Local(n)))
+            .unwrap_or((Value::Int(0), size));
+        let bin = |op, a, b| Value::Binary(op, Box::new(a), Box::new(b));
+        let choose = |test, a, b| Value::Choose(Box::new(test), Box::new(a), Box::new(b));
+        for (_, bounds) in ranges.into_iter().rev() {
+            let mut endpoint = |expr: &Expr| -> Result<Value, String> {
+                let x = self.window_operand(scope, expr)?;
+                Ok(match x {
+                    Value::Int(n) if n >= 0 => Value::Int(n),
+                    Value::Int(n) => bin(Binary::Add, length.clone(), Value::Int(n)),
+                    _ => choose(
+                        bin(Binary::Lt, x.clone(), Value::Int(0)),
+                        bin(Binary::Add, length.clone(), x.clone()),
+                        x,
+                    ),
+                })
+            };
+            let lo = endpoint(&bounds[0])?;
+            let hi = match bounds.get(1) {
+                Some(x) => endpoint(x)?,
+                None => length.clone(),
+            };
+            let valid = |v: &Value| {
+                bin(
+                    Binary::And,
+                    bin(Binary::Ge, v.clone(), Value::Int(0)),
+                    bin(Binary::Le, v.clone(), length.clone()),
+                )
+            };
+            let ok = bin(Binary::And, valid(&lo), valid(&hi));
+            let width = choose(
+                bin(Binary::Gt, hi.clone(), lo.clone()),
+                bin(Binary::Sub, hi, lo.clone()),
+                Value::Int(0),
+            );
+            length = choose(ok, width, Self::window_at(&owner, count, Value::Int(-1)));
+            offset = bin(Binary::Add, offset, lo);
+        }
+        Ok(Some(ArrayWindow {
+            owner,
+            element,
+            count,
+            offset,
+            length,
+        }))
+    }
+
     fn window_read(
         &mut self,
         scope: &mut Scope,
         expr: &Expr,
     ) -> Result<Option<TypedValue>, String> {
-        let (source, index) = match expr {
-            Expr::Index(base, index) => (base.as_ref(), Some(index.as_ref())),
+        let (base, operation, index) = match expr {
+            Expr::Index(base, index) => (base.as_ref(), "index", Some(index.as_ref())),
             Expr::Call(callee, args) => match (callee.as_ref(), args.as_slice()) {
-                (Expr::Member(base, name), []) if name == "len" => (base.as_ref(), None),
-                (Expr::Member(base, name), [i]) if name == "get" => (base.as_ref(), Some(i)),
+                (Expr::Member(base, m), []) if matches!(m.as_str(), "len" | "is_empty" | "first" | "last") => {
+                    (base.as_ref(), m.as_str(), None)
+                }
+                (Expr::Member(base, m), [index]) if m == "get" || m == "get_copy" => {
+                    (base.as_ref(), m.as_str(), Some(index))
+                }
                 _ => return Ok(None),
             },
             _ => return Ok(None),
         };
-        let (name, bounds, method) = match source {
-            Expr::Call(callee, bounds) => {
-                let Expr::Member(base, method) = callee.as_ref() else {
-                    return Ok(None);
-                };
-                let Expr::Name(name) = base.as_ref() else {
-                    return Ok(None);
-                };
-                match (method.as_str(), bounds.len()) {
-                    ("#slice", 1 | 2) | ("slice", 2) => (name, bounds.as_slice(), method.as_str()),
-                    _ => return Ok(None),
-                }
-            }
-            Expr::Name(name) if matches!(expr, Expr::Call(..)) => (name, &[][..], ""),
-            _ => return Ok(None),
-        };
-        let Some(ty @ (Ty::Array(_) | Ty::Product(_))) = scope.get(name).map(|b| b.ty) else {
+        let Some(w) = self.window_plan(scope, base, operation)? else {
             return Ok(None);
         };
-        // Leave ordinary array.get on its existing path, including owner loans.
-        if method.is_empty() && index.is_some() && matches!(ty, Ty::Array(_)) {
-            return Ok(None);
-        }
-        if method != "#slice"
-            && self
-                .extension(
-                    ty,
-                    if method.is_empty() {
-                        if index.is_none() { "len" } else { "get" }
-                    } else {
-                        "slice"
-                    },
-                )
-                .is_some()
-        {
-            return Ok(None);
-        }
-        let owner = self.expression(scope, &Expr::Name(name.clone()))?.value;
-        let (element, size) = match ty {
-            Ty::Array(kind) => {
-                self.uses_arrays = true;
-                (
-                    self.declarations.array_element(kind),
-                    Value::ArraySize(Box::new(owner.clone())),
-                )
-            }
-            Ty::Product(id) => {
-                let (element, count) = self.declarations.product_types.borrow()[id];
-                (element, Value::Int(count as i64))
-            }
-            _ => unreachable!(),
-        };
-        if method.is_empty() && index.is_none() {
-            return Ok(Some(TypedValue::plain(Ty::Int, size)));
-        }
-        if element.owner() {
-            return Err(error("array window requires Copy elements"));
-        }
-        // Only locals and literals can be reused by the guards. In particular,
-        // a bound cannot resize the receiver or run a callback.
-        let mut operand = |expr: &Expr| -> Result<Value, String> {
-            if !matches!(expr, Expr::Int(_) | Expr::Name(_))
-                && !matches!(expr, Expr::Prefix(op, x) if op == "-" && matches!(**x, Expr::Int(_)))
-            {
-                return Err(error("array window needs an integer local or literal"));
-            }
-            let v = self.expression(scope, expr)?.expect(Ty::Int, false)?;
-            match &v {
-                Value::Local(_) | Value::Int(_) => Ok(v),
-                Value::Unary(Unary::Negate, x) if matches!(**x, Value::Int(_)) => Ok(v),
-                _ => Err(error("array window needs an integer local or literal")),
-            }
-        };
-        let lo = bounds
-            .first()
-            .map(&mut operand)
-            .transpose()?
-            .unwrap_or(Value::Int(0));
-        let hi = bounds
-            .get(1)
-            .map(&mut operand)
-            .transpose()?
-            .unwrap_or_else(|| size.clone());
-        let index = index.map(&mut operand).transpose()?;
-        let bin = |op, x, y| Value::Binary(op, Box::new(x), Box::new(y));
-        let choose = |c, x, y| Value::Choose(Box::new(c), Box::new(x), Box::new(y));
-        let normalize = |x: Value| {
-            choose(
-                bin(Binary::Lt, x.clone(), Value::Int(0)),
-                bin(Binary::Add, size.clone(), x.clone()),
-                x,
-            )
-        };
-        let (lo, hi) = (normalize(lo), normalize(hi));
-        let valid = |x: &Value| {
-            bin(
-                Binary::And,
-                bin(Binary::Ge, x.clone(), Value::Int(0)),
-                bin(Binary::Le, x.clone(), size.clone()),
-            )
-        };
-        let valid_bounds = bin(Binary::And, valid(&lo), valid(&hi));
-        let width = choose(
-            bin(Binary::Gt, hi.clone(), lo.clone()),
-            bin(Binary::Sub, hi, lo.clone()),
-            Value::Int(0),
-        );
-        let read = |i| match ty {
-            Ty::Array(_) => Value::ArrayGet(Box::new(owner.clone()), Box::new(i)),
-            Ty::Product(id) => Value::ProductIndex(
-                Declarations::product_schema(id),
-                self.declarations.product_types.borrow()[id].1,
-                Box::new(owner.clone()),
-                Box::new(i),
-            ),
-            _ => unreachable!(),
-        };
-        // A failed guard takes the backend's checked out-of-bounds path.
-        // Choose is lazy, so lo+i is evaluated only after proving it fits.
-        let result = if let Some(i) = index {
-            let inside = bin(
+        let bin = |op, a, b| Value::Binary(op, Box::new(a), Box::new(b));
+        let result = if index.is_some() || matches!(operation, "first" | "last") {
+            let i = match index {
+                Some(index) => self.window_operand(scope, index)?,
+                None if operation == "last" => bin(Binary::Sub, w.length.clone(), Value::Int(1)),
+                None => Value::Int(0),
+            };
+            let within = bin(
                 Binary::And,
                 bin(Binary::Ge, i.clone(), Value::Int(0)),
-                bin(Binary::Lt, i.clone(), width),
+                bin(Binary::Lt, i.clone(), w.length),
             );
-            let absolute = choose(
-                bin(Binary::And, valid_bounds, inside),
-                bin(Binary::Add, lo, i),
-                Value::Int(-1),
+            let absolute = Value::Choose(
+                Box::new(within),
+                Box::new(bin(Binary::Add, w.offset, i)),
+                Box::new(Value::Int(-1)),
             );
-            TypedValue::plain(element, read(absolute))
+            if operation == "index" {
+                TypedValue::plain(w.element, Self::window_at(&w.owner, w.count, absolute))
+            } else {
+                if !matches!(w.owner.ty, Ty::Array(_)) {
+                    return Err(error("optional window reads require an array"));
+                }
+                let option = self.declarations.option_type(w.element);
+                let schema = Declarations::sum_schema(option).expect("Option schema");
+                TypedValue::owned(
+                    option,
+                    Value::ArrayGetCopy(schema, Box::new(w.owner.value), Box::new(absolute)),
+                )
+            }
+        } else if operation == "is_empty" {
+            TypedValue::plain(Ty::Bool, bin(Binary::Eq, w.length, Value::Int(0)))
         } else {
-            TypedValue::plain(Ty::Int, choose(valid_bounds, width, read(Value::Int(-1))))
+            TypedValue::plain(Ty::Int, w.length)
         };
         Ok(Some(result))
+    }
+
+    fn bind_window(
+        &mut self,
+        scope: &mut Scope,
+        name: &str,
+        w: ArrayWindow,
+        result: &mut Vec<Instruction>,
+    ) -> Result<(), String> {
+        let root = w.owner.root;
+        if w.owner.ty.owner() && root.is_none() {
+            return Err(error("E_BORROW: array window needs a stable owner"));
+        }
+        if self.locals + 3 > MAX_LOCALS {
+            return Err(error("array window local limit"));
+        }
+        let length = self.locals;
+        let offset = length + 1;
+        self.locals += 2;
+        self.local_types.extend([Ty::Int, Ty::Int]);
+        // Validate before computing any absolute offsets, even for an unused binding.
+        result.push(Instruction::Let(length, w.length));
+        result.push(Instruction::Let(offset, w.offset));
+        let slot = self.bind(
+            scope,
+            name.to_owned(),
+            w.owner.ty,
+            Access::Read,
+            BindingFlavor::Read,
+            root,
+        )?;
+        let binding = scope.get_mut(name).expect("bound window");
+        binding.window = Some((offset, length));
+        binding.named_loan = root.is_some();
+        result.push(Instruction::Let(slot, w.owner.value));
+        Ok(())
     }
 
     fn array_get(
@@ -9924,7 +10068,7 @@ impl<'d> Checker<'d> {
                                     },
                                 ))
                             }
-                            "add" => {
+                            "add" | "push" => {
                                 let [element] = args else {
                                     return Err(error("Array.add arity"));
                                 };
@@ -10868,6 +11012,13 @@ impl<'d> Checker<'d> {
                     result.extend(self.destructure(scope, names, value, *flavor)?)
                 }
                 Stmt::Let(name, annotation, expression, flavor) => {
+                    if let Some(window) = self.window_plan(scope, expression, "bind")? {
+                        if annotation.is_some() || flavor.rebinds() {
+                            return Err(error("bind an array view with an inferred val"));
+                        }
+                        self.bind_window(scope, name, window, &mut result)?;
+                        continue;
+                    }
                     let (expression, lent) = arrow::lent(expression);
                     let projected = matches!(expression, Expr::Member(..) | Expr::Index(..))
                         || matches!(expression, Expr::Call(callee, _) if matches!(callee.as_ref(), Expr::Member(_, method) if method == "get" || method == "unwrap"));
