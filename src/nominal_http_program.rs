@@ -2,6 +2,7 @@
 //! shared transport runtime alone owns socket readiness and wake admission.
 //! Root and actor continuation PCs represent compiled guest control flow.
 use super::array_lifetime::{RECORDS, RoundFrees, TEXT};
+use super::resume_check::{self, Machine, Site};
 use super::*;
 use crate::nominal_frontend::{
     ActorSignature, CliOp, HttpOp, NioOp, SELECT_RESULT_SCHEMA, TrapLayers,
@@ -19,11 +20,15 @@ const LOCAL_ALIGNMENT: i64 = 8;
 const MAX_RESUME_POINTS: usize = 2048;
 /// Each `select` of a function has a word in its frame, which keeps its turns fair.
 const MAX_SELECTS: i32 = 256;
+/// No handle has this value, so a run that used one would fail at once.
+const UNSET_LOCAL: i64 = 0x7eee_dead_0000_0000;
 
 struct ResumeTable {
     blocks: Vec<(i64, Block)>,
     /// Where a cancelled frame goes instead of a resume block.
     cancels: Vec<(Block, Block)>,
+    /// What the check of the finished function needs to know about each point.
+    sites: Vec<Site>,
     selects: i32,
 }
 impl ResumeTable {
@@ -31,7 +36,20 @@ impl ResumeTable {
         Self {
             blocks: Vec::new(),
             cancels: Vec::new(),
+            sites: Vec::new(),
             selects: 0,
+        }
+    }
+    /// Notes the request that may suspend at `resume`, and the status that the
+    /// code compares, or none for a request that always suspends.
+    fn requested(&mut self, resume: Block, answer: Value, tested: Option<Value>) {
+        if let Some((pc, _)) = self.blocks.iter().find(|(_, block)| *block == resume) {
+            self.sites.push(Site {
+                pc: *pc,
+                resume,
+                answer,
+                tested,
+            });
         }
     }
     fn select(&mut self) -> Result<i32, String> {
@@ -58,7 +76,24 @@ impl ResumeTable {
         pc: Value,
         cancelled: Option<Value>,
         fail: Block,
-    ) {
+    ) -> Result<Machine, String> {
+        if self.sites.len() != self.blocks.len() {
+            return Err("E_RESUME_CHECK: a resume point has no request".into());
+        }
+        let machine = Machine {
+            pc,
+            dispatch,
+            start: initial,
+            fail,
+            cancelled,
+            cancels: self.cancels.clone(),
+            sites: self.sites,
+            storage: None,
+            given: Vec::new(),
+            unset: Vec::new(),
+            suspended: None,
+            slot_calls: None,
+        };
         builder.switch_to_block(dispatch);
         builder.seal_block(dispatch);
         if let Some(cancelled) = cancelled {
@@ -96,6 +131,7 @@ impl ResumeTable {
             builder.seal_block(next);
         }
         builder.ins().jump(fail, &[]);
+        Ok(machine)
     }
 }
 
@@ -116,6 +152,21 @@ type InlineSlots = BTreeMap<usize, (i32, usize)>;
 /// marks are. A loop is known by its place in the program.
 type RoundSlots = BTreeMap<*const Instruction, (RoundFrees, i32)>;
 impl RootLayout {
+    /// Completes what the check needs to know about a frame of this layout.
+    /// `prepared`: a callback started the array context before the first entry.
+    fn checked(&self, mut machine: Machine, storage: Value, prepared: bool) -> Machine {
+        machine.storage = Some(storage);
+        // The runtime hands out zeroed storage. Only these words rely on it.
+        let cursors_end = self.array_offset.map_or(self.bytes, i64::from);
+        machine.given.push(i64::from(self.scratch)..cursors_end);
+        if let (true, Some(arrays)) = (prepared, self.array_offset) {
+            let started = ARRAY_CONTEXT_START.into_iter().chain([ARRAY_LIMIT]);
+            let started = started.map(|at| i64::from(arrays) + i64::from(at));
+            machine.given.extend(started.map(|at| at..at + 8));
+        }
+        machine.suspended = Some(ROOT_SUSPENDED);
+        machine
+    }
     fn for_function(
         function: &Function,
         arrays: bool,
@@ -523,11 +574,13 @@ impl RootLower<'_, '_, '_> {
         Ok(())
     }
     fn await_stage(&mut self, status: Value, resume: Block) {
-        let status = self.lower.await_commit(status);
-        self.wait_stage(status, resume, true);
+        let tested = self.lower.await_commit(status);
+        self.resumes.requested(resume, status, Some(tested));
+        self.wait_stage(tested, resume, true);
     }
     /// Waiting for output is not an `await`: it never ends a receive's step.
     fn output_stage(&mut self, status: Value, resume: Block) {
+        self.resumes.requested(resume, status, Some(status));
         self.wait_stage(status, resume, false);
     }
     fn wait_stage(&mut self, status: Value, resume: Block, awaits: bool) {
@@ -2795,12 +2848,14 @@ fn emit_root(
         lower.builder.ins().jump(fail, &[]);
     }
     let resumes = root.resumes;
-    resumes.dispatch(&mut builder, dispatch, start, pc, cancelled, fail);
+    let machine = resumes.dispatch(&mut builder, dispatch, start, pc, cancelled, fail)?;
+    let machine = layout.checked(machine, storage, false);
     builder.switch_to_block(fail);
     builder.seal_block(fail);
     let failed = constant(&mut builder, ROOT_FAILED);
     builder.ins().return_(&[failed]);
     builder.finalize(module.target_config());
+    resume_check::check(module.declarations(), step, &ctx.func, &machine)?;
     module
         .define_function(step, &mut ctx)
         .map_err(|e| e.to_string())?;
@@ -3003,12 +3058,14 @@ fn emit_serve_lane(
         return Err("E_HTTP_SERVE_LANE_TERMINATOR".into());
     }
     let resumes = lane.resumes;
-    resumes.dispatch(&mut builder, dispatch, start, pc, None, fail);
+    let machine = resumes.dispatch(&mut builder, dispatch, start, pc, None, fail)?;
+    let machine = layout.checked(machine, storage, false);
     builder.switch_to_block(fail);
     builder.seal_block(fail);
     let failed = constant(&mut builder, ROOT_FAILED);
     builder.ins().return_(&[failed]);
     builder.finalize(module.target_config());
+    resume_check::check(module.declarations(), step, &ctx.func, &machine)?;
     module
         .define_function(step, &mut ctx)
         .map_err(|e| e.to_string())?;
@@ -3346,6 +3403,8 @@ struct ActorLower<'a, 'b, 'p> {
     record_open: Value,
     invocation: Option<Value>,
     break_reads: Vec<BTreeSet<usize>>,
+    /// Where the step itself fails. `lower.fail` may be a `finally` of the guest.
+    fail: Block,
 }
 impl<'a, 'b: 'a> Control<'a, 'b> for ActorLower<'a, 'b, '_> {
     fn core(&mut self) -> &mut Lower<'a, 'b> {
@@ -3536,7 +3595,11 @@ impl ActorLower<'_, '_, '_> {
             .ok_or("E_HTTP_ACTOR_RUNTIME")?
             .frame_pop;
         let status = call(self.lower.builder, pop, &[]);
-        self.lower.http_status(status);
+        // The step is over: it parked or returned. A refusal here must not
+        // reach a handler or a `finally` of the guest, which would run the
+        // frame again.
+        let closed = self.lower.builder.ins().icmp_imm_s(IntCC::Equal, status, 1);
+        guard(self.lower.builder, closed, self.fail);
         let done = constant(self.lower.builder, 0);
         self.lower.builder.ins().return_(&[done]);
         Ok(())
@@ -3582,6 +3645,7 @@ impl ActorLower<'_, '_, '_> {
             } else {
                 call(self.lower.builder, runtime.cooperate_suspend, &[pc])
             };
+            self.resumes.requested(resume, status, None);
             self.lower.http_status(status);
             self.cleanup()?;
             self.lower.builder.switch_to_block(resume);
@@ -3620,6 +3684,7 @@ impl ActorLower<'_, '_, '_> {
             .ok_or("E_HTTP_ACTOR_RUNTIME")?
             .await_future;
         let status = call(self.lower.builder, function, &[future, pc]);
+        self.resumes.requested(resume, status, Some(status));
         let join = self.lower.builder.create_block();
         let not_ready = self.lower.builder.create_block();
         let ready = self
@@ -3797,6 +3862,7 @@ impl ActorLower<'_, '_, '_> {
             runtime.actor_println
         };
         let status = call(self.lower.builder, function, &[text, pc]);
+        self.resumes.requested(resume, status, Some(status));
         let ready = self
             .lower
             .builder
@@ -4269,6 +4335,16 @@ fn emit_actor<'a>(
         .map(|_| builder.declare_var(I64))
         .collect::<Vec<_>>();
     let wait = builder.declare_var(I64);
+    let mut unset = Vec::new();
+    if !persistent {
+        // The frontend would turn a variable that was not restored into a
+        // silent zero. A stand-in lets the check find every use of one.
+        for (index, local) in locals.iter().chain([&wait]).enumerate() {
+            let value = constant(&mut builder, UNSET_LOCAL + index as i64);
+            builder.def_var(*local, value);
+            unset.push(value);
+        }
+    }
     let mut array_context = None;
     if refs.arrays.is_some() && !persistent {
         let slot = builder.create_sized_stack_slot(StackSlotData::new(
@@ -4323,6 +4399,7 @@ fn emit_actor<'a>(
     } else {
         None
     };
+    let slot_calls = (!persistent).then_some((runtime.actor_store, runtime.actor_load));
     let depth = control::entry_depth(&mut builder, &refs, control::IN_ACTOR);
     builder.ins().jump(dispatch, &[]);
     builder.switch_to_block(start);
@@ -4372,6 +4449,7 @@ fn emit_actor<'a>(
         record_open,
         invocation,
         break_reads: Vec::new(),
+        fail,
     };
     // The native actor ingress authenticates the exact mailbox String through
     // its invocation-owned logical frame. Unary receive also consumes that
@@ -4413,7 +4491,10 @@ fn emit_actor<'a>(
         return Err("E_HTTP_ACTOR_MISSING_TERMINATOR".into());
     }
     let resumes = emitter.resumes;
-    resumes.dispatch(&mut builder, dispatch, start, pc, None, fail);
+    let mut machine = resumes.dispatch(&mut builder, dispatch, start, pc, None, fail)?;
+    machine.storage = invocation;
+    machine.unset = unset;
+    machine.slot_calls = slot_calls;
     builder.switch_to_block(fail);
     builder.seal_block(fail);
     // The same segment's compiler-owned arrays and record region retire on
@@ -4434,6 +4515,7 @@ fn emit_actor<'a>(
     let failed = constant(&mut builder, 0);
     builder.ins().return_(&[failed]);
     builder.finalize(module.target_config());
+    resume_check::check(module.declarations(), step, &ctx.func, &machine)?;
     module
         .define_function(step, &mut ctx)
         .map_err(|e| e.to_string())?;
@@ -5075,13 +5157,16 @@ fn emit_task(
             .store(MemFlagsData::new(), error, out, 0);
         root.return_status(status);
     }
-    root.resumes
-        .dispatch(&mut b, dispatch, start, pc, cancelled, fail);
+    let machine = root
+        .resumes
+        .dispatch(&mut b, dispatch, start, pc, cancelled, fail)?;
+    let machine = layout.checked(machine, storage, task.layout.is_some());
     b.switch_to_block(fail);
     b.seal_block(fail);
     let failed = constant(&mut b, ROOT_FAILED);
     b.ins().return_(&[failed]);
     b.finalize(module.target_config());
+    resume_check::check(module.declarations(), step, &ctx.func, &machine)?;
     module
         .define_function(step, &mut ctx)
         .map_err(|e| e.to_string())?;
@@ -5334,8 +5419,10 @@ pub(super) fn emit_pipe_receive(
         return Err("E_PIPE_RECEIVE_MISSING_RETURN".into());
     }
     root.leave_frame(counted);
-    root.resumes
-        .dispatch(&mut b, dispatch, start, pc, None, fail);
+    let machine = root
+        .resumes
+        .dispatch(&mut b, dispatch, start, pc, None, fail)?;
+    let machine = layout.checked(machine, storage, true);
     b.switch_to_block(fail);
     b.seal_block(fail);
     let failed = constant(&mut b, ROOT_FAILED);
@@ -5347,6 +5434,7 @@ pub(super) fn emit_pipe_receive(
     let thrown = constant(&mut b, ROOT_THROWN);
     b.ins().return_(&[thrown]);
     b.finalize(module.target_config());
+    resume_check::check(module.declarations(), step, &ctx.func, &machine)?;
     module
         .define_function(step, &mut ctx)
         .map_err(|e| e.to_string())?;
