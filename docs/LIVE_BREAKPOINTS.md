@@ -60,7 +60,10 @@ called with `await` run inside the code of their caller and still have a frame o
 - A `task` and a function value are named after the function they are written in.
 - A line with only a `catch`, a `match` pattern or a brace is not a statement. A
   breakpoint on such a line never stops.
-- Each call needs more stack, so very deep recursion ends earlier.
+- Each call needs more stack, so very deep recursion ends earlier. This matters most for
+  a thread with a small `stack_size` on Linux, where the runtime itself takes some 170 KiB
+  of it: of a stack of 256 KiB, about 20 KiB are left for calls. There, 400 calls of a
+  function of one line fit without breakpoints and not with them. Give such a thread 512 KiB.
 
 ## Cost of a build with nothing armed
 

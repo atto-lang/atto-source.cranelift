@@ -388,14 +388,21 @@ fn waiting_functions_keep_their_frames() {
 #[ignore = "needs ATTO_NATIVE_BUILDER, the runtime linker of atto-source.llvm"]
 fn a_long_function_still_fits_the_stack() {
     let source = include_str!("fixtures/threads-v1/pass/deep-stack.atto");
-    let dir = Dir::new("stack", source);
+    // On Linux the runtime itself takes some 170 KiB of a thread's stack. What is left of
+    // 256 KiB has room for 400 ordinary calls of deep, but not for 400 that can be stopped.
+    let small = "thread.create(deep, 400) with { stack_size = 256 * 1024; }";
+    assert!(source.contains(small));
+    let source = source.replace(small, &small.replace("256", "512"));
+    let dir = Dir::new("stack", &source);
     let plain = ok(dir.compiler(&["emit-hosted-nominal-object-v1", "shop/p.atto"]));
     let plain = native(&dir, "plain", plain, false);
     let probed = native(&dir, "probed", dir.object(), true);
     let run = |program: &Path| {
-        let mut command = Command::new(program);
-        let out = command.args(["--threads", "4", "--"]).output().unwrap();
-        assert_eq!(out.status.code(), Some(42));
+        // glibc takes the size of an actor's stack from the limit, which is large.
+        let limited = "ulimit -S -s 512 && exec \"$0\" --threads 4 --";
+        let mut command = Command::new("bash");
+        let out = command.args(["-c", limited]).arg(program).output().unwrap();
+        assert_eq!(out.status.code(), Some(42), "{out:?}");
         String::from_utf8(out.stdout).unwrap()
     };
     let expected = run(&plain);
