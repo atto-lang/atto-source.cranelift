@@ -3665,9 +3665,58 @@ impl ModuleGraph {
     }
 }
 
+/// A distinct source integer whose entire range fits the signed runtime word.
+/// u64 needs unsigned comparisons and arithmetic and cannot use this lowering.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Narrow {
+    I8, I16, I32, U8, U16, U32,
+}
+
+impl Narrow {
+    pub(crate) fn bounds(self) -> (i64, i64) {
+        match self {
+            Self::I8 => (i8::MIN.into(), i8::MAX.into()),
+            Self::I16 => (i16::MIN.into(), i16::MAX.into()),
+            Self::I32 => (i32::MIN.into(), i32::MAX.into()),
+            Self::U8 => (0, u8::MAX.into()),
+            Self::U16 => (0, u16::MAX.into()),
+            Self::U32 => (0, u32::MAX.into()),
+        }
+    }
+
+    // Only contextually typed integer constants can acquire a narrower type.
+    // Check every intermediate, including unary minus on the minimum literal.
+    fn constant(self, expr: &Value) -> Result<i64, String> {
+        let range = || error(format!("E_INTEGER_RANGE: constant outside {self:?} range"));
+        let n = match expr {
+            Value::Int(n) => *n,
+            Value::Unary(Unary::Negate, inner) => {
+                let magnitude = match inner.as_ref() {
+                    Value::Int(n) if *n >= 0 => *n,
+                    other => self.constant(other)?,
+                };
+                magnitude.checked_neg().ok_or_else(range)?
+            }
+            Value::Binary(op, left, right) => {
+                let (a, b) = (self.constant(left)?, self.constant(right)?);
+                match op {
+                    Binary::Add => a.checked_add(b),
+                    Binary::Sub => a.checked_sub(b),
+                    Binary::Mul => a.checked_mul(b),
+                    _ => return Err(error("unsupported sized constant operation")),
+                }.ok_or_else(range)?
+            }
+            _ => return Err(error("implicit conversion between integer widths")),
+        };
+        let (lo, hi) = self.bounds();
+        (lo..=hi).contains(&n).then_some(n).ok_or_else(range)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Ty {
     Int,
+    Narrow(Narrow),
     /// IEEE 754 binary64, kept as its 64 bits wherever an int could be.
     Double,
     Bool,
@@ -3762,6 +3811,12 @@ pub(crate) enum Ty {
 fn primitive_type(name: &str) -> Option<Ty> {
     Some(match name {
         "int" => Ty::Int,
+        "i8" | "int8" => Ty::Narrow(Narrow::I8),
+        "i16" | "int16" => Ty::Narrow(Narrow::I16),
+        "i32" | "int32" => Ty::Narrow(Narrow::I32),
+        "u8" | "uint8" => Ty::Narrow(Narrow::U8),
+        "u16" | "uint16" => Ty::Narrow(Narrow::U16),
+        "u32" | "uint32" => Ty::Narrow(Narrow::U32),
         "double" | "f64" => Ty::Double,
         "bool" | "boolean" => Ty::Bool,
         "String" | "string" => Ty::Text,
@@ -3867,6 +3922,7 @@ enum Access {
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Unary {
+    CheckWidth(Narrow),
     Not,
     Negate,
     /// The nearest `double` to an `int`.
@@ -4080,7 +4136,7 @@ pub(crate) struct ArrayFreeTypes {
 impl ArrayFreeTypes {
     pub(crate) fn ty(&self, ty: Ty) -> bool {
         match ty {
-            Ty::Int | Ty::Double | Ty::Bool | Ty::Text | Ty::Void | Ty::Enum(_) => true,
+            Ty::Int | Ty::Narrow(_) | Ty::Double | Ty::Bool | Ty::Text | Ty::Void | Ty::Enum(_) => true,
             // The fields of an error are an int, a bool or a String.
             Ty::Error | Ty::ErrorClass(_) => true,
             Ty::Class(class) => self.class(class),
@@ -4891,6 +4947,7 @@ impl Declarations {
                             visit(declarations, child, visiting, known)
                         }
                         Ty::Int
+                        | Ty::Narrow(_)
                         | Ty::Bool
                         | Ty::Double
                         | Ty::Text
@@ -6684,7 +6741,32 @@ impl<'d> Checker<'d> {
     fn can_suspend(&self) -> bool {
         self.member_suspends.unwrap_or(self.signature.suspends)
     }
+    fn narrow_binary(op: &str, width: Narrow, lhs: Value, rhs: Value) -> Result<TypedValue, String> {
+        let operation = match op {
+            "+" => Binary::Add,
+            "-" => Binary::Sub,
+            "*" => Binary::Mul,
+            "==" | "eq" => Binary::Eq,
+            "!=" | "neq" => Binary::Ne,
+            "<" => Binary::Lt,
+            "<=" => Binary::Le,
+            ">" => Binary::Gt,
+            ">=" => Binary::Ge,
+            _ => return Err(error("unsupported sized integer operator")),
+        };
+        let result = Value::Binary(operation, Box::new(lhs), Box::new(rhs));
+        if matches!(operation, Binary::Add | Binary::Sub | Binary::Mul) {
+            let checked = Value::Unary(Unary::CheckWidth(width), Box::new(result));
+            Ok(TypedValue::plain(Ty::Narrow(width), checked))
+        } else {
+            Ok(TypedValue::plain(Ty::Bool, result))
+        }
+    }
+
     fn coerce(&self, value: TypedValue, expected: Ty) -> Result<TypedValue, String> {
+        if let (Ty::Int, Ty::Narrow(width)) = (value.ty, expected) {
+            return Ok(TypedValue::plain(expected, Value::Int(width.constant(&value.value)?)));
+        }
         if value.ty == expected {
             return Ok(value);
         }
@@ -9400,6 +9482,9 @@ impl<'d> Checker<'d> {
                     let inner = self.expression(scope, operand)?;
                     if inner.ty == Ty::Double {
                         double::negate(inner)
+                    } else if let Ty::Narrow(width) = inner.ty {
+                        let negated = Value::Unary(Unary::Negate, Box::new(inner.value));
+                        TypedValue::plain(inner.ty, Value::Unary(Unary::CheckWidth(width), Box::new(negated)))
                     } else {
                         let value = Box::new(inner.expect(Ty::Int, false)?);
                         TypedValue::plain(Ty::Int, Value::Unary(Unary::Negate, value))
@@ -9455,6 +9540,14 @@ impl<'d> Checker<'d> {
                     audit.enter(skip);
                     let skipped = audit.leave_branch(&before_right, &before_right);
                     audit.join(right, skipped);
+                }
+                if let Ty::Narrow(width) = lhs.ty {
+                    let rhs = self.coerce(rhs, lhs.ty)?;
+                    return Self::narrow_binary(op, width, lhs.value, rhs.value);
+                }
+                if let Ty::Narrow(width) = rhs.ty {
+                    let lhs = self.coerce(lhs, rhs.ty)?;
+                    return Self::narrow_binary(op, width, lhs.value, rhs.value);
                 }
                 if double::applies(op, lhs.ty, rhs.ty) {
                     return double::binary(op, lhs, rhs);
