@@ -105,6 +105,7 @@ pub(crate) enum CliOp {
     /// Whether this start hook follows a restart, and whether its state
     /// writes then outlive the stored state.
     MailRestarted,
+    MailDirectory(u8, i64),
     MailObserve(u8),
     MailTimer(u8),
     MailStart(Option<u32>),

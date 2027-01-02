@@ -16,6 +16,8 @@ pub(super) struct MailImports<T> {
     bounded_spawn: T,
     send: T,
     reserve: T,
+    bind_name: T,
+    lookup_name: T,
     observe: T,
     timer: T,
     restarted: T,
@@ -49,6 +51,8 @@ impl MailImports<FuncId> {
             spawn: import("ores_source_mail_spawn", 6)?,
             bounded_spawn: import("ores_source_mail_spawn_bounded", 7)?,
             send: import("ores_source_mail_send", 6)?,
+            bind_name: import("ores_source_mail_bind", 4)?,
+            lookup_name: import("ores_source_mail_lookup", 4)?,
             observe: import("ores_source_mail_observe", 3)?,
             timer: import("ores_source_mail_timer", 5)?,
             restarted: import("ores_source_mail_restarted", 1)?,
@@ -100,6 +104,8 @@ impl MailImports<FuncId> {
             spawn: r(self.spawn),
             bounded_spawn: r(self.bounded_spawn),
             send: r(self.send),
+            bind_name: r(self.bind_name),
+            lookup_name: r(self.lookup_name),
             observe: r(self.observe),
             timer: r(self.timer),
             restarted: r(self.restarted),
@@ -253,6 +259,14 @@ impl Lower<'_, '_> {
                     SEND_ERROR_SCHEMA,
                     true,
                 )
+            }
+            CliOp::MailDirectory(2, schema) => {
+                self.cli_checked(runtime.lookup_name, args, schema, SEND_ERROR_SCHEMA, true)
+            }
+            CliOp::MailDirectory(mode, _) => {
+                let mut values = vec![constant(self.builder, i64::from(mode))];
+                values.extend(args);
+                Ok(self.http_out(runtime.bind_name, values))
             }
             CliOp::MailObserve(mode) => {
                 let mut values = vec![constant(self.builder, i64::from(mode))];

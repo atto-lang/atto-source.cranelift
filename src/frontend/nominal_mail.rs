@@ -1596,6 +1596,20 @@ impl Checker<'_> {
                     vec![receiver, value],
                 ))
             }
+            ("register_name" | "unregister_name" | "lookup_name", [key]) => {
+                if self.in_init || self.declarations.actors[actor].isolated {
+                    return Err(error("E_ACTOR_DIRECTORY: trusted local actor required"));
+                }
+                let key = self.expression(scope, key)?.expect(Ty::Text, false)?;
+                let (mode, result, schema) = if name == "lookup_name" {
+                    self.uses_arrays = true;
+                    let result = self.declarations.result_type(Ty::ActorRef(actor), Ty::SendError);
+                    (2, result, Declarations::sum_schema(result).expect("directory result"))
+                } else {
+                    (u8::from(name == "unregister_name"), Ty::Bool, 0)
+                };
+                Ok(self.cli_value(result, CliOp::MailDirectory(mode, schema), vec![receiver, key]))
+            }
             ("watch" | "logical_id" | "incarnation", []) => {
                 let (mode, ty) = match name {
                     "watch" => (0, Ty::ActorWatch),
