@@ -49,7 +49,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: atto-lang/atto-polyglot-actors
-          ref: ${{ inputs.polyglot_ref || '7c4e0e1dd8e61bc1f35a63a3d0c2ddcd5c946c2f' }}
+          ref: ${{ inputs.polyglot_ref || 'c784ef3575def9482418a986e6e1c5769b4e8932' }}
           path: _polyglot
           persist-credentials: false
       - name: Record the three commits
