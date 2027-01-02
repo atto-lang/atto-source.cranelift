@@ -9308,10 +9308,15 @@ impl<'d> Checker<'d> {
             let window = self.expression(scope, window)?.expect(Ty::Int, false)?;
             return Ok(self.cli_value(child.ty, CliOp::MailSupervise, vec![child.value, limit, window]));
         }
-        if let Expr::Member(owner, method) = callee && method == "child"
+        if let Expr::Member(owner, method) = callee && matches!(method.as_str(), "child" | "is_failed")
             && let Expr::Name(root) = owner.as_ref() && !scope.contains_key(root)
             && scope.keys().any(|key| key.starts_with(&format!("$supervised${root}$")))
         {
+            if method == "is_failed" {
+                if !args.is_empty() { return Err(error("E_SUPERVISOR: is_failed takes no arguments")); }
+                let root = self.expression(scope, &Expr::Int(0))?;
+                return Ok(self.cli_value(Ty::Bool, CliOp::MailObserve(8), vec![root.value]));
+            }
             let [Expr::Text(name)] = args else { return Err(error("E_SUPERVISOR_CHILD: literal name required")); };
             let key = format!("$supervised${root}${name}");
             if !scope.contains_key(&key) { return Err(error("E_SUPERVISOR_CHILD: unknown child")); }
