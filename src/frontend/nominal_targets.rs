@@ -52,6 +52,7 @@ fn builder_class(index: usize) -> RawClass {
         public: Visibility::Public,
         value_type: false,
         inverted: false,
+        call_only: false,
         fields: vec![
             field("$entries", "String", true),
             field("$limit", "int", false),

@@ -846,6 +846,9 @@ impl Checker<'_> {
             let Some(binding) = scope.get(&name) else {
                 continue;
             };
+            if binding.call_only {
+                return Err(call_only::refused(&name));
+            }
             if !matches!(binding.ty, Ty::Int | Ty::Double | Ty::Bool) || binding.flavor.rebinds() {
                 return Err(error(format!(
                     "E_CAPTURE: a function value can keep only int, double and bool values that never change, and {name} is not one; for a let binding, copy it to a val first"

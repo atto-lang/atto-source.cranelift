@@ -6,6 +6,8 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
+#[path = "nominal_call_only.rs"]
+mod call_only;
 #[path = "nominal_test_blocks.rs"]
 mod test_blocks;
 pub use test_blocks::test_blocks;
@@ -220,6 +222,12 @@ fn lex_at(source: &str) -> Result<(Vec<String>, Vec<usize>), String> {
         .any(|op| source[at..].starts_with(op))
         {
             at += 2;
+        } else if bytes[at] == b'@' && bytes.get(at + 1).is_some_and(u8::is_ascii_uppercase) {
+            // An annotation is one word, with its `@`.
+            at += 2;
+            while at < bytes.len() && (bytes[at].is_ascii_alphanumeric() || bytes[at] == b'_') {
+                at += 1;
+            }
         } else if b"(){}[]:;,<>.+-*/!?=^|&#~".contains(&bytes[at]) {
             at += 1;
         } else {
@@ -336,6 +344,8 @@ struct RawClass {
     value_type: bool,
     /// Declared `inverted`: collections of it are stored in columns.
     inverted: bool,
+    /// Declared `@CallOnly`; see `call_only`.
+    call_only: bool,
     fields: Vec<RawField>,
     methods: Vec<RawFunction>,
     constructor: Option<RawConstructor>,
@@ -2537,6 +2547,7 @@ impl Parser {
             public,
             value_type: false,
             inverted: false,
+            call_only: false,
             fields,
             methods,
             constructor,
@@ -3004,6 +3015,8 @@ impl Parser {
                 self.stores = outer_stores;
                 continue;
             }
+            let call_only = self.call_only()?;
+            let classes_before = classes.len();
             if module.is_none() && self.eat("export") {
                 if exports.len() + reexports.len() >= MAX_FUNCTIONS {
                     return Err(error("declaration limit"));
@@ -3101,6 +3114,12 @@ impl Parser {
                 function.suspends = suspends;
                 self.cover_suspends(suspends);
                 functions.push(function);
+            }
+            if call_only {
+                classes
+                    .get_mut(classes_before)
+                    .ok_or_else(call_only::only_classes)?
+                    .seal()?;
             }
             if functions.len()
                 + classes.len()
@@ -4125,6 +4144,7 @@ struct Class {
     public: Visibility,
     value_type: bool,
     inverted: bool,
+    call_only: bool,
     /// The class behind `InvertedArray` of this one.
     store: Option<usize>,
     /// The class whose rows this one stores.
@@ -5410,6 +5430,7 @@ impl Declarations {
         };
         for (unit, module) in result.units.iter().enumerate() {
             for class in &module.classes {
+                class.keep_self()?;
                 let id = result.classes.len();
                 if id == MAX_CLASSES {
                     return Err(error("nominal class graph limit"));
@@ -5427,6 +5448,7 @@ impl Declarations {
                     public: class.public,
                     value_type: class.value_type,
                     inverted: class.inverted,
+                    call_only: class.call_only,
                     store: None,
                     rows: None,
                     fields: Vec::new(),
@@ -6028,6 +6050,7 @@ impl Declarations {
             }
         }
         result.refuse_kept_handles()?;
+        result.refuse_call_only_fields()?;
         result.infer_kept_parameters();
         result.infer_receivers();
         result.check_implementations()?;
@@ -6235,6 +6258,8 @@ struct Binding {
     /// It borrowed a local that has gone out of scope.
     lender_gone: bool,
     returned_read_loan: bool,
+    /// Of a `@CallOnly` class, so `local` refuses it; see `call_only`.
+    call_only: bool,
 }
 type Scope = HashMap<String, Binding>;
 /// Formals are bound first, so a method's receiver is always local 0.
@@ -6827,6 +6852,11 @@ impl<'d> Checker<'d> {
         } else {
             flavor
         };
+        // `RawClass::keep_self` checks the receiver. Names with `$` are the compiler's.
+        let call_only = self.declarations.call_only(ty) && name != "self" && !name.starts_with('$');
+        if call_only && matches!(ty, Ty::Shared(_)) {
+            return Err(call_only::refused(&name));
+        }
         let index = self.locals;
         self.locals += 1;
         self.local_types.push(ty);
@@ -6848,6 +6878,7 @@ impl<'d> Checker<'d> {
                 widened: false,
                 lender_gone: false,
                 returned_read_loan: false,
+                call_only,
             },
         );
         if let Some(audit) = &mut self.audit {
@@ -6859,6 +6890,9 @@ impl<'d> Checker<'d> {
         let binding = scope
             .get(name)
             .ok_or_else(|| error(format!("unbound name {name}")))?;
+        if binding.call_only {
+            return Err(call_only::refused(name));
+        }
         if binding.loan_expired {
             return Err(error(format!(
                 "E_BORROW_ACROSS_SUSPENSION: local loan {name} is used after a potential suspension"
@@ -9418,6 +9452,8 @@ impl<'d> Checker<'d> {
                                     )
                         }) {
                         self.consume(scope, local)?
+                    } else if let Some(value) = self.call_only_receiver(scope, receiver)? {
+                        value
                     } else {
                         self.expression(scope, receiver)?
                     };
@@ -10407,7 +10443,10 @@ impl<'d> Checker<'d> {
         let Some(binding) = scope.get(owner).cloned() else {
             return Ok(false);
         };
-        if binding.access != Access::Write || !matches!(binding.ty, Ty::Class(_)) {
+        if binding.call_only
+            || binding.access != Access::Write
+            || !matches!(binding.ty, Ty::Class(_))
+        {
             return Ok(false);
         }
         let value = match next {
@@ -11864,6 +11903,7 @@ fn checked_units(
         uses_array_set |= checker.uses_array_set;
         serve_callbacks.extend(checker.serve_callbacks);
     }
+    declarations.refuse_call_only_parts()?;
     // Indexes stay stable, so a method that nothing calls keeps its place.
     let mut functions: Vec<_> = functions
         .into_iter()

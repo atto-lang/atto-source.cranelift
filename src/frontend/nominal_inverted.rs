@@ -149,6 +149,7 @@ impl Parser {
             public,
             value_type: true,
             inverted: false,
+            call_only: false,
             fields,
             methods: Vec::new(),
             constructor: None,
@@ -320,6 +321,7 @@ fn store_class(class: &RawClass) -> RawClass {
         public: class.public,
         value_type: false,
         inverted: false,
+        call_only: false,
         fields: class
             .fields
             .iter()
