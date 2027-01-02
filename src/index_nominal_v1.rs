@@ -97,16 +97,16 @@ fn unsupported(why: String) -> String {
 }
 
 /// A source that the ordinary compiler accepts, as it reads it.
-struct Accepted {
-    body: String,
-    imports: Vec<LinkedUnit>,
+pub(crate) struct Accepted {
+    pub(crate) body: String,
+    pub(crate) imports: Vec<LinkedUnit>,
     /// It has no `main`, so it is only for others to import.
-    library: bool,
+    pub(crate) library: bool,
 }
 
 /// Loads the files that `source` imports and checks the program. As for every
 /// other command, the files of a namespace come in only when it needs them.
-fn accept(path: &Path, source: &str, reads: &mut Reads) -> Result<Accepted, String> {
+pub(crate) fn accept(path: &Path, source: &str, reads: &mut Reads) -> Result<Accepted, String> {
     let checked = |program: WholeProgram| {
         let (body, imports) = (program.body, program.units);
         let library = match nominal::parse(&body, &imports) {
@@ -135,7 +135,11 @@ fn accept(path: &Path, source: &str, reads: &mut Reads) -> Result<Accepted, Stri
 
 /// The units of the files that were read. `unit` says where the tree starts
 /// that units are named in; a file outside of it has no name.
-fn units_of(path: &Path, unit: &str, reads: &Reads) -> Result<BTreeMap<PathBuf, String>, String> {
+pub(crate) fn units_of(
+    path: &Path,
+    unit: &str,
+    reads: &Reads,
+) -> Result<BTreeMap<PathBuf, String>, String> {
     let entry = absolute_entry(path)?;
     let mut files = BTreeMap::new();
     for file in reads.keys().filter(|file| **file != entry) {
@@ -224,7 +228,7 @@ fn unit_record(header: &Header<'_>, outcome: &str, diagnostic: &str) -> String {
         false => format!(r#","dependencies":[{}]"#, files.join(",")),
     };
     format!(
-        r#"{{"kind":"unit","schema":"atto-index-facts-v1","unit":{},"source_sha256":"{}","compiler":"atto-source.cranelift","compiler_version":"cranelift-nominal-sites-v8","compiler_git_sha":{},"outcome":"{outcome}","diagnostic":{diagnostic},"precision":"start-pos","lines":{}{dependencies}}}"#,
+        r#"{{"kind":"unit","schema":"atto-index-facts-v1","unit":{},"source_sha256":"{}","compiler":"atto-source.cranelift","compiler_version":"cranelift-nominal-sites-v9","compiler_git_sha":{},"outcome":"{outcome}","diagnostic":{diagnostic},"precision":"start-pos","lines":{}{dependencies}}}"#,
         quoted(header.unit),
         hex_digest(header.source.as_bytes()),
         header.revision.map_or_else(|| "null".into(), quoted),
