@@ -1837,6 +1837,40 @@ impl Parser {
             self.names_let(head, std::slice::from_ref(&name), start, flavor);
             return Ok(Stmt::Let(name, None, value, flavor));
         }
+        // An immutable, nonempty fixed literal has the same bounded native
+        // layout as a homogeneous product. Retain both the declared element
+        // type and arity for checking before any object is emitted.
+        if self.peek() == "FixedArray" && self.tokens.get(self.at + 1).is_some_and(|t| t == "<") {
+            if flavor.rebinds() {
+                return Err(error("fixed array literals require a fixed binding"));
+            }
+            self.at += 2;
+            let element = self.ty(0)?;
+            self.need(",")?;
+            let count = self.peek().parse::<usize>().map_err(|_| error("fixed array length"))?;
+            if !(1..=MAX_FIELDS).contains(&count) {
+                return Err(error("fixed array outside native product capacity"));
+            }
+            self.at += 1;
+            self.need(">")?;
+            let name = self.name()?;
+            self.need("=")?;
+            let start = self.at;
+            let Expr::List(items) = self.expr(0, 0)? else {
+                return Err(error("fixed array requires an array literal"));
+            };
+            if items.len() != count {
+                return Err(error("fixed array initializer length mismatch"));
+            }
+            self.names_let(head, std::slice::from_ref(&name), start, flavor);
+            let ty = TypeSyntax {
+                name: vec!["$product".into()],
+                args: vec![element; count],
+                lifetime: None,
+            };
+            let value = Expr::Call(Box::new(Expr::Name("tuple".into())), items);
+            return Ok(Stmt::Let(name, Some(ty), value, BindingFlavor::Read));
+        }
         let annotation = self.tokens.get(self.at + 1).map(String::as_str);
         let (name, ty) = match annotation {
             Some("=" | "<-") => (self.name()?, None),

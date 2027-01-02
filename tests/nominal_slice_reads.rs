@@ -128,3 +128,26 @@ fn vector_reads_use_the_current_storage_and_lend_it() {
         .is_err()
     );
 }
+
+#[test]
+fn fixed_literals_check_arity_and_element_type() {
+    assert_eq!(
+        run("pub fnc main():int {
+            val FixedArray<int,3> a = [1,42,3];
+            return a[1:2][0] + a.slice(1,3).len() - 2;
+        }"),
+        Some(42)
+    );
+    for body in [
+        "val FixedArray<int,2> a = [42];",
+        "val FixedArray<int,1> a = [42,1];",
+        "val FixedArray<bool,1> a = [42];",
+        "val FixedArray<int,1> a = [42]; a.push(1);",
+        "val FixedArray<int,999999999> a = [42];",
+    ] {
+        assert!(
+            compile(&format!("pub fnc main():int {{ {body} return 0; }}")).is_err(),
+            "{body}"
+        );
+    }
+}
