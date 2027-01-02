@@ -1,0 +1,32 @@
+// order: then 7 | else 9 | inner 5 | lazy 1 | condition 20 | fi 7 | match 4 | caught called Option::unwrap() on a None value
+// order: caught called Option::unwrap() on a None value | caught called Result::unwrap() on an Err value | trapped called Option::unwrap() on a None value | text none
+// never: WRONG
+fnc option(int n): Option<int> { if n > 0 { return Some(n); } return None; }
+fnc result(int n): Result<int, String> { if n > 0 { return Ok(n); } return Err("bad"); }
+fnc flag(int n): Option<bool> { if n > 0 { return Some(n > 5); } return None; }
+fnc or_else(int n, int other): int { val o = option(n); return o.is_some() ? o.unwrap() : other; }
+fnc nested(int n): int { return n > 0 ? (n > 3 ? option(n).unwrap() : option(0).unwrap()) : 1; }
+fnc chosen(int n): int { return flag(n).unwrap() ? 20 : 10; }
+fnc branch(int n): int { return if n > 0 then option(n).unwrap() else 0 fi; }
+fnc either(bool yes): int { return yes ? result(0).unwrap() : option(4).unwrap(); }
+fnc text(Option<String> t): String { return t.is_some() ? t.unwrap() : "none"; }
+pub susp fnc main(): int {
+  stdio.println("then " + to_string(or_else(7, 9)));
+  stdio.println("else " + to_string(or_else(0, 9)));
+  stdio.println("inner " + to_string(nested(5)));
+  stdio.println("lazy " + to_string(nested(0)));
+  stdio.println("condition " + to_string(chosen(6)));
+  stdio.println("fi " + to_string(branch(7)));
+  stdio.println("match " + to_string(either(false)));
+  try { val n = nested(2); stdio.println("WRONG"); } catch (e) { stdio.println("caught " + e.message); }
+  try { val n = chosen(0); stdio.println("WRONG"); } catch (e) { stdio.println("caught " + e.message); }
+  try { val n = either(true); stdio.println("WRONG"); } catch (e) { stdio.println("caught " + e.message); }
+  val bool bad = true;
+  val r = trap! (bad ? option(0).unwrap() : 3);
+  do match r over
+    on Ok(v) -> { stdio.println("WRONG"); }
+    on Err(e) -> { stdio.println("trapped " + e.message); }
+  end
+  stdio.println("text " + text(None));
+  return 42;
+}
