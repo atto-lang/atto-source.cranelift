@@ -1,0 +1,52 @@
+// order: 1000 counters | 500500 | 7 more | gone
+// flags: --threads 1
+// flags: --threads 8
+// An actor keeps references to any number of other actors in an array.
+define class Add implements UnaryRequest<int> as pub val int n; end
+define actor Counter receives Add sends int as
+  state { let int total = 0; }
+  susp receive(ActorMail<Add> mail): void using state.write {
+    val n = mail.value.n;
+    val total = self.handle_state(critical-write |s| -> { s.total = s.total + n; return s.total; });
+    mail.respond_with(total).unwrap();
+  }
+end
+
+define class Grow implements UnaryRequest<int> as pub val int by; end
+define class To implements UnaryRequest<int> as pub val int which; pub val int n; end
+define actor Router receives Grow | To sends int as
+  state { let Array<ActorRef<Counter>> all = new Array<ActorRef<Counter>>(); }
+  susp receive(ActorMail<Grow | To> mail): void using state.read, state.write {
+    do match mail.value over
+      on is Grow as val grow -> {
+        for (let int i = 0; i < grow.by; i++) {
+          val counter = spawn Counter();
+          self.handle_state(critical-write |s| -> { s.all.add(counter); });
+        }
+        mail.respond_with(self.handle_state(critical-read |s| -> s.all.size)).unwrap();
+      }
+      on is To as val to -> {
+        val which = to.which;
+        val counter = self.handle_state(critical-read |s| -> s.all[which]);
+        mail.respond_with((await counter.send(new Add(to.n))).unwrap_or(-1)).unwrap();
+      }
+    end
+  }
+end
+
+pub susp fnc main(): int {
+  val router = await spawn Router();
+  stdio.println(to_string((await router.send(new Grow(1000))).unwrap()) + " counters");
+  let int sum = 0;
+  for (let int i = 0; i < 1000; i++) {
+    set sum <- sum + (await router.send(new To(i, i + 1))).unwrap();
+  }
+  stdio.println(to_string(sum));
+  // Each counter kept its own total.
+  val more = (await router.send(new To(4, 7))).unwrap() - 5;
+  stdio.println(to_string(more) + " more");
+  stop! router;
+  await router.get_done();
+  stdio.println("gone");
+  return 42;
+}
