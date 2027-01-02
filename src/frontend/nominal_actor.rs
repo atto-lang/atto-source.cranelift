@@ -252,6 +252,8 @@ impl Declarations {
                     let parts = d.product_types.borrow()[id].clone();
                     (4, Declarations::product_schema(id), parts, 0)
                 }
+                // Who failed, the code and the message.
+                Ty::RequestError => (4, REQUEST_ERROR_SCHEMA, vec![Ty::Int, Ty::Int, Ty::Text], 0),
                 // Its class, which `Program::error_layouts` lists, is in the record.
                 Ty::Error | Ty::ErrorClass(_) if goes != Goes::Mail => {
                     (ERROR_VALUE, ERROR_SCHEMA, vec![], 0)
