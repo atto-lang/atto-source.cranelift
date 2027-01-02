@@ -262,6 +262,7 @@ fn store_class(class: &RawClass, orders: &[RawFunction]) -> RawClass {
                 ty,
                 loan: Loan::Default,
                 rebind: false,
+                take: false,
             })
             .collect(),
         result: syntax("void", vec![]),
@@ -591,6 +592,7 @@ impl Declarations {
                     declared: Loan::BorrowMut,
                     transfer: false,
                     rebind: false,
+                    take: false,
                 },
             );
             result = Ty::Void;
