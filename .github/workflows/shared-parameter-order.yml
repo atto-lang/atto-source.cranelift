@@ -1,6 +1,7 @@
 name: Shared parameter order cases
 # `int a` and `a: int` must both work in fnc, routine and mtd. The twelve
-# programs are shared by every compiler, see atto-platform-conformance.
+# programs are shared by every compiler, see atto-platform-conformance. So are the
+# fourteen with methods outside a class that has fields.
 on:
   pull_request:
     paths:
@@ -11,6 +12,7 @@ on:
       - 'tests/nominal_parameter_order.rs'
       - 'tests/support/nominal_guest.rs'
       - '.github/workflows/shared-parameter-order.yml'
+      - '.github/workflows/nominal-native-guests.yml'
   push:
     branches: [main]
     paths:
@@ -21,6 +23,7 @@ on:
       - 'tests/nominal_parameter_order.rs'
       - 'tests/support/nominal_guest.rs'
       - '.github/workflows/shared-parameter-order.yml'
+      - '.github/workflows/nominal-native-guests.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -41,17 +44,23 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           repository: atto-lang/atto-platform-conformance
-          ref: b35cf247913520634e1bf8bf2be173e3f9ff0f34
+          ref: 2486b66cbb9e63e3eaba459c041083cbf7c1635b
           path: conformance
           persist-credentials: false
           sparse-checkout: |
             bin
             fixtures/parameter-order-v1
-      # The same runtime commit as nominal-native-guests.yml.
+            fixtures/field-receivers-v1
+      - name: Find the runtime commit that nominal-native-guests.yml uses
+        id: runtime
+        run: |
+          ref="$(sed -n 's/^ *RUNTIME_COMMIT: *\([0-9a-f]\{40\}\) *$/\1/p' .github/workflows/nominal-native-guests.yml | sort -u)"
+          test "${#ref}" = 40
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           repository: atto-lang/atto-source.llvm
-          ref: 64ec66114821b2a2c2d2ca078e68b4778eab4019
+          ref: ${{ steps.runtime.outputs.ref }}
           path: native
           persist-credentials: false
           sparse-checkout: src/main/cpp/oreslang/runtime
@@ -64,5 +73,9 @@ jobs:
         env:
           ATTO_NATIVE_RUNTIME: ${{ github.workspace }}/native/src/main/cpp/oreslang/runtime
         run: node conformance/bin/std-async-composition-v1.mjs --backend cranelift --suite parameter-order-v1 -- sh "$PWD/scripts/run-nominal-main.sh" "$PWD/target/debug/orescranelift"
+      - name: Run the fourteen field programs
+        env:
+          ATTO_NATIVE_RUNTIME: ${{ github.workspace }}/native/src/main/cpp/oreslang/runtime
+        run: node conformance/bin/std-async-composition-v1.mjs --backend cranelift --suite field-receivers-v1 -- sh "$PWD/scripts/run-nominal-main.sh" "$PWD/target/debug/orescranelift"
       - name: Check every other place that takes parameters
         run: cargo test --locked --test nominal_parameter_order
