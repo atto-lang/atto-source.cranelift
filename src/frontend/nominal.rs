@@ -13624,7 +13624,7 @@ mod library_checks {
               val bool yes = true;
               val text = "a";
               val Source other = new Two("b");
-              return await uses(new One(1), susp |int n| : int -> yes ? n : text.length, later("c", 2)) + await other.next();
+              return await uses(new One(1), susp |int n| : int -> yes ? n : text.length, task { return await later("c", 2); }) + await other.next();
             }"#;
         let program = match parse(source, &[]) {
             Ok(program) => program,
@@ -13634,7 +13634,9 @@ mod library_checks {
             .position(|function| function.suspends && function.parameters == 3)
             .unwrap();
         // For each parameter, the kinds of the fields of each record that it can be.
-        let records: Vec<Vec<Vec<u32>>> = (program.local_layouts[uses][..3].iter())
+        // A task belongs to its scope, so a `Future` is not one of the records.
+        assert!(program.local_layouts[uses][2].is_none());
+        let records: Vec<Vec<Vec<u32>>> = (program.local_layouts[uses][..2].iter())
             .map(|layout| {
                 let layout = layout.as_ref().expect("a layout");
                 let below = |at: u64| {
@@ -13655,11 +13657,7 @@ mod library_checks {
         let (int, bool, text) = (1, 2, 3);
         assert_eq!(
             records,
-            [
-                vec![vec![int], vec![text]],
-                vec![vec![text, bool]],
-                vec![vec![text, int]]
-            ]
+            [vec![vec![int], vec![text]], vec![vec![text, bool]]]
         );
     }
 
