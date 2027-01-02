@@ -443,11 +443,13 @@ impl<'a> Writer<'a> {
             },
             Value::Await(_, future) => {
                 // Evaluated in the step that the `await` ends.
+                let before = self.lines.len();
                 let item = self.value(future)?;
                 let name = self.fresh("t");
                 let item = self.store(&name, item)?;
                 // `done` is an await already.
-                if !self.lines.last().is_some_and(|line| line.starts_with("done @")) {
+                let last = self.lines[before..].last();
+                if !last.is_some_and(|line| line.starts_with("done @")) {
                     self.line("await");
                 }
                 item
@@ -639,7 +641,10 @@ impl<'a> Writer<'a> {
                     return refuse("stopping or waiting for an actor that is chosen at run time");
                 };
                 let stop = op == CliOp::ActorStop;
-                self.line(format!("{} @{instance}", if stop { "stop" } else { "done" }));
+                self.line(format!(
+                    "{} @{instance}",
+                    if stop { "stop" } else { "done" }
+                ));
                 Ok(Item::Nothing)
             }
             CliOp::MailSpawn(actor, _, _, mailbox) => {
@@ -913,7 +918,9 @@ impl<'a> Writer<'a> {
         let item = match function.body.split_last() {
             Some((Instruction::Return(value), before)) if !returns(before) => {
                 match value {
-                    _ if self.code(before)? => Item::Unusable("the value of code that always fails"),
+                    _ if self.code(before)? => {
+                        Item::Unusable("the value of code that always fails")
+                    }
                     Some(value) => {
                         // It may read locals that a second call would overwrite.
                         let item = self.value(value)?;
@@ -994,7 +1001,9 @@ impl Writer<'_> {
         let main = std::mem::take(&mut self.lines);
         let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
         for instance in &self.instances {
-            *counts.entry(&program.mail_actors[instance.actor].name).or_default() += 1;
+            *counts
+                .entry(&program.mail_actors[instance.actor].name)
+                .or_default() += 1;
         }
         let mut next: BTreeMap<String, usize> = BTreeMap::new();
         let single: Vec<bool> = (self.instances.iter())
@@ -1015,9 +1024,8 @@ impl Writer<'_> {
             let width = message_width(declared)?;
             let many = declared.messages.len() > 1;
             let task = &program.tasks[declared.receive];
-            let whole = |layout: &ActorValueLayout| {
-                layout.nodes[layout.root as usize].child_count == 0
-            };
+            let whole =
+                |layout: &ActorValueLayout| layout.nodes[layout.root as usize].child_count == 0;
             let message = vec![
                 match declared.messages.as_slice() {
                     [one] if whole(one) => Item::Number(Number::named("__m0")),
@@ -1031,7 +1039,11 @@ impl Writer<'_> {
             ];
             self.inline_task(task, message)?;
             let instance = &self.instances[index];
-            let form = if declared.serial { "serial" } else { "concurrent" };
+            let form = if declared.serial {
+                "serial"
+            } else {
+                "concurrent"
+            };
             write!(out, "\nactor {} {form}", instance.name).expect("write to a String");
             if let Some(mailbox) = mailbox {
                 write!(out, " mailbox {mailbox}").expect("write to a String");
