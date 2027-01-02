@@ -1,0 +1,19 @@
+// An actor that fails four times. The first three times it starts again. Then it
+// ends, unless its failures were far apart. Its state and its cleanup stay.
+define serial actor Broken as
+  state { let int tries = 0; }
+  on_start(): void using state.write {
+    val int tries = self.handle_state(critical-write |s| -> { s.tries = s.tries + 1; return s.tries; });
+    stdio.println("up " + to_string(tries));
+  }
+  susp receive(ActorMail<int> mail): void {
+    try { await process.sleep_async(1); val int n = Integer.div_trunc(1, mail.value); stdio.println("never"); }
+    finally { await process.sleep_async(1); stdio.println("down"); }
+  }
+  tear_down(): void { stdio.println("ends well"); }
+end
+pub susp fnc main(): int {
+  val broken = await spawn Broken();
+  for (let int i = 0; i < 4; i++) { broken.send(0); }
+  return 0;
+}

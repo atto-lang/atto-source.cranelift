@@ -1,0 +1,37 @@
+define enum Order { Close, Sell { price: int, item: String } }
+
+fnc after_sale(int balance, int price): int {
+  if price > balance do return 0; fi
+  return balance - price;
+}
+
+define actor Till as
+  state { let int balance = 10; let String last = "nothing"; }
+  susp receive(ActorMail<Order> mail): void using state.read, state.write {
+    val order = mail.value;
+    val int price = match order over on Order.Close -> 0, on Order.Sell { price } -> price end;
+    if price eq 13 do panic! new Error("unlucky"); fi
+    val int seen = self.handle_state(critical-read |s| -> s.balance);
+    await process.sleep_async(1);
+    val int next = after_sale(seen, price);
+    val item = match order over on Order.Close -> "closing", on Order.Sell { item } -> item end;
+    self.handle_state(critical-write |s| -> { s.balance = next; s.last = item; });
+    stdio.println(item + ": " + to_string(next));
+  }
+  tear_down(): void using state.read {
+    val last = self.handle_state(critical-read |s| -> s.last);
+    stdio.println("last: " + last);
+  }
+end
+
+pub susp fnc main(): int {
+  val till = await spawn Till();
+  till.send(Order.Sell { price: 3, item: "tea #1" });
+  till.send(Order.Sell { price: 4, item: "cake" });
+  till.send(Order.Sell { price: 13, item: "pie" });
+  for (let int i = 0; i < 2; set i <- i + 1) { if i eq 1 { till.send(Order.Close); } }
+  stop! till;
+  await till.get_done();
+  stdio.println("closed");
+  return 0;
+}

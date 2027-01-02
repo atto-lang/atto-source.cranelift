@@ -1,0 +1,176 @@
+actors 1
+outputs
+restarts 3
+cleanup limit
+fewer states
+
+actor Parent serial started
+var first 0
+var mails 0
+starting __again
+  handler __fault15 __f
+  if __again
+  else
+    set mails 0
+    spawn __a18 Child 1
+    let __2_0 __a18
+    set first __2_0
+    goto __end16
+  end
+  goto __end16
+  label __end16
+  handler none
+  goto __over15
+  label __fault15
+  if __f == 1
+    let __x15_0 1
+    let __x15_1 1
+  else
+    let __x15_0 1
+    let __x15_1 2
+  end
+  let __x15r 0
+  label __caught15
+  handler none
+  throw __x15_0, __x15_1
+  label __over15
+end
+receive __m0
+  handler __fault21 __f
+  let __3_0 __m0
+  let __3_3 first
+  if (__3_0 == 0)
+    fail 3
+  else
+  end
+  send Child@__3_3 __3_0
+  spawn __a22 Child 2
+  await ready @__a22 told __t23 __t24
+  if __t23 == 1
+    let __x21_0 5
+    let __x21_1 __t24
+    let __x21r 0
+    goto __caught21
+  end
+  let __3_4 __a22
+  send Child@__3_4 __3_0
+  handler none
+  goto __over21
+  label __fault21
+  if __f == 1
+    let __x21_0 1
+    let __x21_1 1
+  else
+    let __x21_0 1
+    let __x21_1 2
+  end
+  let __x21r 0
+  label __caught21
+  handler none
+  throw __x21_0, __x21_1
+  label __over21
+end
+stopping
+  print "parent ends\n"
+end
+
+actor Child serial started
+var id 0
+starting __again __a_0
+  handler __fault27 __f
+  let __5_0 __a_0
+  if __again
+  else
+    set id 0
+    set id __5_0
+    goto __end28
+  end
+  goto __end28
+  label __end28
+  handler none
+  goto __over27
+  label __fault27
+  if __f == 1
+    let __x27_0 1
+    let __x27_1 1
+  else
+    let __x27_0 1
+    let __x27_1 2
+  end
+  let __x27r 0
+  label __caught27
+  handler none
+  throw __x27_0, __x27_1
+  label __over27
+end
+receive __m0
+  let __6_0 __m0
+  let __6_3 id
+  print "child ", __6_3, " got ", __6_0, "\n"
+end
+stopping
+  let __7_0 id
+  print "child ", __7_0, " ends\n"
+end
+text 0 ""
+text 1 "integer overflow"
+text 2 "division by zero"
+text 3 "planned"
+
+actor main serial program
+receive __start
+  spawn __a1 Parent 
+  await ready @__a1 told __t2 __t3
+  if __t2 == 1
+    throw 5, __t3
+  end
+  let __1_0 __a1
+  send Parent@__1_0 7
+  let __1_1_0 0
+  label __top4
+  if (__1_1_0 < 4)
+  else
+    goto __done6
+  end
+  send Parent@__1_0 0
+  label __next5
+  let __1_1_0 (__1_1_0 + 1)
+  goto __top4
+  label __done6
+  stop @__1_0
+  handler __fault8 __f
+  await done @__1_0 told __t9 __t10
+  if __t9 != 0
+    let __x8_0 5
+    let __x8_1 __t10
+    let __x8r 0
+    goto __caught8
+  end
+  handler none
+  goto __tried8
+  label __fault8
+  if __f == 1
+    let __x8_0 1
+    let __x8_1 1
+  else
+    let __x8_0 1
+    let __x8_1 2
+  end
+  let __x8r 0
+  label __caught8
+  handler none
+  let __1_2_0 __x8_0
+  let __1_2_1 __x8_1
+  print text __1_2_1, "\n"
+  label __tried8
+  print "parent is gone\n"
+  label __left
+  await drain
+  stop-newest __last
+  if __last >= 0
+    await done @__last
+    goto __left
+  end
+end
+
+mail main 0

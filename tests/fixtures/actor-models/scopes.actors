@@ -1,0 +1,509 @@
+actors 1
+outputs
+restarts 3
+cleanup limit
+fewer states
+
+actor Worker serial started
+receive __m0
+  handler __fault18 __f
+  let __3_0 __m0
+  let __3_3 __3_0
+  handler __fault19 __f
+  open 20 0
+  handler __fault20 __f
+  handler __fault21 __f
+  let __c22 __3_3
+  task __j23 20 stops 0 __cancel21
+    handler __fault24 __f
+    let __4_3 __c22
+    await sleep 1
+    if (__4_3 == 1)
+      let __x24_0 0
+      let __x24_1 3
+      let __x24r 0
+      goto __caught24
+    else
+    end
+    let __r26 __4_3
+    give __r26
+    label __fault24
+    if __f == 1
+      let __x24_0 1
+      let __x24_1 1
+    else
+      let __x24_0 1
+      let __x24_1 2
+    end
+    let __x24r 0
+    label __caught24
+    handler none
+    throw __x24r, __x24_0, __x24_1
+  end
+  let __3_9 __j23
+  task __j27 20 stops 0 __cancel21
+    handler __fault28 __f
+    handler __fault29 __f
+    await sleep 2 else __cancel29
+    let __k29 0
+    goto __clean29
+    label __fault29
+    if __f == 1
+      let __x29_0 1
+      let __x29_1 1
+    else
+      let __x29_0 1
+      let __x29_1 2
+    end
+    let __x29r 0
+    label __caught29
+    handler __fault28 __f
+    let __k29 1000 + __x29r
+    goto __clean29
+    label __cancel29
+    let __k29 1002
+    label __clean29
+    handler __fault31 __f
+    print "b leaves\n"
+    handler __fault28 __f
+    goto __swept29
+    label __fault31
+    if __f == 1
+      let __x31_0 1
+      let __x31_1 1
+    else
+      let __x31_0 1
+      let __x31_1 2
+    end
+    let __x31r 0
+    label __caught31
+    handler __fault28 __f
+    if __k29 >= 1000
+      fail
+    end
+    let __x28_0 __x31_0
+    let __x28_1 __x31_1
+    let __x28r __x31r
+    goto __caught28
+    label __swept29
+    if __k29 == 1002
+      quit
+    end
+    if __k29 >= 1000
+      let __x28_0 __x29_0
+      let __x28_1 __x29_1
+      let __x28r (__k29 - 1000)
+      goto __caught28
+    end
+    give 1
+    label __fault28
+    if __f == 1
+      let __x28_0 1
+      let __x28_1 1
+    else
+      let __x28_0 1
+      let __x28_1 2
+    end
+    let __x28r 0
+    label __caught28
+    handler none
+    throw __x28r, __x28_0, __x28_1
+  end
+  let __3_10 __j27
+  handler __fault34 __f
+  await stops 0 __cancel21 task __3_9 else __cancel21
+  take __3_9 __e35_0 else __lost36 __x36r __x36_0 __x36_1
+  goto __got36
+  label __lost36
+  if __x36r
+    let __x21_0 __x36_0
+    let __x21_1 __x36_1
+    let __x21r 1
+    goto __caught21
+  else
+    let __x34_0 __x36_0
+    let __x34_1 __x36_1
+    let __x34r 0
+    goto __caught34
+  end
+  label __got36
+  let __3_11 __e35_0
+  print "a ", __3_11, "\n"
+  handler __fault21 __f
+  goto __tried34
+  label __fault34
+  if __f == 1
+    let __x34_0 1
+    let __x34_1 1
+  else
+    let __x34_0 1
+    let __x34_1 2
+  end
+  let __x34r 0
+  label __caught34
+  handler __fault21 __f
+  let __3_12_0 __x34_0
+  let __3_12_1 __x34_1
+  print "inside ", text __3_12_1, "\n"
+  label __tried34
+  await stops 0 __cancel21 task __3_10 else __cancel21
+  take __3_10 __e39_0 else __lost40 __x40r __x40_0 __x40_1
+  goto __got40
+  label __lost40
+  let __x21_0 __x40_0
+  let __x21_1 __x40_1
+  let __x21r __x40r
+  goto __caught21
+  label __got40
+  let __3_13 __e39_0
+  print "b ", __3_13, "\n"
+  let __k21 0
+  goto __clean21
+  label __fault21
+  if __f == 1
+    let __x21_0 1
+    let __x21_1 1
+  else
+    let __x21_0 1
+    let __x21_1 2
+  end
+  let __x21r 0
+  label __caught21
+  handler __fault20 __f
+  let __k21 1000 + __x21r
+  goto __clean21
+  label __cancel21
+  let __k21 1002
+  label __clean21
+  handler __fault42 __f
+  open 43 1
+  handler __fault43 __f
+  let __c44 __3_3
+  task __j45 43 stops 1 __cancel43
+    handler __fault46 __f
+    let __6_3 __c44
+    await sleep 2
+    let __r48 __6_3
+    give __r48
+    label __fault46
+    if __f == 1
+      let __x46_0 1
+      let __x46_1 1
+    else
+      let __x46_0 1
+      let __x46_1 2
+    end
+    let __x46r 0
+    label __caught46
+    handler none
+    throw __x46r, __x46_0, __x46_1
+  end
+  let __3_17 __j45
+  await stops 1 __cancel43 task __3_17 kept
+  take __3_17 __e49_0 else __lost50 __x50r __x50_0 __x50_1
+  goto __got50
+  label __lost50
+  let __x43_0 __x50_0
+  let __x43_1 __x50_1
+  let __x43r __x50r
+  goto __caught43
+  label __got50
+  let __3_18 __e49_0
+  print "cleaned ", __3_18, "\n"
+  let __k43 0
+  goto __clean43
+  label __fault43
+  if __f == 1
+    let __x43_0 1
+    let __x43_1 1
+  else
+    let __x43_0 1
+    let __x43_1 2
+  end
+  let __x43r 0
+  label __caught43
+  handler __fault42 __f
+  let __k43 1000 + __x43r
+  goto __clean43
+  label __cancel43
+  let __k43 1002
+  label __clean43
+  handler __fault42 __f
+  close 43 52 (__k43 >= 1000)
+  await tasks 43 kept
+  hear 43 else __lost43 __x52r __x52_0 __x52_1
+  if __k43 == 1002
+    goto __cancel20
+  end
+  if __k43 >= 1000
+    let __x42_0 __x43_0
+    let __x42_1 __x43_1
+    let __x42r (__k43 - 1000)
+    goto __caught42
+  end
+  goto __closed43
+  label __lost43
+  let __x42_0 __x52_0
+  let __x42_1 __x52_1
+  let __x42r __x52r
+  goto __caught42
+  label __again43
+  close 43 52 1
+  await tasks 43 kept
+  forget 43
+  goto __cancel20
+  label __closed43
+  handler __fault20 __f
+  goto __swept21
+  label __fault42
+  if __f == 1
+    let __x42_0 1
+    let __x42_1 1
+  else
+    let __x42_0 1
+    let __x42_1 2
+  end
+  let __x42r 0
+  label __caught42
+  handler __fault20 __f
+  fail
+  label __swept21
+  if __k21 == 1002
+    goto __cancel20
+  end
+  if __k21 >= 1000
+    let __x20_0 __x21_0
+    let __x20_1 __x21_1
+    let __x20r (__k21 - 1000)
+    goto __caught20
+  end
+  let __k20 0
+  goto __clean20
+  label __fault20
+  if __f == 1
+    let __x20_0 1
+    let __x20_1 1
+  else
+    let __x20_0 1
+    let __x20_1 2
+  end
+  let __x20r 0
+  label __caught20
+  handler __fault19 __f
+  let __k20 1000 + __x20r
+  goto __clean20
+  label __cancel20
+  let __k20 1002
+  label __clean20
+  handler __fault19 __f
+  close 20 53 (__k20 >= 1000)
+  await tasks 20 else __again20
+  hear 20 else __lost20 __x53r __x53_0 __x53_1
+  if __k20 == 1002
+    quit
+  end
+  if __k20 >= 1000
+    if (__k20 - 1000)
+      let __x18_0 __x20_0
+      let __x18_1 __x20_1
+      let __x18r 1
+      goto __caught18
+    else
+      let __x19_0 __x20_0
+      let __x19_1 __x20_1
+      let __x19r 0
+      goto __caught19
+    end
+  end
+  goto __closed20
+  label __lost20
+  if __x53r
+    let __x18_0 __x53_0
+    let __x18_1 __x53_1
+    let __x18r 1
+    goto __caught18
+  else
+    let __x19_0 __x53_0
+    let __x19_1 __x53_1
+    let __x19r 0
+    goto __caught19
+  end
+  label __again20
+  close 20 53 1
+  await tasks 20 kept
+  forget 20
+  quit
+  label __closed20
+  print "after\n"
+  handler __fault18 __f
+  goto __tried19
+  label __fault19
+  if __f == 1
+    let __x19_0 1
+    let __x19_1 1
+  else
+    let __x19_0 1
+    let __x19_1 2
+  end
+  let __x19r 0
+  label __caught19
+  handler __fault18 __f
+  let __3_19_0 __x19_0
+  let __3_19_1 __x19_1
+  print "caught ", text __3_19_1, "\n"
+  label __tried19
+  open 56 0
+  handler __fault56 __f
+  task __j57 56 stops 0 __cancel56
+    handler __fault58 __f
+    await sleep 1
+    let __x58_0 0
+    let __x58_1 4
+    let __x58r 0
+    goto __caught58
+    label __end59
+    give 
+    label __fault58
+    if __f == 1
+      let __x58_0 1
+      let __x58_1 1
+    else
+      let __x58_0 1
+      let __x58_1 2
+    end
+    let __x58r 0
+    label __caught58
+    handler none
+    throw __x58r, __x58_0, __x58_1
+  end
+  let __3_23 __j57
+  let __k56 0
+  goto __clean56
+  label __fault56
+  if __f == 1
+    let __x56_0 1
+    let __x56_1 1
+  else
+    let __x56_0 1
+    let __x56_1 2
+  end
+  let __x56r 0
+  label __caught56
+  handler __fault18 __f
+  let __k56 1000 + __x56r
+  goto __clean56
+  label __cancel56
+  let __k56 1002
+  label __clean56
+  handler __fault18 __f
+  close 56 61 (__k56 >= 1000)
+  await tasks 56 else __again56
+  hear 56 else __lost56 __x61r __x61_0 __x61_1
+  if __k56 == 1002
+    quit
+  end
+  if __k56 >= 1000
+    let __x18_0 __x56_0
+    let __x18_1 __x56_1
+    let __x18r (__k56 - 1000)
+    goto __caught18
+  end
+  goto __closed56
+  label __lost56
+  let __x18_0 __x61_0
+  let __x18_1 __x61_1
+  let __x18r __x61r
+  goto __caught18
+  label __again56
+  close 56 61 1
+  await tasks 56 kept
+  forget 56
+  quit
+  label __closed56
+  handler none
+  goto __over18
+  label __fault18
+  if __f == 1
+    let __x18_0 1
+    let __x18_1 1
+  else
+    let __x18_0 1
+    let __x18_1 2
+  end
+  let __x18r 0
+  label __caught18
+  handler none
+  throw __x18_0, __x18_1
+  label __over18
+end
+text 0 ""
+text 1 "integer overflow"
+text 2 "division by zero"
+text 3 "lost"
+text 4 "weak"
+
+actor main serial program
+receive __start
+  spawn __a1 Worker 
+  await ready @__a1
+  let __1_0 __a1
+  let __1_1_0 1
+  label __top2
+  if (__1_1_0 < 3)
+  else
+    goto __done4
+  end
+  send Worker@__1_0 __1_1_0
+  label __next3
+  let __1_1_0 (__1_1_0 + 1)
+  goto __top2
+  label __done4
+  await sleep 1
+  let __1_2_0 0
+  label __top6
+  if (__1_2_0 < 2)
+  else
+    goto __done8
+  end
+  send Worker@__1_0 1
+  label __next7
+  let __1_2_0 (__1_2_0 + 1)
+  goto __top6
+  label __done8
+  stop @__1_0
+  handler __fault10 __f
+  await done @__1_0 told __t11 __t12
+  if __t11 != 0
+    let __x10_0 5
+    let __x10_1 __t12
+    let __x10r 0
+    goto __caught10
+  end
+  print "done\n"
+  handler none
+  goto __tried10
+  label __fault10
+  if __f == 1
+    let __x10_0 1
+    let __x10_1 1
+  else
+    let __x10_0 1
+    let __x10_1 2
+  end
+  let __x10r 0
+  label __caught10
+  handler none
+  let __1_3_0 __x10_0
+  let __1_3_1 __x10_1
+  print text __1_3_1, "\n"
+  label __tried10
+  label __left
+  await drain
+  stop-newest __last
+  if __last >= 0
+    await done @__last
+    goto __left
+  end
+end
+
+mail main 0

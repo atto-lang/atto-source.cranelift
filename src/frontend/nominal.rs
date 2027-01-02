@@ -80,6 +80,10 @@ mod mail;
 mod messages;
 #[path = "nominal_migration.rs"]
 mod migration;
+#[path = "nominal_model.rs"]
+mod model;
+#[path = "nominal_model_flow.rs"]
+mod model_flow;
 #[path = "nominal_names.rs"]
 mod names;
 #[path = "nominal_namespace.rs"]
@@ -113,6 +117,8 @@ pub(crate) use mail::{MailActorProgram, MailActorSignature, SEND_ERROR_SCHEMA, S
 #[allow(unused_imports)] // used by the CLI, not the library build
 pub(crate) use messages::{actor_messages, actor_outside};
 pub(crate) use migration::{MailDefault, MailField};
+#[allow(unused_imports)] // used by the CLI, not the library build
+pub(crate) use model::actor_model;
 pub(crate) use stream::StreamStage;
 
 const MAX_SOURCE: usize = 64 * 1024;

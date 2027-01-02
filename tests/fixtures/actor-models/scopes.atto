@@ -1,0 +1,31 @@
+// `task scope`: the first failure cancels the other tasks and stops the body.
+// Cleanups still run, and the block throws what the task had thrown.
+define serial actor Worker as
+  susp receive(ActorMail<int> mail): void {
+    val int m = mail.value;
+    try {
+      task scope {
+        susp defer {
+          // A cleanup is not stopped. It can have a scope of its own.
+          task scope { val k = task<int> { await process.sleep_async(2); return m; }; stdio.println("cleaned " + to_string(await k)); }
+        };
+        val a = task<int> { await process.sleep_async(1); if m eq 1 do throw! new Error("lost"); fi return m; };
+        val b = task<int> { try { await process.sleep_async(2); } finally { stdio.println("b leaves"); } return 1; };
+        try { stdio.println("a " + to_string(await a)); } catch (e) { stdio.println("inside " + e.message); }
+        stdio.println("b " + to_string(await b));
+      }
+      stdio.println("after");
+    } catch (e) { stdio.println("caught " + e.message); }
+    // Nobody catches this one, so the message fails.
+    task scope { val t = task<int> { await process.sleep_async(1); throw! new Error("weak"); }; }
+  }
+end
+pub susp fnc main(): int {
+  val worker = await spawn Worker();
+  for (let int i = 1; i < 3; set i <- i + 1) { worker.send(i); }
+  await process.sleep_async(1);
+  for (let int i = 0; i < 2; set i <- i + 1) { worker.send(1); }
+  stop! worker;
+  try { await worker.get_done(); stdio.println("done"); } catch (e) { stdio.println(e.message); }
+  return 0;
+}

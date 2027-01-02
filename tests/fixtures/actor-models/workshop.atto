@@ -1,0 +1,52 @@
+// Tasks, cleanup, errors, an Array, actors started in a loop and by an actor,
+// and refused mail.
+susp fnc paint(int part): int {
+  val dries = task<int> { await process.sleep_async(1); return part * 10; };
+  if part eq 3 do throw! new Error("no paint for " + to_string(part)); fi
+  return await dries;
+}
+define serial actor Shelf as
+  state { let Array<int> parts = new Array<int>(); }
+  receive(ActorMail<int> mail): void using state.read, state.write {
+    val int part = mail.value;
+    self.handle_state(critical-write |s| -> { s.parts.add(part); });
+    val int all = self.handle_state(critical-read |s| -> {
+      let int all = 0;
+      for (const one of s.parts) { set all <- all * 100 + one; }
+      return all;
+    });
+    stdio.println("shelf " + to_string(all));
+  }
+end
+define actor Worker as
+  state { let ActorRef<Shelf> shelf; }
+  init(ActorRef<Shelf> shelf): void using state.write {
+    self.handle_state(critical-write |s| -> { s.shelf = shelf; });
+  }
+  susp receive(ActorMail<int> mail): void using state.read {
+    val int part = mail.value;
+    val shelf = self.handle_state(critical-read |s| -> s.shelf);
+    defer { stdio.println("done " + to_string(part)); };
+    try { val int painted = await paint(part); shelf.send(painted); }
+    catch (e) { stdio.println(e.message); }
+  }
+end
+define actor Boss as
+  state { let ActorRef<Shelf> shelf; }
+  init(ActorRef<Shelf> shelf): void using state.write {
+    self.handle_state(critical-write |s| -> { s.shelf = shelf; });
+  }
+  susp receive(ActorMail<int> mail): void using state.read {
+    val shelf = self.handle_state(critical-read |s| -> s.shelf);
+    for (let int i = mail.value; i < 4; i++) { val worker = await spawn Worker(shelf); worker.send(i); }
+  }
+end
+pub susp fnc main(): int {
+  val shelf = await spawn Shelf();
+  val boss = await spawn Boss(shelf);
+  boss.send(2);
+  stop! boss;
+  await boss.get_done();
+  if boss.send(2).is_err() do stdio.println("the boss has left"); fi
+  return 0;
+}
