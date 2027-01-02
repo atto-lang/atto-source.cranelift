@@ -41,8 +41,8 @@ define actor Counter implements Counting as
   }
 end
 susp fnc add_twice(rebind ProtocolHandle<Counter, Counting, Running> base): Result<ProtocolHandle<Counter, Counting, Running>, RequestError> {
-  val (sum, next) = (await base.call(new Add(5)))?;
-  val (more, last) = (await next.call(new Add(7)))?;
+  val (sum, next) = (await base.send(new Add(5)))?;
+  val (more, last) = (await next.send(new Add(7)))?;
   return Ok(take! last);
 }
 fnc finish(rebind ProtocolHandle<Counter, Counting, Done> handle): void {
@@ -51,9 +51,9 @@ fnc finish(rebind ProtocolHandle<Counter, Counting, Done> handle): void {
 }
 susp fnc talk(): Result<int, RequestError> {
   val idle = await spawn Counter();
-  val (started, running) = (await idle.call(new Start(40)))?;
+  val (started, running) = (await idle.send(new Start(40)))?;
   val later = (await add_twice(take! running))?;
-  val (text, ended) = (await later.call(new Finish(0)))?;
+  val (text, ended) = (await later.send(new Finish(0)))?;
   stdio.println(text);
   finish(take! ended);
   return Ok(42);

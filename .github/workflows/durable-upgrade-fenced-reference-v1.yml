@@ -1,10 +1,5 @@
 name: Durable upgrade fenced reference v1
 on:
-  push:
-    paths:
-      - 'formal/durable-upgrade-fenced-v1.py'
-      - 'docs/DURABLE_UPGRADE_FENCED_REFERENCE_V1.md'
-      - '.github/workflows/durable-upgrade-fenced-reference-v1.yml'
   pull_request:
     paths:
       - 'formal/durable-upgrade-fenced-v1.py'

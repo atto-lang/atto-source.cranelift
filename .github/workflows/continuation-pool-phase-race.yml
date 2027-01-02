@@ -2,9 +2,6 @@ name: Concurrent Cranelift continuation pool phases
 on:
   pull_request:
     paths: ['verification/continuation_pool_phase_race.rs', '.github/workflows/continuation-pool-phase-race.yml', 'src/select_continuation_fence.rs', 'src/multi_pool_reservation_ledger_v1.rs']
-  push:
-    branches: [main]
-    paths: ['verification/continuation_pool_phase_race.rs', '.github/workflows/continuation-pool-phase-race.yml', 'src/select_continuation_fence.rs', 'src/multi_pool_reservation_ledger_v1.rs']
   workflow_dispatch:
 permissions:
   contents: read

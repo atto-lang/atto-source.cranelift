@@ -41,9 +41,9 @@ define class Refused extends Error as pub val int reason; end
 susp fnc talk(): Result<int, RequestError> {
   val first = await spawn Counter();
   try { if 1 == 1 do throw! new Refused("no", 7); fi } catch (Refused e) { stdio.println("refused " + to_string(e.reason)); } catch (Error e) { stdio.println("other"); }
-  val (started, running) = (await first.call(new Start(42)))?;
+  val (started, running) = (await first.send(new Start(42)))?;
   try { throw! new Error("x"); } catch (Error e) { stdio.println("caught"); }
-  val (text, ended) = (await running.call(new Finish(0)))?;
+  val (text, ended) = (await running.send(new Finish(0)))?;
   ended.complete_protocol();
   stdio.println(text);
   return Ok(42);

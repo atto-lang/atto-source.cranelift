@@ -2,9 +2,6 @@ name: Inspection aggregate credit induction
 on:
   pull_request:
     paths: ['formal/inspection-aggregate-credit-induction.smt2', '.github/workflows/inspection-aggregate-credit-induction.yml']
-  push:
-    branches: [main]
-    paths: ['formal/inspection-aggregate-credit-induction.smt2', '.github/workflows/inspection-aggregate-credit-induction.yml']
   workflow_dispatch:
 permissions:
   contents: read

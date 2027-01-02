@@ -2,9 +2,6 @@ name: Ordinary CONTROL bounded dispatch oracle
 on:
   pull_request:
     paths: ['formal/ordinary-control-bounded-dispatch.mjs','.github/workflows/ordinary-control-bounded-dispatch.yml']
-  push:
-    branches: [main]
-    paths: ['formal/ordinary-control-bounded-dispatch.mjs','.github/workflows/ordinary-control-bounded-dispatch.yml']
   workflow_dispatch:
 permissions:
   contents: read

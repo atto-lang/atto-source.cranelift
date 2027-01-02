@@ -2,9 +2,6 @@ name: Dynamic receipt admission induction
 on:
   pull_request:
     paths: ['formal/ReceiptAdmissionRetirementInduction.smt2', '.github/workflows/receipt-admission-retirement-induction.yml']
-  push:
-    branches: [main]
-    paths: ['formal/ReceiptAdmissionRetirementInduction.smt2', '.github/workflows/receipt-admission-retirement-induction.yml']
   workflow_dispatch:
 permissions:
   contents: read

@@ -2,9 +2,7 @@ name: Formal continuation snapshot history rank
 on:
   pull_request:
     paths: ['formal/ContinuationFullSnapshotRetry.smt2', 'formal/ContinuationSnapshotHistoryRank.smt2', '.github/workflows/continuation-snapshot-history-rank.yml']
-  push:
-    branches: [main]
-    paths: ['formal/ContinuationFullSnapshotRetry.smt2', 'formal/ContinuationSnapshotHistoryRank.smt2', '.github/workflows/continuation-snapshot-history-rank.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

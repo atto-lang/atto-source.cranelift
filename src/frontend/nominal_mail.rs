@@ -860,6 +860,9 @@ impl Declarations {
         mail.methods.get(&function).copied()
     }
 }
+/// Mail goes to an actor in one way only, whether or not it answers.
+pub(super) const NO_REQUEST: &str =
+    "E_TYPE: actors have no request or ask; write await actor.send(message)";
 impl Checker<'_> {
     /// The function behind `name(...)` or `self.name(...)` in a general actor.
     pub(super) fn mail_method_callee(
@@ -1797,13 +1800,12 @@ impl Checker<'_> {
         let mail = self.declarations.mail(actor);
         mail.is_some_and(|mail| !mail.answers.is_empty())
     }
-    /// `actor.request(message)` or `actor.ask(message, timeout_ms = ms)`.
+    /// `actor.send(message)` or `actor.send(message, timeout_ms = ms)` to an actor that answers.
     fn mail_request(
         &mut self,
         scope: &mut Scope,
         actor: usize,
         receiver: Value,
-        name: &str,
         args: &[Expr],
     ) -> Result<TypedValue, String> {
         if self.in_init {
@@ -1811,11 +1813,11 @@ impl Checker<'_> {
         }
         let (message, limit) = match args {
             [message] => (message, None),
-            [message, Expr::NamedArg(label, limit)] if name == "ask" && label == "timeout_ms" => {
+            [message, Expr::NamedArg(label, limit)] if label == "timeout_ms" => {
                 (message, Some(limit))
             }
             _ => {
-                return Err(error("expected message and optional timeout_ms on ask"));
+                return Err(error("expected message and optional timeout_ms on send"));
             }
         };
         let message = self.expression(scope, message)?;
@@ -1938,12 +1940,13 @@ impl Checker<'_> {
                     vec![receiver, value],
                 ))
             }
-            ("request" | "ask", args) if self.answers(actor) => {
-                self.mail_request(scope, actor, receiver, name, args)
+            ("send", args) if self.answers(actor) => {
+                self.mail_request(scope, actor, receiver, args)
             }
-            ("send" | "try_send" | "try_send_result", _) if self.answers(actor) => Err(error(
-                "E_TYPE: this actor answers every message, so use request or ask",
+            ("try_send" | "try_send_result", _) if self.answers(actor) => Err(error(
+                "E_TYPE: this actor answers every message, so use await actor.send(message)",
             )),
+            ("request" | "ask", _) => Err(error(NO_REQUEST)),
             ("get_done", []) => Ok(TypedValue::owned(Ty::DoneFuture, receiver)),
             ("get_ready", []) => Ok(TypedValue::owned(Ty::SpawnFuture(actor), receiver)),
             ("send" | "try_send" | "try_send_result" | "get_done" | "get_ready", _) => {

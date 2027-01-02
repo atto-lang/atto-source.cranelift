@@ -3,9 +3,6 @@ on:
   workflow_dispatch:
   pull_request:
     paths: ['.github/workflows/shared-aggregate-checked-loop-reference-v1.yml']
-  push:
-    branches: [main]
-    paths: ['.github/workflows/shared-aggregate-checked-loop-reference-v1.yml']
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

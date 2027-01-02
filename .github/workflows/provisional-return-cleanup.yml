@@ -2,9 +2,6 @@ name: Provisional return cleanup abstract model
 on:
   pull_request:
     paths: ['verification/provisional-return-cleanup/model.mjs', 'verification/provisional-return-cleanup/generation-identity.mjs', '.github/workflows/provisional-return-cleanup.yml']
-  push:
-    branches: [main]
-    paths: ['verification/provisional-return-cleanup/model.mjs', 'verification/provisional-return-cleanup/generation-identity.mjs', '.github/workflows/provisional-return-cleanup.yml']
   workflow_dispatch:
 permissions:
   contents: read

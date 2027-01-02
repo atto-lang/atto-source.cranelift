@@ -8,9 +8,9 @@ import path from 'node:path';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const pins = {
-  'contracts/actor-counter-identical-source-v1/corpus.json': '526595b444aaf761dc75c44ad9b39a08d45341aa',
-  'tools/actor-counter-parity.mjs': 'cefef62458f8e50790ee40a49d9cf21ac1d676ef',
-  'tests/actor-counter-parity.test.mjs': 'f3cf178210d45e0a3dd1c588cea8c2ce2c5be240',
+  'contracts/actor-counter-identical-source-v1/corpus.json': '51f03f88d5bb1e0019629538f6e4276824785739',
+  'tools/actor-counter-parity.mjs': 'aad7a157c621c893b3c95b5b7b31068ad0d718ff',
+  'tests/actor-counter-parity.test.mjs': '833b7e21cc998642d9a4fdd3b1b40564b313b4d6',
   'formal/CounterV2DetachedSnapshotReference.mjs': 'ab4100d494f5e4339cbd3c5f32c6c2e1121aba03',
   'formal/CounterV2ActorProductReference.mjs': '57e7133b16c42737f3f261fddf0db0181052688e',
   'formal/CounterV2SnapshotRetirementReference.mjs': '8a2c71e714f3631ca6957b22d98a04bcbeaf9857',

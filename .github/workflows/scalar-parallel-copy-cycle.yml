@@ -1,7 +1,5 @@
 name: Single temporary parallel-copy cycle induction
 on:
-  push:
-    paths: ['formal/ScalarParallelCopyCycle.smt2', '.github/workflows/scalar-parallel-copy-cycle.yml']
   pull_request:
     paths: ['formal/ScalarParallelCopyCycle.smt2', '.github/workflows/scalar-parallel-copy-cycle.yml']
   workflow_dispatch:

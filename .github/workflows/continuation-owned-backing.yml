@@ -2,9 +2,7 @@ name: Actual continuation backing retention
 on:
   pull_request:
     paths: ['src/continuation_backing_v1.rs','verification/continuation_backing_v1.rs','src/multi_pool_scoped_allocation_v1.rs','src/multi_pool_reservation_ledger_v1.rs','.github/workflows/continuation-owned-backing.yml']
-  push:
-    branches: [main]
-    paths: ['src/continuation_backing_v1.rs','verification/continuation_backing_v1.rs','src/multi_pool_scoped_allocation_v1.rs','src/multi_pool_reservation_ledger_v1.rs','.github/workflows/continuation-owned-backing.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

@@ -4,11 +4,6 @@ on:
     paths:
       - 'formal/caller-trap-cleanup-arbitration-v1.mjs'
       - '.github/workflows/caller-trap-cleanup-arbitration.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'formal/caller-trap-cleanup-arbitration-v1.mjs'
-      - '.github/workflows/caller-trap-cleanup-arbitration.yml'
   workflow_dispatch:
 permissions:
   contents: read

@@ -1,12 +1,6 @@
 name: Native checked addition reassociation differential
 # Runs nightly, and on a change to its own files. ci.yml and nominal-native-guests.yml test every change.
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - tests/checked_i64_reassociation.rs
-      - .github/workflows/native-checked-reassociation.yml
   pull_request:
     paths:
       - tests/checked_i64_reassociation.rs

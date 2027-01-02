@@ -6,13 +6,6 @@ on:
       - 'verification/refund_durable_receipt.py'
       - 'verification/refund_durable_receipt_mutations.py'
       - '.github/workflows/refund-durable-receipt.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'formal/RefundDurableReceipt.smt2'
-      - 'verification/refund_durable_receipt.py'
-      - 'verification/refund_durable_receipt_mutations.py'
-      - '.github/workflows/refund-durable-receipt.yml'
   workflow_dispatch:
 permissions:
   contents: read

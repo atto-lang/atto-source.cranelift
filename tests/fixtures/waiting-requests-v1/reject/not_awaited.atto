@@ -1,5 +1,5 @@
-// expect: this actor answers every message, so use request or ask
-// A sender would never hear the answer.
+// expect: the answer of an actor must be awaited
+// The sender would never hear the answer.
 define class Add implements UnaryRequest<int> as pub val int n; end
 define actor Echo receives Add sends int as
   susp receive(ActorMail<Add> mail): void { await process.sleep_async(1); mail.respond_with(mail.value.n).unwrap(); }

@@ -2,9 +2,6 @@ name: Inspection authenticated cardinality
 on:
   pull_request:
     paths: ['formal/inspection-authenticated-cardinality.smt2', '.github/workflows/inspection-authenticated-cardinality.yml']
-  push:
-    branches: [main]
-    paths: ['formal/inspection-authenticated-cardinality.smt2', '.github/workflows/inspection-authenticated-cardinality.yml']
   workflow_dispatch:
 permissions:
   contents: read

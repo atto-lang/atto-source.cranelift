@@ -4,11 +4,6 @@ on:
     paths:
       - 'formal/EnumLoanHistoryLinearizability.mjs'
       - '.github/workflows/enum-loan-history-linearizability.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'formal/EnumLoanHistoryLinearizability.mjs'
-      - '.github/workflows/enum-loan-history-linearizability.yml'
   workflow_dispatch:
 permissions:
   contents: read

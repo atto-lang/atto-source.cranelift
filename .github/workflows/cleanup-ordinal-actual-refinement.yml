@@ -4,11 +4,6 @@ on:
     paths:
       - 'src/cleanup_capture_map.rs'
       - '.github/workflows/cleanup-ordinal-actual-refinement.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'src/cleanup_capture_map.rs'
-      - '.github/workflows/cleanup-ordinal-actual-refinement.yml'
   workflow_dispatch:
 permissions:
   contents: read

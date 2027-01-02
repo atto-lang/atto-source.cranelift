@@ -22,7 +22,7 @@ const DOOR: &str = "
     end
     pub susp fnc pass(int by): Result<int, RequestError> {
       val shut = await spawn Door();
-      val (answer, wide) = (await shut.call(new Open(by)))?;
+      val (answer, wide) = (await shut.send(new Open(by)))?;
       wide.complete_protocol();
       return Ok(answer);
     }";
@@ -80,6 +80,10 @@ fn a_handle_has_no_reference_to_take() {
             "E_TYPE: a protocol handle has",
         ),
         (
+            "val shut = await spawn Door(); val got = await shut.call(new Open(1)); shut.abort_protocol(); return 42;",
+            "E_TYPE: a protocol handle has send(message)",
+        ),
+        (
             "val shut = await spawn Door(); stop! shut; return 42;",
             "stop! requires ActorRef",
         ),
@@ -105,7 +109,7 @@ fn a_function_value_cannot_keep_a_handle() {
         "val shut = await spawn Door(); val close = |int n| : int -> { shut.abort_protocol(); return n; }; return 42;",
         "val shut = await spawn Door(); val kept = Some(take! shut); val look = |int n| : int -> { return kept.is_some() ? n : 0; }; return look(42);",
         "val shut = await spawn Door(); val close = susp |int n| : int -> { shut.abort_protocol(); return n; }; return 42;",
-        "val shut = await spawn Door(); val step = susp |int n| : int -> { val got = await shut.call(new Open(n)); return 1; }; return await step(42);",
+        "val shut = await spawn Door(); val step = susp |int n| : int -> { val got = await shut.send(new Open(n)); return 1; }; return await step(42);",
     ] {
         let main = format!("{DOOR} pub susp fnc main(): int {{ {body} }}");
         let error = refused(&main, &[]);

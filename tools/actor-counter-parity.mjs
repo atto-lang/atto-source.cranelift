@@ -43,8 +43,11 @@ export function verifyCorpus(corpus) {
     }
   }
   const receiver = corpus.sourceUnits['src/counter/receive.atto'];
-  if (!/^external mtd \(Counter c\) receive\(ActorMail<int> mail\): void \{/m.test(receiver) ||
-      /^\s*(?:pub\s+)?mtd \(Counter c\) receive\(/m.test(receiver) ||
+  // The attached receive is a plain private mtd. atto-spec OSF-10 rejects the
+  // older `external mtd` spelling, and `pub` would expose the handler. One
+  // `mtd` in the file means no second handler in any spelling.
+  if (!/^mtd \(Counter self\) receive\(ActorMail<int> mail\): void \{/m.test(receiver) ||
+      (receiver.match(/\bmtd\b/g) ?? []).length !== 1 ||
       !receiver.includes('self.handle_state(critical-write |s|') ||
       !receiver.includes('self.handle_state(critical-read |s|')) {
     throw new Error('Counter lifecycle ABI or compiler-owned critical scopes drifted');

@@ -7,14 +7,6 @@ on:
       - verification/carrier_stop_trace_length.py
       - verification/bounded_stop_trace_lengths.py
       - .github/workflows/carrier-stop-trace-length.yml
-  push:
-    branches: [main]
-    paths:
-      - formal/CarrierStopQuiescenceRank.smt2
-      - formal/CarrierStopTraceLength.smt2
-      - verification/carrier_stop_trace_length.py
-      - verification/bounded_stop_trace_lengths.py
-      - .github/workflows/carrier-stop-trace-length.yml
   workflow_dispatch:
 permissions:
   contents: read

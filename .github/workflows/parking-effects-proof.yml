@@ -2,9 +2,6 @@ name: Parking effect closure and worklist proofs (reference only)
 on:
   pull_request:
     paths: ['formal/ParkingClosureThreeCallable.smt2', 'formal/ParkingWorklistInvariants.smt2', 'formal/replay_parking_effects.sh', '.github/workflows/parking-effects-proof.yml']
-  push:
-    branches: [main]
-    paths: ['formal/ParkingClosureThreeCallable.smt2', 'formal/ParkingWorklistInvariants.smt2', 'formal/replay_parking_effects.sh', '.github/workflows/parking-effects-proof.yml']
   workflow_dispatch:
 permissions:
   contents: read

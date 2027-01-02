@@ -2,9 +2,6 @@ name: Single-use continuation pin receipts reference
 on:
   pull_request:
     paths: ['formal/single-use-pin-receipts.mjs', 'formal/two-slot-pin-receipts.mjs', '.github/workflows/single-use-pin-receipts.yml']
-  push:
-    branches: [main]
-    paths: ['formal/single-use-pin-receipts.mjs', 'formal/two-slot-pin-receipts.mjs', '.github/workflows/single-use-pin-receipts.yml']
   workflow_dispatch:
 permissions:
   contents: read

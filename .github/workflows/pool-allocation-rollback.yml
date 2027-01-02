@@ -2,9 +2,7 @@ name: Actual fallible pool construction rollback (HOST_ONLY)
 on:
   pull_request:
     paths: ['src/pool_retirement_registry_v1.rs','verification/standalone/pool_allocation_rollback.rs','.github/workflows/pool-allocation-rollback.yml']
-  push:
-    branches: [main]
-    paths: ['src/pool_retirement_registry_v1.rs','verification/standalone/pool_allocation_rollback.rs','.github/workflows/pool-allocation-rollback.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

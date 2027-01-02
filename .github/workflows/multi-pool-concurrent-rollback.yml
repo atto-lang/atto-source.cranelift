@@ -2,9 +2,6 @@ name: Multi-pool concurrent rollback
 on:
   pull_request:
     paths: ['verification/multi-pool-concurrent-rollback.cpp', 'verification/multi-pool-concurrent-admission.cpp', 'verification/multi-pool-many-owner.cpp', 'verification/multi-pool-generation-boundary.cpp', '.github/workflows/multi-pool-concurrent-rollback.yml']
-  push:
-    branches: [main]
-    paths: ['verification/multi-pool-concurrent-rollback.cpp', 'verification/multi-pool-concurrent-admission.cpp', 'verification/multi-pool-many-owner.cpp', 'verification/multi-pool-generation-boundary.cpp', '.github/workflows/multi-pool-concurrent-rollback.yml']
   workflow_dispatch:
 permissions:
   contents: read

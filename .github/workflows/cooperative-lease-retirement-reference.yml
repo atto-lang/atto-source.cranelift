@@ -1,7 +1,6 @@
 name: Cooperative lease retirement reference
 on:
-  push:
-    paths: ['formal/cooperative-lease-retirement-reference.mjs', '.github/workflows/cooperative-lease-retirement-reference.yml']
+  workflow_dispatch:
   pull_request:
     paths: ['formal/cooperative-lease-retirement-reference.mjs', '.github/workflows/cooperative-lease-retirement-reference.yml']
 permissions:

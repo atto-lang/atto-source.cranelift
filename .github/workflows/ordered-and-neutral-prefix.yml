@@ -4,11 +4,6 @@ on:
     paths:
       - 'verification/formal/ordered-and-neutral-prefix.smt2'
       - '.github/workflows/ordered-and-neutral-prefix.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'verification/formal/ordered-and-neutral-prefix.smt2'
-      - '.github/workflows/ordered-and-neutral-prefix.yml'
   workflow_dispatch:
 permissions:
   contents: read

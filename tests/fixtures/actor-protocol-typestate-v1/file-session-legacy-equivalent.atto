@@ -13,13 +13,13 @@ end
 define actor FileServer implements FileSession as end
 pub fnc main(): int {
     val unopened = await spawn FileServer();
-    val opening = unopened.call(OpenFile());
+    val opening = unopened.send(OpenFile());
     val (opened_result: OpenResult, opened) = await opening?;
-    val reading = opened.call(ReadFile());
+    val reading = opened.send(ReadFile());
     val (first: ReadResult, after_read) = await reading?;
-    val reading_again = after_read.call(ReadFile());
+    val reading_again = after_read.send(ReadFile());
     val (second: ReadResult, after_second_read) = await reading_again?;
-    val closing = after_second_read.call(CloseFile());
+    val closing = after_second_read.send(CloseFile());
     val (closed_result: CloseResult, closed) = await closing?;
     closed.complete_protocol();
     return 0;

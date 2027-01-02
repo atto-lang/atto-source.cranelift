@@ -2,9 +2,6 @@ name: Unified exceptional SSA proof and mutation controls
 on:
   pull_request:
     paths: ['verification/exceptional-ssa/**', '.github/workflows/exceptional-ssa-proof.yml']
-  push:
-    branches: [main]
-    paths: ['verification/exceptional-ssa/**', '.github/workflows/exceptional-ssa-proof.yml']
   workflow_dispatch:
 permissions:
   contents: read

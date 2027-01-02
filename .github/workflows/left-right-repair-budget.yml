@@ -2,9 +2,7 @@ name: Budgeted metadata repair (host only)
 on:
   pull_request:
     paths: ['src/left_right_metadata.rs', '.github/workflows/left-right-repair-budget.yml']
-  push:
-    branches: [main]
-    paths: ['src/left_right_metadata.rs', '.github/workflows/left-right-repair-budget.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

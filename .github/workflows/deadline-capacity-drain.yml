@@ -1,7 +1,5 @@
 name: Aggregate deadline capacity and drain induction
 on:
-  push:
-    paths: ['formal/DeadlineCapacityDrain.smt2', '.github/workflows/deadline-capacity-drain.yml']
   pull_request:
     paths: ['formal/DeadlineCapacityDrain.smt2', '.github/workflows/deadline-capacity-drain.yml']
   workflow_dispatch:

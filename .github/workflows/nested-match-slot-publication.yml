@@ -4,11 +4,7 @@ on:
     paths:
       - 'tests/formal/nested-match-slot-publication.mjs'
       - '.github/workflows/nested-match-slot-publication.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'tests/formal/nested-match-slot-publication.mjs'
-      - '.github/workflows/nested-match-slot-publication.yml'
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

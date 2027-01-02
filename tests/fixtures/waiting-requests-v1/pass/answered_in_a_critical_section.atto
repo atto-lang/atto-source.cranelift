@@ -9,4 +9,4 @@ define actor Echo receives Add sends int as
     self.handle_state(critical-write |s| -> { set s.sum <- n; mail.respond_with(n).unwrap(); });
   }
 end
-pub susp fnc main(): int { val echo = await spawn Echo(); val got = await echo.request(new Add(42)); stop! echo; await echo.get_done(); val n = got.unwrap(); stdio.println(to_string(n)); return n; }
+pub susp fnc main(): int { val echo = await spawn Echo(); val got = await echo.send(new Add(42)); stop! echo; await echo.get_done(); val n = got.unwrap(); stdio.println(to_string(n)); return n; }

@@ -2,9 +2,6 @@ name: Deadline losing reservation induction (reference only)
 on:
   pull_request:
     paths: ['formal/DeadlineLosingReservationInduction.smt2', '.github/workflows/deadline-losing-reservation-induction.yml']
-  push:
-    branches: [main]
-    paths: ['formal/DeadlineLosingReservationInduction.smt2', '.github/workflows/deadline-losing-reservation-induction.yml']
   workflow_dispatch:
 permissions:
   contents: read
