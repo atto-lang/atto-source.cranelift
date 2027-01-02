@@ -922,3 +922,137 @@ fn a_hook_that_declares_state_effects_declares_every_guard_it_uses() {
         assert!(error.contains(needle), "{start} / {receive}: {error}");
     }
 }
+
+#[test]
+fn runtime_startup_snapshot_is_typed_and_private() {
+    let src = "define actor Work as init { int seed; int delta; } state { let int count; }
+    on_start(): void {
+        const data=self.take_init();
+        self.handle_state(critical-write |s| -> { s.count=data.seed-data.delta; });
+        return;
+    }
+    receive(ActorMail<int> mail): void {
+        self.send(self.handle_state(critical-read |s| -> s.count)+mail.value);
+        return;
+    } end";
+    let code = ActorGenerationV1::compile_jit(src).unwrap();
+    let mut args = [("delta", 2), ("seed", 44)];
+    let mut a = ScalarActorV1::spawn_with_init(code.clone(), &args).unwrap();
+    args[1].1 = 51;
+    let mut b = ScalarActorV1::spawn_with_init(code.clone(), &args).unwrap();
+    for (child, n) in [(&mut a, 42), (&mut b, 49)] {
+        child.send(0).unwrap();
+        assert!(child.dispatch_next().unwrap());
+        assert_eq!(child.take_output(), Some(n));
+    }
+    assert!(ScalarActorV1::spawn(code.clone()).is_err());
+    let image = emit_image(src).unwrap();
+    let library = link(&image);
+    let linked = load(&image.manifest, &library).unwrap();
+    assert!(ScalarActorV1::spawn(linked.clone()).is_err());
+    let mut worker = ScalarActorV1::spawn_with_init(linked, &args).unwrap();
+    worker.send(1).unwrap();
+    assert!(worker.dispatch_next().unwrap());
+    assert_eq!(worker.take_output(), Some(50));
+    for bad in ["1,1", "2", "0,1,2,3,4", "bad", ""] {
+        assert!(
+            load(
+                &image
+                    .manifest
+                    .replace("project\t0,1", &format!("project\t{bad}")),
+                &library
+            )
+            .is_err()
+        );
+    }
+    assert!(
+        load(
+            &image.manifest.replace("input\tdelta", "input\tseed"),
+            &library
+        )
+        .is_err()
+    );
+    assert!(emit_upgrade_image(&src.replace("delta", "other"), &image.manifest).is_err());
+    let renamed = ActorGenerationV1::compile_jit(&src.replace("delta", "other")).unwrap();
+    assert_eq!(a.upgrade(renamed).unwrap_err().0, UpgradeStatus::Identity);
+    for key in ["extra", "seed"] {
+        args[0].0 = key;
+        assert!(ScalarActorV1::spawn_with_init(code.clone(), &args).is_err());
+    }
+    for (from, to) in [
+        ("const data", "let data"),
+        ("data.delta", "data.bad"),
+        ("int delta", "int seed"),
+        ("mail.value", "data.delta"),
+        ("const data=", "const other=self.take_init();const data="),
+        ("s.count=data", "self.count=data"),
+        ("critical-write |s|", "critical-write |data|"),
+    ] {
+        assert!(ActorGenerationV1::compile_jit(&src.replace(from, to)).is_err());
+    }
+}
+
+#[test]
+fn recovery_preserves_successful_turns_and_releases_the_snapshot() {
+    use orescranelift::actor_scalar_profile_v1::SupervisedScalarV1;
+    let src = "define actor Work as init { int seed; int delta; } state { let int count; }
+    on_start(): void {
+        const data=self.take_init();
+        self.handle_state(critical-write |s| -> { s.count=data.seed-data.delta; });
+        return;
+    }
+    receive(ActorMail<int> mail): void {
+        self.handle_state(critical-write |s| -> { s.count=s.count+mail.value; });
+        self.send(self.handle_state(critical-read |s| -> s.count));
+        return;
+    } end";
+    let code = ActorGenerationV1::compile_jit(src).unwrap();
+    // Only the committed positive count overflows on MAX. Restarting
+    // from the original negative seed would incorrectly accept that turn.
+    let mut args = [("delta", 2), ("seed", -2)];
+    let mut worker = SupervisedScalarV1::start(code.clone(), &args, 16).unwrap();
+    args[1].1 = i64::MIN;
+    assert!(SupervisedScalarV1::start(code, &args, 16).is_err());
+    assert_eq!(worker.deliver(48).unwrap(), Some(44));
+    for restart in 1..=16 {
+        assert_eq!(worker.retained_bytes(), 16);
+        assert_eq!(
+            worker.deliver(i64::MAX).unwrap_err(),
+            "i64 arithmetic overflow"
+        );
+        assert_eq!(worker.deliver(2).unwrap(), Some(44 + 2 * restart));
+    }
+    assert_eq!(worker.retained_bytes(), 0);
+    assert!(worker.deliver(i64::MAX).is_err());
+    assert_eq!(worker.deliver(2).unwrap_err(), "actor retired");
+}
+
+#[test]
+fn output_overflow_rolls_back_both_staged_fields() {
+    use orescranelift::actor_scalar_profile_v1::SupervisedScalarV1;
+    let src = "define actor Work as init { int seed; } state { let int count; let int turns = 0; }
+    on_start(): void {
+        const data=self.take_init();
+        self.handle_state(critical-write |s| -> { s.count=data.seed; });
+        return;
+    }
+    receive(ActorMail<int> mail): void {
+        self.handle_state(critical-write |s| -> {
+            s.count=s.count+mail.value;
+            s.turns=s.turns+1;
+        });
+        self.send(self.handle_state(critical-read |s| -> s.count+s.turns));
+        return;
+    } end";
+    let code = ActorGenerationV1::compile_jit(src).unwrap();
+    let mut worker = SupervisedScalarV1::start(code, &[("seed", -4)], 1).unwrap();
+    assert_eq!(worker.deliver(44).unwrap(), Some(41));
+    // The staged count is MAX-1 and the turn counter is 2. Only send fails.
+    assert_eq!(
+        worker.deliver(i64::MAX - 41).unwrap_err(),
+        "i64 arithmetic overflow"
+    );
+    assert_eq!(worker.retained_bytes(), 0);
+    assert_eq!(worker.deliver(0).unwrap(), Some(42));
+    assert_eq!(worker.deliver(-3).unwrap(), Some(40));
+}

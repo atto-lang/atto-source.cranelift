@@ -6,8 +6,9 @@
 //!
 //! ```text
 //! define [serial] actor T as
-//!   let int f [= <int literal>];          // 1..=3 int fields (let = mut, val = let)
-//!   [on_start(): void { <write guard> ... return; }]
+//!   [init { int seed; ... }]             // requires a leading take in on_start
+//!   state { let int f [= <int literal>]; ... } // 1..=3 int fields
+//!   [on_start(): void { [const data = self.take_init();] <write guard> ... return; }]
 //!   receive(ActorMail<int> mail): void {
 //!     <write guard> ...                   // assignments apply in order
 //!     [self.send(<expr>);]
@@ -36,7 +37,8 @@
 //! objects and a manifest. The program links them, or loads them as a module
 //! linked beforehand (atto-spec ch. 24, governed precompiled modules), and
 //! [`ActorGenerationV1::from_image`] runs them without any compiler. The JIT
-//! path exists only to cross-check that code.
+//! path also accepts typed integer startup data. Linked objects use a v2 manifest for typed
+//! inputs. The fixed native container remains v1 and refuses typed startup.
 //!
 //! [`emit_native_image`] compiles the same actor to the native code image LLVM
 //! emits, for a host built on the LLVM runtime instead of this one.
@@ -85,6 +87,10 @@ struct FieldDecl {
 enum Handler {
     /// Cranelift JIT. For experiments only: a deployment must not need a JIT.
     Jit(Box<Compiled>),
+    /// Checked JIT startup expression with named projection slots. The
+    /// linked image v1 has no representation for these arguments.
+    Startup(Box<Compiled>, Vec<usize>),
+    Projected(Box<Handler>, Vec<usize>),
     /// Code compiled ahead of time, from an image the caller keeps mapped.
     Linked {
         entry: ScalarEntry,
@@ -101,6 +107,7 @@ struct Assignment {
 
 /// One compiled generation of a scalar actor type.
 pub struct ActorGenerationV1 {
+    inputs: Vec<String>,
     actor_type: String,
     fields: Vec<FieldDecl>,
     start: Vec<Assignment>,
@@ -115,14 +122,14 @@ impl ActorGenerationV1 {
     /// experiments and differential tests: deployments use [`emit_image`] and
     /// [`ActorGenerationV1::from_image`], which need no compiler at run time.
     pub fn compile_jit(source: &str) -> Result<Rc<Self>, String> {
-        let decl = parse_actor(source)?;
+        let decl = parse_actor_profile(source, true)?;
         let params: Vec<String> = decl.fields.iter().map(|f| f.name.clone()).collect();
         let compile_all = |list: Vec<(usize, Vec<Tok>)>| -> Result<Vec<Assignment>, String> {
             list.into_iter()
                 .map(|(field, expr)| {
                     Ok(Assignment {
                         field,
-                        handler: jit_handler(&params, &expr)?,
+                        handler: jit_assignment(&params, &expr)?,
                     })
                 })
                 .collect()
@@ -135,6 +142,7 @@ impl ActorGenerationV1 {
             migrations: compile_blocks(&params, decl.migrations, |program| {
                 backend::compile(&program).map(|code| Handler::Jit(Box::new(code)))
             })?,
+            inputs: decl.inputs,
             actor_type: decl.actor_type,
             fields: decl.fields,
         }))
@@ -214,6 +222,7 @@ pub fn fnv1a64(canonical: &str) -> u64 {
     h
 }
 
+const INPUT_FORMAT: &str = "atto.cranelift.actor.image.v2";
 const IMAGE_FORMAT: &str = "atto.cranelift.actor.image.v1";
 
 /// One actor version compiled ahead of time: relocatable objects to link into
@@ -233,7 +242,7 @@ fn handler_symbol(image_id: &str, index: usize) -> String {
 
 /// Compile one actor source to position-independent objects. No JIT is used.
 pub fn emit_image(source: &str) -> Result<ActorImageV1, String> {
-    emit_declaration(source, parse_actor(source)?)
+    emit_declaration(source, parse_actor_profile(source, true)?)
 }
 
 /// [`emit_image`], but only if a live actor of an older version can be upgraded
@@ -244,9 +253,12 @@ pub fn emit_image(source: &str) -> Result<ActorImageV1, String> {
 /// Rebuilding the deployed version itself is accepted, so a repeated build does
 /// not fail. The live upgrade refuses that image, because it is installed.
 pub fn emit_upgrade_image(source: &str, older_manifest: &str) -> Result<ActorImageV1, String> {
-    let decl = parse_actor(source)?;
+    let decl = parse_actor_profile(source, true)?;
     let older = parse_manifest(older_manifest)
         .map_err(|why| format!("E_UPGRADE_MANIFEST_INVALID: {why}"))?;
+    if decl.inputs != older.inputs {
+        return Err(deny("E_UPGRADE_INIT_SCHEMA"));
+    }
     let name = &older.actor_type;
     if decl.actor_type != *name {
         return Err(format!(
@@ -286,11 +298,19 @@ pub fn emit_upgrade_image(source: &str, older_manifest: &str) -> Result<ActorIma
 fn emit_declaration(source: &str, decl: ActorDecl) -> Result<ActorImageV1, String> {
     let image_id = crate::sha256::hex_digest(source.as_bytes());
     let params: Vec<String> = decl.fields.iter().map(|f| f.name.clone()).collect();
+    let version = if decl.inputs.is_empty() {
+        IMAGE_FORMAT
+    } else {
+        INPUT_FORMAT
+    };
     let mut manifest = format!(
-        "{IMAGE_FORMAT}\ntarget\t{}\nimage\t{image_id}\nactor\t{}\n",
+        "{version}\ntarget\t{}\nimage\t{image_id}\nactor\t{}\n",
         target(),
         decl.actor_type
     );
+    for name in &decl.inputs {
+        manifest.push_str(&format!("input\t{name}\n"));
+    }
     for f in &decl.fields {
         let init = f.constant_init.map_or("-".to_owned(), |v| v.to_string());
         manifest.push_str(&format!(
@@ -312,7 +332,16 @@ fn emit_declaration(source: &str, decl: ActorDecl) -> Result<ActorImageV1, Strin
     let mut objects = Vec::new();
     for (index, (role, field, expr)) in handlers.enumerate() {
         let symbol = handler_symbol(&image_id, index);
-        let object = backend::emit_qualified_provider(&handler_program(&params, expr)?, &symbol)?;
+        let (program, slots) = assignment_program(&params, expr)?;
+        if !slots.is_empty() {
+            let args = slots
+                .iter()
+                .map(usize::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
+            manifest.push_str(&format!("project\t{args}\n"));
+        }
+        let object = backend::emit_qualified_provider(&program, &symbol)?;
         manifest.push_str(&format!(
             "handler\t{role}\t{field}\t{}\n",
             crate::sha256::hex_digest(&object)
@@ -360,6 +389,7 @@ impl ActorGenerationV1 {
         image: Rc<dyn Any>,
     ) -> Result<Rc<Self>, String> {
         let ManifestV1 {
+            inputs,
             actor_type,
             fields,
             image_id,
@@ -367,6 +397,7 @@ impl ActorGenerationV1 {
             migrations,
         } = parse_manifest(manifest)?;
         let mut generation = ActorGenerationV1 {
+            inputs,
             actor_type,
             fields,
             start: Vec::new(),
@@ -390,7 +421,14 @@ impl ActorGenerationV1 {
         for (index, role) in handlers.into_iter().enumerate() {
             let handler = linked(&generation, index)?;
             match role {
-                Role::Start(field) => generation.start.push(Assignment { field, handler }),
+                Role::Start(field, slots) => {
+                    let handler = if slots.is_empty() {
+                        handler
+                    } else {
+                        Handler::Projected(Box::new(handler), slots)
+                    };
+                    generation.start.push(Assignment { field, handler });
+                }
                 Role::Receive(field) => generation.receive.push(Assignment { field, handler }),
                 Role::Send => generation.send = Some(handler),
             }
@@ -408,13 +446,14 @@ impl ActorGenerationV1 {
 
 /// What a handler's result is for.
 enum Role {
-    Start(usize),
+    Start(usize, Vec<usize>),
     Receive(usize),
     Send,
 }
 
 /// A checked image manifest, before any code is resolved.
 struct ManifestV1 {
+    inputs: Vec<String>,
     actor_type: String,
     fields: Vec<FieldDecl>,
     image_id: String,
@@ -439,7 +478,8 @@ fn parse_manifest(manifest: &str) -> Result<ManifestV1, String> {
             .map(str::to_owned)
             .ok_or_else(|| bad(&format!("expected `{}`", key.trim_end())))
     };
-    if !header(IMAGE_FORMAT)?.is_empty() {
+    let typed = manifest.starts_with(INPUT_FORMAT);
+    if !header(if typed { INPUT_FORMAT } else { IMAGE_FORMAT })?.is_empty() {
         return Err(bad("unknown format"));
     }
     let built_for = header("target\t")?;
@@ -468,9 +508,33 @@ fn parse_manifest(manifest: &str) -> Result<ManifestV1, String> {
     let mut fields: Vec<FieldDecl> = Vec::new();
     let mut handlers = Vec::new();
     let mut migrations: Vec<Block<()>> = Vec::new();
+    let mut inputs: Vec<String> = Vec::new();
+    let mut projection = Vec::new();
     for line in lines {
+        if !projection.is_empty() && !line.starts_with("handler\tstart\t") {
+            return Err(bad("projection must immediately precede startup"));
+        }
         let columns: Vec<&str> = line.split('\t').collect();
         match columns[..] {
+            ["input", name] if typed && fields.is_empty() && migrations.is_empty() => {
+                if inputs.len() >= 256 || !ident(name) || inputs.iter().any(|n| n == name) {
+                    return Err(bad("invalid startup field"));
+                }
+                inputs.push(name.to_owned());
+            }
+            ["project", args] if typed && !fields.is_empty() && migrations.is_empty() => {
+                for raw in args.split(',') {
+                    let k: usize = raw.parse().map_err(|_| bad("invalid projection"))?;
+                    if projection.len() >= 4
+                        || k >= inputs.len()
+                        || projection.contains(&k)
+                        || k.to_string() != raw
+                    {
+                        return Err(bad("invalid projection slot"));
+                    }
+                    projection.push(k);
+                }
+            }
             ["field", name, mutability, init] if handlers.is_empty() => {
                 if !ident(name) || fields.iter().any(|f| f.name == name) {
                     return Err(bad("malformed or repeated field"));
@@ -542,15 +606,17 @@ fn parse_manifest(manifest: &str) -> Result<ManifestV1, String> {
                         .ok_or_else(|| bad("handler names an unknown field"))
                 };
                 handlers.push(match (role, handlers.last()) {
-                    ("start", None | Some(Role::Start(_))) => Role::Start(index()?),
-                    ("receive", None | Some(Role::Start(_) | Role::Receive(_))) => {
+                    ("start", None | Some(Role::Start(..))) => {
+                        Role::Start(index()?, std::mem::take(&mut projection))
+                    }
+                    ("receive", None | Some(Role::Start(..) | Role::Receive(_))) => {
                         let field = index()?;
                         if !fields[field].mutable {
                             return Err(bad("receive assigns a val field"));
                         }
                         Role::Receive(field)
                     }
-                    ("send", None | Some(Role::Start(_) | Role::Receive(_))) if field == "-" => {
+                    ("send", None | Some(Role::Start(..) | Role::Receive(_))) if field == "-" => {
                         Role::Send
                     }
                     _ => return Err(bad("handler out of order")),
@@ -558,6 +624,9 @@ fn parse_manifest(manifest: &str) -> Result<ManifestV1, String> {
             }
             _ => return Err(bad("unknown line")),
         }
+    }
+    if !projection.is_empty() || (typed && inputs.is_empty()) {
+        return Err(bad("incomplete startup schema"));
     }
     if fields.is_empty() || fields.len() > MAX_FIELDS {
         return Err(bad("an actor needs 1..=3 fields"));
@@ -573,6 +642,7 @@ fn parse_manifest(manifest: &str) -> Result<ManifestV1, String> {
         return Err(bad("incomplete migration"));
     }
     Ok(ManifestV1 {
+        inputs,
         actor_type,
         fields,
         image_id,
@@ -590,8 +660,8 @@ pub struct UpgradeReceipt {
 
 type StateArena = FixedActorArena<i64, MAX_FIELDS>;
 
-/// An upgrade keeps the incarnation (atto-spec #662). Only a restart, which
-/// this host does not implement, would change it.
+/// An upgrade keeps the incarnation (atto-spec #662). Supervised replacement
+/// creates a new scalar actor with its own actor ID and arena.
 const INCARNATION: u64 = 1;
 static NEXT_ACTOR_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -612,6 +682,39 @@ pub struct ScalarActorV1 {
 impl ScalarActorV1 {
     /// Spawn and run construction: constant initializers, then on_start.
     pub fn spawn(generation: Rc<ActorGenerationV1>) -> Result<Self, String> {
+        Self::spawn_with_init(generation, &[])
+    }
+
+    /// Validate and copy named values before any handler runs. Nothing in
+    /// the live actor retains this input or borrows the caller's storage.
+    pub fn spawn_with_init(
+        generation: Rc<ActorGenerationV1>,
+        args: &[(&str, i64)],
+    ) -> Result<Self, String> {
+        let values = Self::capture(&generation, args)?;
+        Self::initialize(generation, &values)
+    }
+
+    fn capture(generation: &ActorGenerationV1, args: &[(&str, i64)]) -> Result<Vec<i64>, String> {
+        let mut values = vec![None; generation.inputs.len()];
+        for &(name, value) in args {
+            let slot = generation
+                .inputs
+                .iter()
+                .position(|n| n == name)
+                .ok_or_else(|| deny("E_INIT_UNKNOWN"))?;
+            if values[slot].replace(value).is_some() {
+                return Err(deny("E_SPAWN_OPTION_DUPLICATE"));
+            }
+        }
+        let values = values
+            .into_iter()
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| deny("E_INIT_MISSING"))?;
+        Ok(values)
+    }
+
+    fn initialize(generation: Rc<ActorGenerationV1>, values: &[i64]) -> Result<Self, String> {
         // A fresh incarnation must initialize every field; an upgrade-only
         // candidate may leave carried fields to its predecessor.
         for (i, f) in generation.fields.iter().enumerate() {
@@ -624,7 +727,22 @@ impl ScalarActorV1 {
             .iter()
             .map(|f| f.constant_init.unwrap_or(0))
             .collect();
-        generation.apply(&generation.start, &mut words, 0)?;
+        for assignment in &generation.start {
+            words[assignment.field] = match &assignment.handler {
+                Handler::Projected(handler, slots) => {
+                    let args: Vec<_> = slots.iter().map(|&k| values[k]).collect();
+                    let (last, prefix) = args
+                        .split_last()
+                        .ok_or_else(|| bad_manifest("empty projection"))?;
+                    run_handler(handler, prefix, *last)?
+                }
+                Handler::Startup(code, projections) => {
+                    let args: Vec<_> = projections.iter().map(|&k| values[k]).collect();
+                    code.run(&args)?
+                }
+                handler => run_handler(handler, &words, 0)?,
+            };
+        }
         let actor_id = NEXT_ACTOR_ID.fetch_add(1, Ordering::Relaxed);
         let arena_id = 1;
         let mut arena = StateArena::new(actor_id, INCARNATION, arena_id).map_err(arena_error)?;
@@ -721,6 +839,9 @@ impl ScalarActorV1 {
             return refuse(UpgradeStatus::Retired, "actor retired");
         }
         let current = Rc::clone(&self.generation);
+        if candidate.inputs != current.inputs {
+            return refuse(UpgradeStatus::Identity, "startup schema changed");
+        }
         if candidate.actor_type != current.actor_type {
             return refuse(UpgradeStatus::Identity, "actor type changed");
         }
@@ -808,6 +929,69 @@ impl ScalarActorV1 {
     }
 }
 
+/// Host-owned, serial supervision. A failed turn returns its original error.
+/// On replacement, restore committed scalar values into freshly initialized
+/// storage. Mailboxes, output queues and staged writes belong to the old turn.
+pub struct SupervisedScalarV1 {
+    child: Option<ScalarActorV1>,
+    snapshot: Box<[i64]>,
+    remaining: u8,
+}
+
+impl SupervisedScalarV1 {
+    pub fn start(
+        code: Rc<ActorGenerationV1>,
+        args: &[(&str, i64)],
+        limit: u8,
+    ) -> Result<Self, String> {
+        if !(1..=128).contains(&limit) || code.inputs.is_empty() {
+            return Err(deny("E_INIT_SUPERVISOR"));
+        }
+        let snapshot = ScalarActorV1::capture(&code, args)?.into_boxed_slice();
+        let child = ScalarActorV1::initialize(code, &snapshot)?;
+        Ok(Self {
+            child: Some(child),
+            snapshot,
+            remaining: limit,
+        })
+    }
+
+    pub fn retained_bytes(&self) -> usize {
+        std::mem::size_of_val(&*self.snapshot)
+    }
+
+    pub fn deliver(&mut self, value: i64) -> Result<Option<i64>, String> {
+        let mut child = self.child.take().ok_or("actor retired")?;
+        child.send(value)?;
+        match child.dispatch_next() {
+            Ok(_) => {
+                let result = child.take_output();
+                self.child = Some(child);
+                Ok(result)
+            }
+            Err(error) => {
+                child.retire();
+                if self.remaining > 0 && error == "i64 arithmetic overflow" {
+                    self.remaining -= 1;
+                    let next = ScalarActorV1::initialize(child.generation.clone(), &self.snapshot);
+                    if self.remaining == 0 || next.is_err() {
+                        self.snapshot = Box::default();
+                    }
+                    // dispatch_next publishes its staged fields only after
+                    // the handler and output both succeed. The retired worker
+                    // therefore still holds exactly its last committed state.
+                    let mut next = next?;
+                    next.store(&child.load()?)?;
+                    self.child = Some(next);
+                } else {
+                    self.snapshot = Box::default();
+                }
+                Err(error)
+            }
+        }
+    }
+}
+
 fn arena_error(error: ArenaError) -> String {
     format!("actor state arena: {error:?}")
 }
@@ -873,6 +1057,7 @@ fn plan_migration(
 
 fn run_handler(handler: &Handler, state: &[i64], value: i64) -> Result<i64, String> {
     match handler {
+        Handler::Startup(..) | Handler::Projected(..) => Err(deny("E_INIT_TAKE")),
         Handler::Jit(code) => {
             let mut args = state.to_vec();
             args.push(value);
@@ -915,6 +1100,57 @@ fn compile_blocks<Code>(
         .collect()
 }
 
+fn jit_assignment(params: &[String], expr: &[Tok]) -> Result<Handler, String> {
+    let (program, slots) = assignment_program(params, expr)?;
+    let code = Box::new(backend::compile(&program)?);
+    Ok(if slots.is_empty() {
+        Handler::Jit(code)
+    } else {
+        Handler::Startup(code, slots)
+    })
+}
+
+fn assignment_program(
+    params: &[String],
+    expr: &[Tok],
+) -> Result<(frontend::Program, Vec<usize>), String> {
+    let mut projections = Vec::new();
+    for t in expr {
+        if let Tok::Input(slot) = t {
+            if !projections.contains(slot) {
+                projections.push(*slot);
+            }
+        }
+    }
+    if projections.is_empty() {
+        return Ok((handler_program(params, expr)?, Vec::new()));
+    }
+    // The scalar JIT accepts at most four arguments. Never bind arbitrary
+    // user identifiers to these generated names or confuse them with fields.
+    if projections.len() > 4 {
+        return Err(deny(
+            "at most four distinct startup operands per expression",
+        ));
+    }
+    let names: Vec<_> = projections.iter().map(|i| format!("arg{i}")).collect();
+    let mut text = format!("fnc main({}):int{{return ", names.join(":int, ") + ":int");
+    for token in expr {
+        match token {
+            Tok::Input(i) => text.push_str(&format!("arg{i}")),
+            Tok::Number(n) => text.push_str(n),
+            Tok::Punct(c) => text.push(*c as char),
+            _ => {
+                return Err(deny(
+                    "startup inputs cannot be mixed with state in this ABI",
+                ));
+            }
+        }
+        text.push(' ');
+    }
+    text.push_str(";}");
+    Ok((frontend::parse(&text)?, projections))
+}
+
 fn jit_handler(params: &[String], expr: &[Tok]) -> Result<Handler, String> {
     backend::compile(&handler_program(params, expr)?).map(|code| Handler::Jit(Box::new(code)))
 }
@@ -927,6 +1163,7 @@ fn handler_program(params: &[String], expr: &[Tok]) -> Result<frontend::Program,
     text.push_str("value:int):int{return ");
     for t in expr {
         match t {
+            Tok::Input(_) => return Err(deny("E_INIT_TAKE")),
             Tok::Field(f) => text.push_str(f),
             Tok::MailValue => text.push_str("value"),
             Tok::Word(w) | Tok::Number(w) => text.push_str(w),
@@ -942,6 +1179,7 @@ fn handler_program(params: &[String], expr: &[Tok]) -> Result<frontend::Program,
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Tok {
+    Input(usize),
     Word(String),
     Number(String),
     Punct(u8),
@@ -1025,6 +1263,7 @@ fn lex(source: &str) -> Result<Vec<Tok>, String> {
 }
 
 struct ActorDecl {
+    inputs: Vec<String>,
     actor_type: String,
     fields: Vec<FieldDecl>,
     start: Vec<(usize, Vec<Tok>)>,
@@ -1127,6 +1366,10 @@ fn is_keyword(w: &str) -> bool {
 }
 
 fn parse_actor(source: &str) -> Result<ActorDecl, String> {
+    parse_actor_profile(source, false)
+}
+
+fn parse_actor_profile(source: &str, jit: bool) -> Result<ActorDecl, String> {
     let mut c = Cursor {
         toks: lex(source)?,
         at: 0,
@@ -1136,6 +1379,32 @@ fn parse_actor(source: &str) -> Result<ActorDecl, String> {
     c.expect_word("actor")?;
     let actor_type = c.ident()?;
     c.expect_word("as")?;
+    let mut inputs = Vec::new();
+    if c.word("init") {
+        if !jit {
+            return Err(deny(
+                "E_INIT_UNSUPPORTED_IMAGE: typed startup requires a linked v2 image or JIT",
+            ));
+        }
+        c.expect_punct(b'{')?;
+        while !c.punct(b'}') {
+            if !c.word("int") {
+                return Err(deny("E_INIT_TYPE"));
+            }
+            let key = c.ident()?;
+            if inputs.contains(&key) {
+                return Err(deny("E_INIT_DUPLICATE"));
+            }
+            if inputs.len() == 256 {
+                return Err(deny("E_INIT_SCHEMA"));
+            }
+            inputs.push(key);
+            c.expect_punct(b';')?;
+        }
+        if inputs.is_empty() {
+            return Err(deny("E_INIT_SCHEMA"));
+        }
+    }
     let mut fields: Vec<FieldDecl> = Vec::new();
     if c.word("let") || c.word("val") {
         return Err("E_ACTOR_FIELD: an actor keeps its fields in a state block: state { let int count = 0; }".into());
@@ -1184,13 +1453,35 @@ fn parse_actor(source: &str) -> Result<ActorDecl, String> {
         let effects = state_effects(&mut c)?;
         let body = c.at;
         c.expect_punct(b'{')?;
+        let binding = if inputs.is_empty() {
+            None
+        } else {
+            if !(c.word("const") || c.word("val")) {
+                return Err(deny("E_INIT_TAKE"));
+            }
+            let binding = c.ident()?;
+            c.expect_punct(b'=')?;
+            if !matches!(c.peek(),Some(Tok::Field(w)) if w == "take_init") {
+                return Err(deny("E_INIT_TAKE"));
+            }
+            c.at += 1;
+            for ch in *b"();" {
+                if !c.punct(ch) {
+                    return Err(deny("E_INIT_TAKE"));
+                }
+            }
+            Some(binding)
+        };
         while let Some(Tok::Field(_)) = c.peek() {
-            write_guard(&mut c, &fields, false, &mut start)?;
+            let schema = binding.as_deref().map(|name| (name, inputs.as_slice()));
+            write_guard(&mut c, &fields, false, &mut start, schema)?;
         }
         c.expect_word("return")?;
         c.expect_punct(b';')?;
         c.expect_punct(b'}')?;
         check_state_effects(effects, &c.toks[body..c.at], "on_start")?;
+    } else if !inputs.is_empty() {
+        return Err(deny("E_INIT_TAKE"));
     }
     skip_blocks(&mut c, &mut blocks);
     c.expect_word("receive")?;
@@ -1220,7 +1511,7 @@ fn parse_actor(source: &str) -> Result<ActorDecl, String> {
                 send = Some(expr);
                 break;
             }
-            Some(Tok::Field(_)) => write_guard(&mut c, &fields, true, &mut receive)?,
+            Some(Tok::Field(_)) => write_guard(&mut c, &fields, true, &mut receive, None)?,
             _ => break,
         }
     }
@@ -1272,6 +1563,7 @@ fn parse_actor(source: &str) -> Result<ActorDecl, String> {
         }
     }
     Ok(ActorDecl {
+        inputs,
         actor_type,
         fields,
         start,
@@ -1389,8 +1681,12 @@ fn write_guard(
     fields: &[FieldDecl],
     allow_mail: bool,
     out: &mut Vec<(usize, Vec<Tok>)>,
+    startup: Option<(&str, &[String])>,
 ) -> Result<(), String> {
     let loan = guard_head(c, "critical-write")?;
+    if startup.is_some_and(|(binding, _)| binding == loan) {
+        return Err(deny("E_INIT_TAKE: state loan shadows startup binding"));
+    }
     c.expect_punct(b'{')?;
     while !c.punct(b'}') {
         if !c.word(&loan) {
@@ -1403,7 +1699,30 @@ fn write_guard(
             .position(|f| f.name == name)
             .ok_or_else(|| deny(&format!("unknown field {name}")))?;
         c.expect_punct(b'=')?;
-        let expr = through_loan(&c.expr_until_semicolon()?, &loan)?;
+        let mut expr = through_loan(&c.expr_until_semicolon()?, &loan)?;
+        if let Some((binding, inputs)) = startup {
+            let mut resolved = Vec::new();
+            let mut rest = expr.as_slice();
+            while !rest.is_empty() {
+                match rest {
+                    [Tok::Word(w), Tok::Punct(b'.'), Tok::Word(key), tail @ ..] if w == binding => {
+                        let slot = inputs
+                            .iter()
+                            .position(|n| n == key)
+                            .ok_or_else(|| deny("E_INIT_UNKNOWN"))?;
+                        resolved.push(Tok::Input(slot));
+                        rest = tail;
+                    }
+                    [Tok::Word(w), ..] if w == binding => return Err(deny("E_INIT_TAKE")),
+                    [first, tail @ ..] => {
+                        resolved.push(first.clone());
+                        rest = tail;
+                    }
+                    [] => break,
+                }
+            }
+            expr = resolved;
+        }
         check_expr(&expr, fields, allow_mail)?;
         out.push((field, expr));
     }

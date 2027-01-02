@@ -1,0 +1,35 @@
+define actor Worker as
+  init { int seed; int step; }
+  let int count;
+
+  on_start(): void {
+    const data = self.take_init();
+    self.count = data.seed + data.step;
+    return;
+  }
+
+  receive(ActorMail<String> mail): void {
+    self.send(self.count);
+    self.end();
+    return;
+  }
+end
+
+pub async routine main(): void {
+  let int step = 2;
+  val left = spawn Worker() with { init { step = step; seed = 40; } };
+  step = 9;
+  val right = spawn Worker() with { init { seed = 40; step = step; } };
+  await left.get_ready();
+  await right.get_ready();
+  left.send("go");
+  right.send("go");
+  val a = (await left.outputs.next()).value.unwrap();
+  val b = (await right.outputs.next()).value.unwrap();
+  stdio.stdout.write(a.value);
+  stdio.stdout.write("|");
+  stdio.stdout.write(b.value);
+  await left.get_done();
+  await right.get_done();
+  return;
+}

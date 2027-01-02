@@ -1,0 +1,18 @@
+define actor Counter as
+  init { int seed; }
+  let int total;
+  on_start(): void {
+    const data = self.take_init();
+    self.total = data.seed;
+    return;
+  }
+  receive(ActorMail<int> mail): void {
+    if mail.value == 0; do
+      self.total = self.total / mail.value;
+    fi
+    self.total = self.total + mail.value;
+    self.send(self.total);
+    return;
+  }
+end
+pub routine main(): void { return; }
