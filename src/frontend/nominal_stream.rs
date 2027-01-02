@@ -515,6 +515,7 @@ impl Checker<'_> {
                     if !args.is_empty() {
                         return Err(error("Flow.next arity"));
                     }
+                    self.channel_reads += 1;
                     let (ty, result, option) = self.cli_line_type();
                     let Ty::Result(id) = ty else { unreachable!() };
                     Ok(self.cli_value(

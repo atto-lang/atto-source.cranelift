@@ -29,11 +29,20 @@ impl Drop for Dir {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
+/// A folder with the program `p.atto`. Text after `// file: NAME` is another file,
+/// which makes the folder a package.
 fn dir(name: &str, source: &str) -> Dir {
     let path = std::env::temp_dir().join(format!("atto-actcov-{name}-{}", std::process::id()));
     fs::create_dir(&path).expect("exclusive test directory");
     let path = path.canonicalize().unwrap();
-    fs::write(path.join("p.atto"), source).unwrap();
+    let mut files = source.split("// file: ");
+    fs::write(path.join("p.atto"), files.next().unwrap()).unwrap();
+    for file in files {
+        let manifest = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n";
+        fs::write(path.join(".atto.pkg.toml"), manifest).unwrap();
+        let (name, source) = file.split_once('\n').unwrap();
+        fs::write(path.join(name), source).unwrap();
+    }
     Dir(path)
 }
 fn fixture(name: &str, extension: &str) -> String {
@@ -67,7 +76,7 @@ fn objects(dir: &Dir, mode: &str) -> (Vec<u8>, Vec<u8>, Vec<String>) {
     let sites = sites.split('{').skip(1).map(|site| {
         let [key, kind, line, column] =
             ["semantic_id", "kind", "line", "column"].map(|name| field(site, name));
-        let key = key.strip_prefix("p.atto::").unwrap();
+        let key = key.strip_prefix("p.atto::").unwrap_or(&key);
         format!("{key} {kind} {line}:{column}")
     });
     (plain, counted, sites.collect())
@@ -417,6 +426,80 @@ fn channels_count_on_the_native_runtime() {
             "pass/1/site/7 region 9:3 1",
             "pass/1/site/8 region 9:8 1",
             "pass/1/site/9 region 10:5 4",
+        ]
+    );
+}
+
+/// The actor and the function that it calls are in other files. `rt cooperate` is
+/// a statement.
+const FILES: &str = r#"import actor Adder from "./adder.atto";
+pub susp fnc main(): int {
+  val adder = spawn Adder();
+  for (let int i = 0; i < 3; set i <- i + 1) {
+    adder.send(i);
+    rt cooperate;
+  }
+  return 7;
+}
+// file: adder.atto
+import fnc twice from "./twice.atto";
+pub define actor Adder as
+  state { let int sum = 0; }
+  receive(ActorMail<int> mail): void using state.write {
+    val int n = mail.value;
+    self.handle_state(critical-write |s| -> { s.sum = s.sum + twice(n); });
+  }
+end
+// file: twice.atto
+pub fnc twice(int n): int {
+  if n == 0 { return 0; }
+  return n * 2;
+}
+"#;
+const COUNTED_FILES: [&str; 18] = [
+    "adder.atto::Adder.receive/1 function 4:3 3",
+    "adder.atto::Adder.receive/1/site/0 region 5:5 3",
+    "adder.atto::Adder.receive/1/site/1 region 6:5 3",
+    "adder.atto::Adder.receive/1/site/2 region 6:47 3",
+    "main/0 function 2:14 1",
+    "main/0/site/0 region 3:3 1",
+    "main/0/site/1 region 4:3 1",
+    "main/0/site/2 region 4:8 1",
+    "main/0/site/3 region 5:10 3",
+    "main/0/site/4 region 6:5 3",
+    "main/0/site/5 region 4:30 3",
+    "main/0/site/6 region 8:3 1",
+    "twice.atto::twice/1 function 1:9 3",
+    "twice.atto::twice/1/coverage/4 branch 2:3 2",
+    "twice.atto::twice/1/g0 branch 2:8 1",
+    "twice.atto::twice/1/site/0 region 2:3 3",
+    "twice.atto::twice/1/site/1 region 2:15 1",
+    "twice.atto::twice/1/site/2 region 3:3 2",
+];
+
+#[test]
+fn an_actor_of_another_file_has_sites() {
+    let dir = dir("files", FILES);
+    let (_, _, sites) = objects(&dir, SITES);
+    let expected = COUNTED_FILES.map(|row| row.rsplit_once(' ').unwrap().0);
+    assert_eq!(sites, expected);
+}
+
+#[test]
+#[ignore = "needs ATTO_NATIVE_BUILDER, the runtime linker of atto-source.llvm"]
+fn actors_of_other_files_count_on_the_native_runtime() {
+    assert_eq!(counted("files", FILES, 7), COUNTED_FILES);
+    let calls = counted_by(CALLS, "files", FILES, 7);
+    let calls = calls.iter().map(|row| {
+        let words: Vec<_> = row.split(' ').collect();
+        format!("{} {}", words[0], words[3..].join(" "))
+    });
+    assert_eq!(
+        calls.collect::<Vec<_>>(),
+        [
+            "adder.atto::Adder.receive/1 3 3 0",
+            "main/0 1 1 0",
+            "twice.atto::twice/1 3 3 0",
         ]
     );
 }

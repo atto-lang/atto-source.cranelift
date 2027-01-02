@@ -28,6 +28,13 @@ const result = await transaction.commit("transfer-17", [
 ]);
 ```
 
+It can also read several of them as they are at one moment, if the actor's file says
+`define pub record Account`:
+
+```atto
+const now = await transaction.read([BankAccount.ref_for("alice").state(), BankAccount.ref_for("bob").state()]);
+```
+
 The compiler puts the actors into the object of the program, and the runtime of
 atto-source.llvm runs both:
 
