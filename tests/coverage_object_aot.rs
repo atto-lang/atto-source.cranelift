@@ -211,7 +211,7 @@ fn capabilities_name_the_coverage_hooks() {
     assert!(manifest.contains(r#""coverage": {"modes": ["aot"], "level": "L1"}"#));
     assert!(
         manifest.contains(
-            r#""stmt": {"index": "partial", "coverage": "supported", "*": "unsupported"}"#
+            r#""stmt": {"index": "partial", "coverage": "supported", "debugger": "supported", "*": "unsupported"}"#
         )
     );
     assert!(manifest.contains(

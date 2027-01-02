@@ -174,6 +174,11 @@ pub(super) struct Frames {
     outside: usize,
     /// The stack slots of `open`, which later frames use again.
     slots: Vec<StackSlot>,
+    /// The next site is in code that was called in place. A function value has no
+    /// site of its own that says so.
+    called: bool,
+    /// How many values the checks of the function have. None is used after its check.
+    brief: usize,
     /// Where the variables are copied to, and how many fit.
     values: Option<(StackSlot, usize)>,
 }
@@ -183,6 +188,17 @@ pub(super) struct Mark {
     current: Option<u32>,
 }
 impl Frames {
+    /// Code that is called in place begins.
+    pub(super) fn call(&mut self) {
+        self.called = true;
+    }
+    /// It has ended.
+    pub(super) fn called(&mut self) {
+        self.called = false;
+    }
+    pub(super) fn brief(&self) -> usize {
+        self.brief
+    }
     pub(super) fn begin(&mut self) -> Mark {
         let outside = std::mem::replace(&mut self.outside, self.open.len());
         let current = self.open.last().map(|frame| frame.current);
@@ -206,6 +222,7 @@ impl Lower<'_, '_> {
         row: &ProbeRow,
         readable: &[Readable],
     ) -> Result<(), String> {
+        let mut others = self.builder.func.dfg.num_values();
         let frame = self.frame_of(row);
         let address = self.builder.ins().symbol_value(I64, places.armed);
         // An ordinary load, as the debugger only ever changes this one byte. The frame is
@@ -225,7 +242,10 @@ impl Lower<'_, '_> {
         for (at, name) in row.fields.iter().enumerate() {
             let variable = readable.iter().find(|one| one.name == *name);
             let variable = variable.ok_or("E_DEBUG_INVENTORY: no such variable (compiler bug)")?;
+            let before = self.builder.func.dfg.num_values();
             let value = self.load_local(variable.local)?;
+            // Around a loop this may add a value that lasts as long as the variable.
+            others += self.builder.func.dfg.num_values() - before;
             self.builder
                 .ins()
                 .stack_store(I64, value, values, (at * 8) as i32);
@@ -239,15 +259,17 @@ impl Lower<'_, '_> {
         self.builder.ins().jump(go, &[]);
         self.builder.switch_to_block(go);
         self.builder.seal_block(go);
+        self.frames.brief += self.builder.func.dfg.num_values() - others;
         Ok(())
     }
     /// The frame that this site is in, which the program has on its list from here on.
     fn frame_of(&mut self, row: &ProbeRow) -> Frame {
+        let begins = std::mem::take(&mut self.frames.called) || row.entry;
         let depth = match self.frames.open.len() {
             0 => 0,
             // One frame can run two functions in turn: `init`, then `on_start`.
-            open if row.entry && open > self.frames.outside => open - 1,
-            open if row.entry => open,
+            open if begins && open > self.frames.outside => open - 1,
+            open if begins => open,
             open => {
                 let frame = &mut self.frames.open[open - 1];
                 frame.current = row.ordinal;

@@ -3352,6 +3352,7 @@ fn emit_function(
     } else if !lower.statements(&function.body)? {
         return Err("E_NOMINAL_MISSING_NATIVE_RETURN".into());
     }
+    let brief = lower.frames.brief();
     if let Some((exit, (context, mark))) = array_exit {
         let arrays = array_exit_imports.as_ref().ok_or("E_NOMINAL_ARRAY_ABI")?;
         let value = builder.append_block_param(exit, I64);
@@ -3393,7 +3394,7 @@ fn emit_function(
         let status = builder.ins().iconst(I32, status);
         builder.ins().return_(&[error, status]);
     }
-    frame_check.complete(builder.func);
+    frame_check.complete(builder.func, brief);
     builder.finalize(module.target_config());
     module
         .define_function(function_id, &mut ctx)

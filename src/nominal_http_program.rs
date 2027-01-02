@@ -1500,7 +1500,9 @@ impl RootLower<'_, '_, '_> {
         let protects = std::mem::take(&mut self.lower.protects);
         self.inline_returns.push(join);
         self.inline_scratch_bases.push(self.channel_scratch_depth);
+        self.lower.frames.call();
         let terminated = self.statements(&function.body)?;
+        self.lower.frames.called();
         if !terminated {
             return Err("E_CLI_SUSPENDING_HELPER_RETURN".into());
         }

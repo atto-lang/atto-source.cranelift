@@ -54,7 +54,9 @@ called with `await` run inside the code of their caller and still have a frame o
 - A generic function has one site for all of its copies. It lists the variables that
   are an `int` or a `bool` in every copy.
 - Values are copies. A debugger cannot change the program.
-- A waiting function that calls itself is one frame, whatever its depth.
+- A waiting function that calls itself is one frame, whatever its depth, and the
+  functions between two of its calls are not listed. That also holds for a waiting
+  function value that calls another one.
 - A `task` and a function value are named after the function they are written in.
 - A line with only a `catch`, a `match` pattern or a brace is not a statement. A
   breakpoint on such a line never stops.

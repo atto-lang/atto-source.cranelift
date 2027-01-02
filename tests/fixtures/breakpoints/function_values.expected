@@ -1,0 +1,22 @@
+main:15
+main:16
+wrap:1 k=1 < main:16
+wrap:2 k=1 < main:16
+wrap:1 k=10 < main:16
+wrap:2 k=10 < main:16
+main:17
+wrap:3 x=5 k=10 < main:17
+wrap:3 x=5 k=1 < main:17
+start:8 x=5 < main:17
+start:9 x=5 < main:17
+start:10 x=5 < main:17
+wrap:4 x=5 k=1 y=5 < main:17
+wrap:5 x=5 k=1 y=5 < main:17
+wrap:4 x=5 k=10 y=6 < main:17
+wrap:5 x=5 k=10 y=6 < main:17
+main:18 got=16
+run:12 item=4 < main:18
+run:13 item=4 < main:18
+main:19 got=16 more=40
+run:13 item=4
+main:18 z=4 < run:13

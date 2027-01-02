@@ -42,7 +42,9 @@ pub(super) struct FrameCheck {
     fits: Inst,
 }
 impl FrameCheck {
-    pub(super) fn complete(self, function: &mut cranelift_codegen::ir::Function) {
+    /// `brief` is the number of values of a debugger's checks. Each is gone before the
+    /// next check, so they do not add up. The reserve has room for those of one.
+    pub(super) fn complete(self, function: &mut cranelift_codegen::ir::Function, brief: usize) {
         // At most one 8-byte spill slot for every value, and as much again for
         // what the code generator adds.
         let slots: i64 = function
@@ -50,7 +52,17 @@ impl FrameCheck {
             .values()
             .map(|slot| i64::from(slot.size))
             .sum();
-        let room = function.dfg.num_values() as i64 * 16 + slots;
+        let values = match brief {
+            0 => function.dfg.num_values(),
+            // The checks split the code, for which the builder makes many values that it
+            // then finds to be the same as others.
+            _ => {
+                let dfg = &function.dfg;
+                let lasting = dfg.values().filter(|value| dfg.value_is_attached(*value));
+                lasting.count().saturating_sub(brief)
+            }
+        };
+        let room = values as i64 * 16 + slots;
         let (inst, value) = if room > LARGE_FRAME {
             (self.room, room)
         } else {

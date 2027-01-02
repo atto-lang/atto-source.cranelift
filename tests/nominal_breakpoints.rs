@@ -353,6 +353,7 @@ fn waiting_functions_keep_their_frames() {
     let cancelled = "../exception-control-v1/pass/cancel_when_the_parent_ends.atto";
     for (name, source, code) in [
         ("nested", fixture("nested.atto"), 1),
+        ("function_values", fixture("function_values.atto"), 56),
         ("cancelled", fixture(cancelled), 1),
     ] {
         let dir = Dir::new(name, &source);
@@ -379,4 +380,25 @@ fn waiting_functions_keep_their_frames() {
             assert_eq!(hits.join("\n") + "\n", expected, "{name} {carriers}");
         }
     }
+}
+
+/// The program checks how much stack is left. The checks of a debugger must not make a
+/// long function look too large for the stack of an actor.
+#[test]
+#[ignore = "needs ATTO_NATIVE_BUILDER, the runtime linker of atto-source.llvm"]
+fn a_long_function_still_fits_the_stack() {
+    let source = include_str!("fixtures/threads-v1/pass/deep-stack.atto");
+    let dir = Dir::new("stack", source);
+    let plain = ok(dir.compiler(&["emit-hosted-nominal-object-v1", "shop/p.atto"]));
+    let plain = native(&dir, "plain", plain, false);
+    let probed = native(&dir, "probed", dir.object(), true);
+    let run = |program: &Path| {
+        let mut command = Command::new(program);
+        let out = command.args(["--threads", "4", "--"]).output().unwrap();
+        assert_eq!(out.status.code(), Some(42));
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let expected = run(&plain);
+    assert!(expected.contains("handled 3"), "{expected}");
+    assert_eq!(run(&probed), expected);
 }
