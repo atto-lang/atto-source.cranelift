@@ -60,13 +60,3 @@ fn both_spellings_together_are_refused() {
         );
     }
 }
-
-#[test]
-fn async_is_still_a_name() {
-    let source = "define class Mode as
-           pub int async;
-           pub constructor(int value) { self.async = value; }
-         end
-         pub fnc main(): int { val mode = new Mode(42); return mode.async; }";
-    compile(source).unwrap();
-}

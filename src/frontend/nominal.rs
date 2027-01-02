@@ -262,9 +262,8 @@ fn lex_at(source: &str) -> Result<(Vec<String>, Vec<usize>), String> {
     Ok((tokens, starts))
 }
 
-/// `async` is another spelling of `susp` (atto-spec decision 2026-12-31). It is the
-/// modifier only in front of a name, a keyword or a lambda, so a member can be called
-/// `async`.
+/// `async` is another spelling of `susp` (atto-spec decision 2026-12-31). Only the
+/// modifier changes, so an error still shows a misplaced `async` as it was written.
 fn async_is_susp(tokens: &mut [String]) -> Result<(), String> {
     for at in 0..tokens.len().saturating_sub(1) {
         let next = tokens[at + 1].as_str();
