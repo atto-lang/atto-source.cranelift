@@ -612,6 +612,7 @@ impl Reach {
 
 #[derive(Clone, Default)]
 struct RawUnit {
+    named_test: bool,
     reach: Reach,
     namespace: Option<String>,
     module: Option<(String, bool)>,
@@ -3169,6 +3170,7 @@ impl Parser {
             .iter()
             .any(|token| matches!(token.as_str(), "http" | "HttpHandler" | "HttpRequest"));
         let mut unit = RawUnit {
+            named_test: false,
             reach: Reach {
                 scope: None,
                 package: None,
@@ -9713,6 +9715,21 @@ impl<'d> Checker<'d> {
                         Ty::Class(id) | Ty::Shared(id) | Ty::Row(id) => id,
                         _ => return Err(error("method receiver must be a class")),
                     };
+                    let owner = &self.declarations.classes[class];
+                    if self.declarations.units[owner.unit].named_test
+                        && owner.name == "AttoTestContext"
+                        && matches!(name.as_str(), "run_next" | "run_until_idle")
+                    {
+                        if !args.is_empty() {
+                            return Err(error("test scheduler operation takes no arguments"));
+                        }
+                        let drain = name == "run_until_idle";
+                        return Ok(self.cli_value(
+                            if drain { Ty::Int } else { Ty::Bool },
+                            CliOp::TestStep { drain },
+                            vec![receiver.value],
+                        ));
+                    }
                     if matches!(receiver.ty, Ty::Row(_))
                         && name == "snapshot"
                         && args.is_empty()
@@ -11475,6 +11492,15 @@ impl<'d> Checker<'d> {
         self.finish_constructor(scope, class, mask, values, &mut body);
         Ok(body)
     }
+}
+
+/// Only the named-test entry point admits scheduler operations. A user
+/// class with the same name in a normal compilation keeps ordinary dispatch.
+pub fn parse_selected_test(selected: &str) -> Result<Program, String> {
+    let dotted = namespace::DottedModules::of(&[])?;
+    let mut root = Parser::with_modules(selected, &[], dotted.seen_from(None))?.unit(false, false)?;
+    root.named_test = true;
+    checked_root(root, &[], true, None, &mut None)?.ok_or_else(|| error("main is missing"))
 }
 
 pub(crate) fn parse(source: &str, imports: &[LinkedUnit]) -> Result<Program, String> {

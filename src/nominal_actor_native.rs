@@ -14,6 +14,7 @@ pub(super) struct GenericActorImports<T> {
     pub(super) await_request: T,
     pub(super) request_result: T,
     stop: T,
+    test_step: T,
     pub(super) await_done: T,
     pub(super) done_result: T,
 }
@@ -28,6 +29,7 @@ impl GenericActorImports<FuncId> {
             await_request: import("ores_source_cli_actor_await_request", 2)?,
             request_result: import("ores_source_cli_actor_request_result", 1)?,
             stop: import("ores_source_cli_actor_stop", 1)?,
+            test_step: import("atto_test_step", 2)?,
             await_done: import("ores_source_cli_actor_await_done", 2)?,
             done_result: import("ores_source_cli_actor_done_result", 0)?,
         })
@@ -46,6 +48,7 @@ impl GenericActorImports<FuncId> {
             await_request: r(self.await_request),
             request_result: r(self.request_result),
             stop: r(self.stop),
+            test_step: r(self.test_step),
             await_done: r(self.await_done),
             done_result: r(self.done_result),
         }
@@ -78,6 +81,10 @@ impl Lower<'_, '_> {
             CliOp::ActorRequest => Ok(self.http_out(runtime.request, args)),
             CliOp::ActorStageReply(schema) => {
                 self.cli_checked(runtime.stage, args, schema, REPLY_ERROR_SCHEMA, false)
+            }
+            CliOp::TestStep { drain } => {
+                let mode = constant(self.builder, i64::from(drain));
+                Ok(self.http_out(runtime.test_step, vec![mode]))
             }
             CliOp::ActorStop => {
                 let status = call(self.builder, runtime.stop, &args);

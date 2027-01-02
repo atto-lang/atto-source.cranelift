@@ -69,6 +69,7 @@ pub(crate) enum CliOp {
     ActorStageReply(i64),
     ActorStageReplyV2(i64),
     ActorStop,
+    TestStep { drain: bool },
     ActorAwaitDone,
     TaskAwait,
     TaskCancel,

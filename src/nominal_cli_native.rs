@@ -538,6 +538,7 @@ impl Lower<'_, '_> {
             CliOp::ActorSpawn(..)
                 | CliOp::ActorRequest
                 | CliOp::ActorStageReply(_)
+                | CliOp::TestStep { .. }
                 | CliOp::ActorStop
         ) {
             return self.generic_actor_operation(op, args);
@@ -671,6 +672,7 @@ impl Lower<'_, '_> {
             | CliOp::ActorSpawn(..)
             | CliOp::ActorRequest
             | CliOp::ActorStageReply(_)
+            | CliOp::TestStep { .. }
             | CliOp::ActorStop
             | CliOp::StreamSubscribe
             | CliOp::StreamRequest(_)

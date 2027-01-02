@@ -756,7 +756,12 @@ fn run() -> Result<(), String> {
     // argv BEFORE opening files, parsing source or allocating executable
     // memory. Reading at most five elements also avoids collecting an
     // unbounded attacker-supplied argument vector.
-    let supplied: Vec<std::ffi::OsString> = argv.by_ref().take(5).collect();
+    let mut supplied: Vec<std::ffi::OsString> = argv.by_ref().take(5).collect();
+    let named = matches!(mode.as_str(), "emit-hosted-nominal-object-v1" | "emit-race-nominal-object-v1")
+        && matches!(supplied.as_slice(), [flag] if flag == "--test-context");
+    if named {
+        supplied.clear();
+    }
     if matches!(
         mode.as_str(),
         "ir" | "check"
@@ -844,11 +849,15 @@ fn run() -> Result<(), String> {
                 })
             });
         }
-        let program = nominal_frontend::parse(&body, &imports).or_else(|error| {
-            with_namespaces(&path, source, error, |body, units| {
-                nominal_frontend::parse(body, units)
-            })
-        })?;
+        let program = if named {
+            nominal_frontend::parse_selected_test(&body)?
+        } else {
+            nominal_frontend::parse(&body, &imports).or_else(|error| {
+                with_namespaces(&path, source, error, |body, units| {
+                    nominal_frontend::parse(body, units)
+                })
+            })?
+        };
         if mode == "check-source-http-graph-v1" {
             if !program.root_suspends || program.actors.is_empty() {
                 return Err(

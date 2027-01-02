@@ -1481,6 +1481,12 @@ impl Checker<'_> {
             ));
         }
         match (name, args) {
+            ("stop", []) if self.declarations.units[self.signature.unit].named_test => {
+                if self.in_init {
+                    return Err(error("E_STATE: init cannot stop"));
+                }
+                Ok(self.cli_value(Ty::Void, CliOp::ActorStop, vec![receiver]))
+            }
             ("send", [message]) => {
                 if self.in_init {
                     return Err(error("E_STATE: init cannot send"));
