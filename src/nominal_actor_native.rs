@@ -16,6 +16,7 @@ pub(super) struct GenericActorImports<T> {
     stop: T,
     test_step: T,
     test_advance: T,
+    test_probe: T,
     test_terminated: T,
     pub(super) await_done: T,
     pub(super) done_result: T,
@@ -33,6 +34,7 @@ impl GenericActorImports<FuncId> {
             stop: import("ores_source_cli_actor_stop", 1)?,
             test_step: import("atto_test_step", 2)?,
             test_advance: import("atto_test_advance", 1)?,
+            test_probe: import("atto_test_probe", 5)?,
             test_terminated: import("atto_test_terminated", 3)?,
             await_done: import("ores_source_cli_actor_await_done", 2)?,
             done_result: import("ores_source_cli_actor_done_result", 0)?,
@@ -54,6 +56,7 @@ impl GenericActorImports<FuncId> {
             stop: r(self.stop),
             test_step: r(self.test_step),
             test_advance: r(self.test_advance),
+            test_probe: r(self.test_probe),
             test_terminated: r(self.test_terminated),
             await_done: r(self.await_done),
             done_result: r(self.done_result),
@@ -95,6 +98,14 @@ impl Lower<'_, '_> {
             CliOp::TestTerminated { required } => {
                 let mode = constant(self.builder, i64::from(required));
                 Ok(self.http_out(runtime.test_terminated, vec![args[0], mode]))
+            }
+            CliOp::TestProbe { operation, kind } => {
+                let op = constant(self.builder, operation);
+                let tag = constant(self.builder, kind);
+                let zero = constant(self.builder, 0);
+                let slot = args.first().copied().unwrap_or(zero);
+                let value = args.get(1).copied().unwrap_or(zero);
+                Ok(self.http_out(runtime.test_probe, vec![op, tag, slot, value]))
             }
             CliOp::TestAdvance => {
                 let status = call(self.builder, runtime.test_advance, &args[1..]);

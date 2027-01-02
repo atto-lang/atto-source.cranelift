@@ -540,6 +540,7 @@ impl Lower<'_, '_> {
                 | CliOp::ActorStageReply(_)
                 | CliOp::TestStep { .. }
                 | CliOp::TestAdvance
+                | CliOp::TestProbe { .. }
                 | CliOp::TestTerminated { .. }
                 | CliOp::ActorStop
         ) {
@@ -676,6 +677,7 @@ impl Lower<'_, '_> {
             | CliOp::ActorStageReply(_)
             | CliOp::TestStep { .. }
             | CliOp::TestAdvance
+            | CliOp::TestProbe { .. }
             | CliOp::TestTerminated { .. }
             | CliOp::ActorStop
             | CliOp::StreamSubscribe

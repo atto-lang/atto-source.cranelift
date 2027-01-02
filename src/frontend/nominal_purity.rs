@@ -418,6 +418,7 @@ fn actor_cli(op: CliOp) -> bool {
                 | CliOp::ActorStop
                 | CliOp::MailSpawn(..)
                 | CliOp::MailSend(..)
+                | CliOp::TestProbe { operation: 1, .. }
                 | CliOp::MailReserve(_)
                 | CliOp::MailRestarted
                 | CliOp::MailStart(..)

@@ -105,7 +105,29 @@ pub fn test_blocks(source: &str, selected: Option<&str>) -> Result<String, Strin
             return Err(error("E_TEST_NAME: unknown test"));
         }
         result.push_str(&source[cursor..]);
-        result.push_str(CONTEXT);
+        if tokens.iter().any(|word| word == "create_probe") {
+            result.push_str(r#"
+pub define class TestProbe<T> as
+  pub val int slot;
+  pub constructor(int id) { self.slot = id; }
+  pub send(T value): void { process.test_probe_send(self.slot, value); return; }
+end
+pub define class TestProbeInbox<T> as
+  pub val int slot;
+  pub constructor(int id) { self.slot = id; }
+  pub ref(): TestProbe<T> { return new TestProbe<T>(self.slot); }
+  pub receive_message(): T { return process.test_probe_receive(self.slot); }
+  pub expect_message(T value): void { process.test_probe_expect(self.slot, value); return; }
+  pub expect_no_message(): void { process.test_probe_empty(self.slot); return; }
+end
+"#);
+            result.push_str(&CONTEXT.replace("  pub val String name;", concat!(
+                "  pub val String name;\n",
+                "  pub create_probe<T>(): TestProbeInbox<T> { return new TestProbeInbox<T>(process.test_probe_new()); }",
+            )));
+        } else {
+            result.push_str(CONTEXT);
+        }
     }
     Ok(result)
 }

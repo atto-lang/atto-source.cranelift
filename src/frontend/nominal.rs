@@ -9238,6 +9238,35 @@ impl<'d> Checker<'d> {
                         .imports
                         .contains_key("process")
                 {
+                    if self.declarations.units[unit].named_test
+                        && self.state_guard.is_none()
+                        && name.starts_with("test_probe_")
+                    {
+                        // The generated probe methods have concrete types after specialization.
+                        let mut inputs = Vec::new();
+                        if let Some(slot) = args.first() {
+                            inputs.push(self.expression(scope, slot)?.expect(Ty::Int, false)?);
+                        }
+                        let (operation, payload, result) = match (name.as_str(), args) {
+                            ("test_probe_new", []) => (0, Ty::Void, Ty::Int),
+                            ("test_probe_send" | "test_probe_expect", [_, value]) => {
+                                let item = self.expression(scope, value)?;
+                                inputs.push(item.value);
+                                (if name == "test_probe_send" { 1 } else { 4 }, item.ty, Ty::Void)
+                            }
+                            ("test_probe_receive", [_]) => (2, self.signature.result, self.signature.result),
+                            ("test_probe_empty", [_]) => (3, Ty::Void, Ty::Void),
+                            _ => return Err(error("invalid test probe operation")),
+                        };
+                        let kind = match payload {
+                            Ty::Void if operation == 0 || operation == 3 => 0,
+                            Ty::Int => 1,
+                            Ty::Bool => 2,
+                            Ty::Text => 3,
+                            _ => return Err(error("test probes support int, bool and String")),
+                        };
+                        return Ok(self.cli_value(result, CliOp::TestProbe { operation, kind }, inputs));
+                    }
                     if !args.is_empty() || self.state_guard.is_some() {
                         return Err(error("process prelude arity or critical state loan"));
                     }
