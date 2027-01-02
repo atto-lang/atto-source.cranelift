@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "feature": "toolchain-requirements-v1",
+  "status": "target-not-backend-proof",
+  "requirements": [
+    { "text": "0.2.5", "fits": ["0.2.5", "0.2.5+linux"], "misses": ["0.2.4", "0.2.6", "0.2.5-rc.1"] },
+    { "text": "1.26", "fits": ["1.26.0", "1.26.9"], "misses": ["1.25.9", "1.27.0", "1.26.1-rc.1"] },
+    { "text": "24", "fits": ["24.0.0", "24.9.1"], "misses": ["23.9.9", "25.0.0"] },
+    { "text": "1.2.*", "fits": ["1.2.0", "1.2.7"], "misses": ["1.3.0"] },
+    { "text": "1.*", "fits": ["1.0.0", "1.9.0"], "misses": ["2.0.0"] },
+    { "text": "1.x.X", "fits": ["1.3.4"], "misses": ["0.9.9", "2.0.0"] },
+    { "text": "^0.2", "fits": ["0.2.0", "0.2.9"], "misses": ["0.1.9", "0.3.0"] },
+    { "text": "^1.4.2", "fits": ["1.4.2", "1.9.0"], "misses": ["1.4.1", "2.0.0"] },
+    { "text": "^0.0.2", "fits": ["0.0.2"], "misses": ["0.0.3", "0.1.0"] },
+    { "text": "^0", "fits": ["0.0.0", "0.9.3"], "misses": ["1.0.0"] },
+    { "text": "~1.4.2", "fits": ["1.4.2", "1.4.9"], "misses": ["1.4.1", "1.5.0"] },
+    { "text": "~1", "fits": ["1.0.0", "1.9.0"], "misses": ["2.0.0"] },
+    { "text": ">0.2", "fits": ["0.3.0", "1.0.0"], "misses": ["0.2.0", "0.2.9"] },
+    { "text": "<=0.4", "fits": ["0.3.0", "0.4.9"], "misses": ["0.5.0"] },
+    { "text": "=0.2", "fits": ["0.2.0", "0.2.9"], "misses": ["0.3.0"] },
+    { "text": ">=0.2, <0.4", "fits": ["0.2.0", "0.3.9"], "misses": ["0.1.9", "0.4.0"] },
+    { "text": "  >= 0.2.1 ,<  0.4 ", "fits": ["0.2.1"], "misses": ["0.2.0", "0.4.0"] },
+    { "text": "1.2.3, <1.9", "fits": ["1.2.3", "1.8.0"], "misses": ["1.2.2", "1.9.0"] },
+    { "text": "*", "fits": ["0.0.1", "9.0.0"], "misses": ["1.0.0-rc.1"] },
+    { "text": "latest", "fits": ["0.0.1", "9.0.0"], "misses": ["1.0.0-rc.1"] },
+    { "text": "^0.3.0-rc.1", "fits": ["0.3.0-rc.1", "0.3.0-rc.2", "0.3.0", "0.3.4"], "misses": ["0.3.0-beta", "0.3.1-rc.1", "0.4.0"] },
+    { "text": ">0.3.0-rc.2", "fits": ["0.3.0-rc.10", "0.3.0"], "misses": ["0.3.0-rc.2", "0.3.0-rc.1"] },
+    { "text": "0.2.5+linux", "fits": ["0.2.5"], "misses": ["0.2.6"] },
+    { "text": "<=18446744073709551615", "fits": ["1.0.0"], "misses": [] }
+  ],
+  "invalidRequirements": [
+    "", " ", "newest", "v0.2", "0.2.5.1", "01.2", "1.02", "^", ">=", "^^1", "=>1", "1.", ".1", "1..2",
+    "1.*.3", "*, 1", "*.1", ">=*", "1,", ",1", "1,,2", ">=0.2 <0.4", "0.2 || 0.3", "1.2-rc.1", "1.2+linux",
+    "1.2.3-", "1.2.3+", "1.2.3-01", "1.2.3-a..b", "1.2.3-a_b", "1 .2", "-1", "18446744073709551616"
+  ],
+  "invalidTables": [
+    { "id": "unknown-key", "toolchain": { "attoc": "^0.2", "node": "24" } },
+    { "id": "key-in-other-case", "toolchain": { "Attoc": "^0.2" } },
+    { "id": "number", "toolchain": { "attoc": 2 } },
+    { "id": "list", "toolchain": { "attoc": ["^0.2"] } },
+    { "id": "table-as-value", "toolchain": { "atto": { "version": "^0.2" } } },
+    { "id": "not-a-table", "toolchain": "^0.2" },
+    { "id": "list-of-tables", "toolchain": [{ "attoc": "^0.2" }] },
+    { "id": "bad-requirement", "toolchain": { "atto": "newest" } }
+  ],
+  "cases": [
+    { "id": "no-table", "manifests": { "app/.atto.toml": {} }, "from": "app/src", "attoc": "0.2.0", "atto": "0.1.0" },
+    { "id": "empty-table", "manifests": { "app/.atto.toml": { "toolchain": {} } }, "from": "app", "attoc": "0.2.0", "atto": "0.1.0" },
+    { "id": "both-fit", "manifests": { "app/.atto.app.toml": { "toolchain": { "attoc": "^0.2", "atto": ">=0.1, <0.3" } } }, "from": "app/src", "attoc": "0.2.0", "atto": "0.1.0" },
+    { "id": "attoc-does-not-fit", "manifests": { "app/.atto.app.toml": { "toolchain": { "attoc": "^0.3" } } }, "from": "app/src", "attoc": "0.2.0", "atto": "0.1.0", "error": { "attoc": "E_TOOLCHAIN" } },
+    { "id": "atto-does-not-fit", "manifests": { "lib/.atto.pkg.toml": { "toolchain": { "attoc": "^0.2", "atto": "0.2" } } }, "from": "lib", "attoc": "0.2.0", "atto": "0.1.0", "error": { "atto": "E_TOOLCHAIN" } },
+    { "id": "nearest-folder-decides", "manifests": { ".atto.toml": { "toolchain": { "attoc": "^0.3" } }, "lib/.atto.pkg.toml": { "toolchain": { "attoc": "^0.2" } } }, "from": "lib/src", "attoc": "0.2.0", "atto": "0.1.0" },
+    { "id": "tools-are-looked-up-separately", "manifests": { ".atto.toml": { "toolchain": { "attoc": "^0.3", "atto": "^0.3" } }, "lib/.atto.pkg.toml": { "toolchain": { "attoc": "^0.2" } } }, "from": "lib", "attoc": "0.2.0", "atto": "0.1.0", "error": { "atto": "E_TOOLCHAIN" } },
+    { "id": "manifest-without-entry-is-passed-over", "manifests": { ".atto.toml": { "toolchain": { "attoc": "^0.3" } }, "lib/.atto.pkg.toml": {} }, "from": "lib", "attoc": "0.2.0", "atto": "0.1.0", "error": { "attoc": "E_TOOLCHAIN" } },
+    { "id": "one-folder-must-agree", "manifests": { ".atto.pkg.toml": { "toolchain": { "attoc": "^0.2" } }, ".atto.cli.toml": { "toolchain": { "attoc": ">=0.3" } } }, "from": "", "attoc": "0.2.0", "atto": "0.1.0", "error": { "attoc": "E_TOOLCHAIN" } },
+    { "id": "one-folder-agrees", "manifests": { ".atto.pkg.toml": { "toolchain": { "attoc": "^0.2" } }, ".atto.daemon.toml": { "toolchain": { "attoc": ">=0.1" } } }, "from": "src", "attoc": "0.2.0", "atto": "0.1.0" },
+    { "id": "folder-beside-does-not-count", "manifests": { "deps/other/.atto.pkg.toml": { "toolchain": { "attoc": "^9" } } }, "from": "app", "attoc": "0.2.0", "atto": "0.1.0" }
+  ]
+}
