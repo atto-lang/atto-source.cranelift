@@ -61,14 +61,14 @@ define module replay_stream as
       if count > self.capacity - (self.next_offset - self.acked_offset); do
         return Err("Backpressure");
       fi
-      for (let int i = 0; i < count; i = i + 1) {
+      for (let int i = 0; i < count; set i <- i + 1) {
         let int value = bytes.get(i);
         if value < 0 || value > 255; do
           return Err("InvalidByte");
         fi
       }
       let int end_offset = self.next_offset + count;
-      for (let int i = 0; i < count; i = i + 1) {
+      for (let int i = 0; i < count; set i <- i + 1) {
         let int index = Integer.rem(self.next_offset + i, self.capacity);
         if index == self.slots.size; do
           self.slots.add(bytes.get(i));
@@ -125,10 +125,10 @@ define module replay_stream as
       let int available = self.next_offset - offset;
       let int count = maximum;
       if count > available; do
-        count = available;
+        set count <- available;
       fi
       let mut Array<int> result = new Array<int>();
-      for (let int i = 0; i < count; i = i + 1) {
+      for (let int i = 0; i < count; set i <- i + 1) {
         result.add(self.slots.get(Integer.rem(offset + i, self.capacity)));
       }
       return Ok(result);

@@ -2605,7 +2605,7 @@ mod incoming_scalar_ssa_evidence {
 
     #[test]
     fn unmarked_scalar_formal_is_not_an_assignable_slot() {
-        assert!(parse("fnc main(a:int):int{a=a+2;return a;}").is_err());
+        assert!(parse("fnc main(a:int):int{set a <- a+2;return a;}").is_err());
     }
 }
 

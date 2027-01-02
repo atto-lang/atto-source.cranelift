@@ -171,7 +171,7 @@ fn walk(code: &mut [Instruction], visit: &mut Visit) -> Result<(), String> {
                 walk(body, visit)?;
                 walk(catch, visit)?;
             }
-            Instruction::Protect(body, _, _, cleanup) => {
+            Instruction::Protect(body, _, _, cleanup, _) => {
                 walk(body, visit)?;
                 walk(cleanup, visit)?;
             }

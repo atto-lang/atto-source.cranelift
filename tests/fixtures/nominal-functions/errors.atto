@@ -1,6 +1,6 @@
 fnc fold(Array<int> items, int start, (fnc(int, int) => int) step): int {
   let int out = start;
-  for (const x of items) { out = step(out, x); }
+  for (const x of items) { set out <- step(out, x); }
   return out;
 }
 fnc risky(int n): int { if n > 2 { throw! new Error("big"); } return n; }

@@ -1,0 +1,44 @@
+// Outside an actor the error of a `finally` takes the place of how the
+// statements had ended. Only a raise stays when the new error is thrown.
+// out: body
+// out: caught alone
+// out: caught second over first
+// out: caught instead of a return
+// out: caught instead of a break
+// out: caught outer
+// out: caught after a wait
+// out: handler, then caught from finally
+// out: result broken
+// out: end
+// exit: 0
+fnc alone(): void { try { stdio.println("body"); } finally { throw! new Error("alone"); } }
+fnc both(): void { try { throw! new Error("first"); } finally { throw! new Error("second over first"); } }
+fnc returns(int n): int { try { return n; } finally { if n > 0 do throw! new Error("instead of a return"); fi } }
+fnc breaks(): int {
+  let int i = 0;
+  loop { try { set i <- i + 1; break; } finally { if i eq 1 do throw! new Error("instead of a break"); fi } }
+  return i;
+}
+fnc nested(): void {
+  try { try { throw! new Error("inner"); } finally { throw! new Error("middle"); } } finally { throw! new Error("outer"); }
+}
+susp fnc waits(): void {
+  try { await process.sleep_async(1); throw! new Error("early"); } finally { await process.sleep_async(1); throw! new Error("after a wait"); }
+}
+fnc handled(): void {
+  try { throw! new Error("first"); } catch (e) { stdio.print("handler, then "); } finally { throw! new Error("from finally"); }
+}
+fnc broken(): int { try { return 1; } finally { throw! new Error("broken"); } }
+pub susp fnc main(): int {
+  try { alone(); } catch (e) { stdio.println("caught " + e.message); }
+  try { both(); } catch (e) { stdio.println("caught " + e.message); }
+  try { val int n = returns(1); stdio.println("WRONG"); } catch (e) { stdio.println("caught " + e.message); }
+  try { val int n = breaks(); stdio.println("WRONG"); } catch (e) { stdio.println("caught " + e.message); }
+  try { nested(); } catch (e) { stdio.println("caught " + e.message); }
+  try { await waits(); } catch (e) { stdio.println("caught " + e.message); }
+  try { handled(); } catch (e) { stdio.println("caught " + e.message); }
+  val r = trap! broken();
+  if r.is_err() do stdio.println("result broken"); fi
+  stdio.println("end");
+  return 0;
+}

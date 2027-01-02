@@ -51,7 +51,7 @@
 {"kind":"ref","binding":"Worker.receive/1#n@0","fn":"Worker.receive/1","access":"write","line":13,"col":13,"guard":"Worker.receive/1/g0"}
 {"kind":"ref","binding":"Worker.twice/1#x@0","fn":"Worker.twice/1","access":"read","line":6,"col":44,"guard":null}
 {"kind":"ref","binding":"main/0#i@0","fn":"main/0","access":"read","line":25,"col":25,"guard":null}
-{"kind":"ref","binding":"main/0#i@0","fn":"main/0","access":"read","line":25,"col":36,"guard":null}
+{"kind":"ref","binding":"main/0#i@0","fn":"main/0","access":"read","line":25,"col":41,"guard":null}
 {"kind":"ref","binding":"main/0#i@0","fn":"main/0","access":"read","line":26,"col":16,"guard":"main/0/g0"}
 {"kind":"ref","binding":"main/0#i@0","fn":"main/0","access":"write","line":25,"col":10,"guard":null}
 {"kind":"ref","binding":"main/0#i@0","fn":"main/0","access":"write","line":25,"col":32,"guard":null}

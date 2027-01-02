@@ -1,0 +1,30 @@
+// Inside an actor the error of a `finally` is an ordinary error while no other
+// one is on its way.
+// out: caught alone
+// out: caught instead of a return
+// out: caught after a wait
+// out: 3
+// exit: 0
+fnc alone(): void { try { val int n = 1; } finally { throw! new Error("alone"); } }
+fnc returns(int n): int { try { return n; } finally { throw! new Error("instead of a return"); } }
+define actor A as
+  state { let int seen = 0; }
+  susp receive(ActorMail<int> mail): void using state.read, state.write {
+    try {
+      if mail.value eq 1 do alone(); fi
+      if mail.value eq 2 do val int n = returns(2); fi
+      if mail.value eq 3 do try { await process.sleep_async(1); } finally { throw! new Error("after a wait"); } fi
+      stdio.println("WRONG");
+    } catch (e) { stdio.println("caught " + e.message); }
+    self.handle_state(critical-write |s| -> { s.seen += 1; });
+    val int seen = self.handle_state(critical-read |s| -> { return s.seen; });
+    if seen eq 3 do stdio.println(to_string(seen)); fi
+  }
+end
+pub susp fnc main(): int {
+  val a = await spawn A();
+  a.send(1); await process.sleep_async(30);
+  a.send(2); await process.sleep_async(30);
+  a.send(3); await process.sleep_async(30);
+  return 0;
+}

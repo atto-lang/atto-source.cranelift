@@ -29,7 +29,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
           test -z "$(git status --porcelain --untracked-files=all)"
-          test "$(git hash-object tests/vrtl-bounded-dsp/dsp-canonical.atto)" = 82383c52ee509a95df805c33d498d3dc2f4b6a7c
+          test "$(git hash-object tests/vrtl-bounded-dsp/dsp-canonical.atto)" = 3a4c34e49784e5105dc9f712a5fd7aa3d5153da1
           sudo apt-get update -qq
           sudo apt-get install -y z3
           z3 --version
@@ -40,9 +40,9 @@ jobs:
             test "$(printf '%s\n' "$actual" | paste -sd ' ' -)" = "$3"
             echo "DSP_MODEL_PASS|$path|$3"
           }
-          check_model dsp-greedy-quotient-v1 942ad4e229d2c0cbd827b9b6060bda75f880b360 'unsat unsat unsat unsat sat sat'
-          check_model dsp-rolling-bounds-v1 8a8884b6bc73621d711434463faec9ffc422abd7 'unsat unsat unsat unsat unsat sat sat'
-          check_model dsp-product-comparison-v1 678a308d5d7e6f9fd8892e09ef9dba3a750b3aad 'unsat unsat unsat unsat sat sat'
+          check_model dsp-greedy-quotient-v1 8cc050563cc6d5c38a5718dba13394d9025d1599 'unsat unsat unsat unsat sat sat'
+          check_model dsp-rolling-bounds-v1 6a47a9743ad75ab53dc3d6b681d7d8e8bdf907bc 'unsat unsat unsat unsat unsat sat sat'
+          check_model dsp-product-comparison-v1 efd223c0b83c74c3fb7b18876160f13202813513 'unsat unsat unsat unsat sat sat'
           check_model dsp-signed-bits-v1 ed654e30386c31f45295578ff618f1cb6917f8a5 'unsat unsat unsat unsat unsat unsat sat sat'
           echo 'DSP_ABSTRACT_PARITY_PASS models=4 unsat=19 sat=8'
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"

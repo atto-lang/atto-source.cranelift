@@ -231,7 +231,7 @@ fn index_and_coverage_agree_on_a_loop_over_an_array() {
     let source = "fnc sum(Array<int> xs, int lim): int {
   let int s = 0;
   for (const x of xs) {
-    if x > lim { s = s + x; }
+    if x > lim { set s <- s + x; }
   }
   if s > 3 { return s; }
   return 0;
@@ -553,8 +553,8 @@ fn a_shadowing_local_is_its_own_binding() {
         "shadow",
         "fnc f(int x, Array<int> xs): int {
   let int n = x;
-  for (val y of xs) { n = n + y; }
-  for (let int y = 0; y < 2; y++) { n = n + y; }
+  for (val y of xs) { set n <- n + y; }
+  for (let int y = 0; y < 2; y++) { set n <- n + y; }
   if n > 1 { let int n = 7; stdio.println(n); }
   n++;
   return n;
@@ -575,15 +575,15 @@ pub fnc main(): int { return f(1, [1, 2]); }
             "write n@0 2:3 null",
             "read xs@0 3:17 null",
             "write y@0 3:12 g0",
-            "read n@0 3:27 g0",
-            "read y@0 3:31 g0",
+            "read n@0 3:32 g0",
+            "read y@0 3:36 g0",
             "write n@0 3:23 g0",
             "write y@1 4:8 null",
             "read y@1 4:23 null",
             "read y@1 4:30 null",
             "write y@1 4:30 null",
-            "read n@0 4:41 g1",
-            "read y@1 4:45 g1",
+            "read n@0 4:46 g1",
+            "read y@1 4:50 g1",
             "write n@0 4:37 g1",
             "read n@0 5:6 null",
             "write n@1 5:14 g2",

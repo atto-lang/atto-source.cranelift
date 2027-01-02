@@ -95,7 +95,7 @@ pub(crate) use generic_actor::{
 };
 pub(crate) use mail::{MailActorProgram, MailActorSignature, SEND_ERROR_SCHEMA, STATE_TEXT_ARRAY};
 #[allow(unused_imports)] // used by the CLI, not the library build
-pub(crate) use messages::actor_messages;
+pub(crate) use messages::{actor_messages, actor_outside};
 pub(crate) use migration::{MailDefault, MailField};
 pub(crate) use stream::StreamStage;
 
@@ -530,6 +530,8 @@ struct Cleanup {
     /// A braced `defer` may not suspend. `susp defer`, a delayed statement
     /// with its own `await`, and `finally` may.
     suspends: bool,
+    /// `finally`, whose error goes on as an error. One of `defer` is a panic.
+    finally: bool,
 }
 /// Whether every path through a guard failure block leaves the guard. A jump that
 /// ends the block acts on a loop around the guard; an inner loop keeps its own.
@@ -1312,7 +1314,8 @@ impl Parser {
                     if values.len() > MAX_ARGUMENTS {
                         return Err(error("list element limit"));
                     }
-                    if !self.eat(",") {
+                    // A comma can follow the last element too.
+                    if !self.eat(",") || self.peek() == "]" {
                         break;
                     }
                 }
@@ -1600,6 +1603,14 @@ impl Parser {
             let after = self.at;
             if let Some(arguments) = self.call_type_arguments(&value) {
                 value = Expr::Generic(Box::new(value), arguments);
+            }
+            if self.braced_case(&value) {
+                self.at += 1;
+                value = self
+                    .variant_fields(value, depth)?
+                    .map_err(|_| error("enum fields"))?;
+                self.need(")")?;
+                continue;
             }
             if self.peek() == "(" {
                 let mut args = self.arguments(depth + 1)?;
@@ -2165,6 +2176,7 @@ impl Parser {
                             captures: Vec::new(),
                             body,
                             suspends: true,
+                            finally: true,
                         },
                     )
                 } else {
@@ -2270,6 +2282,7 @@ impl Parser {
                 captures: Vec::new(),
                 body,
                 suspends,
+                finally: false,
             });
         }
         self.need("{")?;
@@ -2292,6 +2305,7 @@ impl Parser {
                 .collect(),
             body,
             suspends,
+            finally: false,
         })
     }
     /// The arms of a channel write outcome or a `Result`.
@@ -3824,6 +3838,8 @@ fn primitive_type(name: &str) -> Option<Ty> {
         _ => return None,
     })
 }
+/// The schemas of `Result` types start here, those of `Option` types below.
+pub(crate) const RESULT_SCHEMAS: i64 = 1 << 21;
 pub(crate) const ERROR_SCHEMA: i64 = 1 << 25;
 
 impl Ty {
@@ -4071,8 +4087,8 @@ pub(crate) enum Instruction {
     Raise(Value),
     Try(Vec<Instruction>, usize, Vec<Instruction>),
     /// Statements, then the locals that keep the pending exit and its value
-    /// while the cleanup runs, then the cleanup.
-    Protect(Vec<Instruction>, usize, usize, Vec<Instruction>),
+    /// while the cleanup runs, then the cleanup and whether it is a `finally`.
+    Protect(Vec<Instruction>, usize, usize, Vec<Instruction>, bool),
     Return(Option<Value>),
     If(Value, Vec<Instruction>, Vec<Instruction>),
     Eval(Value),
@@ -4085,7 +4101,7 @@ pub(crate) fn loop_can_exit(body: &[Instruction]) -> bool {
         Instruction::If(_, yes, no) | Instruction::Try(yes, _, no) => {
             loop_can_exit(yes) || loop_can_exit(no)
         }
-        Instruction::Protect(body, _, _, _) => loop_can_exit(body),
+        Instruction::Protect(body, _, _, _, _) => loop_can_exit(body),
         _ => false,
     })
 }
@@ -4608,7 +4624,7 @@ impl Declarations {
         // Distinct nominal record schema spaces, independent of class IDs.
         match ty {
             Ty::Option(index) => Some((1 << 20) + index as i64),
-            Ty::Result(index) => Some((1 << 21) + index as i64),
+            Ty::Result(index) => Some(RESULT_SCHEMAS + index as i64),
             _ => None,
         }
     }
@@ -7325,9 +7341,9 @@ impl<'d> Checker<'d> {
         self.cleanup_suspends = suspends && cleanup.suspends;
         let nested = std::mem::replace(&mut self.in_cleanup, true);
         let before = on_exit.clone();
-        let (mut cleanup, cleanup_ends) = self.handler(&mut on_exit, &cleanup.body)?;
+        let (mut code, cleanup_ends) = self.handler(&mut on_exit, &cleanup.body)?;
         if let Some(handle) = ends {
-            cleanup.push(Instruction::Eval(Value::Cli(
+            code.push(Instruction::Eval(Value::Cli(
                 CliOp::TaskScopeClose,
                 vec![Value::Local(handle), Value::Local(pending[0])],
             )));
@@ -7368,7 +7384,13 @@ impl<'d> Checker<'d> {
             }
         }
         self.record_exceptional_ownership(scope);
-        result.push(Instruction::Protect(body, pending[0], pending[1], cleanup));
+        result.push(Instruction::Protect(
+            body,
+            pending[0],
+            pending[1],
+            code,
+            cleanup.finally,
+        ));
         Ok(body_returns || cleanup_ends)
     }
     /// A failed task stops this body like a cancellation, so only code outside
@@ -7402,6 +7424,7 @@ impl<'d> Checker<'d> {
             captures: Vec::new(),
             body: Vec::new(),
             suspends: true,
+            finally: false,
         };
         self.task_blocks += 1;
         let returns = self.protect(scope, body, &cleanup, Some(handle), result);
@@ -9830,6 +9853,9 @@ impl<'d> Checker<'d> {
                             let payload = self.declarations.sum_payload(receiver.ty, true)?;
                             if payload == Ty::Text {
                                 self.uses_text = true;
+                            }
+                            if let Some(audit) = &mut self.audit {
+                                audit.may_throw(scope);
                             }
                             let value = Value::SumUnwrap(schema, 1, Box::new(receiver.value));
                             return Ok(if payload.owner() {
@@ -13136,6 +13162,52 @@ mod library_checks {
         );
         let failure = check(&unsupported_storage, &[]).unwrap_err();
         assert!(failure.contains("E_LIFETIME"), "{failure}");
+    }
+
+    #[test]
+    fn every_case_of_a_match_may_reply_once() {
+        let actor = |body: &str| {
+            format!(
+                "define class N implements UnaryRequest<R> as pub val int n; end define class R as pub val int r; end
+                 define enum Way {{ Up, Down }}
+                 fnc half(int n): Option<int> {{ if n > 3 {{ return Some(n); }} return None; }}
+                 fnc way(int n): Way {{ if n > 3 {{ return Way.Up; }} return Way.Down; }}
+                 define serial actor A receives N sends R as
+                   state {{ let int n = 0; }}
+                   receive(ActorMail<N> mail): void using state.read, state.write {{ {body} }}
+                 end
+                 pub fnc main(): int {{ return 0; }}"
+            )
+        };
+        for (head, first, second) in [
+            ("do match half(mail.value.n) over", "on Some(v)", "on None"),
+            ("do match way(mail.value.n) over", "on Up", "on Down"),
+        ] {
+            let both = |one: &str, other: &str, after: &str| {
+                actor(&format!(
+                    "{head} {first} -> {{ {one} }} {second} -> {{ {other} }} end {after}"
+                ))
+            };
+            let reply = "mail.respond_with(new R(1));";
+            let leaving = "mail.respond_with(new R(1)); return;";
+            for accepted in [
+                both(reply, reply, ""),
+                both(leaving, "", reply),
+                both("", leaving, reply),
+                both(leaving, leaving, ""),
+            ] {
+                parse(&accepted, &[]).unwrap_or_else(|failure| panic!("{accepted}: {failure}"));
+            }
+            for refused in [
+                both(reply, "", reply),
+                both("", reply, reply),
+                both(reply, reply, reply),
+                both(leaving, reply, reply),
+            ] {
+                let failure = parse(&refused, &[]).err().unwrap();
+                assert!(failure.contains("explicit reply"), "{refused}: {failure}");
+            }
+        }
     }
 
     #[test]

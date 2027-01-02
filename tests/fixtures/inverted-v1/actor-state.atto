@@ -10,7 +10,7 @@ define class Tick implements UnaryRequest<int> as
 end
 fnc total(InvertedArray<Particle> ps): int {
   let int sum = 0;
-  for (const p of ps) { sum = sum + p.x; }
+  for (const p of ps) { set sum <- sum + p.x; }
   return sum;
 }
 define unary actor World receives Tick sends int as

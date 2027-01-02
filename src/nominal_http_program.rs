@@ -2235,8 +2235,8 @@ impl RootLower<'_, '_, '_> {
                         return Ok(true);
                     }
                 }
-                Instruction::Protect(body, kind, value, cleanup) => {
-                    if self.lower_protect(body, *kind, *value, cleanup)? {
+                Instruction::Protect(body, kind, value, cleanup, finally) => {
+                    if self.lower_protect(body, *kind, *value, cleanup, *finally)? {
                         return Ok(true);
                     }
                 }
@@ -3124,7 +3124,7 @@ fn live_before(
                 live.extend(live_before(body, &live, break_exit));
                 local_reads(array, &mut live);
             }
-            Instruction::Protect(body, kind, value, cleanup) => {
+            Instruction::Protect(body, kind, value, cleanup, _) => {
                 // Every exit of the body runs the cleanup.
                 live.extend(break_exit.iter().copied());
                 let mut cleanup = live_before(cleanup, &live, break_exit);
@@ -3750,9 +3750,11 @@ impl ActorLower<'_, '_, '_> {
                         return Ok(true);
                     }
                 }
-                Instruction::Protect(body, kind, value, cleanup) if self.invocation.is_some() => {
+                Instruction::Protect(body, kind, value, cleanup, finally)
+                    if self.invocation.is_some() =>
+                {
                     self.initialized.extend([*kind, *value]);
-                    if self.lower_protect(body, *kind, *value, cleanup)? {
+                    if self.lower_protect(body, *kind, *value, cleanup, *finally)? {
                         return Ok(true);
                     }
                 }
@@ -4594,7 +4596,7 @@ fn http_statement_ops(code: &[Instruction], ops: &mut BTreeSet<HttpOp>) {
                 http_statement_ops(body, ops);
             }
             Instruction::Loop(body, _) => http_statement_ops(body, ops),
-            Instruction::Protect(body, _, _, cleanup) => {
+            Instruction::Protect(body, _, _, cleanup, _) => {
                 http_statement_ops(body, ops);
                 http_statement_ops(cleanup, ops);
             }

@@ -25,7 +25,7 @@ fnc compose<A, B, C>(rebind (fnc(B) => C) outer, rebind (fnc(A) => B) inner): (f
 }
 fnc each(Array<int> items, (fnc(int) => int) f): int {
   let int sum = 0;
-  for (const item of items) { sum = sum + f(item); }
+  for (const item of items) { set sum <- sum + f(item); }
   return sum;
 }
 fnc longer(String name): fnc(String) => int { return |String word| -> word.length + name.length; }
@@ -58,7 +58,7 @@ pub fnc main(): int {
   fs.add(twice);
   fs.add(|n| -> n + 100);
   let int total = 0;
-  for (let int i = 0; i < fs.size; i = i + 1) { total = total + fs[i](i + 1); }
+  for (let int i = 0; i < fs.size; set i <- i + 1) { set total <- total + fs[i](i + 1); }
   if total != 104 || fs.get(0)(4) != 8 do return 6; fi
   val Option<fnc(int) => int> maybe = Some(|n| -> n * 10);
   match maybe over
@@ -74,7 +74,7 @@ pub fnc main(): int {
   if each(items, |n| -> more.get(n)) != 90 || more.get(0) != 10 do return 11; fi
   let int base = 5;
   if each(items, |n| -> n + base) != 21 do return 12; fi
-  base = 6;
+  set base <- 6;
   if each(items, |n| -> n + base) != 24 do return 13; fi
   if longer("there")("hi") != 7 do return 14; fi
   // A lambda inside a lambda that uses what the outer one keeps.
@@ -87,10 +87,10 @@ pub fnc main(): int {
   if lent(1) != 10 || call_or(read, 1) != 10 || alias != 2 do return 16; fi
   // Many short-lived functions that own an array each.
   let int rounds = 0;
-  for (let int i = 0; i < 500; i = i + 1) {
+  for (let int i = 0; i < 500; set i <- i + 1) {
     val own = Array.of(i, 1);
     val f = |int n| -> own.get(n);
-    rounds = rounds + f(1);
+    set rounds <- rounds + f(1);
   }
   if rounds != 500 do return 17; fi
   return 42;

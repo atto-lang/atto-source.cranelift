@@ -1,0 +1,23 @@
+// Inside an actor a second error is a panic: nothing catches it, no more
+// cleanup runs, and the actor stops. This holds in a function it calls too.
+// out: before
+// out: finally
+// out: end
+// exit: any
+fnc fails(): void { try { throw! new Error("first"); } finally { stdio.println("finally"); throw! new Error("second"); } }
+define actor A as
+  state { let int seen = 0; }
+  susp receive(ActorMail<int> mail): void using state.read, state.write {
+    self.handle_state(critical-write |s| -> { s.seen += 1; });
+    stdio.println("before");
+    try { fails(); } catch (e) { stdio.println("WRONG caught"); } finally { stdio.println("WRONG cleanup"); }
+    stdio.println("WRONG went on");
+  }
+end
+pub susp fnc main(): int {
+  val a = await spawn A();
+  a.send(1);
+  await process.sleep_async(50);
+  stdio.println("end");
+  return 0;
+}

@@ -331,6 +331,14 @@ impl Parser {
         self.cover_close();
         Ok(Expr::Match(result, Box::new(subject), arms))
     }
+    /// `Msg.Run({ id: 7 })`, which means `Msg.Run { id: 7 }`.
+    pub(super) fn braced_case(&self, callee: &Expr) -> bool {
+        let token = |at: usize| self.tokens.get(self.at + at).map_or("", String::as_str);
+        matches!(callee, Expr::Member(_, name) if name.starts_with(char::is_uppercase))
+            && token(0) == "("
+            && token(1) == "{"
+            && token(3) == ":"
+    }
     /// `Msg.Run { id: 7 }`. A block never starts with `name :`.
     pub(super) fn variant_fields(
         &mut self,
