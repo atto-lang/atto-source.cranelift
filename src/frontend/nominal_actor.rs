@@ -768,6 +768,7 @@ impl Checker<'_> {
             })
             .collect::<Scope>();
         let mut inner = Checker {
+            expected_return: Some(signature.result),
             declarations: self.declarations,
             signature: &signature,
             locals: self.locals,

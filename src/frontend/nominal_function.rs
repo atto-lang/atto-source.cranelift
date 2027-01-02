@@ -789,14 +789,24 @@ impl Checker<'_> {
             };
             return Ok((code, result));
         }
-        // A terminal return following local declarations has one result
-        // site. Check it in the same scope and retain normal cleanup lowering.
-        if result.is_none()
-            && let Some((Stmt::Return(Some(_)), prefix)) = syntax.body.split_last()
-            && prefix.iter().all(|stmt| matches!(stmt, Stmt::Let(..)))
-        {
-            let mut inferred = Ty::Void;
-            let (code, _) = self.statements_in(scope, &syntax.body, Some(&mut inferred))?;
+        // Only infer through local declarations and conditional returns.
+        // Keep ordinary arm checking, ownership cleanup and reachability.
+        fn inferable(body: &[Stmt]) -> bool {
+            body.iter().all(|stmt| match stmt {
+                Stmt::Let(..) | Stmt::Return(..) => true,
+                Stmt::If(_, yes, no) => inferable(yes) && inferable(no),
+                _ => false,
+            })
+        }
+        if result.is_none() && !syntax.body.is_empty() && inferable(&syntax.body) {
+            self.expected_return = None;
+            let (code, returned) = self.statements(scope, &syntax.body)?;
+            if !returned {
+                return Err(error("missing return on a control-flow path"));
+            }
+            let inferred = self
+                .expected_return
+                .ok_or_else(|| error("E_FUNCTION_TYPE: missing result"))?;
             return Ok((code, inferred));
         }
         let result = result.or_else(|| syntax.body.is_empty().then_some(Ty::Void));

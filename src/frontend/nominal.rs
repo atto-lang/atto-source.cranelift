@@ -6250,6 +6250,9 @@ struct LoopOwnershipEdges {
 }
 
 struct Checker<'a> {
+    // Each lambda gets its own Checker. All nested if arms in this
+    // checker share the first inferred result, never a nested lambda's.
+    expected_return: Option<Ty>,
     declarations: &'a Declarations,
     signature: &'a Signature,
     locals: usize,
@@ -6371,6 +6374,7 @@ impl ArmLoans {
 impl<'d> Checker<'d> {
     fn new(declarations: &'d Declarations, signature: &'d Signature) -> Self {
         Self {
+            expected_return: Some(signature.result),
             declarations,
             signature,
             locals: 0,
@@ -10434,7 +10438,7 @@ impl<'d> Checker<'d> {
         let needs = self.needs.clone();
         let arms = std::mem::take(&mut self.arm_needs);
         let handler = std::mem::take(&mut self.handler_needs);
-        let checked = self.statements_in(scope, body, None);
+        let checked = self.statements_in(scope, body);
         if checked.is_err()
             && let Some(audit) = &mut self.audit
         {
@@ -10448,7 +10452,6 @@ impl<'d> Checker<'d> {
         &mut self,
         scope: &mut Scope,
         body: &[Stmt],
-        mut infer_return: Option<&mut Ty>,
     ) -> Result<(Vec<Instruction>, bool), String> {
         let block_local_start = self.locals;
         let needs = self.needs.clone();
@@ -11136,7 +11139,7 @@ impl<'d> Checker<'d> {
                     if !self.state_taken.is_empty() {
                         return Err(error("critical state take requires slot reinitialization"));
                     }
-                    let mut return_type = self.signature.result;
+                    let mut return_type = self.expected_return.unwrap_or(Ty::Void);
                     let expression = match value {
                         Some(value) if self.signature.named_lifetime.is_some() => {
                             let contract = self.signature.named_lifetime.as_ref().unwrap();
@@ -11146,15 +11149,15 @@ impl<'d> Checker<'d> {
                             let value = self.expression_expected(
                                 scope,
                                 &self.returned(scope, value),
-                                infer_return.is_none().then_some(return_type),
+                                self.expected_return,
                             )?;
-                            if let Some(inferred) = infer_return.as_deref_mut() {
-                                return_type = value.ty;
-                                *inferred = return_type;
-                            }
+                            return_type = *self.expected_return.get_or_insert(value.ty);
                             Some(self.share_copy_sum(value).expect(return_type, true)?)
                         }
-                        None if return_type == Ty::Void => None,
+                        None if return_type == Ty::Void => {
+                            self.expected_return = Some(Ty::Void);
+                            None
+                        }
                         None => return Err(error("missing return value")),
                     };
                     let expression = expression
