@@ -9718,8 +9718,19 @@ impl<'d> Checker<'d> {
                     let owner = &self.declarations.classes[class];
                     if self.declarations.units[owner.unit].named_test
                         && owner.name == "AttoTestContext"
-                        && matches!(name.as_str(), "run_next" | "run_until_idle")
+                        && matches!(name.as_str(), "run_next" | "run_until_idle" | "advance_time")
                     {
+                        if name == "advance_time" {
+                            let [delay] = args else {
+                                return Err(error("advance_time requires one integer in milliseconds"));
+                            };
+                            let ms = self.expression(scope, delay)?.expect(Ty::Int, false)?;
+                            return Ok(self.cli_value(
+                                Ty::Void,
+                                CliOp::TestAdvance,
+                                vec![receiver.value, ms],
+                            ));
+                        }
                         if !args.is_empty() {
                             return Err(error("test scheduler operation takes no arguments"));
                         }
