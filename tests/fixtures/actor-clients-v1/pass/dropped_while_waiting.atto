@@ -19,7 +19,7 @@ define actor Client as
     val n = mail.value;
     if n == 0 do panic! new Error("asked"); fi
     val slow = await spawn Slow();
-    val got = await slow.request(new Add(n));
+    val got = await slow.send(new Add(n));
     stop! slow;
     await slow.get_done();
     stdio.println(n == 42 ? "42" : "late");

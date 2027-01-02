@@ -66,7 +66,7 @@ impl Declarations {
     pub(super) fn must_use(&self, ty: Ty) -> Option<&'static str> {
         match ty {
             Ty::RequestFuture(_) | Ty::RequestFutureV2(_) => {
-                Some("unawaited actor request must be awaited")
+                Some("E_TYPE: the answer of an actor must be awaited: await actor.send(message)")
             }
             Ty::Thread(_) => Some("E_THREAD: a created thread must be run"),
             Ty::ThreadHandle(_) => Some("E_THREAD: a thread handle must be joined"),

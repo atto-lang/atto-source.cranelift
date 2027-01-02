@@ -33,10 +33,10 @@ pub susp fnc main(): int {
   if ask().point.x + ask().point.marks.size + ask().items.size != 5 do return 4; fi
   val alone = await spawn Alone();
   // 9 + 6 + 5, then 9, then 7 + 9, then 4 + 5 + 7.
-  if (await alone.request(ask())).unwrap() != 61 do return 1; fi
+  if (await alone.send(ask())).unwrap() != 61 do return 1; fi
   val kept = await spawn Kept();
   // 9 + 6 + 9, then 13 + 17.
-  if (await kept.request(ask())).unwrap() != 541 do return 2; fi
-  if (await kept.request(ask())).unwrap() != 542 do return 3; fi
+  if (await kept.send(ask())).unwrap() != 541 do return 2; fi
+  if (await kept.send(ask())).unwrap() != 542 do return 3; fi
   return 42;
 }

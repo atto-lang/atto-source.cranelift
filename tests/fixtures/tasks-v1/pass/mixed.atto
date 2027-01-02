@@ -40,7 +40,7 @@ pub susp fnc main(): int {
   val own = await spawn Own();
   let int sum = 0;
   for (let int i = 0; i < 3; set i <- i + 1) {
-    val asks = task<int> { val reply = await echo.request(new Ask(10)); return reply.is_ok() ? reply.unwrap() : 0; };
+    val asks = task<int> { val reply = await echo.send(new Ask(10)); return reply.is_ok() ? reply.unwrap() : 0; };
     val spins = task<int> { return await thread.create(spin, 20).run().join(); };
     shared.send(10);
     own.send(10);

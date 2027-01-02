@@ -7,4 +7,4 @@ define actor Echo receives Add sends int as
     val n = await t;
   }
 end
-pub susp fnc main(): int { val echo = await spawn Echo(); val got = await echo.request(new Add(1)); stop! echo; await echo.get_done(); return got.unwrap(); }
+pub susp fnc main(): int { val echo = await spawn Echo(); val got = await echo.send(new Add(1)); stop! echo; await echo.get_done(); return got.unwrap(); }

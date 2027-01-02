@@ -13740,7 +13740,7 @@ mod library_checks {
     }
 
     #[test]
-    fn actor_ask_keeps_reply_ownership_and_type_checks() {
+    fn actor_send_keeps_reply_ownership_and_type_checks() {
         let source = r#"
             define class Add implements UnaryRequest<int> as pub val int n; end
             define serial actor Calc receives Add sends int as
@@ -13748,7 +13748,7 @@ mod library_checks {
             end
             pub susp fnc main(): int {
                 val target = await spawn Calc();
-                val answer = await target.ask(new Add(41));
+                val answer = await target.send(new Add(41));
                 stop! target;
                 await target.get_done();
                 return answer.unwrap();
@@ -13760,12 +13760,13 @@ mod library_checks {
         for invalid in [
             timed.replace("timeout_ms: 5000", "5000"),
             timed.replace("timeout_ms: 5000", "timeout_ms: false"),
-            timed.replace("target.ask", "target.request"),
+            timed.replace("target.send", "target.ask"),
+            source.replace("target.send", "target.request"),
             source.replace("mail.value.n + 1", "false"),
             source.replace("new Add(41)", "41"),
             source.replace("mail.reply", "mail.respond_with(1).unwrap(); mail.reply"),
             source
-                .replace("val answer = await target.ask", "target.ask")
+                .replace("val answer = await target.send", "target.send")
                 .replace("return answer.unwrap()", "return 0"),
         ] {
             assert!(check(&invalid, &[]).is_err(), "{invalid}");
@@ -13792,21 +13793,21 @@ mod library_checks {
             )
         };
         for body in [
-            "val reply = await child.request(new Ask(1));",
-            "val pending = child.request(new Ask(1)); val reply = await pending;",
+            "val reply = await child.send(new Ask(1));",
+            "val pending = child.send(new Ask(1)); val reply = await pending;",
         ] {
             assert_eq!(check(&source(body), &[]), Ok(()), "{body}");
         }
         for body in [
-            "child.request(new Ask(1));",
-            "val pending = child.request(new Ask(1));",
-            "val pending = child.request(new Ask(1)); if process.unix_ms() > 0 do val reply = await pending; fi",
-            "for (let int i = 0; i < 300; set i <- i + 1) { child.request(new Ask(i)); }",
-            "for (let int i = 0; i < 300; set i <- i + 1) { val pending = child.request(new Ask(i)); if i > 1 do break; fi val reply = await pending; }",
+            "child.send(new Ask(1));",
+            "val pending = child.send(new Ask(1));",
+            "val pending = child.send(new Ask(1)); if process.unix_ms() > 0 do val reply = await pending; fi",
+            "for (let int i = 0; i < 300; set i <- i + 1) { child.send(new Ask(i)); }",
+            "for (let int i = 0; i < 300; set i <- i + 1) { val pending = child.send(new Ask(i)); if i > 1 do break; fi val reply = await pending; }",
         ] {
             let failure = check(&source(body), &[]).unwrap_err();
             assert!(
-                failure.contains("unawaited actor request"),
+                failure.contains("the answer of an actor must be awaited"),
                 "{body}: {failure}"
             );
         }
@@ -14898,8 +14899,8 @@ define serial actor Reader receives Ping | Probe sends int | bool as
 end
 pub susp fnc main() -> int {
   val reader = await spawn Reader();
-  val first = await reader.request(new Ping(42));
-  val second = await reader.request(new Probe(true));
+  val first = await reader.send(new Ping(42));
+  val second = await reader.send(new Probe(true));
   stop! reader;
   await reader.get_done();
   if !second.unwrap() do return 1; fi
