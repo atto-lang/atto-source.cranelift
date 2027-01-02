@@ -123,7 +123,7 @@ fn lex_at(source: &str) -> Result<(Vec<String>, Vec<usize>), String> {
     crate::frontend::reject_source_unicode_controls(source)?;
     let bytes = source.as_bytes();
     let mut tokens = Vec::new();
-    let mut starts = Vec::new();
+    let mut starts: Vec<usize> = Vec::new();
     let mut at = 0;
     while at < bytes.len() {
         let newline = line_break_width(bytes, at);
@@ -223,6 +223,16 @@ fn lex_at(source: &str) -> Result<(Vec<String>, Vec<usize>), String> {
             return Err(error(format!("unexpected lexical token at byte {at}")));
         }
         let word = &source[begin..at];
+        // Namespace normalization loses offsets. Check the gap before a
+        // quoted trailing-call argument while the original bytes are available.
+        if word == "{"
+            && let Some(&quote) = starts.last()
+            && quote > 0
+            && matches!(bytes[quote], b'"' | b'\'')
+            && (bytes[quote - 1].is_ascii_alphanumeric() || bytes[quote - 1] == b'_')
+        {
+            return Err(error("E_BARE_CALL_GAP: separate the callee and string argument"));
+        }
         starts.push(begin);
         if word == "else"
             && let Some(marker) = else_do(&bytes[at..])
@@ -661,6 +671,8 @@ struct Parser {
     at: usize,
     /// Names that the bodies parsed so far return or take.
     guard_binding: Option<String>,
+    trailing_end: usize,
+    lambda_depth: usize,
     targets: Vec<TypeSyntax>,
     stores: Vec<TypeSyntax>,
     named_signature: bool,
@@ -747,6 +759,8 @@ impl Parser {
             tokens: Vec::new(),
             at: 0,
             guard_binding: None,
+            trailing_end: 0,
+            lambda_depth: 0,
             targets: Vec::new(),
             stores: Vec::new(),
             named_signature: false,
@@ -1226,7 +1240,7 @@ impl Parser {
             }
             Expr::List(values)
         } else if self.eat("(") {
-            let first = self.expr(0, depth + 1)?;
+            let first = self.call_root(depth + 1)?;
             if self.peek() == "," {
                 // `(a, b)` is `tuple(a, b)`.
                 let mut values = vec![first];
@@ -1804,7 +1818,7 @@ impl Parser {
             return Ok(Stmt::Let(name, ty, arrow::source(value), flavor));
         }
         self.need("=")?;
-        let value = self.expr(0, 0)?;
+        let value = self.call_root(0)?;
         Ok(Stmt::Let(name, ty, value, flavor))
     }
     fn set_statement(&mut self) -> Result<Stmt, String> {
@@ -1878,7 +1892,7 @@ impl Parser {
             body.extend(self.cover_statement(head));
             let statement = if matches!(self.peek(), "val" | "const" | "let") {
                 let stmt = self.binding_decl()?;
-                self.need(";")?;
+                self.statement_end()?;
                 stmt
             } else if let Some(assignment) = self.guard_assignment()? {
                 assignment
@@ -2034,10 +2048,11 @@ impl Parser {
                 let value = if void || self.peek() == ";" {
                     None
                 } else {
-                    Some(self.expr(0, 0)?)
+                    Some(self.call_root(depth)?)
                 };
                 // `return match ... end` is closed by its own `end`.
                 if !self.eat(";")
+                    && self.at != self.trailing_end
                     && !matches!(value, Some(Expr::Match(..)))
                     && !(void && terminators.contains(&self.peek()))
                 {
@@ -2049,9 +2064,9 @@ impl Parser {
             } else if self.eat("guard") {
                 self.guard_statement(depth)?
             } else {
-                let expr = self.expr(0, 0)?;
+                let expr = self.call_root(depth)?;
                 self.cover_expression(head);
-                self.need(";")?;
+                self.statement_end()?;
                 Stmt::Eval(expr)
             };
             body.push(statement);
@@ -10404,7 +10419,7 @@ impl<'d> Checker<'d> {
         let needs = self.needs.clone();
         let arms = std::mem::take(&mut self.arm_needs);
         let handler = std::mem::take(&mut self.handler_needs);
-        let checked = self.statements_in(scope, body);
+        let checked = self.statements_in(scope, body, None);
         if checked.is_err()
             && let Some(audit) = &mut self.audit
         {
@@ -10418,6 +10433,7 @@ impl<'d> Checker<'d> {
         &mut self,
         scope: &mut Scope,
         body: &[Stmt],
+        mut infer_return: Option<&mut Ty>,
     ) -> Result<(Vec<Instruction>, bool), String> {
         let block_local_start = self.locals;
         let needs = self.needs.clone();
@@ -11105,6 +11121,7 @@ impl<'d> Checker<'d> {
                     if !self.state_taken.is_empty() {
                         return Err(error("critical state take requires slot reinitialization"));
                     }
+                    let mut return_type = self.signature.result;
                     let expression = match value {
                         Some(value) if self.signature.named_lifetime.is_some() => {
                             let contract = self.signature.named_lifetime.as_ref().unwrap();
@@ -11114,14 +11131,15 @@ impl<'d> Checker<'d> {
                             let value = self.expression_expected(
                                 scope,
                                 &self.returned(scope, value),
-                                Some(self.signature.result),
+                                infer_return.is_none().then_some(return_type),
                             )?;
-                            Some(
-                                self.share_copy_sum(value)
-                                    .expect(self.signature.result, true)?,
-                            )
+                            if let Some(inferred) = infer_return.as_deref_mut() {
+                                return_type = value.ty;
+                                *inferred = return_type;
+                            }
+                            Some(self.share_copy_sum(value).expect(return_type, true)?)
                         }
-                        None if self.signature.result == Ty::Void => None,
+                        None if return_type == Ty::Void => None,
                         None => return Err(error("missing return value")),
                     };
                     let expression = expression
@@ -11134,8 +11152,8 @@ impl<'d> Checker<'d> {
                             let local = self.bind(
                                 &mut Scope::new(),
                                 format!("$leave{}", self.locals),
-                                self.signature.result,
-                                if self.signature.result.owner() {
+                                return_type,
+                                if return_type.owner() {
                                     Access::Own
                                 } else {
                                     Access::Copy

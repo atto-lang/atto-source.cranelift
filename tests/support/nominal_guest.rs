@@ -186,7 +186,10 @@ int main(void) {
 
 fn scratch() -> std::path::PathBuf {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let directory = std::env::temp_dir().join(format!(
+    // macOS exposes the temporary root through /var -> /private/var.
+    // Give the no-follow compiler a physical root before creating the case.
+    let root = fs::canonicalize(std::env::temp_dir()).expect("physical temporary root");
+    let directory = root.join(format!(
         "atto-nominal-guest-{}-{}",
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)

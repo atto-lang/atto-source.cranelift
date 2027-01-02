@@ -198,9 +198,60 @@ impl Parser {
         (!bars || self.eat(")")).then_some(())?;
         self.eat(">").then_some(params)
     }
+    /// Only statement, initializer, return and grouped roots admit a trailing
+    /// callback. Keep ordinary calls on the usual expression path.
+    pub(super) fn call_root(&mut self, depth: usize) -> Result<Expr, String> {
+        let start = self.at;
+        let member = self.tokens.get(start + 1).is_some_and(|t| t == ".");
+        let arg = start + if member { 3 } else { 1 };
+        if !self.brace_lambda_at(arg + 1)
+            || !self.tokens[arg]
+                .starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '_' | '"' | '\''))
+            || !self
+                .peek()
+                .starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        {
+            return self.expr(0, depth);
+        }
+        let mut callee = Expr::Name(self.name()?);
+        if member {
+            self.need(".")?;
+            callee = Expr::Member(Box::new(callee), self.name()?);
+        }
+        let first = if self.peek().starts_with(['"', '\'']) {
+            let text = crate::frontend::quoted_source::decode_ordinary(self.peek())?;
+            self.at += 1;
+            Expr::Text(text)
+        } else {
+            Expr::Name(self.name()?)
+        };
+        let callback = self.lambda(depth + 1)?;
+        self.trailing_end = self.at;
+        self.root = start;
+        Ok(Expr::Call(Box::new(callee), vec![first, callback]))
+    }
+
+    pub(super) fn statement_end(&mut self) -> Result<(), String> {
+        if self.at == self.trailing_end {
+            self.eat(";");
+            Ok(())
+        } else {
+            self.need(";")
+        }
+    }
+
+    fn brace_lambda_at(&self, at: usize) -> bool {
+        self.tokens.get(at).is_some_and(|t| t == "{")
+            && (self
+                .tokens
+                .get(at + 1)
+                .is_some_and(|t| matches!(t.as_str(), "|" | "->"))
+                || self.tokens.get(at + 2).is_some_and(|t| t == "->"))
+    }
+
     /// Whether a lambda starts here.
     pub(super) fn at_lambda(&self) -> bool {
-        matches!(self.peek(), "|" | "||")
+        matches!(self.peek(), "{" | "|" | "||")
             || (self.peek() == "susp"
                 && self
                     .tokens
@@ -208,10 +259,30 @@ impl Parser {
                     .is_some_and(|token| token == "|"))
     }
     pub(super) fn lambda(&mut self, depth: usize) -> Result<Expr, String> {
+        // Initializers restart expression precedence and depth. Bound nested
+        // lambda blocks independently across those statement boundaries.
+        if self.lambda_depth >= MAX_DEPTH {
+            return Err(error("lambda nesting limit"));
+        }
+        self.lambda_depth += 1;
+        let parsed = self.lambda_inner(depth);
+        self.lambda_depth -= 1;
+        parsed
+    }
+
+    fn lambda_inner(&mut self, depth: usize) -> Result<Expr, String> {
         self.cover_refuse("a lambda");
         let suspends = self.eat("susp");
         let mut params = Vec::new();
-        if !self.eat("||") {
+        let inside = !suspends && self.eat("{");
+        if inside && self.peek() != "|" {
+            if self.peek() != "->" {
+                if matches!(self.peek(), "(" | "||") {
+                    return Err(error("E_LAMBDA_HEAD: use |Type name| or one inferred name"));
+                }
+                params.push((None, self.name()?));
+            }
+        } else if !self.eat("||") {
             self.need("|")?;
             loop {
                 let next = self.tokens.get(self.at + 1).map(String::as_str);
@@ -236,13 +307,22 @@ impl Parser {
             }
             self.need("|")?;
         }
-        let result = if self.eat(":") {
+        // Discards keep their ABI slots without introducing a source binding.
+        let mut names = BTreeSet::new();
+        for (index, (_, name)) in params.iter_mut().enumerate() {
+            if name == "_" {
+                *name = format!("$discard{index}");
+            } else if !names.insert(name.clone()) {
+                return Err(error("E_LAMBDA_BINDING: duplicate parameter name"));
+            }
+        }
+        let result = if !inside && self.eat(":") {
             Some(self.result_ty()?)
         } else {
             None
         };
         self.need("->")?;
-        let mut body = if self.eat("{") {
+        let mut body = if inside || self.eat("{") {
             let body = Parser::statements(self, &["}"], depth + 1)?;
             self.need("}")?;
             body
@@ -709,6 +789,17 @@ impl Checker<'_> {
             };
             return Ok((code, result));
         }
+        // A terminal return following local declarations has one result
+        // site. Check it in the same scope and retain normal cleanup lowering.
+        if result.is_none()
+            && let Some((Stmt::Return(Some(_)), prefix)) = syntax.body.split_last()
+            && prefix.iter().all(|stmt| matches!(stmt, Stmt::Let(..)))
+        {
+            let mut inferred = Ty::Void;
+            let (code, _) = self.statements_in(scope, &syntax.body, Some(&mut inferred))?;
+            return Ok((code, inferred));
+        }
+        let result = result.or_else(|| syntax.body.is_empty().then_some(Ty::Void));
         let Some(result) = result else {
             return Err(error(
                 "E_FUNCTION_TYPE: write the result type of a function value with statements",
