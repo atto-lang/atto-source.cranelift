@@ -42,7 +42,9 @@ pub(super) struct FrameCheck {
     fits: Inst,
 }
 impl FrameCheck {
-    pub(super) fn complete(self, function: &mut cranelift_codegen::ir::Function) {
+    /// `brief` is the number of values of a debugger's checks. Each is gone before the
+    /// next check, so they do not add up. The reserve has room for those of one.
+    pub(super) fn complete(self, function: &mut cranelift_codegen::ir::Function, brief: usize) {
         // At most one 8-byte spill slot for every value, and as much again for
         // what the code generator adds.
         let slots: i64 = function
@@ -50,7 +52,17 @@ impl FrameCheck {
             .values()
             .map(|slot| i64::from(slot.size))
             .sum();
-        let room = function.dfg.num_values() as i64 * 16 + slots;
+        let values = match brief {
+            0 => function.dfg.num_values(),
+            // The checks split the code, for which the builder makes many values that it
+            // then finds to be the same as others.
+            _ => {
+                let dfg = &function.dfg;
+                let lasting = dfg.values().filter(|value| dfg.value_is_attached(*value));
+                lasting.count().saturating_sub(brief)
+            }
+        };
+        let room = values as i64 * 16 + slots;
         let (inst, value) = if room > LARGE_FRAME {
             (self.room, room)
         } else {
@@ -106,6 +118,9 @@ pub(super) struct Statement {
     /// A `fail` of this statement alone, which names it first.
     named: Option<Block>,
 }
+
+/// What `end_statements` goes back to.
+pub(super) type Enclosing = (Statement, Block, super::probes::Mark);
 
 /// The texts that building a caught error may need.
 pub(super) fn error_texts(texts: &mut BTreeMap<String, ()>) {
@@ -172,15 +187,17 @@ impl<'b> Lower<'_, 'b> {
         }
     }
     /// Enters a list of statements. `end_statements` takes the result.
-    pub(super) fn begin_statements(&mut self) -> (Statement, Block) {
+    pub(super) fn begin_statements(&mut self) -> Enclosing {
         let enclosing = self.statement;
         self.statement.outside = Some(self.fail);
         self.statement.named = None;
-        (enclosing, self.fail)
+        (enclosing, self.fail, self.frames.begin())
     }
-    pub(super) fn end_statements(&mut self, enclosing: (Statement, Block)) {
+    pub(super) fn end_statements(&mut self, enclosing: Enclosing) {
         self.seal_statement();
-        (self.statement, self.fail) = enclosing;
+        let frames;
+        (self.statement, self.fail, frames) = enclosing;
+        self.frames.end(frames);
     }
     fn seal_statement(&mut self) {
         if let Some(block) = self.statement.named.take() {

@@ -187,7 +187,7 @@ fn array_handles_work_past_the_32_bit_generation_range() {
 
 #[test]
 fn request_scratch_opens_past_the_32_bit_generation_range() {
-    let mut module = object_module().unwrap();
+    let mut module = object_module(false).unwrap();
     let probe = declare(&mut module, "begin_probe", Linkage::Export, 1, &[I32]).unwrap();
     let mut context = module.make_context();
     context.func.signature = module.make_signature();

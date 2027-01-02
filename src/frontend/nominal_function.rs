@@ -1218,10 +1218,12 @@ impl Checker<'_> {
         };
         if let ([Stmt::Return(Some(value))], false) = (body, whole) {
             self.site = counter.or(self.site);
+            let readable = self.readable(scope);
             let value = self.expression_expected(scope, value, result)?;
             let result = result.unwrap_or(value.ty);
             let value = self.expect_value(value, result, result.owner())?;
-            let mut code: Vec<_> = counter.map(Instruction::Cover).into_iter().collect();
+            let counter = counter.map(|site| Instruction::Cover(site, readable));
+            let mut code: Vec<_> = counter.into_iter().collect();
             let value = self.hoist_numeric_continuations(value, &mut code)?;
             if result == Ty::Void {
                 code.extend([Instruction::Eval(value), Instruction::Return(None)]);

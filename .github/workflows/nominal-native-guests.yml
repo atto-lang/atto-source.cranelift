@@ -1,7 +1,7 @@
 name: Nominal native guests
 on:
   pull_request:
-    paths: ['src/**','Cargo.*','tests/native_nominal_identity.py','tests/native_nominal_mail_actors.py','tests/fixtures/threads-v1/**','tests/fixtures/tasks-v1/**','tests/fixtures/actor-pools-v1/**','tests/fixtures/actor-tasks-v1/**','tests/fixtures/enum-actors-v1/**','tests/fixtures/object-state-v1/**','tests/fixtures/option-state-v1/**','tests/fixtures/protocol-actors-v1/**','tests/fixtures/request-actors-v1/**','tests/fixtures/actor-clients-v1/**','tests/fixtures/waiting-requests-v1/**','tests/fixtures/waiting-hooks-v1/**','tests/fixtures/actor-end-failure-v1/**','tests/fixtures/task-scope-v1/**','tests/fixtures/files-v1/**','tests/fixtures/env-v1/**','tests/fixtures/text-arrays-v1/**','tests/fixtures/expect-v1/**','tests/fixtures/unwrap-v1/**','tests/fixtures/if-forms-v1/**','tests/fixtures/enums-v1/**','tests/fixtures/channel-words-v1/**','tests/fixtures/try-values-v1/**','tests/fixtures/sendable-functions-v1/**','tests/fixtures/mixed-tuples-v1/**','tests/fixtures/lists-v1/**','tests/fixtures/futures-v1/**','tests/fixtures/waits-v1/**','tests/fixtures/mail-actors-v1/**','scripts/test-native-threads.sh','scripts/test-native-programs.sh','scripts/compile-nominal-aot.sh','.github/workflows/nominal-native-guests.yml']
+    paths: ['src/**','Cargo.*','tests/native_nominal_identity.py','tests/native_nominal_mail_actors.py','tests/nominal_breakpoints.rs','tests/fixtures/breakpoints/**','tests/fixtures/threads-v1/**','tests/fixtures/tasks-v1/**','tests/fixtures/actor-pools-v1/**','tests/fixtures/actor-tasks-v1/**','tests/fixtures/enum-actors-v1/**','tests/fixtures/object-state-v1/**','tests/fixtures/option-state-v1/**','tests/fixtures/protocol-actors-v1/**','tests/fixtures/request-actors-v1/**','tests/fixtures/actor-clients-v1/**','tests/fixtures/waiting-requests-v1/**','tests/fixtures/waiting-hooks-v1/**','tests/fixtures/actor-end-failure-v1/**','tests/fixtures/task-scope-v1/**','tests/fixtures/files-v1/**','tests/fixtures/env-v1/**','tests/fixtures/text-arrays-v1/**','tests/fixtures/expect-v1/**','tests/fixtures/unwrap-v1/**','tests/fixtures/if-forms-v1/**','tests/fixtures/enums-v1/**','tests/fixtures/channel-words-v1/**','tests/fixtures/try-values-v1/**','tests/fixtures/sendable-functions-v1/**','tests/fixtures/mixed-tuples-v1/**','tests/fixtures/lists-v1/**','tests/fixtures/futures-v1/**','tests/fixtures/waits-v1/**','tests/fixtures/mail-actors-v1/**','scripts/test-native-threads.sh','scripts/test-native-programs.sh','scripts/compile-nominal-aot.sh','.github/workflows/nominal-native-guests.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -212,3 +212,29 @@ jobs:
           node "$RUNNER_TEMP/native/tests/general_actor_upgrade_v1.mjs" --compiler "$PWD/target/debug/attoc-cranelift" --emit emit-hosted-nominal-object-v1
           node "$RUNNER_TEMP/native/tests/waiting_request_upgrade_v1.mjs" --compiler "$PWD/target/debug/attoc-cranelift" --emit emit-hosted-nominal-object-v1
           node "$RUNNER_TEMP/native/tests/atto_deploy_general_actors_v1.mjs" --deploy "$RUNNER_TEMP/client/target/release/atto-deploy" --compiler "$PWD/target/debug/attoc-cranelift" --emit emit-hosted-nominal-object-v1
+  live-breakpoints:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Stop programs at their lines while actors and tasks wait
+        env:
+          # A commit of atto-source.llvm, which holds the runtime.
+          RUNTIME_COMMIT: 64ec66114821b2a2c2d2ca078e68b4778eab4019
+        run: |
+          set -euo pipefail
+          git init -q "$RUNNER_TEMP/native"
+          GIT_TERMINAL_PROMPT=0 git -C "$RUNNER_TEMP/native" -c credential.helper= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.llvm.git "$RUNTIME_COMMIT"
+          test "$(git -C "$RUNNER_TEMP/native" rev-parse FETCH_HEAD)" = "$RUNTIME_COMMIT"
+          git -C "$RUNNER_TEMP/native" checkout -q FETCH_HEAD
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang libsqlite3-dev
+          export ATTO_NATIVE_BUILDER="$RUNNER_TEMP/native/scripts/build-native-source-cli.sh"
+          cargo test --locked --test nominal_breakpoints -- --include-ignored

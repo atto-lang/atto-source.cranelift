@@ -1,0 +1,52 @@
+// Waiting functions run inside the code of their caller, and go on in a new call of it.
+fnc plain(int n): int {
+  return n + 1;
+}
+susp fnc inner(int n): int {
+  val before = plain(n);
+  await process.sleep_async(1);
+  return plain(before);
+}
+susp fnc outer(int n): int {
+  val first = await inner(n);
+  val second = await inner(first);
+  if second > 100 {
+    throw new Error("large");
+  }
+  return plain(second);
+}
+susp fnc countdown(int n): int {
+  if n == 0 {
+    return plain(0);
+  }
+  await process.sleep_async(1);
+  val rest = await countdown(n - 1);
+  return rest + n;
+}
+define actor Keeper receives int as
+  state { let int sum = 0; }
+  susp receive(ActorMail<int> mail): void using state.read, state.write {
+    val given = mail.value;
+    val grown = await outer(given);
+    val last = plain(grown);
+    self.handle_state(critical-write |s| -> { set s.sum <- s.sum + last; });
+  }
+end
+pub susp fnc main(): int {
+  let caught = 0;
+  try {
+    set caught <- await outer(100);
+  } catch (e) {
+    set caught <- plain(7);
+  }
+  val down = await countdown(2);
+  val keeper = spawn Keeper();
+  keeper.send(1);
+  stop! keeper;
+  await keeper.get_done();
+  val other = await (task<int> {
+    val got = await inner(40);
+    return plain(got);
+  });
+  return plain(caught + down + other) - 55;
+}

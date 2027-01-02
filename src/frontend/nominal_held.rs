@@ -183,7 +183,7 @@ pub(super) fn walk(code: &mut [Instruction], visit: &mut Visit) -> Result<(), St
             }
             Instruction::Break
             | Instruction::Continue
-            | Instruction::Cover(_)
+            | Instruction::Cover(..)
             | Instruction::Return(None) => {}
         }
     }
@@ -233,7 +233,7 @@ pub(super) fn contents(
         Instruction::If(condition, yes, no) => (vec![condition], vec![yes, no]),
         Instruction::Break
         | Instruction::Continue
-        | Instruction::Cover(_)
+        | Instruction::Cover(..)
         | Instruction::Return(None) => (vec![], vec![]),
     }
 }

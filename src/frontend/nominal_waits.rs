@@ -131,7 +131,7 @@ impl Binder<'_> {
             Instruction::DropArray(_)
             | Instruction::Break
             | Instruction::Continue
-            | Instruction::Cover(_)
+            | Instruction::Cover(..)
             | Instruction::Return(None) => {}
         }
     }

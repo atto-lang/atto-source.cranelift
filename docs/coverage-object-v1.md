@@ -90,6 +90,9 @@ Event-sourced actors are refused, and so is `recover` (`E_COVERAGE_UNSUPPORTED`)
 
 ## Objects for debugging
 
+This is about the events of actors. To stop a running program at a line, see
+[LIVE_BREAKPOINTS.md](LIVE_BREAKPOINTS.md).
+
 `orescranelift emit-debug-nominal-object-v1 SOURCE.atto UNIT MAP.json > OBJECT`
 compiles the same nominal programs for atto-debugger, but only of one file
 (`E_DEBUG_UNSUPPORTED`). Nothing is counted.

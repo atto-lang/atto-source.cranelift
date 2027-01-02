@@ -1,0 +1,95 @@
+Keeper.receive:28
+Keeper.receive:29
+Keeper.receive:30 given=1
+outer:10 n=1 < Keeper.receive:30
+outer:11 n=1 < Keeper.receive:30
+inner:5 n=1 < outer:11 < Keeper.receive:30
+inner:6 n=1 < outer:11 < Keeper.receive:30
+plain:2 n=1 < inner:6 < outer:11 < Keeper.receive:30
+plain:3 n=1 < inner:6 < outer:11 < Keeper.receive:30
+inner:7 n=1 before=2 < outer:11 < Keeper.receive:30
+inner:8 n=1 before=2 < outer:11 < Keeper.receive:30
+plain:2 n=2 < inner:8 < outer:11 < Keeper.receive:30
+plain:3 n=2 < inner:8 < outer:11 < Keeper.receive:30
+outer:12 n=1 first=3 < Keeper.receive:30
+inner:5 n=3 < outer:12 < Keeper.receive:30
+inner:6 n=3 < outer:12 < Keeper.receive:30
+plain:2 n=3 < inner:6 < outer:12 < Keeper.receive:30
+plain:3 n=3 < inner:6 < outer:12 < Keeper.receive:30
+inner:7 n=3 before=4 < outer:12 < Keeper.receive:30
+inner:8 n=3 before=4 < outer:12 < Keeper.receive:30
+plain:2 n=4 < inner:8 < outer:12 < Keeper.receive:30
+plain:3 n=4 < inner:8 < outer:12 < Keeper.receive:30
+outer:13 n=1 first=3 second=5 < Keeper.receive:30
+outer:16 n=1 first=3 second=5 < Keeper.receive:30
+plain:2 n=5 < outer:16 < Keeper.receive:30
+plain:3 n=5 < outer:16 < Keeper.receive:30
+Keeper.receive:31 given=1 grown=6
+plain:2 n=6 < Keeper.receive:31
+plain:3 n=6 < Keeper.receive:31
+Keeper.receive:32 given=1 grown=6 last=7
+Keeper.receive:32 given=1 grown=6 last=7
+main:35
+main:36
+main:37 caught=0
+main:38 caught=0
+outer:10 n=100 < main:38
+outer:11 n=100 < main:38
+inner:5 n=100 < outer:11 < main:38
+inner:6 n=100 < outer:11 < main:38
+plain:2 n=100 < inner:6 < outer:11 < main:38
+plain:3 n=100 < inner:6 < outer:11 < main:38
+inner:7 n=100 before=101 < outer:11 < main:38
+inner:8 n=100 before=101 < outer:11 < main:38
+plain:2 n=101 < inner:8 < outer:11 < main:38
+plain:3 n=101 < inner:8 < outer:11 < main:38
+outer:12 n=100 first=102 < main:38
+inner:5 n=102 < outer:12 < main:38
+inner:6 n=102 < outer:12 < main:38
+plain:2 n=102 < inner:6 < outer:12 < main:38
+plain:3 n=102 < inner:6 < outer:12 < main:38
+inner:7 n=102 before=103 < outer:12 < main:38
+inner:8 n=102 before=103 < outer:12 < main:38
+plain:2 n=103 < inner:8 < outer:12 < main:38
+plain:3 n=103 < inner:8 < outer:12 < main:38
+outer:13 n=100 first=102 second=104 < main:38
+outer:14 n=100 first=102 second=104 < main:38
+main:40 caught=0
+plain:2 n=7 < main:40
+plain:3 n=7 < main:40
+main:42 caught=8
+countdown:18 n=2 < main:42
+countdown:19 n=2 < main:42
+countdown:22 n=2 < main:42
+countdown:23 n=2 < main:42
+countdown:18 n=1 < main:42
+countdown:19 n=1 < main:42
+countdown:22 n=1 < main:42
+countdown:23 n=1 < main:42
+countdown:18 n=0 < main:42
+countdown:19 n=0 < main:42
+countdown:20 n=0 < main:42
+plain:2 n=0 < countdown:20 < main:42
+plain:3 n=0 < countdown:20 < main:42
+countdown:24 n=1 rest=1 < main:42
+countdown:24 n=2 rest=2 < main:42
+main:43 caught=8 down=4
+main:44 caught=8 down=4
+main:45 caught=8 down=4
+main:46 caught=8 down=4
+main:47 caught=8 down=4
+main:48
+inner:5 n=40 < main:48
+inner:6 n=40 < main:48
+plain:2 n=40 < inner:6 < main:48
+plain:3 n=40 < inner:6 < main:48
+inner:7 n=40 before=41 < main:48
+inner:8 n=40 before=41 < main:48
+plain:2 n=41 < inner:8 < main:48
+plain:3 n=41 < inner:8 < main:48
+main:49 got=42
+plain:2 n=42 < main:49
+plain:3 n=42 < main:49
+main:51 caught=8 down=4 other=43
+plain:2 n=55 < main:51
+plain:3 n=55 < main:51

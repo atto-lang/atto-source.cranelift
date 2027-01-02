@@ -22,6 +22,10 @@ struct Effects<'a> {
     site: Option<u32>,
     /// Every counter in the code.
     covers: Vec<u32>,
+    /// The same, with what a debugger can read there.
+    readable: Vec<(u32, Vec<&'a Readable>)>,
+    /// The locals that have a value by now, if somebody wants to know.
+    given: Option<BTreeSet<usize>>,
     /// The tasks it starts, as indexes of the task list.
     tasks: BTreeSet<usize>,
     /// Every call in the code, with its site and what it can reach.
@@ -67,7 +71,7 @@ pub(super) enum Reach {
 }
 fn cover(instruction: &Instruction) -> Option<u32> {
     match instruction {
-        Instruction::Cover(site) => Some(*site),
+        Instruction::Cover(site, _) => Some(*site),
         _ => None,
     }
 }
@@ -76,6 +80,17 @@ pub(super) fn covers(body: &[Instruction]) -> Vec<u32> {
     let mut effects = Effects::default();
     effects.statements(body);
     effects.covers
+}
+/// The sites of one checked body, with what a debugger can read there. The body begins
+/// with a value in the locals `given`. What is in scope and has none, such as a variable
+/// that a task did not take along, is left out.
+pub(super) fn readable(body: &[Instruction], given: BTreeSet<usize>) -> Vec<(u32, Vec<&Readable>)> {
+    let mut effects = Effects {
+        given: Some(given),
+        ..Effects::default()
+    };
+    effects.statements(body);
+    effects.readable
 }
 /// The calls of one checked body, each with the coverage site it is under.
 pub(super) fn calls(body: &[Instruction]) -> Vec<(Option<u32>, Reach)> {
@@ -114,16 +129,24 @@ impl<'a> Effects<'a> {
         let enclosing = self.site;
         for statement in code {
             match statement {
-                Instruction::Cover(site) => {
+                Instruction::Cover(site, readable) => {
                     self.site = Some(*site);
                     self.covers.push(*site);
+                    if let Some(given) = &self.given {
+                        let readable = readable.iter();
+                        let readable = readable.filter(|one| given.contains(&one.local));
+                        self.readable.push((*site, readable.collect()));
+                    }
                 }
-                Instruction::Let(_, value)
-                | Instruction::Eval(value)
-                | Instruction::DropArray(value) => self.value(value),
-                Instruction::Set(_, value) => {
+                Instruction::Let(local, value) => {
+                    self.value(value);
+                    self.give(&[*local]);
+                }
+                Instruction::Eval(value) | Instruction::DropArray(value) => self.value(value),
+                Instruction::Set(local, value) => {
                     self.mark_inside("local assignment");
                     self.value(value);
+                    self.give(&[*local]);
                 }
                 Instruction::SetField(_, _, _, receiver, value, _) => {
                     self.mark_inside("field mutation");
@@ -136,8 +159,9 @@ impl<'a> Effects<'a> {
                     self.statements(body);
                     self.statements(step);
                 }
-                Instruction::ForEach(_, _, _, array, body) => {
+                Instruction::ForEach(local, counter, element, array, body) => {
                     self.value(array);
+                    self.give(&[*local, *counter, *element]);
                     self.statements(body);
                 }
                 Instruction::Loop(body, _) => self.statements(body),
@@ -169,6 +193,11 @@ impl<'a> Effects<'a> {
             }
         }
         self.site = enclosing;
+    }
+    fn give(&mut self, locals: &[usize]) {
+        if let Some(given) = &mut self.given {
+            given.extend(locals);
+        }
     }
     /// The result is part of the last statement.
     fn block(&mut self, body: &'a [Instruction], result: &'a Value) {

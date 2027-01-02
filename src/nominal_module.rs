@@ -39,6 +39,8 @@ pub(super) struct ObjectModule {
     fuzz: Option<Fuzz>,
     watch: Option<Watch>,
     recorder: Option<Recorder>,
+    /// The innermost frame of the running thread, in an object with line breakpoints.
+    frames: Option<DataId>,
 }
 
 impl ObjectModule {
@@ -48,7 +50,14 @@ impl ObjectModule {
             fuzz: None,
             watch: None,
             recorder: None,
+            frames: None,
         }
+    }
+
+    /// From here on every function that has a frame for a debugger puts it on the
+    /// list at `top` while it runs.
+    pub(super) fn keep_frames(&mut self, top: DataId) {
+        self.frames = Some(top);
     }
 
     /// From here on every function and constant is kept for `recorded`, as it
@@ -242,6 +251,10 @@ impl Module for ObjectModule {
     ) -> ModuleResult<()> {
         if let Some(recorder) = &mut self.recorder {
             recorder.function(func, &ctx.func, self.inner.declarations());
+        }
+        if let Some(top) = self.frames {
+            let top = self.inner.declare_data_in_func(top, &mut ctx.func);
+            super::probes::link_frame(&mut ctx.func, top);
         }
         self.instrument(&mut ctx.func);
         self.watch(&mut ctx.func);

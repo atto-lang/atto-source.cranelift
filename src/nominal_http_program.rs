@@ -602,12 +602,14 @@ impl RootLower<'_, '_, '_> {
             // Cancellation passes every catch and trap, like a panic.
             let cancel = self.lower.builder.create_block();
             self.lower.builder.switch_to_block(cancel);
+            self.lower.resumed();
             self.lower.builder.ins().jump(self.lower.fail, &[]);
             self.resumes.cancels.push((resume, cancel));
         }
         // This block also has a direct runtime-dispatch predecessor. It is
         // sealed only when the complete PC table has been emitted.
         self.lower.builder.switch_to_block(resume);
+        self.lower.resumed();
     }
     fn await_value(&mut self, ty: Ty, expression: &Guest) -> Result<Value, String> {
         if let Guest::SuspCall(function, args) = expression {
@@ -1183,6 +1185,7 @@ impl RootLower<'_, '_, '_> {
         self.lower.builder.switch_to_block(arrive);
         let saved = self.frame_memory(words, false)?;
         self.copy_frames(&ranges, saved, false);
+        self.lower.resumed();
         self.lower.checked_call_status(value, status);
         Ok(value)
     }
@@ -1520,7 +1523,9 @@ impl RootLower<'_, '_, '_> {
         let protects = std::mem::take(&mut self.lower.protects);
         self.inline_returns.push(join);
         self.inline_scratch_bases.push(self.channel_scratch_depth);
+        self.lower.frames.call();
         let terminated = self.statements(&function.body)?;
+        self.lower.frames.called();
         if !terminated {
             return Err("E_CLI_SUSPENDING_HELPER_RETURN".into());
         }
@@ -2182,7 +2187,7 @@ impl RootLower<'_, '_, '_> {
                 return Ok(self.hook(hook)? || self.statement_list(rest)?);
             }
             match instruction {
-                Instruction::Cover(site) => self.lower.cover(*site)?,
+                Instruction::Cover(site, readable) => self.lower.cover(*site, readable)?,
                 Instruction::Let(index, value) | Instruction::Set(index, value)
                     if self.suspends(value) =>
                 {
@@ -2773,6 +2778,7 @@ fn emit_root(
         row: None,
         entered: None,
         statement: Default::default(),
+        frames: Default::default(),
         depth,
         breaks: Vec::new(),
         continues: Vec::new(),
@@ -2857,6 +2863,9 @@ fn emit_root(
             .signature
             .clone();
         let step = module.declare_func_in_func(step, &mut ctx.func);
+        let hooks = imports
+            .probes
+            .map(|probes| probes.references(module, &mut ctx));
         let mut fbctx = FunctionBuilderContext::new();
         let mut builder = FunctionBuilder::new(&mut ctx.func, &mut fbctx);
         let entry = builder.create_block();
@@ -2866,6 +2875,7 @@ fn emit_root(
         builder.seal_block(entry);
         let context = builder.block_params(entry)[0];
         let pc = if parameters == 1 {
+            super::probes::start(module, &mut builder, hooks, graph.counters);
             constant(&mut builder, 0)
         } else {
             let pc = builder.block_params(entry)[1];
@@ -3002,6 +3012,7 @@ fn emit_serve_lane(
         row: None,
         entered: None,
         statement: Default::default(),
+        frames: Default::default(),
         depth,
         breaks: Vec::new(),
         continues: Vec::new(),
@@ -3337,7 +3348,7 @@ fn live_before(
                 live = joined;
             }
             Instruction::Loop(body, _) => live = loop_live(body, &live),
-            Instruction::Cover(_) => {}
+            Instruction::Cover(..) => {}
             Instruction::Break | Instruction::Continue => live = break_exit.clone(),
             // These general loop/catch forms are not yet suspendable actor
             // control regions. Keep their analysis conservative.
@@ -4390,6 +4401,7 @@ fn emit_actor<'a>(
         row: None,
         entered: None,
         statement: Default::default(),
+        frames: Default::default(),
         depth,
         breaks: Vec::new(),
         continues: Vec::new(),
@@ -4532,6 +4544,7 @@ fn emit_actor<'a>(
             row: None,
             entered: None,
             statement: Default::default(),
+            frames: Default::default(),
             depth,
             breaks: Vec::new(),
             continues: Vec::new(),
@@ -4855,7 +4868,7 @@ fn http_statement_ops(code: &[Instruction], ops: &mut BTreeSet<HttpOp>) {
             Instruction::Return(None)
             | Instruction::Break
             | Instruction::Continue
-            | Instruction::Cover(_) => {}
+            | Instruction::Cover(..) => {}
         }
     }
 }
@@ -5061,6 +5074,7 @@ fn emit_task(
         row: None,
         entered: None,
         statement: Default::default(),
+        frames: Default::default(),
         depth,
         breaks: Vec::new(),
         continues: Vec::new(),
@@ -5331,6 +5345,7 @@ pub(super) fn emit_pipe_receive(
         row: None,
         entered: None,
         statement: Default::default(),
+        frames: Default::default(),
         depth,
         breaks: vec![],
         continues: vec![],

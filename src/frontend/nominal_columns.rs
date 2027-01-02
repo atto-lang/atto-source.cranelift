@@ -385,7 +385,7 @@ impl Collector<'_> {
                 Instruction::Loop(body, _) => self.inner(1, false, body)?,
                 Instruction::Break
                 | Instruction::Continue
-                | Instruction::Cover(_)
+                | Instruction::Cover(..)
                 | Instruction::Return(None) => {}
                 Instruction::Panic(value)
                 | Instruction::Throw(value)
@@ -626,10 +626,12 @@ impl Rewriter<'_> {
                     }
                 }
                 Instruction::Loop(body, _) => self.code(body),
-                Instruction::Break
-                | Instruction::Continue
-                | Instruction::Cover(_)
-                | Instruction::Return(None) => {}
+                Instruction::Cover(_, readable) => {
+                    for variable in readable {
+                        variable.local = self.moved(variable.local);
+                    }
+                }
+                Instruction::Break | Instruction::Continue | Instruction::Return(None) => {}
                 Instruction::Panic(value)
                 | Instruction::Throw(value)
                 | Instruction::Raise(value)

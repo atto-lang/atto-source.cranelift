@@ -43,7 +43,7 @@ mod thread;
 use generic_actor::{GenericActorImports, TaskImports};
 #[path = "nominal_actor_v2_native.rs"]
 mod actor_v2;
-use crate::nominal_frontend::{ActorValueLayout, Says};
+use crate::nominal_frontend::{ActorValueLayout, Readable, Says};
 #[path = "nominal_control_native.rs"]
 mod control;
 use control::{Control, Reason};
@@ -58,11 +58,15 @@ mod mail;
 mod mail_schema;
 #[path = "nominal_module.rs"]
 mod object;
+#[path = "nominal_probes.rs"]
+mod probes;
 use actor_v2::{
     AccessIds, ChannelProbeImports, ChannelStartImports, LayoutData, PipeImports, V2Imports,
 };
 use mail::MailImports;
 use object::ObjectModule;
+#[allow(unused_imports)] // used by the CLI, not the library build
+pub(crate) use probes::{MAX_FIELDS, ProbeRow, ProbeTable};
 
 const I64: cranelift_codegen::ir::Type = types::I64;
 const F64: cranelift_codegen::ir::Type = types::F64;
@@ -263,6 +267,8 @@ struct Imports<T> {
     durable_calls: Option<DurableCallImports<T>>,
     env: Option<EnvImports<T>>,
     mail: Option<MailImports<T>>,
+    /// Only in an object with line breakpoints.
+    probes: Option<probes::Hooks<T>>,
 }
 impl Imports<FuncId> {
     fn declare(
@@ -573,6 +579,7 @@ impl Imports<FuncId> {
             files,
             durable_calls,
             env,
+            probes: None,
             mail,
         })
     }
@@ -619,6 +626,7 @@ impl Imports<FuncId> {
             .map(|start| start.references(module, ctx));
         let env = self.env.as_ref().map(|env| env.references(module, ctx));
         let mail = self.mail.map(|mail| mail.references(module, ctx));
+        let probes = self.probes.map(|probes| probes.references(module, ctx));
         let mut reference = |id| module.declare_func_in_func(id, &mut ctx.func);
         Imports {
             http,
@@ -637,6 +645,7 @@ impl Imports<FuncId> {
             files,
             durable_calls,
             env,
+            probes,
             mail,
             begin: reference(self.begin),
             end: reference(self.end),
@@ -722,7 +731,7 @@ fn last_print(body: &[Instruction]) -> Option<usize> {
     // A written return has a counter.
     let print = before
         .iter()
-        .rposition(|instruction| !matches!(instruction, Instruction::Cover(_)))?;
+        .rposition(|instruction| !matches!(instruction, Instruction::Cover(..)))?;
     matches!(before[print], Instruction::Eval(Guest::Print(..))).then_some(print)
 }
 fn tail_output(function: &Function) -> Option<PreparedOutput> {
@@ -794,6 +803,10 @@ impl<'a> FunctionGraph<'a> {
             Counters::Calls(data, rows) => {
                 Counters::Calls(module.declare_data_in_func(data, &mut ctx.func), rows)
             }
+            Counters::Probes(places, rows) => Counters::Probes(
+                places.map(|data| module.declare_data_in_func(data, &mut ctx.func)),
+                rows,
+            ),
             Counters::Refused => Counters::Refused,
         }
     }
@@ -952,6 +965,9 @@ enum Counters<'a, T> {
     /// No counters: spawns, sends and failures name their statement. The digest
     /// of the list of statements, and what each site is.
     Sites(T, &'a [SiteRow], Says),
+    /// No counters: a debugger can stop at each statement while the program runs.
+    /// What each site is.
+    Probes(probes::Places<T>, &'a [Option<ProbeRow>]),
 }
 /// What a site is in an object with call counts: the entry of a function, with
 /// its row, or something else.
@@ -982,7 +998,7 @@ enum CallEvent {
 impl Counters<'_, cranelift_codegen::ir::GlobalValue> {
     /// The function that starts at this instruction.
     fn starts(&self, instruction: &Instruction) -> Option<CallSite> {
-        let (Counters::Calls(_, sites), Instruction::Cover(site)) = (self, instruction) else {
+        let (Counters::Calls(_, sites), Instruction::Cover(site, _)) = (self, instruction) else {
             return None;
         };
         Some(sites[*site as usize]).filter(|site| *site != CallSite::Other)
@@ -1041,6 +1057,7 @@ struct Lower<'a, 'b> {
     /// The counted function whose first instruction comes next.
     entered: Option<u32>,
     statement: control::Statement,
+    frames: probes::Frames,
     depth: Value,
     breaks: Vec<Block>,
     continues: Vec<Block>,
@@ -1109,6 +1126,7 @@ impl Lower<'_, '_> {
         value: Value,
     ) -> Value {
         let Some(call) = call else {
+            self.back_in_frame();
             return value;
         };
         self.counters
@@ -2788,7 +2806,7 @@ impl Lower<'_, '_> {
         self.end_statements(enclosing);
         result
     }
-    fn cover(&mut self, site: u32) -> Result<(), String> {
+    fn cover(&mut self, site: u32, readable: &[Readable]) -> Result<(), String> {
         match self.counters {
             Counters::Refused => return Err("E_COVERAGE_UNSUPPORTED".into()),
             Counters::Skipped => {}
@@ -2813,6 +2831,11 @@ impl Lower<'_, '_> {
                 let counter = order[site as usize];
                 crate::linked_native::count_hit(self.builder, base, counter);
             }
+            Counters::Probes(places, rows) => {
+                if let Some(row) = &rows[site as usize] {
+                    self.probe(places, row, readable)?;
+                }
+            }
         }
         Ok(())
     }
@@ -2820,7 +2843,7 @@ impl Lower<'_, '_> {
     fn statement_list(&mut self, code: &[Instruction]) -> Result<bool, String> {
         for (position, instr) in code.iter().enumerate() {
             match instr {
-                Instruction::Cover(site) => self.cover(*site)?,
+                Instruction::Cover(site, readable) => self.cover(*site, readable)?,
                 Instruction::Let(index, expr) | Instruction::Set(index, expr) => {
                     let value = self.expression(expr)?;
                     self.store_local(*index, value)?;
@@ -3230,7 +3253,7 @@ fn collect_code(code: &[Instruction], texts: &mut BTreeMap<String, ()>, calls: &
                 collect_code(no, texts, calls);
             }
             Instruction::Loop(body, _) => collect_code(body, texts, calls),
-            Instruction::Break | Instruction::Continue | Instruction::Cover(_) => {}
+            Instruction::Break | Instruction::Continue | Instruction::Cover(..) => {}
             Instruction::Protect(body, _, _, cleanup, _) => {
                 collect_code(body, texts, calls);
                 collect_code(cleanup, texts, calls);
@@ -3421,6 +3444,7 @@ fn emit_function(
         row,
         entered: row,
         statement: Default::default(),
+        frames: Default::default(),
         depth,
         breaks: Vec::new(),
         continues: Vec::new(),
@@ -3443,6 +3467,7 @@ fn emit_function(
     } else if !lower.statements(&function.body)? {
         return Err("E_NOMINAL_MISSING_NATIVE_RETURN".into());
     }
+    let brief = lower.frames.brief();
     if let Some((exit, (context, mark))) = array_exit {
         let arrays = array_exit_imports.as_ref().ok_or("E_NOMINAL_ARRAY_ABI")?;
         let value = builder.append_block_param(exit, I64);
@@ -3484,7 +3509,7 @@ fn emit_function(
         let status = builder.ins().iconst(I32, status);
         builder.ins().return_(&[error, status]);
     }
-    frame_check.complete(builder.func);
+    frame_check.complete(builder.func, brief);
     builder.finalize(module.target_config());
     module
         .define_function(function_id, &mut ctx)
@@ -3740,6 +3765,7 @@ fn emit_wrapper(
     module: &mut ObjectModule,
     imports: &Imports<FuncId>,
     entry_id: FuncId,
+    counters: Counters<'_, cranelift_module::DataId>,
 ) -> Result<(), String> {
     let wrapper = declare(
         module,
@@ -3766,6 +3792,7 @@ fn emit_wrapper(
     builder.seal_block(entry);
     let out = builder.block_params(entry)[0];
     one_guard(&mut builder, out, fail);
+    probes::start(module, &mut builder, refs.probes, counters);
     let begin = call(&mut builder, refs.begin, &[]);
     zero_guard(&mut builder, begin, fail);
     if let Some(text) = &refs.text {
@@ -3834,9 +3861,18 @@ fn direct_output(code: &[Instruction]) -> bool {
     })
 }
 
-fn object_module() -> Result<ObjectModule, String> {
+/// `threads` is for an object with variables of each thread.
+fn object_module(threads: bool) -> Result<ObjectModule, String> {
     let mut flags = settings::builder();
     flags.set("is_pic", "true").map_err(|e| e.to_string())?;
+    if threads {
+        let model = if cfg!(target_os = "macos") {
+            "macho"
+        } else {
+            "elf_gd"
+        };
+        flags.set("tls_model", model).map_err(|e| e.to_string())?;
+    }
     let isa = cranelift_native::builder()
         .map_err(|e| e.to_string())?
         .finish(settings::Flags::new(flags))
@@ -3906,7 +3942,7 @@ pub(crate) fn emit_hooked(
     arrays: bool,
     add: impl FnOnce(&mut dyn Module) -> Result<(), String>,
 ) -> Result<Vec<u8>, String> {
-    let (mut module, _) = build(program, |module| {
+    let (mut module, _) = build(program, false, |module| {
         if coverage {
             module.cover()?;
         }
@@ -3920,6 +3956,16 @@ pub(crate) fn emit_hooked(
     module.finish().emit().map_err(|e| e.to_string())
 }
 
+/// The object of a program from `parse_covered` that a debugger can stop at each
+/// statement while it runs (docs/LIVE_BREAKPOINTS.md).
+#[allow(dead_code)] // used by the CLI, not the library build
+pub(crate) fn emit_probed(program: &Program, table: &ProbeTable) -> Result<Vec<u8>, String> {
+    finish(program, true, |module| {
+        let places = probes::define(module, table)?;
+        Ok(Counters::Probes(places, &table.rows))
+    })
+}
+
 /// The same object without its counters: exactly the bytes of the plain program.
 #[allow(dead_code)] // used by the CLI, not the library build
 pub(crate) fn emit_uncounted(program: &Program) -> Result<Vec<u8>, String> {
@@ -3930,7 +3976,7 @@ pub(crate) fn emit_uncounted(program: &Program) -> Result<Vec<u8>, String> {
 /// name and the SHA-256 of its code, as in `atto_source_mail_code_v1`.
 #[allow(dead_code)] // used by the CLI, not the library build
 pub(crate) fn actor_code(program: &Program) -> Result<String, String> {
-    let (_, code) = build(program, |_| Ok(Counters::Refused))?;
+    let (_, code) = build(program, false, |_| Ok(Counters::Refused))?;
     Ok(code
         .ok_or("E_ACTOR_CODE: the program has no general actors")?
         .to_string())
@@ -3940,22 +3986,30 @@ fn emit_with<'a>(
     program: &Program,
     counters: impl FnOnce(&mut ObjectModule) -> Result<Counters<'a, cranelift_module::DataId>, String>,
 ) -> Result<Vec<u8>, String> {
+    finish(program, false, counters)
+}
+fn finish<'a>(
+    program: &Program,
+    threads: bool,
+    counters: impl FnOnce(&mut ObjectModule) -> Result<Counters<'a, cranelift_module::DataId>, String>,
+) -> Result<Vec<u8>, String> {
     if program.uses_durable_calls {
         return Err(
             "E_EVENT_SOURCED_CALL: this kind of object cannot have event-sourced actors so far"
                 .into(),
         );
     }
-    let (mut module, _) = build(program, counters)?;
+    let (mut module, _) = build(program, threads, counters)?;
     module.close()?;
     module.finish().emit().map_err(|e| e.to_string())
 }
 
 fn build<'a>(
     program: &Program,
+    threads: bool,
     counters: impl FnOnce(&mut ObjectModule) -> Result<Counters<'a, cranelift_module::DataId>, String>,
 ) -> Result<(ObjectModule, Option<actor_code::ActorCode>), String> {
-    let mut module = object_module()?;
+    let mut module = object_module(threads)?;
     if !program.mail_actors.is_empty() {
         module.record();
     }
@@ -4004,6 +4058,9 @@ fn build<'a>(
     let counters = counters(&mut module)?;
     if hosted && !program.uses_cli && matches!(counters, Counters::Calls(..)) {
         return Err("E_PROFILE_UNSUPPORTED: HTTP programs".into());
+    }
+    if hosted && !program.uses_cli && matches!(counters, Counters::Probes(..)) {
+        return Err("E_DEBUG_UNSUPPORTED: HTTP programs".into());
     }
     if hosted && !program.uses_cli && program.actors.is_empty() {
         return Err("E_HTTP_SOURCE_GRAPH: native HTTP actor descriptors required".into());
@@ -4082,6 +4139,9 @@ fn build<'a>(
     let mut imports = Imports::declare(&mut module, program, operations.as_ref(), rounds)?;
     if let (Counters::Sites(_, _, says), Some(mail)) = (counters, &mut imports.mail) {
         mail.declare_sites(&mut module, says)?;
+    }
+    if let Counters::Probes(..) = counters {
+        imports.probes = Some(probes::Hooks::declare(&mut module)?);
     }
     let mut texts = BTreeMap::new();
     for (index, (text, ())) in literals.into_iter().enumerate() {
@@ -4236,6 +4296,7 @@ fn build<'a>(
             &mut module,
             &imports,
             ids[program.entry].ok_or("E_NOMINAL_ENTRY")?,
+            counters,
         )?;
     }
     Ok((module, code))

@@ -463,11 +463,21 @@ fn run() -> Result<(), String> {
         || mode == "emit-coverage-nominal-object-v1"
         || mode == "emit-profile-nominal-object-v1"
         || mode == "emit-debug-nominal-object-v1"
+        || mode == "emit-breakpoint-nominal-object-v1"
     {
-        let usage = "emit-coverage-object-v1|emit-coverage-nominal-object-v1|emit-profile-nominal-object-v1|emit-debug-nominal-object-v1 <source.atto> <logical-unit> <new-map.json>";
+        let breakpoints = mode == "emit-breakpoint-nominal-object-v1";
+        let usage = if breakpoints {
+            "emit-breakpoint-nominal-object-v1 <source.atto> <logical-unit>"
+        } else {
+            "emit-coverage-object-v1|emit-coverage-nominal-object-v1|emit-profile-nominal-object-v1|emit-debug-nominal-object-v1 <source.atto> <logical-unit> <new-map.json>"
+        };
         let path = std::path::PathBuf::from(argv.next().ok_or(usage)?);
         let unit = argv.next().ok_or(usage)?.into_string().map_err(|_| usage)?;
-        let map_path = std::path::PathBuf::from(argv.next().ok_or(usage)?);
+        // The object with breakpoints has its table inside.
+        let map_path = match breakpoints {
+            true => None,
+            false => Some(std::path::PathBuf::from(argv.next().ok_or(usage)?)),
+        };
         if argv.next().is_some() || path.extension().is_none_or(|ext| ext != "atto") {
             return Err(usage.into());
         }
@@ -484,6 +494,13 @@ fn run() -> Result<(), String> {
         {
             return Err("E_COVERAGE_UNSUPPORTED: imported modules are not instrumented".into());
         }
+        let Some(map_path) = map_path else {
+            let object = coverage_v1::emit_breakpoints(&path, &source, &unit)?;
+            return std::io::stdout()
+                .lock()
+                .write_all(&object)
+                .map_err(|e| e.to_string());
+        };
         let (object, map) = if mode == "emit-coverage-nominal-object-v1" {
             coverage_v1::emit_nominal(&path, &source, &unit)?
         } else if mode == "emit-profile-nominal-object-v1" {
