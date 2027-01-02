@@ -64,10 +64,10 @@ fn says_what_it_cannot_express() {
             "captured-task",
             program(
                 "",
+                "stdio.println(\"got\");",
                 "val Future<int> t = task<int> { return 1; };
                  val u = task<int> { return await t; };
                  stdio.println(await u);",
-                send,
             ),
             "a task that another task takes",
         ),
