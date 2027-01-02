@@ -1,0 +1,26 @@
+// exit 42
+define class Source as
+  let (susp fnc(int) => Option<int>) pull;
+  pub constructor(rebind (susp fnc(int) => Option<int>) pull) { self.pull = take! pull; }
+  pub susp fnc at(int n): Option<int> { return await self.pull(n); }
+end
+fnc upto(int last): Source {
+  return new Source(susp |int n| : Option<int> -> {
+    await process.sleep_async(1);
+    return n > last ? None : Some(n);
+  });
+}
+pub susp fnc main(): int {
+  val source = upto(6);
+  let int sum = 0;
+  let int at = 1;
+  let bool more = true;
+  while more do
+    match await source.at(at) over
+      on Some(n) -> { sum = sum + n; }
+      on None -> { more = false; }
+    end
+    at = at + 1;
+  done
+  return sum * 2;
+}

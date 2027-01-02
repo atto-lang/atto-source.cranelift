@@ -1,0 +1,21 @@
+// exit 42
+define enum Light as Red, Green end
+pub susp fnc main(): int {
+  let string text = "";
+  let bool odd = false;
+  let Light light = Light.Red;
+  let double half = 0.0;
+  val step = |string more| : string -> {
+    text = text + more;
+    odd = !odd;
+    half = half + 0.5;
+    light = if odd then Light.Green else Light.Red fi;
+    if odd && light == Light.Green && half > 1.0 { return text + "!"; }
+    return text;
+  };
+  val one = step("a");
+  val two = step("bc");
+  val three = step("d");
+  if one == "a" && two == "abc" && three == "abcd!" { return 42; }
+  return 1;
+}

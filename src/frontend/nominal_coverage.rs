@@ -186,10 +186,13 @@ pub(super) fn type_name(ty: &TypeSyntax) -> String {
     if let Ok(Some((_, name))) = generics::placed_name(&ty.name) {
         return name;
     }
-    match ty.name.join(".").as_str() {
+    let name = ty.name.join(".");
+    if let Some(function) = function::shown(&name, &args, ",", "=>") {
+        return function;
+    }
+    match name.as_str() {
         "$product" => format!("({})", args.join(",")),
         "$union" => args.join("|"),
-        "$fnc" => format!("fnc({})=>{}", args[1..].join(","), args[0]),
         // Two spellings of one type have one name.
         "String" => "string".into(),
         "boolean" => "bool".into(),
