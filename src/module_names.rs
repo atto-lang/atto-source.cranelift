@@ -20,7 +20,7 @@ const RESERVED: &str = "abstract actor arr as async await block break catch cb c
     shared spawn static struct super suspends switch then throw trait trap true try type \
     typeof types unless untrusted val void while writech yield";
 
-fn reserved(name: &str) -> bool {
+pub(crate) fn reserved(name: &str) -> bool {
     RESERVED.split_whitespace().any(|word| word == name)
 }
 

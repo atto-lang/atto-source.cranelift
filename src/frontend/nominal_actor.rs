@@ -251,6 +251,7 @@ impl Checker<'_> {
     }
     pub(super) fn generic_state_read(
         &mut self,
+        scope: &Scope,
         index: usize,
         ty: Ty,
         mutable: bool,
@@ -262,7 +263,7 @@ impl Checker<'_> {
                 ));
             }
             if self.declarations.state_cells(ty).is_none() {
-                return self.mail_state_array(index, ty, mutable);
+                return self.mail_state_array(scope, index, ty, mutable);
             }
             return self.mail_state_read(index, ty);
         }

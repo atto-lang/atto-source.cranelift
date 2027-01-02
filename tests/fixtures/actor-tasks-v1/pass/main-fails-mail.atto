@@ -1,0 +1,31 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// exit: 1
+// order: waiting | Young is done | Old is done
+// says: 5 messages were not handled, because main failed
+// never: woke
+// When main fails, the messages that no receive has begun are dropped, and the
+// program says how many.
+define serial actor Old as
+  susp receive(ActorMail<int> mail): void {
+    stdio.println("waiting");
+    await process.sleep_async(600000);
+    stdio.println("woke " + to_string(mail.value));
+  }
+  tear_down(): void { stdio.println("Old is done"); }
+end
+define serial actor Young as
+  susp receive(ActorMail<int> mail): void {
+    await process.sleep_async(600000);
+    stdio.println("woke " + to_string(mail.value));
+  }
+  tear_down(): void { stdio.println("Young is done"); }
+end
+pub susp fnc main(): int {
+  val old = await spawn Old();
+  val young = await spawn Young();
+  for (let int i = 1; i <= 4; set i <- i + 1) { old.send(i); }
+  for (let int i = 1; i <= 3; set i <- i + 1) { young.send(i); }
+  await process.sleep_async(300);
+  throw! new Error("asked");
+}

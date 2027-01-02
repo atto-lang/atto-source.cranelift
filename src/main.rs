@@ -39,6 +39,9 @@ mod nominal_frontend;
 mod nominal_native;
 #[allow(dead_code)]
 mod owned_region;
+#[cfg(test)]
+#[path = "frontend/reserved_names_test.rs"]
+mod reserved_names_test;
 #[allow(dead_code)]
 mod result_int_parse_v1;
 pub mod runtime_parking_effects;

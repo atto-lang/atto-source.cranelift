@@ -33,9 +33,9 @@ fn elements_are_read_where_they_are_after_a_push() {
 #[test]
 fn a_local_of_a_loop_reads_the_array_of_its_round() {
     check(
-        "fnc make(int from): Array<int> {
+        "fnc make(int first): Array<int> {
            const mut made = new Array<int>();
-           for (let int i = 0; i < 3; i++) { made.add(from + i); }
+           for (let int i = 0; i < 3; i++) { made.add(first + i); }
            return take! made;
          }
          fnc total(Array<int> xs): int {
@@ -61,11 +61,11 @@ fn a_local_of_a_loop_reads_the_array_of_its_round() {
 #[test]
 fn two_names_and_two_arrays_are_kept_apart() {
     check(
-        "fnc copy(Array<int> from, mut Array<int> to): void {
-           for (let int i = 0; i < from.size; i++) { to.set(i, from[i] * 2); }
+        "fnc copy(Array<int> source, mut Array<int> to): void {
+           for (let int i = 0; i < source.size; i++) { to.set(i, source[i] * 2); }
            return;
          }
-         fnc later(mut Array<int> to, Array<int> from): int { copy(to: borrow! mut to, from: from); return to[1]; }
+         fnc later(mut Array<int> to, Array<int> source): int { copy(to: borrow! mut to, source: source); return to[1]; }
          pub fnc main(): int {
            const mut a = new Array<int>(); const mut b = new Array<int>();
            for (let int i = 0; i < 4; i++) { a.add(i + 1); b.add(0); }

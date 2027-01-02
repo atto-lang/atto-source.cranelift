@@ -659,6 +659,22 @@ impl Declarations {
             _ => None,
         }
     }
+    /// For each variant, the type and the cells of each field.
+    pub(super) fn enum_places(
+        &self,
+        id: usize,
+    ) -> impl Iterator<Item = Vec<(Ty, Vec<usize>)>> + '_ {
+        let fields = self.enums[id]
+            .variants
+            .iter()
+            .map(|variant| &variant.fields);
+        fields.map(|fields| {
+            fields
+                .iter()
+                .map(|(_, ty, places)| (*ty, places.clone()))
+                .collect()
+        })
+    }
     /// Every field of every variant, for a rule that the cells do not show.
     pub(super) fn enum_fields(&self, id: usize) -> impl Iterator<Item = Ty> + '_ {
         let fields = self.enums[id]

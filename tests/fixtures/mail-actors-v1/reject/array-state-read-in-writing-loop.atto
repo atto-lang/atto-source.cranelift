@@ -1,0 +1,15 @@
+// The loop lends each row for writing, so its body cannot read the array by another way.
+define inverted class Row as
+  pub let String title;
+  pub let int n;
+  pub constructor(String title, int n) { self.title = title; self.n = n; }
+  pub rename(String to): void { self.title = to; return; }
+  pub add(int by): void { self.n = self.n + by; return; }
+end
+define actor Bad as
+  state { let InvertedArray<Row> rows = new InvertedArray<Row>(); }
+  receive(ActorMail<int> mail): void using state.read, state.write {
+    self.handle_state(critical-write |s| -> { s.rows.push(new Row("a", 1)); for (borrow! mut r of s.rows) { r.add(s.rows[0].n); } });
+  }
+end
+pub fnc main(): int { val b = spawn Bad(); b.send(1); return 0; }

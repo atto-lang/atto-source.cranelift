@@ -10,10 +10,10 @@ define module stream as
     pub constructor(rebind (susp fnc(int, Option<Channel<int>>) => Step<T>) pull) { self.pull = take! pull; }
     pub susp fnc next(): Step<T> { return await self.pull(0, None); }
   end
-  pub fnc count(int from): Stream<int> {
+  pub fnc count(int first): Stream<int> {
     return new Stream<int>(susp |int due_ns, Option<Channel<int>> bell| : Step<int> -> {
       await process.sleep_async(1);
-      return new Step<int>(false, Some(from));
+      return new Step<int>(false, Some(first));
     });
   }
   pub fnc filter<T>(rebind Stream<T> source, rebind (fnc(int) => bool) keep): Stream<T> {
