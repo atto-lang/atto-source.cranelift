@@ -2859,7 +2859,11 @@ impl Parser {
         let (mut init, mut on_start, mut receive, mut retire) = (None, None, None, None);
         while !self.eat("end") {
             if self.peek() == "mailbox" && self.tokens.get(self.at + 1).is_some_and(|t| t == "{") {
-                if mailbox_capacity.is_some() || contract.is_some() || pipe_contract.is_some() || unary {
+                if mailbox_capacity.is_some()
+                    || contract.is_some()
+                    || pipe_contract.is_some()
+                    || unary
+                {
                     return Err(error("E_MAILBOX: expected one mailbox on a general actor"));
                 }
                 self.at += 2;
@@ -2869,8 +2873,11 @@ impl Parser {
                     self.need(":")?;
                     match key.as_str() {
                         "capacity" if mailbox_capacity.is_none() => {
-                            let value = self.peek().parse::<u32>()
-                                .ok().filter(|v| (1..=1024).contains(v))
+                            let value = self
+                                .peek()
+                                .parse::<u32>()
+                                .ok()
+                                .filter(|v| (1..=1024).contains(v))
                                 .ok_or_else(|| error("E_MAILBOX: expected capacity 1..1024"))?;
                             self.at += 1;
                             mailbox_capacity = Some(value);
@@ -4420,6 +4427,8 @@ struct Signature {
     routine: bool,
     suspends: bool,
     actor: Option<usize>,
+    /// Only instance methods have a receiver. A static method may also take its class.
+    instance_receiver: bool,
     /// `params[0]` is a receiver whose loan is still to be read off the body.
     implicit_receiver: bool,
     params: Vec<Formal>,
@@ -4487,6 +4496,8 @@ struct Declarations {
     /// The extensions that each file declares or imports by name.
     extensions: extension::Active,
     generic_borrows: HashMap<(usize, String, usize), GenericBorrowDispatch>,
+    /// Instance method lookup selects a family before resolving its arity.
+    method_families: HashSet<(usize, String)>,
     method_names: HashMap<(usize, String, usize), usize>,
     /// Methods of copied classes that checked code calls.
     called_copies: RefCell<BTreeSet<usize>>,
@@ -5346,6 +5357,7 @@ impl Declarations {
                 self.static_names
                     .insert((class, function.name, params.len()), index)
             } else {
+                self.method_families.insert((class, function.name.clone()));
                 self.method_names
                     .insert((class, function.name, params.len() - 1), index)
             }
@@ -5367,6 +5379,7 @@ impl Declarations {
             routine: function.routine,
             suspends: function.suspends,
             actor: None,
+            instance_receiver: owner.is_some() && !function.static_method,
             implicit_receiver,
             params,
             result,
@@ -5606,6 +5619,7 @@ impl Declarations {
             function_names: HashMap::new(),
             extensions: HashMap::new(),
             generic_borrows: HashMap::new(),
+            method_families: HashSet::new(),
             method_names: HashMap::new(),
             called_copies: RefCell::new(BTreeSet::new()),
             static_names: HashMap::new(),
@@ -6533,6 +6547,8 @@ struct Checker<'a> {
     member_suspends: Option<bool>,
     loop_edges: Vec<LoopOwnershipEdges>,
     exceptional_ownership: Vec<Scope>,
+    /// What the code around each `try` that catches every error can still see.
+    caught: Vec<HashSet<String>>,
     /// The loans of the calls around a statement that is part of an argument.
     enclosing_loans: EnclosingLoans,
     /// The named loans that the code around the current block still needs, and
@@ -6654,6 +6670,7 @@ impl<'d> Checker<'d> {
             member_suspends: None,
             loop_edges: Vec::new(),
             exceptional_ownership: Vec::new(),
+            caught: Vec::new(),
             enclosing_loans: EnclosingLoans::default(),
             needs: Default::default(),
             arm_needs: Default::default(),
@@ -7596,14 +7613,6 @@ impl<'d> Checker<'d> {
                     .values()
                     .any(|binding| binding.index == place && binding.access == Access::Read)
             }) {
-                if value
-                    .place
-                    .is_some_and(|index| index < self.signature.params.len())
-                {
-                    return Err(error(
-                        "E_MUTABILITY: parameter does not grant write permission",
-                    ));
-                }
                 return Err(error(
                     "E_BORROW: a readonly loan cannot acquire exclusive authority",
                 ));
@@ -9416,6 +9425,34 @@ impl<'d> Checker<'d> {
         immediately_awaited: bool,
     ) -> Result<TypedValue, String> {
         let unit = self.signature.unit;
+        // Resolve the family before free functions or builtins. A lexical callable
+        // wins, while another local of that name prevents implicit receiver lookup.
+        // Use the explicit member path for visibility, loans and write inference.
+        if let Expr::Name(name) = callee
+            && self.signature.instance_receiver
+            && let Some(class) = self.signature.owner
+            && self
+                .declarations
+                .method_families
+                .contains(&(class, name.clone()))
+        {
+            if let Some(local) = scope.get(name) {
+                if !matches!(local.ty, Ty::Function(_)) {
+                    return Err(error(format!("local '{name}' shadows an instance method")));
+                }
+            } else {
+                if !self
+                    .declarations
+                    .method_names
+                    .contains_key(&(class, name.clone(), args.len()))
+                {
+                    return Err(error(format!("unknown method or arity {name}")));
+                }
+                let receiver = Expr::Name(self.signature.params[RECEIVER].name.clone());
+                let member = Expr::Member(Box::new(receiver), name.clone());
+                return self.call(scope, &member, args, immediately_awaited);
+            }
+        }
         // A completed ordinary call cannot retain a caller-side argument loan.
         // Preserve any earlier enclosing-expression loans and only release
         // the new receiver/argument loans after a non-borrowed result.
@@ -10988,6 +11025,10 @@ impl<'d> Checker<'d> {
                             .ok_or_else(|| error(format!("unbound name {name}")))?
                             .clone();
                         arrow::refuse_self_move(name, value)?;
+                        // To the catch of a `try` around this, the old value has moved.
+                        for seen in &mut self.caught {
+                            seen.remove(name);
+                        }
                         if binding.flavor.rebinds()
                             && binding.access == Access::Own
                             && let Some(schema) = self.declarations.byte_option_schema(binding.ty)
@@ -11116,6 +11157,17 @@ impl<'d> Checker<'d> {
                             continue;
                         }
                         let (class, index, ty) = self.mutable_field(&receiver, name, true)?;
+                        // A field assignment through a formal needs parameter write permission.
+                        // Receiver promises and calls through loans retain their borrow error.
+                        if !receiver.writable
+                            && let Some(index) = receiver.place
+                            && index < self.signature.params.len()
+                            && !(self.signature.instance_receiver && index == RECEIVER)
+                        {
+                            return Err(error(
+                                "E_MUTABILITY: parameter does not grant write permission",
+                            ));
+                        }
                         // Evaluate the target once. A RHS may read the same
                         // receiver before the write, but cannot move it.
                         let rhs = self.field_source(scope, name, value, ty)?;
@@ -11395,7 +11447,12 @@ impl<'d> Checker<'d> {
                     if let Some(audit) = &mut self.audit {
                         audit.try_enter(scope);
                     }
+                    let outside = protocol::takes_every_error(catch).then(|| self.caught.len());
+                    if outside.is_some() {
+                        self.caught.push(scope.keys().cloned().collect());
+                    }
                     let (body, body_returns) = self.arm(&mut normal, body)?;
+                    self.caught.truncate(outside.unwrap_or(self.caught.len()));
                     let normal_end = self
                         .audit
                         .as_mut()
@@ -11466,9 +11523,7 @@ impl<'d> Checker<'d> {
                         _ => errors::Capability::Panicable,
                     };
                     let failure = self.failure_value(scope, expression, capability)?;
-                    if !matches!(statement, Stmt::Panic(_)) {
-                        self.require_finished(scope)?;
-                    }
+                    self.require_finished(scope, statement)?;
                     if matches!(statement, Stmt::Throw(_))
                         && let Some(audit) = &mut self.audit
                     {
@@ -12562,7 +12617,9 @@ mod library_checks {
             source.replace("mail.value.n + 1", "false"),
             source.replace("new Add(41)", "41"),
             source.replace("mail.reply", "mail.respond_with(1).unwrap(); mail.reply"),
-            source.replace("val answer = await target.ask", "target.ask").replace("return answer.unwrap()", "return 0"),
+            source
+                .replace("val answer = await target.ask", "target.ask")
+                .replace("return answer.unwrap()", "return 0"),
         ] {
             assert!(check(&invalid, &[]).is_err(), "{invalid}");
         }
