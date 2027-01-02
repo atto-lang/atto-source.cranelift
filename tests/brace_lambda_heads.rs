@@ -143,7 +143,25 @@ fn shared_brace_lambda_heads() {
         }
         count += 1;
     }
-    assert!(count >= 24);
+    assert!(count >= 154);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     eprintln!("PASS {count} shared brace lambda cases");
+}
+
+#[test]
+#[ignore = "requires the shared platform fixture checkout"]
+fn shared_postfix_callbacks() {
+    let root = std::path::PathBuf::from(std::env::var_os("ATTO_BRACE_FIXTURES").unwrap());
+    let manifest = std::fs::read_to_string(root.join("postfix.tsv")).unwrap();
+    let mut count = 0;
+    for line in manifest.lines() {
+        let (expect, name) = line.split_once('\t').unwrap();
+        assert_eq!(expect, "exit_42");
+        let source =
+            std::fs::read_to_string(root.join("postfix").join(format!("{name}.atto"))).unwrap();
+        assert_eq!(run(&source), Some(42), "{name}");
+        count += 1;
+    }
+    assert!(count >= 7);
+    eprintln!("PASS {count} shared postfix callback cases");
 }

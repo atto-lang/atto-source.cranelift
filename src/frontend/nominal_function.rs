@@ -240,7 +240,7 @@ impl Parser {
         }
     }
 
-    fn brace_lambda_at(&self, at: usize) -> bool {
+    pub(super) fn brace_lambda_at(&self, at: usize) -> bool {
         self.tokens.get(at).is_some_and(|t| t == "{")
             && (self
                 .tokens

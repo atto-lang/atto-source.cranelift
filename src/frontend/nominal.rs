@@ -1492,8 +1492,20 @@ impl Parser {
             if let Some(arguments) = self.call_type_arguments(&value) {
                 value = Expr::Generic(Box::new(value), arguments);
             }
-            if self.peek() == "(" {
-                let mut args = self.arguments(depth + 1)?;
+            // A callback following an argument list occupies its final slot.
+            // Member calls can omit the list when the callback is their only argument.
+            if self.peek() == "("
+                || (matches!(&value, Expr::Member(..)) && self.brace_lambda_at(self.at))
+            {
+                let mut args = if self.peek() == "(" {
+                    self.arguments(depth + 1)?
+                } else {
+                    Vec::new()
+                };
+                if self.brace_lambda_at(self.at) {
+                    args.push(self.lambda(depth + 1)?);
+                    self.trailing_end = self.at;
+                }
                 let called = match &value {
                     Expr::Generic(called, _) => called,
                     called => called,
