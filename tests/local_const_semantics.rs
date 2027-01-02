@@ -184,7 +184,11 @@ fn redundant_val_mut_warns_and_preserves_the_fixed_binding() {
         if mode == "run" {
             assert_eq!(out.stdout, b"1\n");
         }
-        let bad = guest(mode, "fnc main():int{val mut int x=1;x=2;return x;}", &[]);
+        let bad = guest(
+            mode,
+            "fnc main():int{val mut int x=1;set x <- 2;return x;}",
+            &[],
+        );
         assert_eq!(bad.status.code(), Some(1));
         assert!(bad.stdout.is_empty());
         assert!(String::from_utf8_lossy(&bad.stderr).contains("E_IMMUTABLE_REBIND"));
@@ -198,13 +202,13 @@ fn invalid_fixed_bindings_fail_before_ir() {
         "fnc main():int{int x=9223372036854775807+1;return 0;}",
         "fnc main():int{const x: int=9223372036854775807+1;return x;}",
         "fnc main():int{mut int x=1;return x;}",
-        "fnc main():int{val x=1;x=2;return x;}",
+        "fnc main():int{val x=1;set x <- 2;return x;}",
         "fnc main():int{val y=y+1;return y;}",
         "fnc main():int{const x=x+1;return x;}",
         "fnc main(a:int):int{val a=2;return a;}",
         "fnc main():int{const x=3;val x=4;return x;}",
         "fnc main():int{let x=1;return x;}",
-        "fnc main():int{const x=1;x=2;return x;}",
+        "fnc main():int{const x=1;set x <- 2;return x;}",
     ] {
         for mode in ["check", "ir", "run"] {
             let args = if source.contains("main(a:int)") && mode == "run" {
@@ -270,12 +274,12 @@ fn cross_backend_const_diagnostic_classes_are_stable() {
             "E_CONST_OVERFLOW",
         ),
         (
-            "fnc main():int{const mut int x=0;x=1;return x;}",
+            "fnc main():int{const mut int x=0;set x <- 1;return x;}",
             "E_IMMUTABLE_REBIND",
         ),
         ("fnc main():int{mut int x=0;return x;}", "E_MUT_QUALIFIER"),
         (
-            "fnc main():int{val x=0;x=1;return x;}",
+            "fnc main():int{val x=0;set x <- 1;return x;}",
             "E_IMMUTABLE_REBIND",
         ),
     ];

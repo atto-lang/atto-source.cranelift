@@ -1,0 +1,82 @@
+// std.distributed.delivery: rules for sending one operation to another process
+// over a connection that can break. They only decide. They know nothing about
+// actors, sockets or clocks, so a program without actors can use them too.
+//
+// Each sender numbers its operations 1, 2, 3, ... and has one of them on the way
+// at a time. The receiver keeps the last number of each sender and its answer.
+define module delivery as
+  // What the sender knows about an operation:
+  //   0 waiting    never written to a connection
+  //   1 sent       written, no answer yet
+  //   2 processed  the receiver ran it
+  //   3 refused    the receiver did not run it
+  //   4 unknown    written, then the connection broke
+  // Only 2 and 3 are final. Never report 4 as a failure: it may have run.
+
+  // Whether a sender may use this route. An epoch belongs to one owner, so the
+  // same epoch is the same route again after a new connection.
+  pub fnc route_accepts(int current_epoch, int current_incarnation, int epoch, int incarnation): bool {
+    if epoch < 1 || incarnation < 1 do return false; fi
+    if epoch == current_epoch do return incarnation == current_incarnation; fi
+    return epoch > current_epoch;
+  }
+
+  // State after the connection broke.
+  pub fnc after_loss(int state): int {
+    return state == 1 ? 4 : state;
+  }
+
+  // State after an answer, 2 processed or 3 refused, to an operation that was
+  // written `writes` times. Returns -1 for an answer that nobody waits for: the
+  // sender ignores it. A refusal is about the last write only. An earlier one may
+  // have run before the receiver was replaced, so the operation stays unknown.
+  pub fnc after_answer(int state, int answer, int writes): int {
+    if state != 1 || writes < 1 do return -1; fi
+    if answer == 3 do return writes == 1 ? 3 : 4; fi
+    return answer == 2 ? 2 : -1;
+  }
+
+  // State when the last of `writes` writes came back: it never left, or a receiver
+  // that does not own the operation's target returned it. That write did not run.
+  // The sender then counts it no longer. Returns -1 if nobody waits for it.
+  pub fnc after_return(int state, int writes): int {
+    if writes < 1 || (state != 1 && state != 4) do return -1; fi
+    return writes == 1 ? 0 : 4;
+  }
+
+  // Whether the sender may write this operation now, under the same number.
+  // An unknown one may go only to a receiver that remembers it: the same
+  // incarnation, or one that restored its numbers and answers from storage.
+  pub fnc may_write(int state, bool same_incarnation, bool restored): bool {
+    if state == 0 do return true; fi
+    return state == 4 && (same_incarnation || restored);
+  }
+
+  // What the receiver does with operation `id`, where `last` is the highest
+  // number that it accepted from this sender, or 0.
+  //   0 run       accept it, then set last = id
+  //   1 replay    it ran before: give the same answer, change nothing
+  //   2 join      it is running: answer when it ends
+  //   3 conflict  this number belongs to another operation
+  //   4 stale     sent to another owner, or to this one before it restarted
+  //   5 passed    a later one was accepted. This one may have run. Never run it now
+  //   6 invalid
+  // Numbers may skip: a sender does not reuse the number of a refused operation.
+  pub fnc admit(bool route_matches, int last, int id, bool same_request, bool answered): int {
+    if id < 1 || last < 0 do return 6; fi
+    if !route_matches do return 4; fi
+    if id > last do return 0; fi
+    if id < last do return 5; fi
+    if !same_request do return 3; fi
+    return answered ? 1 : 2;
+  }
+
+  // Whether the receiver listens to this session of a sender. A sender that
+  // restarts numbers from 1 again, in a later session. Once the receiver has seen
+  // that session, what the earlier one sent is late and must not run.
+  //   0 the same session, 1 a later one: forget the old numbers, 2 refuse
+  pub fnc session(int current, int offered): int {
+    if offered < 1 || offered < current do return 2; fi
+    return offered == current ? 0 : 1;
+  }
+end

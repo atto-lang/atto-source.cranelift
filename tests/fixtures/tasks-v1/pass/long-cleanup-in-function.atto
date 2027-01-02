@@ -1,0 +1,20 @@
+// flags: --carriers 1
+// exit: 5
+// order: cleaned | back
+// A scope of another function starts no limit, also when main has no tasks itself.
+susp fnc work(): int {
+  susp defer { await process.sleep_async(6000); stdio.println("cleaned"); };
+  await process.sleep_async(600000);
+  return 1;
+}
+susp fnc start(): int {
+  val w = task<int> { return await work(); };
+  await process.sleep_async(300);
+  if 1 == 1 do throw! new Error("asked"); fi
+  return await w;
+}
+pub susp fnc main(): int {
+  val r = trap! await start();
+  stdio.println("back");
+  return 5;
+}

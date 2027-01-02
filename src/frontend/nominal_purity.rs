@@ -6,6 +6,9 @@ use std::collections::BTreeSet;
 #[derive(Default)]
 struct Effects<'a> {
     effect: Option<&'static str>,
+    /// First operation that reaches outside a general actor, other than a send or
+    /// output. Every effect counts unless it is known to stay inside.
+    outside: Option<&'static str>,
     /// First operation that only the program root or its tasks may run.
     rooted: Option<&'static str>,
     /// First operation that needs the scheduler, which a native thread has not.
@@ -36,6 +39,8 @@ pub(super) struct Mailed {
     pub(super) sends: BTreeSet<(usize, usize)>,
     pub(super) starts: BTreeSet<usize>,
     pub(super) broadcasts: bool,
+    /// The first operation that a hidden copy of the actor must not run.
+    pub(super) outside: Option<&'static str>,
 }
 pub(super) fn mailed(body: &[Instruction]) -> Mailed {
     let mut effects = Effects::default();
@@ -43,6 +48,7 @@ pub(super) fn mailed(body: &[Instruction]) -> Mailed {
     Mailed {
         calls: effects.calls,
         tasks: effects.tasks,
+        outside: effects.outside,
         ..effects.mailed
     }
 }
@@ -83,6 +89,12 @@ pub(super) fn mail(body: &[Instruction]) -> Vec<(Option<u32>, Option<u32>)> {
 impl<'a> Effects<'a> {
     fn mark(&mut self, operation: &'static str) {
         self.effect.get_or_insert(operation);
+        self.outside.get_or_insert(operation);
+    }
+    /// An effect on the values and the state of the running actor alone, or
+    /// output, which a hidden copy of the actor drops.
+    fn mark_inside(&mut self, operation: &'static str) {
+        self.effect.get_or_insert(operation);
     }
     fn root_only(&mut self, operation: &'static str) {
         self.rooted.get_or_insert(operation);
@@ -106,11 +118,11 @@ impl<'a> Effects<'a> {
                 | Instruction::Eval(value)
                 | Instruction::DropArray(value) => self.value(value),
                 Instruction::Set(_, value) => {
-                    self.mark("local assignment");
+                    self.mark_inside("local assignment");
                     self.value(value);
                 }
                 Instruction::SetField(_, _, _, receiver, value, _) => {
-                    self.mark("field mutation");
+                    self.mark_inside("field mutation");
                     self.value(receiver);
                     self.value(value);
                 }
@@ -129,10 +141,10 @@ impl<'a> Effects<'a> {
                 Instruction::Panic(value)
                 | Instruction::Throw(value)
                 | Instruction::Raise(value) => {
-                    self.mark("explicit failure");
+                    self.mark_inside("explicit failure");
                     self.value(value);
                 }
-                Instruction::Protect(body, _, _, cleanup) => {
+                Instruction::Protect(body, _, _, cleanup, _) => {
                     self.statements(body);
                     self.statements(cleanup);
                 }
@@ -224,19 +236,19 @@ impl<'a> Effects<'a> {
                 self.values(args);
             }
             Value::ArrayAdd(array, element, _) | Value::FlatArrayAdd(_, array, element) => {
-                self.mark("array append");
+                self.mark_inside("array append");
                 self.value(array);
                 self.value(element);
             }
             Value::ArraySet(array, index, element, _)
             | Value::FlatArraySet(_, array, index, element) => {
-                self.mark("array replacement");
+                self.mark_inside("array replacement");
                 self.value(array);
                 self.value(index);
                 self.value(element);
             }
             Value::ArrayPop(_, array) => {
-                self.mark("array pop");
+                self.mark_inside("array pop");
                 self.value(array);
             }
             Value::Sum(_, _, payload) => {
@@ -245,7 +257,7 @@ impl<'a> Effects<'a> {
                 }
             }
             Value::Print(_, _, _, operand) => {
-                self.mark("stdio output");
+                self.mark_inside("stdio output");
                 self.scheduled.get_or_insert("stdio output");
                 self.value(operand);
             }
@@ -267,7 +279,10 @@ impl<'a> Effects<'a> {
                         .get_or_insert("an operation of the scheduler");
                 }
                 if !pure_cli(*op) {
-                    self.mark("hosted capability effect");
+                    self.mark_inside("hosted capability effect");
+                }
+                if let Some(operation) = outside_cli(*op) {
+                    self.outside.get_or_insert(operation);
                 }
                 match op {
                     CliOp::MailSpawn(actor, _, site) => {
@@ -354,7 +369,7 @@ impl<'a> Effects<'a> {
                 self.value(lanes);
             }
             Value::StateGuard(body, result) => {
-                self.mark("ambient actor state access");
+                self.mark_inside("ambient actor state access");
                 self.block(body, result);
             }
             Value::ActorInline(body, result) => {
@@ -433,6 +448,31 @@ fn actor_cli(op: CliOp) -> bool {
                 | CliOp::MailStateArray(..)
                 | CliOp::MailStateAssign(_)
         )
+}
+/// What the operation does outside a general actor, other than a send. An
+/// operation that is not known here counts.
+fn outside_cli(op: CliOp) -> Option<&'static str> {
+    if thread_cli(op) {
+        return None;
+    }
+    match op {
+        CliOp::MailSend(..)
+        | CliOp::MailStateGet(_)
+        | CliOp::MailStateSet(_)
+        | CliOp::MailStateArray(..)
+        | CliOp::MailStateAssign(_) => None,
+        CliOp::MailSpawn(..) | CliOp::MailReserve(_) | CliOp::MailStart(_) => {
+            Some("starting an actor")
+        }
+        CliOp::MailTargets | CliOp::MailBroadcast(_) => Some("a broadcast"),
+        CliOp::ActorStop => Some("stopping an actor"),
+        CliOp::ThreadCreate(..) | CliOp::ThreadRun | CliOp::ThreadRunResult(_) => {
+            Some("starting a thread")
+        }
+        CliOp::Nio(NioOp::Sleep) => Some("waiting for time"),
+        CliOp::Nio(_) => Some("a file, socket or thread operation"),
+        _ => Some("an operation of the host"),
+    }
 }
 fn pure_cli(op: CliOp) -> bool {
     matches!(

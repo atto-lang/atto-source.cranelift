@@ -256,7 +256,7 @@ fn concurrent_fractional_writers_and_slot_reuse() {
     for n in 0..32 {
         body.push_str(&format!(
             "val Future<void> f{n} = cpu task {{
-                for (let i=0; i<250; i=i+1) {{ c.add_float(x,0.25); }}
+                for (let i=0; i<250; set i <- i+1) {{ c.add_float(x,0.25); }}
                 return;
             }};"
         ));

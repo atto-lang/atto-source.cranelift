@@ -21,7 +21,7 @@ define serial actor Bank as
   }
 end
 pub susp fnc main(): int {
-  for (let int kind = 1; kind < 4; kind = kind + 1) {
+  for (let int kind = 1; kind < 4; set kind <- kind + 1) {
     val b = await spawn Bank();
     b.send(kind); b.send(10 + kind);
     await process.sleep_async(100);

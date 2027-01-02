@@ -441,6 +441,60 @@ fn stored_for_next_round<'s>(body: &'s [Stmt], step: &'s [Stmt], name: &str) -> 
 fn chooses(value: &Expr) -> bool {
     matches!(value, Expr::Choose(..) | Expr::Match(..))
 }
+/// The parts of a value that are all worked out, whatever the others give.
+fn operands(value: &Expr) -> Option<Vec<&Expr>> {
+    Some(match value {
+        Expr::Member(value, _) | Expr::Prefix(_, value) | Expr::NamedArg(_, value) => vec![value],
+        Expr::Call(callee, values) => std::iter::once(callee.as_ref()).chain(values).collect(),
+        Expr::New(_, values) => values.iter().collect(),
+        Expr::Binary(op, left, right) if op != "&&" && op != "||" => vec![left, right],
+        _ => return None,
+    })
+}
+/// The one `if` or `match` of a value, or nothing if it may have several.
+fn only_choice(value: &Expr) -> Option<&Expr> {
+    if chooses(value) {
+        return Some(value);
+    }
+    let mut found = None;
+    for part in operands(value)? {
+        if matches!(
+            part,
+            Expr::Name(_) | Expr::Int(_) | Expr::Double(_) | Expr::Bool(_) | Expr::Text(_)
+        ) {
+            continue;
+        }
+        match (only_choice(part), may_choose(part)) {
+            (Some(choice), _) if found.is_none() => found = Some(choice),
+            (None, false) => {}
+            _ => return None,
+        }
+    }
+    found
+}
+/// Whether there may be an `if` or `match` somewhere in the value.
+fn may_choose(value: &Expr) -> bool {
+    match value {
+        Expr::Name(_)
+        | Expr::Int(_)
+        | Expr::Double(_)
+        | Expr::Bool(_)
+        | Expr::Text(_)
+        | Expr::Symbol(_)
+        | Expr::Type(_) => false,
+        value => operands(value).is_none_or(|parts| parts.into_iter().any(may_choose)),
+    }
+}
+/// Whether `value` names `name` outside `choice`, which is a part of it.
+fn names_beside(value: &Expr, choice: &Expr, name: &str) -> bool {
+    !std::ptr::eq(value, choice)
+        && match operands(value) {
+            Some(parts) => parts
+                .into_iter()
+                .any(|part| names_beside(part, choice, name)),
+            None => names(value, name),
+        }
+}
 impl Binding {
     fn open_loan(&self) -> bool {
         self.named_loan && self.lends()
@@ -493,23 +547,21 @@ impl Checker<'_> {
             Stmt::Let(_, _, value, _)
             | Stmt::Set(Expr::Name(_), value)
             | Stmt::Eval(value)
-            | Stmt::Return(Some(value))
-                if chooses(value) =>
-            {
+            | Stmt::Return(Some(value)) => only_choice(value).map(|choice| {
                 let needed = Self::may_lend(scope, statement).filter(|name| {
                     let outer = self.needs.of(name);
-                    outer.any() || needed(rest, name, outer)
+                    outer.any() || needed(rest, name, outer) || names_beside(value, choice, name)
                 });
-                Some(needed.cloned().collect())
-            }
+                needed.cloned().collect()
+            }),
             _ => None,
         };
         self.arm_needs = arms;
         self.needs = nested;
     }
-    /// Check an arm of an `if` or `match` that gives a value. If that value is
-    /// all that the statement has left to do, `after` is what the code after it
-    /// needs, and a loan ends here unless this arm uses it.
+    /// Check an arm of an `if` or `match` that gives a value. If that is the only
+    /// one in the statement, `after` is what the rest of the statement and the
+    /// code after it need, and a loan ends here unless this arm uses it.
     pub(super) fn value_arm(
         &mut self,
         scope: &mut Scope,
@@ -697,7 +749,32 @@ impl Checker<'_> {
         });
         let used = scope.keys().chain(bound).filter(|name| names(value, name));
         needs.after.extend(used.cloned());
-        Ok(self.block(scope, before, needs)?.0)
+        Ok(self.argument_block(scope, before, needs)?.0)
+    }
+    /// Statements inside an expression. The loans of the calls around them stay.
+    pub(super) fn argument_block(
+        &mut self,
+        scope: &mut Scope,
+        body: &[Stmt],
+        needs: Needs,
+    ) -> Result<(Vec<Instruction>, bool), String> {
+        let loans = (
+            self.temporary_loans.clone(),
+            self.temporary_field_loans.clone(),
+            self.temporary_exclusive.clone(),
+        );
+        let outer = std::mem::replace(&mut self.enclosing_loans, loans);
+        let checked = self.block(scope, body, needs);
+        self.end_call_loans();
+        self.enclosing_loans = outer;
+        checked
+    }
+    /// Ends the loans of the calls in one statement.
+    pub(super) fn end_call_loans(&mut self) {
+        let (reads, fields, writes) = &self.enclosing_loans;
+        self.temporary_loans.clone_from(reads);
+        self.temporary_field_loans.clone_from(fields);
+        self.temporary_exclusive.clone_from(writes);
     }
     fn block(
         &mut self,

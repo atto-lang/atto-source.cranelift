@@ -17,7 +17,7 @@ end
 pub fnc main(): Result<int, TargetsError> {
   val sink = spawn Sink();
   val n = 1;
-  n = 2;
+  set n <- 2;
   val slot = ActorSlot<Fan>.reserve();
   slot.spawn(ActorTargets<Note>.of(sink)?);
   return Ok(0);

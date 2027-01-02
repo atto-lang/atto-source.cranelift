@@ -93,7 +93,7 @@ fn walk_code<'a>(code: &'a [Instruction], visit: &mut dyn FnMut(Node<'a>)) {
                 walk_code(body, visit);
                 walk_code(catch, visit);
             }
-            Instruction::Protect(body, _, _, cleanup) => {
+            Instruction::Protect(body, _, _, cleanup, _) => {
                 walk_code(body, visit);
                 walk_code(cleanup, visit);
             }
@@ -316,7 +316,7 @@ impl<'a> Region<'a> {
                     bindings.insert(*failure, false);
                 }
                 // How the body ended, and the value it returned or threw.
-                Node::Code(Instruction::Protect(_, kind, value, _)) => {
+                Node::Code(Instruction::Protect(_, kind, value, _, _)) => {
                     region.declared.extend([*kind, *value]);
                     bindings.insert(*kind, false);
                     bindings.insert(*value, false);

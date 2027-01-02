@@ -500,47 +500,47 @@ mod tests {
         let mut session = LinkedObjectSession::default();
         for (source, expected, status) in [
             (
-                "pub fnc main(): int { let int x = 40; if true then set x = x + 2; fi return x; }",
+                "pub fnc main(): int { let int x = 40; if true then set x <- x + 2; fi return x; }",
                 42,
                 0,
             ),
             (
-                "pub fnc main(): int { let int x = 42; if false then set x = 0; fi return x; }",
+                "pub fnc main(): int { let int x = 42; if false then set x <- 0; fi return x; }",
                 42,
                 0,
             ),
             (
-                "pub fnc main(): int { let int x = 40; if true then set x = x + 2; else set x = 9223372036854775807 + 1; fi return x; }",
+                "pub fnc main(): int { let int x = 40; if true then set x <- x + 2; else set x <- 9223372036854775807 + 1; fi return x; }",
                 42,
                 0,
             ),
             (
-                "pub fnc main(): int { let int x = 40; if false then set x = 9223372036854775807 + 1; else set x = x + 2; fi return x; }",
+                "pub fnc main(): int { let int x = 40; if false then set x <- 9223372036854775807 + 1; else set x <- x + 2; fi return x; }",
                 42,
                 0,
             ),
             (
-                "pub fnc main(): int { let int x = 40; if true then set x = 9223372036854775807 + 1; fi return 42; }",
+                "pub fnc main(): int { let int x = 40; if true then set x <- 9223372036854775807 + 1; fi return 42; }",
                 -99,
                 1,
             ),
             (
-                "pub fnc main(): int { let int x = 40; if false then set x = 42; else set x = 9223372036854775807 + 1; fi return 42; }",
+                "pub fnc main(): int { let int x = 40; if false then set x <- 42; else set x <- 9223372036854775807 + 1; fi return 42; }",
                 -99,
                 1,
             ),
             (
-                "pub fnc main(): int { let int x = 40; if x eq 40 then set x = x + 1; fi if x eq 41 then set x = x + 1; fi return x; }",
+                "pub fnc main(): int { let int x = 40; if x eq 40 then set x <- x + 1; fi if x eq 41 then set x <- x + 1; fi return x; }",
                 42,
                 0,
             ),
             (
-                "fnc f(int n): int { let int x = 40; if n eq 1 then set x = x + 2; else set x = x + 1; fi return x; } pub fnc main(): int { return f(1); }",
+                "fnc f(int n): int { let int x = 40; if n eq 1 then set x <- x + 2; else set x <- x + 1; fi return x; } pub fnc main(): int { return f(1); }",
                 42,
                 0,
             ),
             (
-                "pub fnc main(): int { let int x = 42; if (9223372036854775807 + 1) eq 0 then set x = 0; fi return x; }",
+                "pub fnc main(): int { let int x = 42; if (9223372036854775807 + 1) eq 0 then set x <- 0; fi return x; }",
                 -99,
                 1,
             ),
@@ -556,15 +556,15 @@ mod tests {
             run(&warm, expected, status);
         }
         for source in [
-            "pub fnc main(): int { const int x = 1; if true then set x = 42; fi return x; }",
-            "pub fnc main(): int { if true then set x = 42; fi return 42; }",
-            "pub fnc main(): int { let int x = 1; if true then set x = true; fi return x; }",
-            "pub fnc main(): int { let int x = 1; if true then set x = 42; else set x = false; fi return x; }",
-            "pub fnc main(): int { let int x = 1; if 1 then set x = 42; fi return x; }",
-            "pub fnc main(): int { let int x = 1; let int y = 2; if true then set x = 42; else set y = 42; fi return x; }",
-            "pub fnc main(): int { let int x = 1; if true then set x = 40; set x = 42; fi return x; }",
-            "pub fnc main(): int { let int x = 1; if true then set x = 42; else return 42; fi return x; }",
-            "pub fnc main(): int { let int x = 1; if true then set x = 42; fi }",
+            "pub fnc main(): int { const int x = 1; if true then set x <- 42; fi return x; }",
+            "pub fnc main(): int { if true then set x <- 42; fi return 42; }",
+            "pub fnc main(): int { let int x = 1; if true then set x <- true; fi return x; }",
+            "pub fnc main(): int { let int x = 1; if true then set x <- 42; else set x <- false; fi return x; }",
+            "pub fnc main(): int { let int x = 1; if 1 then set x <- 42; fi return x; }",
+            "pub fnc main(): int { let int x = 1; let int y = 2; if true then set x <- 42; else set y <- 42; fi return x; }",
+            "pub fnc main(): int { let int x = 1; if true then set x <- 40; set x <- 42; fi return x; }",
+            "pub fnc main(): int { let int x = 1; if true then set x <- 42; else return 42; fi return x; }",
+            "pub fnc main(): int { let int x = 1; if true then set x <- 42; fi }",
         ] {
             assert!(
                 session.build(source, true).is_err(),
@@ -584,7 +584,7 @@ mod tests {
                 0,
             ),
             (
-                "pub fnc main(): int { const int x = 1; let int x = x + 2; set x = 42; return x; }",
+                "pub fnc main(): int { const int x = 1; let int x = x + 2; set x <- 42; return x; }",
                 42,
                 0,
             ),
@@ -604,32 +604,32 @@ mod tests {
                 0,
             ),
             (
-                "pub fnc main(): int { let int x = 40; set x = x + 2; return x; }",
+                "pub fnc main(): int { let int x = 40; set x <- x + 2; return x; }",
                 42,
                 0,
             ),
             (
-                "pub fnc main(): int { const int a = 19; int b = 2; let int x = a; set x = x + b; set x = x + x; return x; }",
+                "pub fnc main(): int { const int a = 19; int b = 2; let int x = a; set x <- x + b; set x <- x + x; return x; }",
                 42,
                 0,
             ),
             (
-                "pub fnc main(): int { let int x = 40; if true then return x + 2; fi set x = 9223372036854775807 + 1; return x; }",
+                "pub fnc main(): int { let int x = 40; if true then return x + 2; fi set x <- 9223372036854775807 + 1; return x; }",
                 42,
                 0,
             ),
             (
-                "pub fnc main(): int { let int x = 40; if false then return x + 2; fi set x = 9223372036854775807 + 1; return x; }",
+                "pub fnc main(): int { let int x = 40; if false then return x + 2; fi set x <- 9223372036854775807 + 1; return x; }",
                 -99,
                 1,
             ),
             (
-                "pub fnc main(): int { let int x = 1; set x = 9223372036854775807 + 1; return 42; }",
+                "pub fnc main(): int { let int x = 1; set x <- 9223372036854775807 + 1; return 42; }",
                 -99,
                 1,
             ),
             (
-                "pub fnc main(): int { let int x = 40; set x = x + 1; if x neq 41 then return 1; fi set x = x + 1; return x; }",
+                "pub fnc main(): int { let int x = 40; set x <- x + 1; if x neq 41 then return 1; fi set x <- x + 1; return x; }",
                 42,
                 0,
             ),
@@ -646,27 +646,27 @@ mod tests {
         }
         for (source, diagnostic) in [
             (
-                "pub fnc main(): int { const int x = 1; set x = 42; return x; }",
+                "pub fnc main(): int { const int x = 1; set x <- 42; return x; }",
                 "E_IMMUTABLE",
             ),
             (
-                "pub fnc main(): int { int x = 1; set x = 42; return x; }",
+                "pub fnc main(): int { int x = 1; set x <- 42; return x; }",
                 "E_IMMUTABLE",
             ),
             (
-                "pub fnc main(): int { val x = 1; set x = 42; return x; }",
+                "pub fnc main(): int { val x = 1; set x <- 42; return x; }",
                 "E_IMMUTABLE",
             ),
             (
-                "fnc f(int x): int { set x = 42; return x; } pub fnc main(): int { return f(1); }",
+                "fnc f(int x): int { set x <- 42; return x; } pub fnc main(): int { return f(1); }",
                 "E_IMMUTABLE",
             ),
             (
-                "pub fnc main(): int { set x = 42; return 42; }",
+                "pub fnc main(): int { set x <- 42; return 42; }",
                 "E_UNBOUND",
             ),
             (
-                "pub fnc main(): int { let int x = 1; set x = true; return x; }",
+                "pub fnc main(): int { let int x = 1; set x <- true; return x; }",
                 "E_LINK_PATTERN_ELEMENT_TYPE",
             ),
             (
@@ -678,7 +678,7 @@ mod tests {
                 "E_PIPE_PARSE",
             ),
             (
-                "pub fnc main(): int { let int x = 1; if true then set x = 42; return x; fi return x; }",
+                "pub fnc main(): int { let int x = 1; if true then set x <- 42; return x; fi return x; }",
                 "E_PIPE_PARSE",
             ),
             (
@@ -749,7 +749,7 @@ mod tests {
             "pub fnc main(): int { if false then return 1; fi val x = x + 1; return x; }",
             "pub fnc main(): int { if false then return 1; fi val x = true; return 42; }",
             "pub fnc main(): int { if true then val x = 42; return x; fi return 1; }",
-            "pub fnc main(): int { if false then return 1; fi val x = 1; set x = 42; return x; }",
+            "pub fnc main(): int { if false then return 1; fi val x = 1; set x <- 42; return x; }",
         ] {
             assert!(
                 session.build(source, true).is_err(),

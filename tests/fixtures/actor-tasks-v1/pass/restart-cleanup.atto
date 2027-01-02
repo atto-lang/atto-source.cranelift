@@ -1,0 +1,58 @@
+// flags: --carriers 1
+// scheduled: yes
+// flags: --carriers 4
+// order: waits | waits | second | first | told 2 | actor Worker restarted after a failure | started with 21 | kept 21
+// never: late
+// says: told 1
+// never: told 3
+// A receive that throws fails its actor, and its turn is undone. The other
+// receives that are suspended run their cleanup, the newest first. A cleanup
+// may wait, and what it writes and sends stays. Then the actor restarts, and
+// only then it takes the message that came meanwhile.
+define enum Job { Wait { n: int }, Throw, Show }
+define actor Log as
+  receive(ActorMail<int> mail): void { stdio.println("told " + to_string(mail.value)); }
+end
+define actor Worker as
+  state { let ActorRef<Log> log; let int kept = 0; }
+  init(ActorRef<Log> log): void using state.write { self.handle_state(critical-write |s| -> { s.log = log; }); }
+  on_start(): void using state.read {
+    val kept = self.handle_state(critical-read |s| -> s.kept);
+    if kept > 0 do stdio.println("started with " + to_string(kept)); fi
+  }
+  susp receive(ActorMail<Job> mail): void using state.read, state.write {
+    val log = self.handle_state(critical-read |s| -> s.log);
+    do match mail.value over
+      on Wait { n } -> {
+        stdio.println("waits");
+        try { await process.sleep_async(600000); stdio.println("late"); }
+        finally {
+          if n == 2 do stdio.println("second"); await process.sleep_async(5); else stdio.println("first"); await process.sleep_async(100); fi
+          self.handle_state(critical-write |s| -> { set s.kept <- s.kept * 10 + n; });
+          log.send(n);
+        }
+      }
+      on Throw -> {
+        self.handle_state(critical-write |s| -> { set s.kept <- 500; });
+        log.send(3);
+        throw! new Error("asked");
+      }
+      on Show -> {
+        val kept = self.handle_state(critical-read |s| -> s.kept);
+        stdio.println("kept " + to_string(kept));
+      }
+    end
+  }
+end
+pub susp fnc main(): int {
+  val log = await spawn Log();
+  val w = await spawn Worker(log) under workers;
+  w.send(Job.Wait { n: 1 });
+  w.send(Job.Wait { n: 2 });
+  w.send(Job.Throw);
+  await process.sleep_async(30);
+  w.send(Job.Show);
+  stop! w;
+  await w.get_done();
+  return 42;
+}

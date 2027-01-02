@@ -1,0 +1,153 @@
+// Shared AttoLang alloc source: stdlib/alloc/data_pool.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+//
+// alloc/data_pool: rules for a connection pool that serves any kind of database driver.
+// It opens no connection and grants no rights: the pool and its driver use the answers.
+// See alloc/db_pool for counting the connections, requests and bytes of one pool.
+//
+// A lane says what a connection is used for: 1 ordinary requests, 2 a transaction,
+// 3 blocking requests, 4 a subscription, 5 control.
+define module data_pool as
+  pub fnc valid_lane(int lane): bool { return lane >= 1 && lane <= 5; }
+
+  // What a driver can do. The driver says this about itself; never take it from a client.
+  pub define class DriverCapabilities as
+    pub val bool transactions;
+    pub val bool pipelining;
+    pub val bool ordered_multiplexing;
+    pub val bool blocking_operations;
+    pub val bool subscriptions;
+    pub val bool topology_routing;
+
+    pub constructor(bool transactions, bool pipelining, bool ordered_multiplexing,
+                    bool blocking_operations, bool subscriptions, bool topology_routing) {
+      self.transactions = transactions;
+      self.pipelining = pipelining;
+      self.ordered_multiplexing = ordered_multiplexing;
+      self.blocking_operations = blocking_operations;
+      self.subscriptions = subscriptions;
+      self.topology_routing = topology_routing;
+    }
+
+    // Only ordinary requests go through a pipeline. Transactions, blocking requests and
+    // subscriptions each need a connection of their own.
+    pub can_serve(int lane, bool wants_pipeline): bool {
+      if !valid_lane(lane) do return false; fi
+      if wants_pipeline && (!self.pipelining || lane != 1) do return false; fi
+      if lane == 2 do return self.transactions; fi
+      if lane == 3 do return self.blocking_operations; fi
+      if lane == 4 do return self.subscriptions; fi
+      return true;
+    }
+
+    // Whether several callers may use one connection at the same time.
+    pub can_share_connection(int lane): bool {
+      return lane == 1 && self.ordered_multiplexing;
+    }
+  end
+
+  pub fnc driver_capabilities(bool transactions, bool pipelining, bool ordered_multiplexing,
+                              bool blocking_operations, bool subscriptions,
+                              bool topology_routing): DriverCapabilities {
+    return new DriverCapabilities(transactions, pipelining, ordered_multiplexing,
+                                  blocking_operations, subscriptions, topology_routing);
+  }
+
+  // Names the group of connections that may be shared. Connections with other
+  // credentials, another customer, other TLS rules, another database or protocol mode, or
+  // another lane belong to another partition. Having a partition proves no rights.
+  pub define class PoolPartition as
+    pub val String driver_id;
+    pub val String endpoint_group;
+    pub val String authority_scope_id;
+    pub val String customer_scope_id;
+    pub val String security_profile_id;
+    pub val String protocol_scope_id;
+    pub val int lane;
+
+    // Refuses an empty part: a missing customer must not look like a shared one.
+    pub constructor(String driver_id, String endpoint_group, String authority_scope_id,
+                    String customer_scope_id, String security_profile_id,
+                    String protocol_scope_id, int lane) {
+      if driver_id == "" || endpoint_group == "" || authority_scope_id == "" ||
+         customer_scope_id == "" || security_profile_id == "" || protocol_scope_id == "" ||
+         !valid_lane(lane) do
+        throw! new Error("data_pool: invalid pool partition metadata");
+      fi
+      self.driver_id = driver_id;
+      self.endpoint_group = endpoint_group;
+      self.authority_scope_id = authority_scope_id;
+      self.customer_scope_id = customer_scope_id;
+      self.security_profile_id = security_profile_id;
+      self.protocol_scope_id = protocol_scope_id;
+      self.lane = lane;
+    }
+
+    // Whether a connection of this partition may serve a request of the other one.
+    pub same_as(PoolPartition other): bool {
+      return self.driver_id == other.driver_id &&
+             self.endpoint_group == other.endpoint_group &&
+             self.authority_scope_id == other.authority_scope_id &&
+             self.customer_scope_id == other.customer_scope_id &&
+             self.security_profile_id == other.security_profile_id &&
+             self.protocol_scope_id == other.protocol_scope_id &&
+             self.lane == other.lane;
+    }
+  end
+
+  pub fnc partition(String driver_id, String endpoint_group, String authority_scope_id,
+                    String customer_scope_id, String security_profile_id,
+                    String protocol_scope_id, int lane): PoolPartition {
+    return new PoolPartition(driver_id, endpoint_group, authority_scope_id, customer_scope_id,
+                             security_profile_id, protocol_scope_id, lane);
+  }
+
+  // When a failed operation may run again, and how long to wait first.
+  pub define class RetryPolicy as
+    pub val int max_attempts;
+    pub val int base_delay_ms;
+    pub val int max_delay_ms;
+
+    pub constructor(int max_attempts, int base_delay_ms, int max_delay_ms) {
+      if max_attempts < 1 || max_attempts > 16 || base_delay_ms < 1 || base_delay_ms > 60000 ||
+         max_delay_ms < base_delay_ms || max_delay_ms > 120000 do
+        throw! new Error("data_pool: invalid retry policy");
+      fi
+      self.max_attempts = max_attempts;
+      self.base_delay_ms = base_delay_ms;
+      self.max_delay_ms = max_delay_ms;
+    }
+
+    // known_uncommitted: the driver is sure that nothing of the whole operation took
+    // effect. whole_operation_replay_safe: it has no effects outside the database. If
+    // either is false or not known, the operation does not run again.
+    pub may_retry(int completed_attempt, bool known_uncommitted,
+                  bool whole_operation_replay_safe): bool {
+      if completed_attempt < 1 || completed_attempt >= self.max_attempts do return false; fi
+      return known_uncommitted && whole_operation_replay_safe;
+    }
+
+    // The longest wait after this attempt; it doubles until max_delay_ms. The caller adds
+    // randomness and looks at the deadline. -1: no attempt is left.
+    pub backoff_ms(int completed_attempt): int {
+      if completed_attempt < 1 || completed_attempt >= self.max_attempts do return -1; fi
+      let int delay = self.base_delay_ms;
+      for (let int i = 1; i < completed_attempt; set i <- i + 1) {
+        if delay >= self.max_delay_ms - delay do return self.max_delay_ms; fi
+        set delay <- delay + delay;
+      }
+      return delay;
+    }
+  end
+
+  pub fnc retry_policy(int max_attempts, int base_delay_ms, int max_delay_ms): RetryPolicy {
+    return new RetryPolicy(max_attempts, base_delay_ms, max_delay_ms);
+  }
+
+  // Which part of the pool serves a key, from 0. The hash comes from the router, never
+  // from a client. This is not the slot of a Redis cluster. -1: not valid.
+  pub fnc part_for(int nonnegative_hash, int parts): int {
+    if nonnegative_hash < 0 || parts < 1 || parts > 512 do return -1; fi
+    return Integer.rem(nonnegative_hash, parts);
+  }
+end

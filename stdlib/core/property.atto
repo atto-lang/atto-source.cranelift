@@ -1,0 +1,117 @@
+// Shared AttoLang core source: stdlib/core/property.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+//
+// core/property: tests a rule with many numbers instead of a few examples. The rule is a
+// function that answers true when it holds. If it fails, the smallest failing number that
+// could be found comes back.
+//
+//   fnc halves_fit(int n): bool { return (n >>> 1) + (n >>> 1) + (n & 1) == n; }
+//   property.failing_int(1, 1000, 0, 1000000, halves_fit)     // None: no failure found
+//
+// The same seed always gives the same numbers, so a failure can be repeated. The rule must
+// give the same answer each time it gets the same number. The numbers are good enough for
+// tests, not for secrets.
+define module property as
+  // Spreads the bits of a 32-bit word. Different words give different results.
+  fnc mixed(int word): int {
+    let int w = (word + 2654435769) & 4294967295;
+    set w <- ((w ^^ (w >>> 16)) * 73244475) & 4294967295;
+    set w <- ((w ^^ (w >>> 16)) * 73244475) & 4294967295;
+    return w ^^ (w >>> 16);
+  }
+
+  // 62 bits that depend on all three numbers.
+  fnc bits_for(int seed, int sample, int part): int {
+    let int key = mixed(seed & 4294967295);
+    set key <- mixed(key ^^ ((seed >>> 32) & 4294967295));
+    set key <- mixed(key ^^ (sample & 4294967295));
+    set key <- mixed(key ^^ ((sample >>> 32) & 4294967295));
+    set key <- mixed(key ^^ part);
+    return (key & 1073741823) * 4294967296 + mixed(key ^^ 4294967295);
+  }
+
+  // low <= high, and there are at most 2^62 numbers between them.
+  fnc valid_range(int low, int high): bool {
+    if low > high do return false; fi
+    if low < 0 && high > 4611686018427387903 + low do return false; fi
+    return high - low <= 4611686018427387903;
+  }
+
+  // The number closest to zero.
+  fnc simplest(int low, int high): int {
+    if low > 0 do return low; fi
+    if high < 0 do return high; fi
+    return 0;
+  }
+
+  // between() for a range that is valid.
+  fnc picked(int seed, int sample, int part, int low, int high): int {
+    val int simple = simplest(low, high);
+    // First the numbers where mistakes are common.
+    if sample == 0 do return simple; fi
+    if sample == 1 do return low; fi
+    if sample == 2 do return high; fi
+    if sample == 3 && simple < high do return simple + 1; fi
+    if sample == 4 && simple > low do return simple - 1; fi
+    val int random = bits_for(seed, sample, part);
+    // Then every other number is close to the simplest one.
+    if (sample & 1) == 1 do
+      val int near_low = simple - low > 64 ? simple - 64 : low;
+      val int near_high = high - simple > 64 ? simple + 64 : high;
+      return near_low + Integer.rem(random, near_high - near_low + 1);
+    fi
+    if high - low == 4611686018427387903 do return low + random; fi
+    return low + Integer.rem(random, high - low + 1);
+  }
+
+  // Number `sample` of the test numbers for a seed, from low up to and including high.
+  // Use another `part` for each value that one test needs: then the values do not depend
+  // on each other. None: low is above high, the range has more than 2^62 numbers, or
+  // `sample` or `part` is negative.
+  pub fnc between(int seed, int sample, int part, int low, int high): Option<int> {
+    if sample < 0 || part < 0 || part > 4294967295 || !valid_range(low, high) do return None; fi
+    // Only the first value of a test starts at the edges. Otherwise all of them would.
+    return Some(picked(seed, part == 0 ? sample : sample + 5, part, low, high));
+  }
+
+  // A smaller number that also fails. `failing` must be in the range and fail. When every
+  // number from some point on fails, this finds exactly that point.
+  pub fnc smallest_failing_int(int failing, int low, int high, (fnc(int) => bool) holds): int {
+    if !valid_range(low, high) || failing < low || failing > high do return failing; fi
+    val int simple = simplest(low, high);
+    let int best = failing;
+    let int step = best - simple;
+    while step != 0 do
+      // Inside the range: step never passes the distance to the simplest number.
+      if !holds(best - step) do
+        set best <- best - step;
+        set step <- best - simple;
+      else
+        set step <- Integer.div_trunc(step, 2);
+      fi
+    done
+    return best;
+  }
+
+  // Tries `samples` numbers. None: the rule held for all of them, or the range is not
+  // valid; see between.
+  pub fnc failing_int(int seed, int samples, int low, int high,
+                      (fnc(int) => bool) holds): Option<int> {
+    if !valid_range(low, high) do return None; fi
+    for (let int i = 0; i < samples; set i <- i + 1) {
+      val int value = picked(seed, i, 0, low, high);
+      if !holds(value) do return Some(smallest_failing_int(value, low, high, holds)); fi
+    }
+    return None;
+  }
+
+  // For a rule that needs more than one value, or a list of steps: it gets the number of
+  // the sample and takes its values from between(seed, sample, part, low, high). The answer
+  // is the first sample that fails.
+  pub fnc failing_sample(int samples, (fnc(int) => bool) holds): Option<int> {
+    for (let int i = 0; i < samples; set i <- i + 1) {
+      if !holds(i) do return Some(i); fi
+    }
+    return None;
+  }
+end

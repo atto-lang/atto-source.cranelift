@@ -177,7 +177,7 @@ fn every_access_to_an_array_is_told_first() {
     while i < {n} do a.set(i, 1000); i++; done
     let mut int t = 0;
     set i <- 0;
-    while i < {n} do t = t + a[i]; i++; done
+    while i < {n} do set t <- t + a[i]; i++; done
     return t;
 }}
 "

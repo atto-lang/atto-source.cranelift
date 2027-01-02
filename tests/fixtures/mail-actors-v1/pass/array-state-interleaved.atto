@@ -16,7 +16,7 @@ define actor Log as
     self.handle_state(critical-write |s| -> { s.entries.add(n * 10); });
     val String text = self.handle_state(critical-read |s| -> {
       let String all = "";
-      for (let int i = 0; i < s.entries.size; i++) { all = all + " " + to_string(s.entries[i]); }
+      for (let int i = 0; i < s.entries.size; i++) { set all <- all + " " + to_string(s.entries[i]); }
       return all;
     });
     stdio.println(to_string(n) + ":" + text);

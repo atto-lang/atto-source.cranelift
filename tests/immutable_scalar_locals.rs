@@ -133,7 +133,7 @@ fn invalid_local_declarations_fail_before_jit() {
             "E_CONST_OVERFLOW",
         ),
         (
-            "fnc main():int{int a=1;a=2;return a;}",
+            "fnc main():int{int a=1;set a <- 2;return a;}",
             "E_IMMUTABLE_REBIND",
         ),
         ("fnc main():int{let a=1;return a;}", "E_LET_UNSUPPORTED"),
@@ -205,7 +205,7 @@ fn ordinary_const_runtime_and_scalar_aliases_execute() {
         );
     }
     refuses(
-        "fnc main():int{const mut int a=1;a=42;return a;}",
+        "fnc main():int{const mut int a=1;set a <- 42;return a;}",
         &[],
         "E_IMMUTABLE_REBIND",
     );
@@ -225,7 +225,7 @@ fn ordinary_const_runtime_and_scalar_aliases_execute() {
     }
     for extension in ["atto", "ores"] {
         let out = guest(
-            "fnc main():int{val mut int a=1;set a=42;return a;}",
+            "fnc main():int{val mut int a=1;set a <- 42;return a;}",
             extension,
             &[],
         );
@@ -298,10 +298,10 @@ fn primitive_declarations_require_explicit_initializers() {
 #[test]
 fn explicit_scalar_parameter_rebind_preserves_prior_versions() {
     for source in [
-        "fnc main(rebind int n):int{set n=n+1;set n=n+1;return n;}",
-        "fnc main(rebind n:int):int{set n=n+2;return n;}",
-        "fnc main(rebind int n):int{val old=n;set n=n+2;return n-old+40;}",
-        "fnc main(rebind int n):int{set n=n+1;return sync task<int>{val x=n+1;return x;};}",
+        "fnc main(rebind int n):int{set n <- n+1;set n <- n+1;return n;}",
+        "fnc main(rebind n:int):int{set n <- n+2;return n;}",
+        "fnc main(rebind int n):int{val old=n;set n <- n+2;return n-old+40;}",
+        "fnc main(rebind int n):int{set n <- n+1;return sync task<int>{val x=n+1;return x;};}",
     ] {
         accepts(source, &["40"], "42\n");
         refuses(source, &["9223372036854775807"], "overflow");
@@ -310,7 +310,7 @@ fn explicit_scalar_parameter_rebind_preserves_prior_versions() {
     accepts("fnc main(rebind:int):int{return rebind;}", &["42"], "42\n");
     for (source, diagnostic) in [
         (
-            "fnc main(int n):int{set n=42;return n;}",
+            "fnc main(int n):int{set n <- 42;return n;}",
             "E_IMMUTABLE_REBIND",
         ),
         (
@@ -318,16 +318,16 @@ fn explicit_scalar_parameter_rebind_preserves_prior_versions() {
             "E_EXPLICIT_REBIND",
         ),
         (
-            "fnc main(rebind int n):int{set missing=42;return n;}",
+            "fnc main(rebind int n):int{set missing <- 42;return n;}",
             "E_IMMUTABLE_REBIND",
         ),
         ("fnc main(rebind rebind int n):int{return n;}", "E_SYNTAX"),
         (
-            "fnc main(rebind int n):int{set n=42;set n=missing;return n;}",
+            "fnc main(rebind int n):int{set n <- 42;set n <- missing;return n;}",
             "unbound",
         ),
         (
-            "fnc main(rebind int n):int{set n=41;return sync task<int>{val x=n;set n=42;return x;};}",
+            "fnc main(rebind int n):int{set n <- 41;return sync task<int>{val x=n;set n <- 42;return x;};}",
             "E_TASK_LOCAL",
         ),
     ] {
@@ -338,12 +338,12 @@ fn explicit_scalar_parameter_rebind_preserves_prior_versions() {
 #[test]
 fn set_parameter_and_checked_compound_versions() {
     for source in [
-        "fnc main(set int n):int{set n=n+2;return n;}",
-        "fnc main(set n:int):int{set n=n+2;return n;}",
+        "fnc main(set int n):int{set n <- n+2;return n;}",
+        "fnc main(set n:int):int{set n <- n+2;return n;}",
         "fnc main(set int n):int{set n++;set ++n;return n;}",
         "fnc main(rebind int n):int{set n+=4;set n--;set --n;return n;}",
-        "fnc main(set int n):int{val old=n;set n=2;return old+n;}",
-        "fnc main(set int n):int{set n=n+1;return sync task<int>{val x=n+1;return x;};}",
+        "fnc main(set int n):int{val old=n;set n <- 2;return old+n;}",
+        "fnc main(set int n):int{set n <- n+1;return sync task<int>{val x=n+1;return x;};}",
     ] {
         accepts(source, &["40"], "42\n");
     }
@@ -367,7 +367,7 @@ fn set_parameter_and_checked_compound_versions() {
             "E_EXPLICIT_REBIND",
         ),
         (
-            "fnc main(set int n):int{set missing=42;return n;}",
+            "fnc main(set int n):int{set missing <- 42;return n;}",
             "E_IMMUTABLE_REBIND",
         ),
         ("fnc main(set int n):int{set n+ =2;return n;}", "E_SYNTAX"),
