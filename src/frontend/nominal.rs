@@ -4376,8 +4376,8 @@ impl ArrayFreeTypes {
             Ty::Int | Ty::Double | Ty::Bool | Ty::Text | Ty::Void | Ty::Enum(_) => true,
             // The fields of an error are an int, a bool or a String.
             Ty::Error | Ty::ErrorClass(_) => true,
-            // Numbers: which actor, and what became of a send.
-            Ty::ActorRef(_) | Ty::SendAck | Ty::SendError => true,
+            // Numbers: which actor, and what became of a send or a request.
+            Ty::ActorRef(_) | Ty::SendAck | Ty::SendError | Ty::RequestError => true,
             Ty::Class(class) => self.class(class),
             Ty::Option(index) => self.options.get(index).is_some_and(|free| *free),
             Ty::Result(index) => self.results.get(index).is_some_and(|free| *free),
@@ -9595,6 +9595,21 @@ impl<'d> Checker<'d> {
                             read
                         },
                     ));
+                }
+                if receiver.ty == Ty::RequestError {
+                    // The record begins with whether the send or the answer failed.
+                    let (field, ty) = match name.as_str() {
+                        "code" => (1, Ty::Int),
+                        "message" => (2, Ty::Text),
+                        _ => {
+                            return Err(error(
+                                "E_TYPE: RequestError has only the members code and message",
+                            ));
+                        }
+                    };
+                    let record = (REQUEST_ERROR_SCHEMA - 1) as usize;
+                    let read = Value::Field(record, field, Box::new(receiver.value));
+                    return Ok(TypedValue::plain(ty, read));
                 }
                 let class = match receiver.ty {
                     Ty::Class(id) | Ty::Shared(id) => id,
