@@ -69,7 +69,7 @@ fn says_what_it_cannot_express() {
                  val u = task<int> { return await t; };
                  stdio.println(await u);",
             ),
-            "a task that another task takes",
+            "a channel or select",
         ),
         (
             "characters",
