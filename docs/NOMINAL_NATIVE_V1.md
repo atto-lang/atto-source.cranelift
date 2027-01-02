@@ -216,6 +216,14 @@ Coverage and `--index-nominal-facts-v1` refuse a program with a lambda. `--check
 --index` gives its functions and calls, without statements. Passing a named
 function is fine.
 
+## Struct fields
+
+A field of a `define struct` is public unless it says otherwise, so another file can
+read it and write a literal: `import struct Point from "./shapes.atto";` and
+`Point{x: 1, y: 2}`. `private int x;` keeps a field to the struct's own file and
+methods, and `pub[pkg]` to its package. Visibility does not make a field writable:
+that takes `let int x;`. Class fields without a keyword stay private.
+
 ## Extension methods
 
 `pub extension mtd (int self) is_even(): bool { ... }` is a function that is called
