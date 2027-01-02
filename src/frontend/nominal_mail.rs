@@ -1596,6 +1596,15 @@ impl Checker<'_> {
                     vec![receiver, value],
                 ))
             }
+            ("watch" | "logical_id" | "incarnation", []) => {
+                let (mode, ty) = match name {
+                    "watch" => (0, Ty::ActorWatch),
+                    "logical_id" => (1, Ty::Int),
+                    _ => (2, Ty::Int),
+                };
+                Ok(self.cli_value(ty, CliOp::MailObserve(mode), vec![receiver]))
+            }
+            ("watch" | "logical_id" | "incarnation", _) => Err(error("E_ACTOR_WATCH: expected no arguments")),
             ("get_done", []) => Ok(TypedValue::owned(Ty::DoneFuture, receiver)),
             ("get_ready", []) => Ok(TypedValue::owned(Ty::SpawnFuture(actor), receiver)),
             ("send" | "try_send" | "try_send_result" | "get_done" | "get_ready", _) => Err(error("E_TYPE: ActorRef method arity")),
