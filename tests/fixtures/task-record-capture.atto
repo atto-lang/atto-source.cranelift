@@ -1,11 +1,22 @@
 // exit 42
-define class Item as pub let int x; pub let int y; end
+define class Item as
+  pub let int x;
+  pub let String label;
+  pub let bool enabled;
+  pub let double scale;
+  pub let int y;
+end
 susp fnc later(rebind Item item): int {
   await process.sleep_async(5);
-  return item.x + item.y;
+  if item.enabled do
+    if item.scale eq 1.5 do
+      return item.x + item.label.length + item.y;
+    fi
+  fi
+  return 0;
 }
 pub susp fnc main(): int {
-  let mut Item a = new Item(40, 2);
+  let mut Item a = new Item(38, "ok", true, 1.5, 2);
   val work = task<int> { return await later(take! a); };
   return await work;
 }

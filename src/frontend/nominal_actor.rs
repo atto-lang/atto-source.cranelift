@@ -923,7 +923,11 @@ impl Checker<'_> {
                         None,
                     )?;
                     captures.push((local, member.ty));
-                    arguments.push(Value::Field(class, field, Box::new(Value::Local(index))));
+                    let owner = Box::new(Value::Local(index));
+                    arguments.push(match member.ty {
+                        Ty::Text => Value::TextField(class, field, owner),
+                        _ => Value::Field(class, field, owner),
+                    });
                     values.push(Value::Local(local));
                 }
                 initialize.push(Instruction::Let(index, Value::New(class, mask, values)));

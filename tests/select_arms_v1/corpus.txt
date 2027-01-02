@@ -1631,6 +1631,424 @@ pub fnc main(): int {
   val int s0 = 0;
   return s0;
 }
+=== guard-case
+--- result 42
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 1; b << 42;
+  const int r = await select<int> {
+    case<guard=false> a >> val n -> n;
+    case<guard=true> b >> val n -> n;
+  };
+  return r;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 1;
+  val int s1 = 42;
+  val int s2 = s1;
+  return s2;
+}
+=== guard-when
+--- result 42
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 1; b << 42;
+  const int r = await select<int> {
+    when<guard=false> a >> val n -> n;
+    when<guard=true> b >> val n -> n;
+  };
+  return r;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 1;
+  val int s1 = 42;
+  val int s2 = s1;
+  return s2;
+}
+=== guard-upon
+--- result 42
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 1; b << 42;
+  const int r = await select<int> {
+    upon<guard=false> a >> val n -> n;
+    upon<guard=true> b >> val n -> n;
+  };
+  return r;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 1;
+  val int s1 = 42;
+  val int s2 = s1;
+  return s2;
+}
+=== guard-ready
+--- result 42
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 1; b << 42;
+  const int r = await select<int> {
+    ready<guard=false> a >> val n -> n;
+    ready<guard=true> b >> val n -> n;
+  };
+  return r;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 1;
+  val int s1 = 42;
+  val int s2 = s1;
+  return s2;
+}
+=== guard-once
+--- result 42
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 1; b << 42;
+  const int r = await select<int> {
+    once<guard=false> a >> val n -> n;
+    once<guard=true> b >> val n -> n;
+  };
+  return r;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 1;
+  val int s1 = 42;
+  val int s2 = s1;
+  return s2;
+}
+=== guard-off-keeps-message
+--- result 42
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 40; b << 2;
+  const int r = await select<int> {
+    case<guard=false> a >> val n -> n;
+    case b >> val n -> n;
+  };
+  const int q = await select<int> { case a >> val n -> n; };
+  return r + q;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 40;
+  val int s1 = 2;
+  val int s2 = s1;
+  val int s3 = s0;
+  return (s2 + s3);
+}
+=== guard-off-default
+--- result 42
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 1;
+  const int r = await select<int> {
+    case<guard=false> a >> val n -> n;
+    default: -> 42;
+  };
+  return r;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 1;
+  val int s1 = 42;
+  return s1;
+}
+=== guard-expressions
+--- result 1111
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  const int open = 2;
+  a << 1; a << 10; a << 100; a << 1000;
+  const int w = await select<int> { case<guard=open < 3 && open <= 2> a >> val n -> n; };
+  const int x = await select<int> { case<guard=open >= 2> a >> val n -> n; };
+  const int y = await select<int> { case<guard=(open > 1) and !(open == 5)> a >> val n -> n; };
+  const int z = await select<int> { case<guard=if (open > 1) then true else false fi> a >> val n -> n; };
+  return w + x + y + z;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 2;
+  val int s1 = 1;
+  val int s2 = 10;
+  val int s3 = 100;
+  val int s4 = 1000;
+  val int s5 = s1;
+  val int s6 = s2;
+  val int s7 = s3;
+  val int s8 = s4;
+  return (s5 + s6 + s7 + s8);
+}
+=== guard-received-value
+--- result 7
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 5; b << 7;
+  const int k = await select<int> { case a >> val n -> n; };
+  const int r = await select<int> {
+    case<guard=k != 5> b >> _ -> 0;
+    case<guard=k == 5> b >> val n -> n;
+  };
+  return r;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 5;
+  val int s1 = 7;
+  val int s2 = s0;
+  val int s3 = s1;
+  return s3;
+}
+=== guard-read-at-select
+--- result 42
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let on = true;
+  const Future<int> f = select<int> { case<guard=on> a >> val n -> n; };
+  set on <- false;
+  const Future<int> g = select<int> { case<guard=on> a >> _ -> 0; case b >> val n -> n; };
+  set on <- true;
+  a << 40; a << 9; b << 2;
+  const int x = await f;
+  const int y = await g;
+  return x + y;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 1;
+  val int s1 = 0;
+  val int s2 = 1;
+  val int s3 = 40;
+  val int s4 = 9;
+  val int s5 = 2;
+  val int s6 = s3;
+  val int s7 = s5;
+  return (s6 + s7);
+}
+=== guard-group
+--- result 15
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 5; b << 10;
+  const int r = await select<int> {
+    when<all, guard=false>(a >> val x, b >> val y) -> 0;
+    when<guard=true, quorum=2>(a >> val x, b >> val y) -> x + y;
+  };
+  return r;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 5;
+  val int s1 = 10;
+  val int s2 = (s0 + s1);
+  return s2;
+}
+=== guard-limit
+--- result 42
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 42;
+  const int r = await select<int> {
+    case<guard=true, limit=1> a >> val n -> n;
+  };
+  return r;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 42;
+  val int s1 = s0;
+  return s1;
+}
+=== guard-keeps-once
+--- result 212
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 1; a << 1; b << 1; b << 1;
+  let total = 0;
+  for i in 0..3 {
+    set total *= 10;
+    set total += await select<int> first { once<guard=(i > 0)> a >> _ -> 1; case b >> _ -> 2; };
+  }
+  return total;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 1;
+  val int s1 = 1;
+  val int s2 = 1;
+  val int s3 = 1;
+  val int s4 = 0;
+  val int s5 = 0;
+  val int s6 = 10;
+  val int s7 = (s4 * s6);
+  val int s8 = 2;
+  val int s9 = (s7 + s8);
+  val int s10 = 1;
+  val int s11 = 10;
+  val int s12 = (s9 * s11);
+  val int s13 = 1;
+  val int s14 = (s12 + s13);
+  val int s15 = 2;
+  val int s16 = 10;
+  val int s17 = (s14 * s16);
+  val int s18 = 2;
+  val int s19 = (s17 + s18);
+  return s19;
+}
+=== guard-keeps-turn
+--- result 1122
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 1; a << 1; b << 1; b << 1;
+  let total = 0;
+  for i in 0..4 {
+    set total *= 10;
+    set total += await select<int> { case a >> _ -> 1; case<guard=i != 1> b >> _ -> 2; };
+  }
+  return total;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 1;
+  val int s1 = 1;
+  val int s2 = 1;
+  val int s3 = 1;
+  val int s4 = 0;
+  val int s5 = 0;
+  val int s6 = 10;
+  val int s7 = (s4 * s6);
+  val int s8 = 1;
+  val int s9 = (s7 + s8);
+  val int s10 = 1;
+  val int s11 = 10;
+  val int s12 = (s9 * s11);
+  val int s13 = 1;
+  val int s14 = (s12 + s13);
+  val int s15 = 2;
+  val int s16 = 10;
+  val int s17 = (s14 * s16);
+  val int s18 = 2;
+  val int s19 = (s17 + s18);
+  val int s20 = 3;
+  val int s21 = 10;
+  val int s22 = (s19 * s21);
+  val int s23 = 2;
+  val int s24 = (s22 + s23);
+  return s24;
+}
+=== guard-default-keeps-turn
+--- result 312
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  for i in 0..3 {
+    set total *= 10;
+    set total += await select<int> { case<guard=i != 0> a >> _ -> 1; case b >> _ -> 2; default: -> 3; };
+    a << 1;
+    b << 1;
+  }
+  return total;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 0;
+  val int s1 = 0;
+  val int s2 = 10;
+  val int s3 = (s0 * s2);
+  val int s4 = 3;
+  val int s5 = (s3 + s4);
+  val int s6 = 1;
+  val int s7 = 1;
+  val int s8 = 1;
+  val int s9 = 10;
+  val int s10 = (s5 * s9);
+  val int s11 = 1;
+  val int s12 = (s10 + s11);
+  val int s13 = 1;
+  val int s14 = 1;
+  val int s15 = 2;
+  val int s16 = 10;
+  val int s17 = (s12 * s16);
+  val int s18 = 2;
+  val int s19 = (s17 + s18);
+  val int s20 = 1;
+  val int s21 = 1;
+  return s19;
+}
+=== guard-open-jobs
+--- result 313
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 1; a << 1; b << 1;
+  let total = 0;
+  let open = 0;
+  for i in 0..3 {
+    const int change = await select<int> first { case<guard=open < 1> a >> _ -> 1; case b >> _ -> -1; };
+    set open += change;
+    set total <- total * 10 + change + 2;
+  }
+  return total;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 1;
+  val int s1 = 1;
+  val int s2 = 1;
+  val int s3 = 0;
+  val int s4 = 0;
+  val int s5 = 0;
+  val int s6 = 1;
+  val int s7 = s6;
+  val int s8 = (s4 + s7);
+  val int s9 = ((s3 * 10) + s6 + 2);
+  val int s10 = 1;
+  val int s11 = (0 - 1);
+  val int s12 = s11;
+  val int s13 = (s8 + s12);
+  val int s14 = ((s9 * 10) + s11 + 2);
+  val int s15 = 2;
+  val int s16 = 1;
+  val int s17 = s16;
+  val int s18 = (s13 + s17);
+  val int s19 = ((s14 * 10) + s16 + 2);
+  return s19;
+}
 === overflow-add
 --- fault overflow
 pub susp fnc main(): int {
@@ -2510,20 +2928,6 @@ pub susp fnc main(): int {
 }
 --- output
 E_SELECT_ARMS_UNSUPPORTED: only channel receives are in this profile at 7:12
-=== reject-unsupported-guard
---- reject UNSUPPORTED
-pub susp fnc main(): int {
-  val Channel<int> a = Channel.new<int>(4);
-  val Channel<int> b = Channel.new<int>(4);
-  val Channel<bool> ok = Channel.new<bool>(2);
-  writech a, 1;
-  const int r = await select<int> {
-    when<guard=true> a >> val n -> n;
-  };
-  return r;
-}
---- output
-E_SELECT_ARMS_UNSUPPORTED: guard policies are not in this profile at 7:10
 === reject-unsupported-counted
 --- reject UNSUPPORTED
 pub susp fnc main(): int {
@@ -3033,3 +3437,224 @@ pub susp fnc main(): int {
 }
 --- output
 E_SELECT_ARMS_SYNTAX: expected a name at 5:13
+=== reject-guard-int
+--- reject TYPE
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  writech a, 1;
+  const int r = await select<int> {
+    case<guard=1> a >> val n -> n;
+  };
+  return r;
+}
+--- output
+E_SELECT_ARMS_TYPE: a guard is a bool, and a comparison with > needs parentheses at 7:16
+=== reject-guard-bare-greater
+--- reject TYPE
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  writech a, 1;
+  const int r = await select<int> {
+    case<guard=1 > 0> a >> val n -> n;
+  };
+  return r;
+}
+--- output
+E_SELECT_ARMS_TYPE: a guard is a bool, and a comparison with > needs parentheses at 7:16
+=== reject-guard-no-value
+--- reject SYNTAX
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  writech a, 1;
+  const int r = await select<int> {
+    case<guard> a >> val n -> n;
+  };
+  return r;
+}
+--- output
+E_SELECT_ARMS_SYNTAX: expected = at 7:15
+=== reject-guard-empty
+--- reject SYNTAX
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  writech a, 1;
+  const int r = await select<int> {
+    case<guard=> a >> val n -> n;
+  };
+  return r;
+}
+--- output
+E_SELECT_ARMS_SYNTAX: expected = at 7:15
+=== reject-guard-chained
+--- reject SYNTAX
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  writech a, 1;
+  const int r = await select<int> {
+    case<guard=1 < 2 < 3> a >> val n -> n;
+  };
+  return r;
+}
+--- output
+E_SELECT_ARMS_SYNTAX: comparisons do not chain at 7:22
+=== reject-guard-on-default
+--- reject SYNTAX
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  writech a, 1;
+  const int r = await select<int> {
+    default<guard=true>: -> 1;
+  };
+  return r;
+}
+--- output
+E_SELECT_ARMS_SYNTAX: expected -> at 7:12
+=== reject-guard-twice
+--- reject POLICY
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  writech a, 1;
+  const int r = await select<int> {
+    case<guard=true, guard=true> a >> val n -> n;
+  };
+  return r;
+}
+--- output
+E_SELECT_ARMS_POLICY: duplicate policy guard at 7:22
+=== reject-guard-unknown-name
+--- reject SCOPE
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  writech a, 1;
+  const int r = await select<int> {
+    case<guard=ready> a >> val n -> n;
+  };
+  return r;
+}
+--- output
+E_SELECT_ARMS_SCOPE: unknown name ready at 7:16
+=== reject-guard-own-value
+--- reject SCOPE
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  writech a, 1;
+  const int r = await select<int> {
+    case<guard=n == 1> a >> val n -> n;
+  };
+  return r;
+}
+--- output
+E_SELECT_ARMS_SCOPE: unknown name n at 7:16
+=== reject-guard-selected
+--- reject UNPROVEN
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  writech a, 1;
+  const int r = await select<int> {
+    when<any, guard=selected(n)>(a >> val n, b >> _) -> 1;
+  };
+  return r;
+}
+--- output
+E_SELECT_ARMS_UNPROVEN: selected() needs an unresolved binding of this arm at 7:30
+=== reject-guard-await
+--- reject UNSUPPORTED
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  writech a, 1;
+  const int r = await select<int> {
+    case<guard=await f> a >> val n -> n;
+  };
+  return r;
+}
+--- output
+E_SELECT_ARMS_UNSUPPORTED: await, select and readch must be a whole initializer at 7:16
+=== reject-guard-overflows
+--- reject UNSUPPORTED
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  writech a, 1;
+  const int r = await select<int> {
+    case<guard=9223372036854775807 + 1 < 0> a >> val n -> n;
+  };
+  return r;
+}
+--- output
+E_SELECT_ARMS_UNSUPPORTED: this value overflows, so the guard is not known at 7:16
+=== reject-guard-all-off
+--- reject EXHAUSTED
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  writech a, 1;
+  const int r = await select<int> {
+    case<guard=false> a >> val n -> n;
+  };
+  return r;
+}
+--- output
+E_SELECT_ARMS_EXHAUSTED: every arm of this select has a false guard or has reached its limit at 6:17
+=== reject-guard-off-or-spent
+--- reject EXHAUSTED
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 1; a << 1; b << 1;
+  let total = 0;
+  for i in 0..2 { set total += await select<int> { once a >> val n -> n; case<guard=false> b >> val n -> n; }; }
+  return total;
+}
+--- output
+E_SELECT_ARMS_EXHAUSTED: every arm of this select has a false guard or has reached its limit at 7:32
+=== reject-guard-off-other-empty
+--- reject NEVER_READY
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  writech a, 1;
+  const int r = await select<int> {
+    case<guard=false> a >> val n -> n; case b >> val n -> n;
+  };
+  return r;
+}
+--- output
+E_SELECT_ARMS_NEVER_READY: no arm of this select can ever commit at 6:17
+=== reject-guard-checked-unrun
+--- reject TYPE
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  while false { set total += await select<int> { case<guard=1> a >> val n -> n; }; }
+  return total;
+}
+--- output
+E_SELECT_ARMS_TYPE: a guard is a bool, and a comparison with > needs parentheses at 6:61
