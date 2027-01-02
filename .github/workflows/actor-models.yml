@@ -1,10 +1,10 @@
 name: Actor models
 on:
   pull_request:
-    paths: ['src/**','Cargo.*','scripts/check-actor-models.sh','examples/random_actor_programs.rs','tests/fixtures/actor-models/**','.github/workflows/actor-models.yml']
+    paths: ['src/**','Cargo.*','scripts/check-actor-models.sh','scripts/compare-actor-models.sh','examples/random_actor_programs.rs','tests/fixtures/actor-models/**','.github/workflows/actor-models.yml','.github/workflows/nominal-native-guests.yml']
   push:
     branches: [main]
-    paths: ['src/**','Cargo.*','scripts/check-actor-models.sh','examples/random_actor_programs.rs','tests/fixtures/actor-models/**','.github/workflows/actor-models.yml']
+    paths: ['src/**','Cargo.*','scripts/check-actor-models.sh','scripts/compare-actor-models.sh','examples/random_actor_programs.rs','tests/fixtures/actor-models/**','.github/workflows/actor-models.yml','.github/workflows/nominal-native-guests.yml']
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.
@@ -23,9 +23,9 @@ jobs:
           persist-credentials: false
       - name: Compare random actor programs with their models
         env:
-          # Commits of atto-source.llvm, which holds the runtime, and of atto-model-checker.rs.
-          RUNTIME_COMMIT: 02eb1ae0b1641e6853cc8e2c79e40eb8fceff38e
-          CHECKER_COMMIT: d4d0f8c35e5a1a6d55d95c5b0c8bfce288f3309d
+          # Commits of atto-model-checker.rs and atto-test.rs.
+          CHECKER_COMMIT: 123d2e6a3c0c83b171e29a51c2f09eff23d1ca5f
+          TESTER_COMMIT: 0b06cc8a2ae5e7ce30c96b9be8a932b71b484cb6
         run: |
           set -euo pipefail
           fetch() {
@@ -34,12 +34,22 @@ jobs:
             test "$(git -C "$RUNNER_TEMP/$1" rev-parse FETCH_HEAD)" = "$3"
             git -C "$RUNNER_TEMP/$1" checkout -q FETCH_HEAD
           }
-          fetch native atto-source.llvm "$RUNTIME_COMMIT"
+          # The runtime in atto-source.llvm that nominal-native-guests.yml uses.
+          runtime=$(sed -n 's/^ *RUNTIME_COMMIT: *\([0-9a-f]\{40\}\) *$/\1/p' .github/workflows/nominal-native-guests.yml | sort -u)
+          test "${#runtime}" = 40
+          fetch native atto-source.llvm "$runtime"
           fetch checker atto-model-checker.rs "$CHECKER_COMMIT"
+          fetch tester atto-test.rs "$TESTER_COMMIT"
           sudo apt-get update -qq
           sudo apt-get install -y -qq clang libsqlite3-dev
           cargo build --locked --bin orescranelift
           (cd "$RUNNER_TEMP/checker" && cargo build --release --locked)
+          (cd "$RUNNER_TEMP/tester" && cargo build --release --locked --bin atto)
           mkdir "$RUNNER_TEMP/programs"
           cargo run --locked --example random_actor_programs -- "$RUNNER_TEMP/programs" 40 "$GITHUB_RUN_NUMBER"
           RUNS=3 scripts/check-actor-models.sh target/debug/orescranelift "$RUNNER_TEMP/checker/target/release/atto-model-checker" "$RUNNER_TEMP/native/scripts/build-native-source-cli.sh" "$RUNNER_TEMP/models" "$RUNNER_TEMP"/programs/*.atto tests/fixtures/actor-models/*.atto
+      - name: Compare them in both directions
+        run: |
+          set -euo pipefail
+          mapfile -t programs < <(printf '%s\n' "$RUNNER_TEMP"/programs/*.atto | head -20)
+          scripts/compare-actor-models.sh target/debug/orescranelift "$RUNNER_TEMP/checker/target/release/atto-model-checker" "$RUNNER_TEMP/tester/target/release/atto" "$RUNNER_TEMP/native" "$RUNNER_TEMP/compared" tests/fixtures/actor-models/*.atto "${programs[@]}"

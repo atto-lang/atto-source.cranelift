@@ -35,7 +35,7 @@ receive __m0
   handler __fault12 __f
   let __3_0 __m0
   handler __fault13 __f
-  await else __cancel13
+  await sleep 1 else __cancel13
   let __3_5 (1 / __3_0)
   print "never\n"
   let __k13 0
@@ -57,7 +57,7 @@ receive __m0
   let __k13 1002
   label __clean13
   handler __fault16 __f
-  await kept
+  await sleep 1 kept
   print "down\n"
   handler __fault12 __f
   goto __swept13

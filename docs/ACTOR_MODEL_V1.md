@@ -88,7 +88,8 @@ in atto-model-checker (`--supervision`, [atto-model-checker.rs#9](https://github
 These make a result weaker than it looks:
 
 - Time. A sleep is an `await` that can end at any moment after it began. The
-  model can therefore show an output that real timers make very unlikely.
+  model can therefore show an output that real timers make very unlikely. Its length
+  is in the model, but it counts only for the comparison in both directions below.
 - Exit codes, signals, standard error, and the size of a mailbox in bytes.
 - The order of cleanups. The runtime begins with the newest. The model has every order.
 
@@ -107,6 +108,35 @@ several times on 1, 2, 4 and 10 carriers, and checks that everything printed is
 an output of the model. `examples/random_actor_programs.rs` writes random
 programs for it.
 
-This is a test, not a proof. It can show that the model forbids something that
-happens. It cannot show that the model allows too much, because a rare schedule
-may not occur in the runs.
+That can show that the model forbids something that happens. It cannot show that the
+model allows too much, because a rare schedule may not occur in the runs.
+
+`scripts/compare-actor-models.sh` looks in both directions. `atto test --race` from
+[atto-test.rs](https://github.com/atto-lang/atto-test.rs) runs the compiled program in every
+order, one thread at a time, and `atto-model-checker --actors --every` compares all that
+it printed with all that the model allows:
+
+- nothing was printed that the model does not allow in any schedule
+- the program and the model have the same results if the model makes only the choices of
+  that test runtime: whole turns, a virtual clock, and a fixed order within an actor
+
+A result is the set of printed lines, and whether the program then waits forever. To
+compare one program:
+
+```bash
+atto test --race --compiler orescranelift --runtime atto-source.llvm --printed till.runs till.atto
+orescranelift print-actor-model-v1 till.atto | atto-model-checker --actors --every till.runs
+```
+
+The limits of this:
+
+- It is a test of the programs that were compared, not a proof.
+- What the model allows beyond that test runtime, such as another order of resumption or
+  a sleep that ends late, is compared only in the first direction.
+- `atto test --race` runs `main` from one wait to the next without a stop. With more than
+  one carrier, an actor can also run between two sends of `main`. The model has those
+  schedules, and only the runs on several carriers can show them.
+- If not every order was tried in time and a result is missing, nothing follows. The
+  script then says "inconclusive".
+- The fixed order is that of the runtime, not a promise of the language. If a newer
+  runtime has another one, `src/actors/tested.rs` in atto-model-checker.rs has to follow.

@@ -17,7 +17,7 @@ receive __m0
   task __j23 20 stops 0 __cancel21
     handler __fault24 __f
     let __4_3 __c22
-    await
+    await sleep 1
     if (__4_3 == 1)
       let __x24_0 0
       let __x24_1 3
@@ -44,7 +44,7 @@ receive __m0
   task __j27 20 stops 0 __cancel21
     handler __fault28 __f
     handler __fault29 __f
-    await else __cancel29
+    await sleep 2 else __cancel29
     let __k29 0
     goto __clean29
     label __fault29
@@ -182,7 +182,7 @@ receive __m0
   task __j45 43 stops 1 __cancel43
     handler __fault46 __f
     let __6_3 __c44
-    await
+    await sleep 2
     let __r48 __6_3
     give __r48
     label __fault46
@@ -356,7 +356,7 @@ receive __m0
   handler __fault56 __f
   task __j57 56 stops 0 __cancel56
     handler __fault58 __f
-    await
+    await sleep 1
     let __x58_0 0
     let __x58_1 4
     let __x58r 0
@@ -458,7 +458,7 @@ receive __start
   let __1_1_0 (__1_1_0 + 1)
   goto __top2
   label __done4
-  await
+  await sleep 1
   let __1_2_0 0
   label __top6
   if (__1_2_0 < 2)

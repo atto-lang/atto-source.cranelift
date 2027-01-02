@@ -626,8 +626,8 @@ impl Writer<'_> {
                 Ok(item)
             }
             Value::Cli(CliOp::Nio(NioOp::Sleep), arguments) => {
-                self.value(&arguments[0])?;
-                self.wait("");
+                let time = self.number(&arguments[0])?;
+                self.wait(&format!("sleep {}", time.text));
                 Ok(Item::Nothing)
             }
             Value::SuspCall(function, arguments) => self.step(future, *function, arguments),

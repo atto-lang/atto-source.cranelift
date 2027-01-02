@@ -180,7 +180,7 @@ receive __m0
   task __j47 45
     handler __fault48 __f
     let __9_0 __c46
-    await
+    await sleep 1
     let __r50 (__9_0 * 10)
     give __r50
     label __fault48
