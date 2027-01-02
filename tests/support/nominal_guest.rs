@@ -24,6 +24,7 @@ static Record *find(int64_t handle, int64_t schema) {
 }
 int64_t ores_record_region_begin(void) { return 0; }
 int64_t ores_record_region_end(void) { return 0; }
+int64_t atto_native_stack_limit_v1(void) { return 0; }
 /* Handles are never used again, so a released one stays refused. */
 int64_t ores_record_region_mark(void) { return count; }
 int32_t ores_record_region_release(int64_t mark) {

@@ -2244,7 +2244,7 @@ impl<'a, 'b: 'a> Control<'a, 'b> for RootLower<'a, 'b, '_> {
         &mut self.lower
     }
     fn panics_skip_cleanup(&mut self) -> Value {
-        // The call depth says how this entry began. A scope that refuses a
+        // Only the runtime knows how this entry began. A scope that refuses a
         // task stops its body in the middle of one.
         let (in_actor, _) = cleanup_state(
             self.lower.builder,
@@ -2421,9 +2421,9 @@ fn root_storage(
     builder.ins().load(I64, MemFlagsData::new(), out, 0)
 }
 /// Asks the runtime what a frame with cleanup needs to know on every entry:
-/// the call depth marked for an actor, and whether this entry only delivers a
-/// cancellation. Asking also tells the runtime that cancelling the frame has
-/// cleanup to run.
+/// whether it is code of an actor, as the mark in a call depth, and whether this
+/// entry only delivers a cancellation. Asking also tells the runtime that
+/// cancelling the frame has cleanup to run.
 fn cleanup_state(
     b: &mut FunctionBuilder<'_>,
     refs: &Imports<FuncRef>,
@@ -2436,10 +2436,10 @@ fn cleanup_state(
     let state = call(b, cli.cleanup_state, &[context]);
     let state = b.ins().uextend(I64, state);
     let in_actor = b.ins().band_imm_s(state, 1);
-    let depth = b
+    let in_actor = b
         .ins()
         .ishl_imm_s(in_actor, control::IN_ACTOR.trailing_zeros() as i64);
-    (depth, Some(b.ins().band_imm_s(state, 2)))
+    (in_actor, Some(b.ins().band_imm_s(state, 2)))
 }
 
 fn emit_root(
@@ -2499,7 +2499,9 @@ fn emit_root(
     let array_context = layout
         .array_offset
         .map(|offset| builder.ins().iadd_imm_s(storage, i64::from(offset)));
-    let (depth, cancelled) = cleanup_state(&mut builder, &refs, program, context);
+    let (in_actor, cancelled) = cleanup_state(&mut builder, &refs, program, context);
+    let depth = control::entry_depth(&mut builder, &refs, 0);
+    let depth = builder.ins().bor(depth, in_actor);
     builder.ins().jump(dispatch, &[]);
     builder.switch_to_block(start);
     let initialized = builder
@@ -2730,7 +2732,7 @@ fn emit_serve_lane(
     } else {
         None
     };
-    let depth = constant(&mut builder, 0);
+    let depth = control::entry_depth(&mut builder, &refs, 0);
     builder.ins().jump(dispatch, &[]);
     builder.switch_to_block(start);
     let initialized = builder
@@ -4116,7 +4118,7 @@ fn emit_actor<'a>(
     } else {
         None
     };
-    let depth = constant(&mut builder, control::IN_ACTOR);
+    let depth = control::entry_depth(&mut builder, &refs, control::IN_ACTOR);
     builder.ins().jump(dispatch, &[]);
     builder.switch_to_block(start);
     if invocation.is_some()
@@ -4267,7 +4269,7 @@ fn emit_actor<'a>(
         let locals = (0..init_function.map_or(0, |function| function.locals))
             .map(|_| builder.declare_var(I64))
             .collect();
-        let depth = constant(&mut builder, control::IN_ACTOR);
+        let depth = control::entry_depth(&mut builder, &refs, control::IN_ACTOR);
         let mut lower = Lower {
             builder: &mut builder,
             imports: refs,
@@ -4778,7 +4780,9 @@ fn emit_task(
     let array_context = layout
         .array_offset
         .map(|offset| b.ins().iadd_imm_s(storage, i64::from(offset)));
-    let (depth, cancelled) = cleanup_state(&mut b, &refs, program, context);
+    let (in_actor, cancelled) = cleanup_state(&mut b, &refs, program, context);
+    let depth = control::entry_depth(&mut b, &refs, 0);
+    let depth = b.ins().bor(depth, in_actor);
     b.ins().jump(dispatch, &[]);
     b.switch_to_block(start);
     let initialized = b
@@ -5056,7 +5060,7 @@ pub(super) fn emit_pipe_receive(
         storage,
         i64::from(layout.array_offset.ok_or("E_PIPE_ARRAY_CONTEXT")?),
     );
-    let depth = constant(&mut b, control::IN_ACTOR);
+    let depth = control::entry_depth(&mut b, &refs, control::IN_ACTOR);
     b.ins().jump(dispatch, &[]);
     b.switch_to_block(start);
     let mut lower = Lower {

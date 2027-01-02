@@ -197,7 +197,7 @@ fn receive_wrapper(
     let count = constant(&mut b, 2);
     let mail = call(&mut b, refs.new, &[schema, count, fields]);
     one_guard(&mut b, mail, fail);
-    let depth = constant(&mut b, 0);
+    let depth = control::entry_depth(&mut b, &refs, 0);
     let arrays = if refs.arrays.is_some() {
         let slot = b.create_sized_stack_slot(StackSlotData::new(
             StackSlotKind::ExplicitSlot,

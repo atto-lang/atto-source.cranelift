@@ -6,11 +6,62 @@
 
 use super::*;
 use crate::nominal_frontend::{CliOp, ERROR_HAS_FIELDS, TrapLayers};
+use cranelift_codegen::ir::{Inst, InstructionData, Opcode};
 
 /// Set in the call depth of code that runs for an actor. A panic there skips
 /// cleanup, because the actor's whole heap is reclaimed with it.
-pub(super) const IN_ACTOR: i64 = 1 << 32;
+///
+/// Every guest function takes its call depth as one word: the number of calls
+/// below this bit, and the lowest stack address that guest code may reach above
+/// it. An address of zero means that the runtime does not know the stack.
+pub(super) const IN_ACTOR: i64 = 1 << (STACK_LIMIT_SHIFT - 1);
 const DEPTH_MASK: i64 = IN_ACTOR - 1;
+/// User addresses have at most 48 bits.
+const STACK_LIMIT_SHIFT: i64 = 16;
+const _: () = assert!(MAX_NATIVE_CALL_DEPTH < DEPTH_MASK);
+
+/// The call depth of code that native code calls. `marker` is zero or `IN_ACTOR`.
+pub(super) fn entry_depth(
+    b: &mut FunctionBuilder<'_>,
+    refs: &Imports<FuncRef>,
+    marker: i64,
+) -> Value {
+    let limit = call(b, refs.stack_limit, &[]);
+    let limit = b.ins().ishl_imm_s(limit, STACK_LIMIT_SHIFT);
+    b.ins().bor_imm_s(limit, marker)
+}
+
+/// The reserve under the stack limit holds a frame of this size and what the
+/// runtime needs. A function that may need more checks its own frame.
+const LARGE_FRAME: i64 = 16 * 1024;
+
+/// The check of a function's own frame. Its size is only known when the whole
+/// function has been built, so the check is completed or removed then.
+pub(super) struct FrameCheck {
+    room: Inst,
+    fits: Inst,
+}
+impl FrameCheck {
+    pub(super) fn complete(self, function: &mut cranelift_codegen::ir::Function) {
+        // At most one 8-byte spill slot for every value, and as much again for
+        // what the code generator adds.
+        let slots: i64 = function
+            .sized_stack_slots
+            .values()
+            .map(|slot| i64::from(slot.size))
+            .sum();
+        let room = function.dfg.num_values() as i64 * 16 + slots;
+        let (inst, value) = if room > LARGE_FRAME {
+            (self.room, room)
+        } else {
+            (self.fits, 1)
+        };
+        function.dfg.insts[inst] = InstructionData::UnaryImm {
+            opcode: Opcode::Iconst,
+            imm: value.into(),
+        };
+    }
+}
 
 /// Function statuses. The value slot carries the error of the last two.
 pub(super) const CALL_THROWN: i64 = 2;
@@ -210,12 +261,42 @@ impl<'b> Lower<'_, 'b> {
         let valid = self.builder.ins().icmp_imm_s(IntCC::Equal, invalid, 0);
         self.fault_unless(valid, fault);
     }
-    /// Checks the depth bound without the actor marker.
-    pub(super) fn bounded_depth(builder: &mut FunctionBuilder<'b>, depth: Value) -> Value {
-        let depth = builder.ins().band_imm_s(depth, DEPTH_MASK);
+    /// Checks the number of calls, and the stack if this function may need much.
+    pub(super) fn bounded_depth(
+        builder: &mut FunctionBuilder<'b>,
+        depth: Value,
+    ) -> (Value, FrameCheck) {
+        let calls = builder.ins().band_imm_s(depth, DEPTH_MASK);
+        let counted =
+            builder
+                .ins()
+                .icmp_imm_s(IntCC::UnsignedLessThanOrEqual, calls, MAX_NATIVE_CALL_DEPTH);
+        let room = constant(builder, 0);
+        let fits = Self::stack_fits(builder, depth, Some(room));
+        let inst = |value| builder.func.dfg.value_def(value).unwrap_inst();
+        let frame = FrameCheck {
+            room: inst(room),
+            fits: inst(fits),
+        };
+        (builder.ins().band(counted, fits), frame)
+    }
+    fn stack_fits(builder: &mut FunctionBuilder<'b>, depth: Value, room: Option<Value>) -> Value {
+        let mut stack = builder.ins().get_stack_pointer(I64);
+        if let Some(room) = room {
+            stack = builder.ins().isub(stack, room);
+        }
+        // The limit is above the other parts of the depth, which are less than
+        // one byte of stack here.
+        let stack = builder.ins().ishl_imm_s(stack, STACK_LIMIT_SHIFT);
         builder
             .ins()
-            .icmp_imm_s(IntCC::UnsignedLessThanOrEqual, depth, MAX_NATIVE_CALL_DEPTH)
+            .icmp(IntCC::UnsignedGreaterThanOrEqual, stack, depth)
+    }
+    /// Fails when too little stack is left for a call. The caller checks, so that
+    /// a function that calls nothing needs no frame for it.
+    pub(super) fn check_stack(&mut self) {
+        let fits = Self::stack_fits(self.builder, self.depth, None);
+        guard(self.builder, fits, self.fail);
     }
     pub(super) fn checked_call_status(&mut self, value: Value, status: Value) {
         let normal = self.builder.create_block();

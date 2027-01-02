@@ -56,15 +56,21 @@ build() { # build KIND NAME
 }
 
 run_pass() { # run_pass NAME
-    local name="$1" expected=42 status=0
+    local name="$1" expected=42 status=0 stack=""
     local flags=(--threads 8)
     case "$name" in
         join-int) expected=186 ;;
         limit | many) flags=(--threads 2) ;;
         workers-stay-free) flags=(--threads 1 --carriers 1) ;;
         cancelled-wait) flags=(--threads 32) ;;
+        deep-stack) stack=512 ;;
+        deep-main) stack=1024 expected=1 ;;
     esac
-    "$output/$name/native-cli" "${flags[@]}" > "$output/$name.log" 2>&1 &
+    # glibc takes the size of a carrier's stack from ulimit as well.
+    (
+        if [[ -n "$stack" ]]; then ulimit -S -s "$stack"; fi
+        exec "$output/$name/native-cli" "${flags[@]}"
+    ) > "$output/$name.log" 2>&1 &
     finish $! 120 || status=$?
     if ((status != expected)); then
         fail "$name" "exit $status, expected $expected" "$output/$name.log"

@@ -39,6 +39,8 @@ an invocation-lifetime arena without a tracing collector. Long-lived actor or
 server storage needs separate lifetime and ownership retirement lowering.
 Arity-distinct method overloads link independently. Ordinary function and method
 recursion has a checked native call-depth bound; routine recursion rejects.
+A call is also refused when too little of the thread's stack is left. See
+[the stack limit](https://github.com/atto-lang/atto-source.llvm/blob/main/docs/native-stack-limit-v1.md).
 Synchronous routine stdout writes use checked String region views and direct OS
 writes on the current thread. The String region has console capability disabled,
 and no secondary output worker is started.
