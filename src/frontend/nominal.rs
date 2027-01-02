@@ -9315,7 +9315,7 @@ impl<'d> Checker<'d> {
         if let Expr::Member(receiver, method) = callee
             && matches!(receiver.as_ref(), Expr::Name(alias) if alias == "self")
             && self.mail_actor().is_some()
-            && matches!(method.as_str(), "send_after" | "send_every" | "set_timer" | "cancel_timer" | "set_receive_timeout" | "end")
+            && matches!(method.as_str(), "send_after" | "send_every" | "set_timer" | "cancel_timer" | "set_receive_timeout" | "pipe_to_self" | "end")
         {
             return self.mail_timer(scope, method, args);
         }
