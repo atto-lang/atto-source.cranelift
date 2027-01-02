@@ -126,7 +126,7 @@ fn lex_at(source: &str) -> Result<(Vec<String>, Vec<usize>), String> {
 enum Gap {
     Attached,
     Space,
-    Line,
+    Line(usize),
     Comment,
 }
 
@@ -172,7 +172,8 @@ fn lex_spaced(source: &str, gaps: &mut Vec<Gap>) -> Result<(Vec<String>, Vec<usi
         } else if bytes[end..at].iter().all(|b| matches!(b, b' ' | b'\t')) {
             Gap::Space
         } else if (end..at).any(|i| line_break_width(bytes, i) != 0) {
-            Gap::Line
+            let indent = bytes[end..at].iter().rev().take_while(|b| matches!(b, b' ' | b'\t')).count();
+            Gap::Line(indent)
         } else {
             Gap::Comment
         });
@@ -264,7 +265,7 @@ fn lex_spaced(source: &str, gaps: &mut Vec<Gap>) -> Result<(Vec<String>, Vec<usi
         let word = canonical_after(tokens.last().map(String::as_str), word);
         tokens.push(word.to_owned());
     }
-    gaps.push(Gap::Line);
+    gaps.push(Gap::Line(0));
     tokens.push("<eof>".into());
     starts.push(source.len());
     Ok((tokens, starts))
@@ -1112,7 +1113,7 @@ impl Parser {
             self.has_puns = true;
             // Keep the colon until lexical Pair keys have been resolved.
             Expr::NamedArg(format!(":{name}"), Box::new(Expr::Name(name)))
-        } else if self
+        } else if crate::module_names::valid(self.peek()) && self
             .tokens
             .get(self.at + 1)
             .is_some_and(|t| t == ":" || t == "=")
@@ -1141,8 +1142,8 @@ impl Parser {
         Ok(((start, self.at), label))
     }
 
-    fn line_item(&self, i: usize) -> bool {
-        if self.gaps.get(i) != Some(&Gap::Space) {
+    fn line_item(&self, i: usize, gap: Gap) -> bool {
+        if self.gaps.get(i) != Some(&gap) {
             return false;
         }
         let word = |n| self.tokens.get(n).map_or("", String::as_str);
@@ -1156,7 +1157,25 @@ impl Parser {
 
     // Only statement roots and explicit grouping own a whitespace-separated list.
     fn root_expr(&mut self, depth: usize, grouped: bool) -> Result<Expr, String> {
-        if !self.line_item(self.at + 1)
+        let root = self.at;
+        let dotted = self.tokens.get(root+1).is_some_and(|t|t==".")
+            && self.tokens.get(root+2).is_some_and(|t|crate::module_names::valid(t));
+        let first = root + if dotted {3} else {1};
+        let gap = match self.gaps.get(first) {
+            Some(Gap::Line(indent)) if *indent > 0 => {
+                let base = self.gaps[..=root].iter().rev().find_map(|g| match g {
+                    Gap::Line(n) => Some(*n), _ => None,
+                }).unwrap_or(0);
+                if *indent <= base {return self.expr(0,depth);}
+                Gap::Line(*indent)
+            }
+            _ => Gap::Space,
+        };
+        let positional = gap == Gap::Space && self.gaps.get(first)==Some(&Gap::Space)
+            && self.tokens.get(first).is_some_and(|s| matches!(s.as_str(),"true"|"false") ||
+                s.starts_with(['"', '\'']) || s.as_bytes().first().is_some_and(u8::is_ascii_digit))
+            && self.line_item(first+1, gap);
+        if !(positional || self.line_item(first,gap))
             || !crate::module_names::valid(self.peek())
             || matches!(
                 self.peek(),
@@ -1168,30 +1187,37 @@ impl Parser {
         if depth > MAX_DEPTH {
             return Err(error("expression nesting limit"));
         }
-        let root = self.at;
-        let name = self.name()?;
+        let owner = self.name()?;
+        let (callee,name) = if dotted {
+            self.need(".")?;
+            let member = self.name()?;
+            (Expr::Member(Box::new(Expr::Name(owner)),member.clone()),member)
+        } else {(Expr::Name(owner.clone()),owner)};
         let mut args = Vec::new();
         let mut places = Vec::new();
-        while self.line_item(self.at) {
+        while (args.is_empty() && positional) || self.line_item(self.at,gap) {
+            let start=self.at;
             places.push(self.push_argument(&mut args, depth)?);
-        }
-        if self.gaps[root + 1..self.at].contains(&Gap::Line) {
-            return Err(error("named call must stay on one line"));
+            if self.gaps[start+1..self.at].iter().any(|g|matches!(g,Gap::Line(_))) {
+                return Err(error("named argument must stay on one line"));
+            }
         }
         if grouped {
             if self.peek() != ")" {
                 return Err(error("expected ')' after grouped named call"));
             }
         } else if self.peek() != ";" {
-            if self.gaps.get(self.at) != Some(&Gap::Line) {
+            if !matches!(self.gaps.get(self.at),Some(Gap::Line(_))) {
                 return Err(error("expected named argument or end of line"));
             }
             self.named_line_end = Some(self.at);
         }
         self.root = root;
         self.cover_arguments(places);
-        self.cover_call(root, root, format!("{name}/{}", args.len()), args.len());
-        Ok(Expr::Call(Box::new(Expr::Name(name)), args))
+        let token = if dotted {root+1} else {root};
+        if dotted {self.names_called(token);}
+        self.cover_call(root, token, format!("{name}/{}", args.len()), args.len());
+        Ok(Expr::Call(Box::new(callee), args))
     }
 
     fn finish_root(&mut self) -> Result<(), String> {
