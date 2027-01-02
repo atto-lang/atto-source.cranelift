@@ -16,6 +16,7 @@ pub(super) struct GenericActorImports<T> {
     stop: T,
     test_step: T,
     test_advance: T,
+    test_terminated: T,
     pub(super) await_done: T,
     pub(super) done_result: T,
 }
@@ -32,6 +33,7 @@ impl GenericActorImports<FuncId> {
             stop: import("ores_source_cli_actor_stop", 1)?,
             test_step: import("atto_test_step", 2)?,
             test_advance: import("atto_test_advance", 1)?,
+            test_terminated: import("atto_test_terminated", 3)?,
             await_done: import("ores_source_cli_actor_await_done", 2)?,
             done_result: import("ores_source_cli_actor_done_result", 0)?,
         })
@@ -52,6 +54,7 @@ impl GenericActorImports<FuncId> {
             stop: r(self.stop),
             test_step: r(self.test_step),
             test_advance: r(self.test_advance),
+            test_terminated: r(self.test_terminated),
             await_done: r(self.await_done),
             done_result: r(self.done_result),
         }
@@ -88,6 +91,10 @@ impl Lower<'_, '_> {
             CliOp::TestStep { drain } => {
                 let mode = constant(self.builder, i64::from(drain));
                 Ok(self.http_out(runtime.test_step, vec![mode]))
+            }
+            CliOp::TestTerminated { required } => {
+                let mode = constant(self.builder, i64::from(required));
+                Ok(self.http_out(runtime.test_terminated, vec![args[0], mode]))
             }
             CliOp::TestAdvance => {
                 let status = call(self.builder, runtime.test_advance, &args[1..]);

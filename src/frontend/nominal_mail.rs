@@ -1481,7 +1481,17 @@ impl Checker<'_> {
             ));
         }
         match (name, args) {
-            ("stop", []) if self.declarations.units[self.signature.unit].named_test => {
+            ("is_terminated" | "expect_terminated", [])
+                if self.declarations.units[self.signature.unit].named_test =>
+            {
+                let required = name == "expect_terminated";
+                Ok(self.cli_value(
+                    if required { Ty::Void } else { Ty::Bool },
+                    CliOp::TestTerminated { required },
+                    vec![receiver],
+                ))
+            }
+            ("stop" | "graceful_stop", []) if self.declarations.units[self.signature.unit].named_test => {
                 if self.in_init {
                     return Err(error("E_STATE: init cannot stop"));
                 }

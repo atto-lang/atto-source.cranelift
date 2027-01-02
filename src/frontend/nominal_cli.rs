@@ -71,6 +71,7 @@ pub(crate) enum CliOp {
     ActorStop,
     TestStep { drain: bool },
     TestAdvance,
+    TestTerminated { required: bool },
     ActorAwaitDone,
     TaskAwait,
     TaskCancel,
