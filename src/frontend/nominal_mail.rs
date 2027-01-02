@@ -1914,17 +1914,21 @@ impl Parser {
         self.need("as")?;
         self.need("policy")?;
         if !self.eat("{") { return Err(error("E_SUPERVISOR: expected policy braces")); }
-        let mut strategy = false;
+        let mut strategy = None;
         let mut limit = None;
         let mut window = None;
         while !self.eat("}") {
             let key = self.name()?;
             self.need(":")?;
             match key.as_str() {
-                "strategy" if !strategy => {
+                "strategy" if strategy.is_none() => {
                     self.need("#")?;
-                    self.need("one_for_one")?;
-                    strategy = true;
+                    strategy = Some(match self.name()?.as_str() {
+                        "one_for_one" => 0,
+                        "one_for_all" => 1,
+                        "rest_for_one" => 2,
+                        _ => return Err(error("E_SUPERVISOR: unknown strategy")),
+                    });
                 }
                 "max_restarts" if limit.is_none() => limit = Some(self.policy_number(0, 4096)?),
                 "within_ms" if window.is_none() => window = Some(self.policy_number(1, 9_223_372_036_854)?),
@@ -1932,7 +1936,7 @@ impl Parser {
             }
             if !self.eat(",") { self.need("}")?; break; }
         }
-        let (true, Some(limit), Some(window)) = (strategy, limit, window) else {
+        let (Some(strategy), Some(limit), Some(window)) = (strategy, limit, window) else {
             return Err(error("E_SUPERVISOR: incomplete policy"));
         };
         for token in ["async", "on_start", "(", ")"] { self.need(token)?; }
@@ -1968,7 +1972,7 @@ impl Parser {
             let slot = format!("$ready${root}${}", start.len());
             start.push(Stmt::Let(slot.clone(), None, ready, BindingFlavor::Read));
             let bound = Expr::Call(Box::new(Expr::Name("$supervise".into())),
-                vec![Expr::Name(slot), Expr::Int(allowed), Expr::Int(window)]);
+                vec![Expr::Name(slot), Expr::Int(allowed), Expr::Int(window), Expr::Int(strategy)]);
             start.push(Stmt::Let(name, None, bound, BindingFlavor::Read));
         }
         self.need("end")?;
