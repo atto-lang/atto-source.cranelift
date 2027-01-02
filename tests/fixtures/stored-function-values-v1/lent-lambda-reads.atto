@@ -1,0 +1,13 @@
+// A lambda that is only lent may read what this function was lent.
+define pub class Item as
+    pub let int n;
+    pub constructor(int n) { self.n = n; }
+end
+fnc once((fnc(int) => int) f, int n): int { return f(n); }
+fnc with_function((fnc(int) => int) f, int n): int { return once(|int m| -> f(m) + 1, n); }
+fnc with_object(Item i): int { return once(|int m| -> i.n + m, 1); }
+pub fnc main(): int {
+    if with_function(|int n| -> n + 2, 1) != 4 do return 1; fi
+    val Item i = new Item(41);
+    return with_object(i);
+}

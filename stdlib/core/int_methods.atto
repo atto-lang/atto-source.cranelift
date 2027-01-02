@@ -1,0 +1,30 @@
+// Extension methods on int (core layer): number.is_even(), number.clamped(0, 9).
+// Import the ones you use: import extension is_even from "./int_methods.atto".
+// Nothing here traps or overflows.
+
+pub extension mtd (int self) is_even(): bool {
+  return (self & 1) == 0;
+}
+
+pub extension mtd (int self) is_odd(): bool {
+  return (self & 1) == 1;
+}
+
+// -1, 0 or 1.
+pub extension mtd (int self) sign(): int {
+  if self < 0 do return -1; fi
+  if self > 0 do return 1; fi
+  return 0;
+}
+
+// Both limits are included. Always false when low > high.
+pub extension mtd (int self) is_between(int low, int high): bool {
+  return low <= self && self <= high;
+}
+
+// The nearest value in low .. high, or low when low > high.
+pub extension mtd (int self) clamped(int low, int high): int {
+  if self < low || low > high do return low; fi
+  if self > high do return high; fi
+  return self;
+}

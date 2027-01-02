@@ -112,8 +112,11 @@ fn what_an_import_cannot_bind() {
         ("fnc near", "private fnc near"),
         ("fnc hidden", "private fnc hidden"),
         ("class Near", "private class Near"),
-        ("class missing", "declares no class missing"),
-        ("fnc Square", "declares no fnc Square"),
+        (
+            "class missing",
+            "E_UNBOUND: the file declares no class missing",
+        ),
+        ("fnc Square", "E_IMPORT_KIND: Square is not a fnc"),
         ("class Point", "E_IMPORT_KIND: Point is not a class"),
         ("struct Square", "E_IMPORT_KIND: Square is not a struct"),
         ("interface Color", "E_IMPORT_KIND"),

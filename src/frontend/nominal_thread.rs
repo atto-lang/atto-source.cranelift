@@ -72,6 +72,9 @@ impl Declarations {
             Ty::ThreadHandle(_) => Some("E_THREAD: a thread handle must be joined"),
             Ty::Option(id) => self.must_use(self.option_types.borrow()[id]),
             Ty::Result(id) => self.must_use(self.result_types.borrow()[id].0),
+            // A kept protocol step holds the handle until it is awaited.
+            Ty::Future(id) | Ty::CallFuture(id) => self.must_use(self.future_types.borrow()[id]),
+            Ty::Class(_) => self.unfinished(ty),
             _ => None,
         }
     }

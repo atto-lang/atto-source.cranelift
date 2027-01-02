@@ -1,12 +1,15 @@
-//! Function values: `fnc(int) => int` as the type of a local, a parameter or a
-//! result (atto-spec callable-owned-closure-abi-v1 and the decision on function
-//! type spellings).
+//! Function values: `fnc(int) => int` as the type of any value (atto-spec
+//! callable-owned-closure-abi-v1 and the decisions on function type spellings,
+//! on objects in lambdas and on where a function value may be kept).
 //!
 //! A function value is an immutable record with the captured values. Its record
 //! schema names the code, so a call finds its target the way an interface call
 //! does, and no address or index that a program could forge exists at run time.
-//! The value owns its captures, which are copied when the value is made. Only
-//! `int` and `bool` bindings that never change can be captured.
+//!
+//! A function value has one owner, like an object. A lambda that is only lent to
+//! a call borrows the objects it uses. Every other lambda owns them: they move in
+//! where the lambda is written. Copyable values are copied then. The body sees an
+//! object as a read-only loan, so it can neither change it nor give it away.
 use super::*;
 
 /// Record schemas of function values lie between the classes and the sums.
@@ -38,6 +41,12 @@ impl Targets {
     pub(crate) fn list(&self) -> Vec<(usize, usize)> {
         self.0.borrow().clone()
     }
+}
+/// An outer binding that a lambda uses, and its value where the lambda is made.
+struct Capture {
+    name: String,
+    ty: Ty,
+    value: Value,
 }
 /// The compiled body of one function value. Its first parameter is the record.
 pub(super) struct Lambda {
@@ -276,12 +285,12 @@ fn short_lambda(name: &str, body: &Expr) -> LambdaSyntax {
 }
 const SUSPENDING: &str = "E_FUNCTION_TYPE: a function value cannot suspend yet";
 
-pub(super) const ONLY_ALONE: &str = "E_FUNCTION_TYPE: a function value can be a local, a parameter or a result, not yet part of another value";
+const STAYS_HERE: &str = "E_FUNCTION_TYPE: a function value cannot be a member of a union, actor state, or something that a message, channel, task or Future carries";
 
-/// A value whose type was inferred and that another value is about to hold.
-pub(super) fn not_inside(ty: Ty) -> Result<(), String> {
+/// Refuses a function where a value leaves its actor or waits for another task.
+pub(super) fn stays_here(ty: Ty) -> Result<(), String> {
     match ty {
-        Ty::Function(_) => Err(error(ONLY_ALONE)),
+        Ty::Function(_) => Err(error(STAYS_HERE)),
         _ => Ok(()),
     }
 }
@@ -299,11 +308,26 @@ fn function_syntax(result: TypeSyntax, params: Vec<TypeSyntax>) -> TypeSyntax {
 }
 
 impl Declarations {
-    /// The type of a field or an element, which cannot be a function yet.
-    pub(super) fn resolve_member(&self, unit: usize, ty: &TypeSyntax) -> Result<Ty, String> {
+    /// The type of something that `stays_here` applies to. A function deeper in
+    /// it is found when the layout of the message or the state is made.
+    pub(super) fn resolve_sent(&self, unit: usize, ty: &TypeSyntax) -> Result<Ty, String> {
         let ty = self.resolve_type(unit, ty)?;
-        not_inside(ty)?;
+        stays_here(ty)?;
         Ok(ty)
+    }
+    /// `self.f(x)` has one meaning: the method f, or the function in the field f.
+    pub(super) fn check_function_fields(&self, class: &RawClass, id: usize) -> Result<(), String> {
+        for field in &self.classes[id].fields {
+            if matches!(field.ty, Ty::Function(_))
+                && class.methods.iter().any(|method| method.name == field.name)
+            {
+                return Err(error(format!(
+                    "E_FUNCTION_TYPE: {} has both a method and a function field named {}",
+                    class.name, field.name
+                )));
+            }
+        }
+        Ok(())
     }
     pub(super) fn resolve_function(&self, unit: usize, ty: &TypeSyntax) -> Result<Ty, String> {
         let mut types = ty
@@ -316,6 +340,40 @@ impl Declarations {
             return Err(error("E_FUNCTION_TYPE: a parameter cannot be void"));
         }
         Ok(self.function_type(types, result))
+    }
+    /// Whether a lambda can keep a value of this type. Handles with an end of
+    /// their own, such as sockets, threads, futures and protocol handles, stay
+    /// outside.
+    fn captured(&self, ty: Ty) -> bool {
+        let part = |ty: Ty| ty == Ty::Void || self.captured(ty);
+        if self.must_use(ty).is_some() {
+            return false;
+        }
+        match ty {
+            Ty::Int
+            | Ty::Double
+            | Ty::Bool
+            | Ty::Text
+            | Ty::Enum(_)
+            | Ty::Data(_)
+            | Ty::Owning(_)
+            | Ty::Class(_)
+            | Ty::Shared(_)
+            | Ty::Interface(_)
+            | Ty::Product(_)
+            | Ty::ActorRef(_)
+            | Ty::Channel(_)
+            | Ty::Error
+            | Ty::ErrorClass(_)
+            | Ty::Function(_) => true,
+            Ty::Array(id) => part(self.array_element(id)),
+            Ty::Option(id) => part(self.option_types.borrow()[id]),
+            Ty::Result(id) => {
+                let (ok, err) = self.result_types.borrow()[id];
+                part(ok) && part(err)
+            }
+            _ => false,
+        }
     }
     /// The result and then the parameters, in the order of `function_syntax`.
     pub(super) fn function_parts(&self, ty: usize) -> Vec<Ty> {
@@ -467,8 +525,12 @@ impl Checker<'_> {
                 }));
             }
         };
-        self.lambda_of(scope, &syntax, params, result)
-            .map(|value| Some(value.ty))
+        // Only the type is wanted, so nothing may move yet.
+        let loans = self.temporary_loans.clone();
+        self.lends_lambda = true;
+        let value = self.lambda_of(scope, &syntax, params, result);
+        self.temporary_loans = loans;
+        value.map(|value| Some(value.ty))
     }
     /// `add_one` is `|x| -> add_one(x)`.
     fn named_function(
@@ -555,6 +617,7 @@ impl Checker<'_> {
         known: Option<Vec<Ty>>,
         mut result: Option<Ty>,
     ) -> Result<TypedValue, String> {
+        let lent = std::mem::take(&mut self.lends_lambda);
         let unit = self.signature.unit;
         if let Some(known) = &known
             && known.len() != syntax.params.len()
@@ -599,7 +662,7 @@ impl Checker<'_> {
             }
             result = Some(written);
         }
-        let captures = self.captures(scope, syntax)?;
+        let captures = self.captures(scope, syntax, lent)?;
 
         let signature = Signature {
             checked_on_call: false,
@@ -641,8 +704,14 @@ impl Checker<'_> {
         }
         let environment = ENVIRONMENT + inner.lambda_base;
         let mut locals = Vec::new();
-        for (name, ty, _) in &captures {
-            locals.push(inner.bind(&mut inside, name.clone(), *ty, Access::Copy, read, None)?);
+        for Capture { name, ty, .. } in &captures {
+            let access = if ty.owner() {
+                Access::Read
+            } else {
+                Access::Copy
+            };
+            let local = inner.bind(&mut inside, name.clone(), *ty, access, read, None)?;
+            locals.push((local, *ty));
         }
         let (code, result) = inner.lambda_body(&mut inside, syntax, result)?;
         if inner.uses_http || !inner.serve_callbacks.is_empty() || !inner.tasks.is_empty() {
@@ -655,9 +724,13 @@ impl Checker<'_> {
         let mut body: Vec<_> = locals
             .into_iter()
             .enumerate()
-            .map(|(field, local)| {
+            .map(|(field, (local, ty))| {
                 let record = Box::new(Value::Local(RECEIVER));
-                Instruction::Let(local, Value::Field(environment, field, record))
+                let value = match ty {
+                    Ty::Text => Value::TextField(environment, field, record),
+                    _ => Value::Field(environment, field, record),
+                };
+                Instruction::Let(local, value)
             })
             .collect();
         body.extend(code);
@@ -685,7 +758,7 @@ impl Checker<'_> {
         if let Some(audit) = &mut self.audit {
             audit.unsupported("function value outside bounded ownership observation");
         }
-        let values = captures.into_iter().map(|(_, _, value)| value).collect();
+        let values = captures.into_iter().map(|capture| capture.value).collect();
         Ok(TypedValue::owned(
             Ty::Function(ty),
             Value::New(environment, 0, values),
@@ -723,38 +796,61 @@ impl Checker<'_> {
         }
         Ok((code, result))
     }
-    /// The outer bindings that the body names, read where the value is made.
+    /// The outer bindings that the body uses, read where the value is made. A
+    /// `lent` lambda ends with the call that it is an argument of, so it borrows.
     fn captures(
         &mut self,
         scope: &mut Scope,
         syntax: &LambdaSyntax,
-    ) -> Result<Vec<(String, Ty, Value)>, String> {
+        lent: bool,
+    ) -> Result<Vec<Capture>, String> {
+        let params = syntax.params.iter().map(|(_, name)| Some(name.clone()));
         let mut names = BTreeSet::new();
+        // The names that are bound now. `None` starts a block.
+        let mut bound: Vec<Option<String>> = params.collect();
         let mut body = syntax.body.clone();
         generics::walk_body(&mut body, &mut |node| {
-            if let generics::Node::Expr(Expr::Name(name)) = node {
-                names.insert(name.clone());
+            let outer = |name: &String| !bound.iter().flatten().any(|inner| inner == name);
+            match node {
+                generics::Node::Open => bound.push(None),
+                generics::Node::Bind(name) => bound.push(Some(name.to_owned())),
+                generics::Node::Close => while let Some(Some(_)) = bound.pop() {},
+                generics::Node::Place(Expr::Name(name))
+                    if outer(name) && scope.contains_key(name.as_str()) =>
+                {
+                    return Err(error(format!(
+                        "E_CAPTURE: a function value cannot set {name}, which is declared outside it"
+                    )));
+                }
+                generics::Node::Expr(Expr::Name(name)) if outer(name) => {
+                    names.insert(name.clone());
+                }
+                _ => {}
             }
             Ok(())
         })?;
         let mut captures = Vec::new();
         for name in names {
-            if syntax.params.iter().any(|(_, param)| *param == name) {
-                continue;
-            }
             let Some(binding) = scope.get(&name) else {
                 continue;
             };
-            if !matches!(binding.ty, Ty::Int | Ty::Double | Ty::Bool) || binding.flavor.rebinds() {
+            let ty = binding.ty;
+            if !self.declarations.captured(ty) {
                 return Err(error(format!(
-                    "E_CAPTURE: a function value can keep only int, double and bool values that never change, and {name} is not one; for a let binding, copy it to a val first"
+                    "E_CAPTURE: a function value cannot keep {name}, because of its type"
                 )));
             }
-            let ty = binding.ty;
-            let value = self
-                .expression(scope, &Expr::Name(name.clone()))?
-                .expect(ty, false)?;
-            captures.push((name, ty, value));
+            let value = if !ty.owner() || lent {
+                self.expression(scope, &Expr::Name(name.clone()))?
+                    .expect(ty, false)?
+            } else if binding.access == Access::Own {
+                self.consume(scope, &name)?.expect(ty, true)?
+            } else {
+                return Err(error(format!(
+                    "E_CAPTURE: {name} is only lent here, so a function value that is kept cannot own it; take it as a rebind parameter"
+                )));
+            };
+            captures.push(Capture { name, ty, value });
         }
         if captures.len() > MAX_CAPTURES {
             return Err(error("E_CAPTURE: a function value can keep 16 values"));
@@ -795,6 +891,7 @@ impl Checker<'_> {
         self.uses_channel_probe |= inner.uses_channel_probe;
         self.uses_cleanup |= inner.uses_cleanup;
         self.uses_nio |= inner.uses_nio;
+        self.uses_files |= inner.uses_files;
         self.uses_stdout |= inner.uses_stdout;
         self.uses_process |= inner.uses_process;
         self.uses_cli |= inner.uses_cli;

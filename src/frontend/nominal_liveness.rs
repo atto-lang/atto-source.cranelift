@@ -437,6 +437,10 @@ fn stored_for_next_round<'s>(body: &'s [Stmt], step: &'s [Stmt], name: &str) -> 
     stores.block(step, end).0.into_iter().flatten().collect()
 }
 
+/// Whether the value is an `if` or `match`, of which one arm runs.
+fn chooses(value: &Expr) -> bool {
+    matches!(value, Expr::Choose(..) | Expr::Match(..))
+}
 impl Binding {
     fn open_loan(&self) -> bool {
         self.named_loan && self.lends()
@@ -485,8 +489,46 @@ impl Checker<'_> {
         let (statement, rest) = from.split_first().expect("a statement");
         let (arms, nested) = self.needs_inside(scope, statement, rest);
         self.handler_needs = self.needs_of_handler(scope, statement, rest);
+        self.value_needs = match statement {
+            Stmt::Let(_, _, value, _)
+            | Stmt::Set(Expr::Name(_), value)
+            | Stmt::Eval(value)
+            | Stmt::Return(Some(value))
+                if chooses(value) =>
+            {
+                let needed = Self::may_lend(scope, statement).filter(|name| {
+                    let outer = self.needs.of(name);
+                    outer.any() || needed(rest, name, outer)
+                });
+                Some(needed.cloned().collect())
+            }
+            _ => None,
+        };
         self.arm_needs = arms;
         self.needs = nested;
+    }
+    /// Check an arm of an `if` or `match` that gives a value. If that value is
+    /// all that the statement has left to do, `after` is what the code after it
+    /// needs, and a loan ends here unless this arm uses it.
+    pub(super) fn value_arm(
+        &mut self,
+        scope: &mut Scope,
+        arm: &Expr,
+        expected: Option<Ty>,
+        after: &Option<BTreeSet<String>>,
+    ) -> Result<TypedValue, String> {
+        if let Some(after) = after {
+            Self::end_loans_unless(scope, |name, _| after.contains(name) || names(arm, name));
+        }
+        self.value_needs = after.clone().filter(|_| chooses(arm));
+        let value = self.expression_expected(scope, arm, expected);
+        if value.is_err()
+            && let Some(audit) = &mut self.audit
+        {
+            // Other loans are open here than around the statement.
+            audit.stopped(scope);
+        }
+        value
     }
     /// The names that hold a loan, or that a block of `statement` may set to one.
     fn may_lend<'s>(scope: &'s Scope, statement: &'s Stmt) -> impl Iterator<Item = &'s String> {

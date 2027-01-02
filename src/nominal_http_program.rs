@@ -121,6 +121,17 @@ impl RootLayout {
                     .map(|(i, _)| i),
             );
         }
+        // Only what this frame can call needs room in it. Otherwise every actor
+        // would hold slots for main, and a change there would change them all.
+        let mut called = Vec::new();
+        collect_code(&function.body, &mut BTreeMap::new(), &mut called);
+        let mut reached = BTreeSet::new();
+        while let Some(index) = called.pop() {
+            if reached.insert(index) {
+                called.extend(&graph.edges[index]);
+            }
+        }
+        inline.retain(|index| reached.contains(index));
         // A round may end after a suspension, so its marks are in the frame. Those
         // of a function that calls itself are saved with its other slots.
         let mut rounds = RoundSlots::new();
@@ -1470,6 +1481,14 @@ impl RootLower<'_, '_, '_> {
             NioOp::Close => (imports.close, imports.close_result, false),
             NioOp::Sleep => (imports.sleep, imports.sleep_result, false),
             NioOp::ThreadJoin(_) => (imports.thread_join, imports.thread_join_result, true),
+            NioOp::ReadText | NioOp::WriteText => {
+                let files = self.lower.imports.files.as_ref().ok_or("E_FILE_RUNTIME")?;
+                if op == NioOp::ReadText {
+                    (files.read_text, files.read_text_result, true)
+                } else {
+                    (files.write_text, files.write_text_result, false)
+                }
+            }
             NioOp::Split => return Err("E_NIO_SPLIT_IS_SYNCHRONOUS".into()),
         };
         let status = call(self.lower.builder, begin, &values);

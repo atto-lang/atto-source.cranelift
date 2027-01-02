@@ -1,5 +1,6 @@
 //! General actor calls and the exported descriptor table read by the runtime
 //! (NativeSourceMailActorsV1.h).
+use super::actor_code::ActorCode;
 use super::actor_v2::{LayoutData, data, fill_layout, put32, put64, reloc_layout};
 use super::*;
 use crate::nominal_frontend::{CliOp, MailActorProgram, SEND_ERROR_SCHEMA, SupervisorSelection};
@@ -26,6 +27,8 @@ pub(super) struct MailImports<T> {
     report: T,
     state_get: T,
     state_set: T,
+    /// Only in a program with `self.send`.
+    output: Option<T>,
     /// Only in a program that keeps arrays in actor state, so that every
     /// other program links with a runtime that has none.
     arrays: Option<StateArrayImports<T>>,
@@ -54,6 +57,12 @@ impl MailImports<FuncId> {
             fault: None,
             state_get: import("ores_source_mail_state_get", 2)?,
             state_set: import("ores_source_mail_state_set", 2)?,
+            output: program
+                .mail_actors
+                .iter()
+                .any(|actor| actor.outputs)
+                .then(|| import("atto_source_mail_output_v1", 2))
+                .transpose()?,
             arrays: program
                 .mail_actors
                 .iter()
@@ -96,6 +105,7 @@ impl MailImports<FuncId> {
             fault: self.fault.map(&mut r),
             state_get: r(self.state_get),
             state_set: r(self.state_set),
+            output: self.output.map(&mut r),
             arrays: self.arrays.map(|arrays| StateArrayImports {
                 attach: r(arrays.attach),
                 touch: r(arrays.touch),
@@ -276,6 +286,16 @@ impl Lower<'_, '_> {
                 self.cli_success(status);
                 Ok(constant(self.builder, 0))
             }
+            CliOp::MailOutput(kind) => {
+                let output = runtime.output.ok_or("E_MAIL_OUTPUT")?;
+                let [value] = args.as_slice() else {
+                    return Err("E_MAIL_OUTPUT_ARITY".into());
+                };
+                let kind = constant(self.builder, kind);
+                let status = call(self.builder, output, &[kind, *value]);
+                self.cli_success(status);
+                Ok(constant(self.builder, 0))
+            }
             CliOp::MailStateArray(index, touch) => {
                 let arrays = runtime.arrays.ok_or("E_MAIL_STATE_ARRAYS")?;
                 if touch != 0 {
@@ -336,6 +356,23 @@ pub(super) fn export(
         .declare_data(name, Linkage::Export, false, false)
         .map_err(|e| e.to_string())?;
     module.define_data(id, desc).map_err(|e| e.to_string())
+}
+
+/// AttoSourceMailCodeV1: what the code of each actor type is. Written last,
+/// because it covers everything else.
+pub(super) fn emit_code(module: &mut ObjectModule, program: &Program) -> Result<ActorCode, String> {
+    let actors = program.mail_actors.iter();
+    let names: Vec<_> = actors.map(|actor| actor.name.clone()).collect();
+    let code = module.recorded().finish(module.declarations(), &names)?;
+    let mut bytes = vec![0; 8];
+    put32(&mut bytes, 0, 1);
+    put32(&mut bytes, 4, names.len() as u32);
+    bytes.extend(code.main);
+    bytes.extend(code.actors.iter().flat_map(|(_, digest)| digest));
+    let mut table = DataDescription::new();
+    table.define(bytes.into_boxed_slice());
+    export(module, "atto_source_mail_code_v1", &mut table)?;
+    Ok(code)
 }
 
 /// AttoSourceMailArgumentsV1: one text.
@@ -416,11 +453,12 @@ pub(super) fn emit_descriptors(
         put64(&mut bytes, base + 32, actor.messages.len() as u64);
         put64(&mut bytes, base + 48, actor.init.len() as u64);
         put64(&mut bytes, base + 64, actor.state_kinds.len() as u64);
-        // How it takes its turns: 1 one message at a time, 2 on a carrier of its own.
+        // How it takes its turns: 1 one message at a time, 2 on a carrier of its own,
+        // 4 only when a host starts it.
         put64(
             &mut bytes,
             base + 72,
-            u64::from(actor.serial) | u64::from(actor.isolated) << 1,
+            u64::from(actor.serial) | u64::from(actor.isolated) << 1 | u64::from(actor.hosted) << 2,
         );
         let name = data(
             module,

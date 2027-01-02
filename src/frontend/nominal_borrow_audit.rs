@@ -278,6 +278,12 @@ impl Audit {
         self.push(Op::Move(owner, into));
         self.pending_moves.push((binding.index, into));
     }
+    /// Move the value that is in `local` to what the statement does with it.
+    pub(super) fn hand_over(&mut self, local: usize) {
+        let into = self.fresh_owner();
+        self.push(Op::Move(Self::owner(local), into));
+        self.pending_moves.push((local, into));
+    }
     /// A receive owns its message of type `ty`, which is in `local`.
     pub(super) fn message(&mut self, local: usize, ty: Ty) {
         if ty.owner() {
@@ -292,9 +298,7 @@ impl Audit {
     }
     pub(super) fn take_message(&mut self) {
         if let Some(local) = self.message {
-            let into = self.fresh_owner();
-            self.push(Op::Move(Self::owner(local), into));
-            self.pending_moves.push((local, into));
+            self.hand_over(local);
         }
     }
     pub(super) fn take_task_result(&mut self, binding: &Binding) {
@@ -478,6 +482,26 @@ impl Audit {
         }
         self.current.take()
     }
+    /// The locals of `scope` that `retained` does not have end here.
+    pub(super) fn leave_scope(&mut self, scope: &Scope, retained: &Scope) {
+        self.cleanup(scope, retained, true);
+    }
+    /// How many moves the statement still has to put somewhere.
+    pub(super) fn pending(&self) -> usize {
+        self.pending_moves.len()
+    }
+    /// End a path that gives a value. An owner that it moved, after the first
+    /// `moves` ones of the statement, becomes the value. What follows sees one
+    /// new owner, whichever path ran.
+    pub(super) fn leave_value(&mut self, moves: usize) -> Option<usize> {
+        for (_, owner) in self
+            .pending_moves
+            .split_off(moves.min(self.pending_moves.len()))
+        {
+            self.push(Op::Drop(owner));
+        }
+        self.current.take()
+    }
     pub(super) fn join(&mut self, left: Option<usize>, right: Option<usize>) {
         self.join_all(&[left, right]);
     }
@@ -529,12 +553,17 @@ impl Audit {
             self.current = None;
         }
     }
+    /// The checker assumes that any statement in a `try` can throw. So the
+    /// handler can start with what was there before the body, and with what is
+    /// there after it; `catch_enter` adds the second edge.
     pub(super) fn try_enter(&mut self, scope: &Scope) {
+        self.statement_end();
         let block = self.block();
         self.handlers.push(Handler {
             block,
             entry: scope.clone(),
         });
+        self.may_throw(scope);
     }
     /// Record that the operation just observed may throw. A checked call or
     /// await inside `try` can enter the handler without an explicit `throw!`,
@@ -575,6 +604,8 @@ impl Audit {
         }
     }
     pub(super) fn catch_enter(&mut self, scope: &Scope) -> Option<usize> {
+        self.statement_end();
+        self.may_throw(scope);
         let handler = self.handlers.pop().expect("audited try");
         let normal = self.leave_branch(scope, &handler.entry);
         if !self
@@ -585,6 +616,8 @@ impl Audit {
             self.unsupported("handler has no observed exceptional edge");
         }
         self.enter(handler.block);
+        // A statement of the handler can throw to an outer one.
+        self.may_throw(&handler.entry);
         normal
     }
     /// The named loans that are needed at the start of `nodes`, given those
@@ -779,8 +812,12 @@ impl Audit {
             quoted(name),
             local
         );
+        // Refused for the kind of access that a value has or a parameter takes,
+        // before the operation could have an effect on an owner.
+        let kind_of_access = message.contains("result requires an owned value")
+            || message.contains("take! requires a consuming formal");
         if let Some(reason) = self.unavailable.as_deref().or_else(|| {
-            (result.is_err() && matches!(code, "E_SYNTAX" | "E_LIFETIME"))
+            (kind_of_access || matches!(code, "E_SYNTAX" | "E_LIFETIME") && result.is_err())
                 .then_some("local admission stopped outside ownership graph profile")
         }) {
             write!(output, ",\"mirUnavailable\":{}}}", quoted(reason)).unwrap();

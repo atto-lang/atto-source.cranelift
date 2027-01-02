@@ -1,0 +1,5 @@
+// exit: 42
+// The loan ends at its last use, so the owner can move out afterwards.
+define class P as pub val int v; end
+fnc f(): Option<P> { val p = new P(42); val b = borrow! p; val r = b.v; return Some(p); }
+pub susp fnc main(): int { do match f() over on Some(q) -> { return q.v; } on None -> { return 1; } end }

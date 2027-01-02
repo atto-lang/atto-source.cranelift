@@ -51,6 +51,8 @@ pub(crate) use function::Targets;
 pub(crate) use interface::{ActorInterface, ActorKind, ActorType};
 #[path = "nominal_export.rs"]
 mod export;
+#[path = "nominal_extension.rs"]
+mod extension;
 #[path = "nominal_actor.rs"]
 mod generic_actor;
 #[path = "nominal_generics.rs"]
@@ -68,6 +70,8 @@ mod inverted;
 mod liveness;
 #[path = "nominal_mail.rs"]
 mod mail;
+#[path = "nominal_messages.rs"]
+mod messages;
 #[path = "nominal_migration.rs"]
 mod migration;
 #[path = "nominal_namespace.rs"]
@@ -75,6 +79,8 @@ mod namespace;
 pub(crate) use namespace::{published_names, shared_names};
 #[path = "nominal_pair.rs"]
 mod pair;
+#[path = "nominal_protocol.rs"]
+mod protocol;
 #[path = "nominal_stream.rs"]
 mod stream;
 #[path = "nominal_targets.rs"]
@@ -84,7 +90,9 @@ pub(crate) use generic_actor::{
     ActorProtocol, ActorValueLayout, ActorValueShape, GenericActorSignature, MAIL_SCHEMA,
     PIPE_ERROR_SCHEMA, PipeActorSignature, REPLY_ERROR_SCHEMA, REQUEST_ERROR_SCHEMA,
 };
-pub(crate) use mail::{MailActorProgram, MailActorSignature, SEND_ERROR_SCHEMA};
+pub(crate) use mail::{MailActorProgram, MailActorSignature, SEND_ERROR_SCHEMA, STATE_TEXT_ARRAY};
+#[allow(unused_imports)] // used by the CLI, not the library build
+pub(crate) use messages::actor_messages;
 pub(crate) use migration::{MailDefault, MailField};
 pub(crate) use stream::StreamStage;
 
@@ -366,6 +374,9 @@ struct RawFunction {
     body: Vec<Stmt>,
 }
 
+/// Loans of an expression around a call: of objects, of fields, and exclusive.
+type EnclosingLoans = (HashSet<usize>, HashSet<(usize, usize)>, HashSet<usize>);
+
 #[derive(Clone)]
 struct RawActor {
     name: String,
@@ -375,6 +386,11 @@ struct RawActor {
     isolated: bool,
     serial: bool,
     unary: bool,
+    /// The host stores its state; nothing but the host starts it.
+    durable: bool,
+    /// Calls `self.send`, which only a host can take.
+    outputs: bool,
+    has_state: bool,
     receive: RawFunction,
     fields: Vec<RawField>,
     receive_effects: (bool, bool),
@@ -623,6 +639,8 @@ struct RawUnit {
     /// The words of the source, until its imports are bound.
     words: HashSet<String>,
     provider: Option<cli::Provider>,
+    /// The name of a file that comes with the compiler, such as `atto.std/fs`.
+    library: Option<String>,
     uses_http: bool,
 }
 /// Passed as the precedence, reads one operand and stops at any binary operator.
@@ -660,6 +678,9 @@ struct Parser {
     /// Token of the last expression's outermost operator, or its first token.
     root: usize,
     cover: Option<coverage::Plan>,
+    protocols: protocol::Protocols,
+    /// Reads declarations of the compiler, whose names may contain `$`.
+    generated: bool,
 }
 /// Whether a token is 2^63, which is an int only after a minus sign.
 fn is_minimum_magnitude(token: &str) -> bool {
@@ -719,9 +740,18 @@ impl Parser {
         } else {
             HashSet::new()
         };
-        Ok(Self {
+        let mut parser = Self {
             words,
             tokens: crate::module_names::normalize(tokens, modules).map_err(error)?,
+            ..Self::empty()
+        };
+        parser.find_protocols()?;
+        Ok(parser)
+    }
+    fn empty() -> Self {
+        Self {
+            words: HashSet::new(),
+            tokens: Vec::new(),
             at: 0,
             guard_binding: None,
             targets: Vec::new(),
@@ -732,7 +762,9 @@ impl Parser {
             in_constructor: false,
             root: 0,
             cover: None,
-        })
+            protocols: protocol::Protocols::default(),
+            generated: false,
+        }
     }
     fn peek(&self) -> &str {
         &self.tokens[self.at]
@@ -762,46 +794,42 @@ impl Parser {
     }
     fn name(&mut self) -> Result<String, String> {
         let value = self.peek();
-        if !value
-            .as_bytes()
-            .first()
-            .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_')
-            || !value
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'.')
-            || matches!(
-                value,
-                "define"
-                    | "module"
-                    | "class"
-                    | "actor"
-                    | "as"
-                    | "end"
-                    | "pub"
-                    | "fnc"
-                    | "routine"
-                    | "return"
-                    | "if"
-                    | "ifnot"
-                    | "unless"
-                    | "do"
-                    | "guard"
-                    | "else"
-                    | "elif"
-                    | "fi"
-                    | "let"
-                    | "val"
-                    | "final"
-                    | "new"
-                    | "mut"
-                    | "true"
-                    | "false"
-                    | "is"
-                    | "eq"
-                    | "neq"
-                    | "constructor"
-            )
-        {
+        if !value.as_bytes().first().is_some_and(|c| {
+            c.is_ascii_alphabetic() || *c == b'_' || (self.generated && *c == b'$')
+        }) || !value.bytes().all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.') || (self.generated && c == b'$')
+        }) || matches!(
+            value,
+            "define"
+                | "module"
+                | "class"
+                | "actor"
+                | "as"
+                | "end"
+                | "pub"
+                | "fnc"
+                | "routine"
+                | "return"
+                | "if"
+                | "ifnot"
+                | "unless"
+                | "do"
+                | "guard"
+                | "else"
+                | "elif"
+                | "fi"
+                | "let"
+                | "val"
+                | "final"
+                | "new"
+                | "mut"
+                | "true"
+                | "false"
+                | "is"
+                | "eq"
+                | "neq"
+                | "constructor"
+        ) {
             return Err(error(format!("expected identifier, found {value}")));
         }
         let result = value.to_owned();
@@ -913,7 +941,8 @@ impl Parser {
             }
             self.need(">")?;
         }
-        Ok(TypeSyntax {
+        protocol::kept(name.last().map_or("", String::as_str), &args)?;
+        self.protocol_handle(TypeSyntax {
             name,
             args,
             lifetime: None,
@@ -1321,7 +1350,20 @@ impl Parser {
                     ));
                 }
             }
-            Expr::Spawn(actor, args, mailbox_capacity, selection)
+            match self.protocol_start(&actor) {
+                Some(start)
+                    if mailbox_capacity.is_none()
+                        && selection == SupervisorSelection::InheritedLegacy =>
+                {
+                    Expr::Call(Box::new(start), args)
+                }
+                Some(_) => {
+                    return Err(error(
+                        "E_PROTOCOL_SPAWN: an actor with a protocol is spawned without options",
+                    ));
+                }
+                None => Expr::Spawn(actor, args, mailbox_capacity, selection),
+            }
         } else if self.peek() == "Stream"
             && self.tokens.get(self.at + 1).is_some_and(|v| v == ".")
             && self
@@ -2446,8 +2488,8 @@ impl Parser {
                 let static_method = self.eat("static");
                 if static_method {
                     self.need("fnc")?;
-                } else {
-                    self.eat("fnc");
+                } else if !self.eat("fnc") {
+                    self.method_keyword();
                 }
                 let method = self.name()?;
                 let mut function = self.function(method, member_public, !static_method, false)?;
@@ -2478,6 +2520,11 @@ impl Parser {
             extends,
         })
     }
+    /// The optional `mtd` of a method in the body of its owner.
+    fn method_keyword(&mut self) {
+        let named = self.tokens.get(self.at + 1).is_some_and(|next| next != "(");
+        self.at += usize::from(named && self.peek() == "mtd");
+    }
     fn interface(&mut self, public: Visibility) -> Result<RawInterface, String> {
         let name = self.name()?;
         errors::reserved(&name)?;
@@ -2498,6 +2545,7 @@ impl Parser {
         let mut methods = Vec::new();
         while !self.eat("end") {
             self.eat("pub");
+            self.method_keyword();
             let name = self.name()?;
             if self.peek() == "<" {
                 return Err(error(generics::INTERFACE_METHOD));
@@ -2527,6 +2575,8 @@ impl Parser {
         })
     }
     fn actor(&mut self, public: Visibility) -> Result<RawActor, String> {
+        let first = self.at;
+        let mut durable = self.durable_modifier()?;
         let isolated = self.eat("isolated");
         let serial = if isolated { false } else { self.eat("serial") };
         let unary = !isolated && !serial && self.eat("unary");
@@ -2534,9 +2584,33 @@ impl Parser {
         if !isolated && !serial && !unary {
             self.eat("shared");
         }
+        if self.durable_modifier()? {
+            if durable {
+                return Err(mail::one_persistence_modifier());
+            }
+            durable = true;
+        }
+        if durable && self.peek() != "actor" {
+            return Err(error(
+                "E_ACTOR_PERSISTENCE_MODIFIER: `durable` and `persistent` are only for actors",
+            ));
+        }
         self.need("actor")?;
         let name = self.name()?;
         self.cover_type(Some(("actor", &name)));
+        let implemented = if self.eat("implements") {
+            if isolated || unary || durable {
+                return Err(error(
+                    "E_TYPE: an actor with a protocol is `define actor` or `define serial actor`",
+                ));
+            }
+            self.name()?;
+            Some(self.protocol_contract(&name)?)
+        } else {
+            None
+        };
+        // One client takes one step at a time, so its turns are serial anyway.
+        let serial = serial || implemented.is_some();
         let mut one_way = None;
         let mut received = if self.eat("receives") {
             Some(self.ty(0)?)
@@ -2604,10 +2678,20 @@ impl Parser {
         } else {
             None
         };
+        let contract = match implemented {
+            Some(_) if contract.is_some() || one_way.is_some() || pipe_contract.is_some() => {
+                return Err(error(
+                    "E_TYPE: the protocol already says what the actor receives and sends",
+                ));
+            }
+            Some(implemented) => Some(implemented),
+            None => contract,
+        };
         self.need("as")?;
         let mut fields = Vec::new();
         let mut members = Vec::new();
         let mut migrations = Vec::new();
+        let mut has_state = false;
         let (mut init, mut on_start, mut receive, mut retire) = (None, None, None, None);
         while !self.eat("end") {
             if self.at_migration() {
@@ -2616,6 +2700,7 @@ impl Parser {
             }
             if self.peek() == "state" && self.tokens.get(self.at + 1).is_some_and(|t| t == "{") {
                 self.at += 2;
+                has_state = true;
                 while !self.eat("}") {
                     let field = self.actor_field(false)?;
                     mail::add_actor_field(&mut fields, field)?;
@@ -2623,6 +2708,7 @@ impl Parser {
                 continue;
             }
             if matches!(self.peek(), "let" | "val") {
+                has_state = true;
                 let field = self.actor_field(false)?;
                 mail::add_actor_field(&mut fields, field)?;
                 continue;
@@ -2638,7 +2724,13 @@ impl Parser {
                     self.eat("private");
                 }
                 self.eat("fnc");
-                self.name()?
+                let name = self.name()?;
+                if durable && matches!(name.as_str(), "load_state" | "save_state") {
+                    return Err(error(format!(
+                        "E_DURABLE_HOOK_OVERRIDE: the runtime stores the state of a durable actor; remove {name}"
+                    )));
+                }
+                name
             } else if private {
                 return Err(error("actor hooks cannot be private"));
             } else {
@@ -2698,6 +2790,11 @@ impl Parser {
             init = on_start.take();
         }
         self.cover_type(None);
+        let own_send = members.iter().any(|(member, _)| member.name == "send");
+        let outputs = !own_send
+            && self.tokens[first..self.at]
+                .windows(4)
+                .any(|words| words == ["self", ".", "send", "("]);
         Ok(RawActor {
             name,
             public,
@@ -2706,6 +2803,9 @@ impl Parser {
             isolated,
             serial,
             unary,
+            durable,
+            outputs,
+            has_state,
             receive,
             fields,
             receive_effects,
@@ -2754,11 +2854,21 @@ impl Parser {
         let named = match words.next() {
             Some("fnc" | "routine" | "class" | "type") => true,
             Some("susp") => words.next() == Some("fnc"),
+            Some("extension") => {
+                let name = self.extension_name().map(extension::symbol);
+                return name.ok_or_else(|| error("an extension needs a name"));
+            }
             Some("define") => words
                 .find(|word| {
                     !matches!(
                         *word,
-                        "inverted" | "isolated" | "serial" | "unary" | "shared"
+                        "inverted"
+                            | "isolated"
+                            | "serial"
+                            | "unary"
+                            | "shared"
+                            | "durable"
+                            | "persistent"
                     )
                 })
                 .is_some_and(|word| {
@@ -2897,7 +3007,9 @@ impl Parser {
                     self.peek()
                 )));
             }
-            if self.eat("declare") {
+            if self.at_extension() {
+                functions.push(self.extension(public)?);
+            } else if self.eat("declare") {
                 self.need("actor")?;
                 declared.push(self.name()?);
                 self.need(";")?;
@@ -2909,7 +3021,9 @@ impl Parser {
                 methods.extend(block);
             } else if self.eat("define") {
                 public = public.max(self.visibility()?);
-                if self.eat("state") {
+                if self.eat("protocol") {
+                    self.skip_protocol()?;
+                } else if self.eat("state") {
                     self.need("on")?;
                     self.need("actor")?;
                     let actor = self.name()?;
@@ -2935,7 +3049,7 @@ impl Parser {
                     ));
                 } else if matches!(
                     self.peek(),
-                    "actor" | "isolated" | "serial" | "unary" | "shared"
+                    "actor" | "isolated" | "serial" | "unary" | "shared" | "durable" | "persistent"
                 ) {
                     actors.push(self.actor(public)?);
                 } else {
@@ -3030,6 +3144,15 @@ impl Parser {
                 )));
             }
         }
+        for field in classes.iter().flat_map(|class| &class.fields) {
+            protocol::kept("a field", std::slice::from_ref(&field.ty))?;
+        }
+        for field in actors.iter().flat_map(|actor| &actor.fields) {
+            protocol::kept("actor state", std::slice::from_ref(&field.ty))?;
+        }
+        let (handles, steps) = self.protocol_declarations(&actors, &classes)?;
+        classes.extend(handles);
+        functions.extend(steps);
         let uses_http = self
             .tokens
             .iter()
@@ -3064,8 +3187,10 @@ impl Parser {
             built_in: false,
             words: std::mem::take(&mut self.words),
             provider: None,
+            library: None,
         };
         unit.apply(&exports)?;
+        extension::check_names(&unit.functions)?;
         // A file holding one module and nothing else is that module's library.
         if allow_library
             && unit.file_modules.len() == 1
@@ -3117,7 +3242,6 @@ impl ModuleGraph {
             }
             let mut parsed = Parser::new(&unit.source, &unit.imports)?.unit(true, false)?;
             parsed.provider = match unit.exported_name.as_str() {
-                "fs" => Some(cli::Provider::Fs),
                 "http" => Some(cli::Provider::HttpClient),
                 "sqlite" => Some(cli::Provider::Sqlite),
                 "stream" => Some(cli::Provider::Stream),
@@ -3170,6 +3294,11 @@ impl ModuleGraph {
         self.bind_imports(&mut parsed, &unit.imports)?;
         parsed.reach.scope.clone_from(&unit.scope);
         parsed.reach.package.clone_from(&unit.package);
+        // A file of a package always has an absolute path.
+        parsed.library = (!path.is_absolute()).then(|| path.display().to_string());
+        if parsed.library.as_deref() == Some("atto.std/fs") {
+            parsed.provider = Some(cli::Provider::Fs);
+        }
         for mut inner in std::mem::take(&mut parsed.file_modules) {
             inner.namespace.clone_from(&parsed.namespace);
             let Some((name, _)) = inner.module.clone() else {
@@ -3202,6 +3331,8 @@ impl ModuleGraph {
         module.named = file.named.clone();
         module.reach.scope.clone_from(&file.reach.scope);
         module.reach.package.clone_from(&file.reach.package);
+        module.library.clone_from(&file.library);
+        module.provider = file.provider;
         let index = self.units.len();
         if let Some((name, _)) = &module.module
             && file.imports.insert(name.clone(), index).is_some()
@@ -3270,7 +3401,10 @@ impl ModuleGraph {
                 .chain(errors)
                 .chain(aliases)
                 .chain(consts);
-            let functions = unit.functions.iter().map(|function| {
+            // An extension belongs to its file, so another file may use its name.
+            let functions = unit.functions.iter();
+            let functions = functions.filter(|f| extension::written(&f.name) == f.name);
+            let functions = functions.map(|function| {
                 let types: Vec<_> = function.params.iter().map(|formal| &formal.ty).collect();
                 (
                     function.name.as_str(),
@@ -3855,6 +3989,7 @@ pub(crate) struct Program {
     pub(crate) uses_cli: bool,
     pub(crate) uses_channel_probe: bool,
     pub(crate) uses_nio: bool,
+    pub(crate) uses_files: bool,
     pub(crate) uses_cleanup: bool,
     pub(crate) uses_pop: bool,
     pub(crate) uses_codepoints: bool,
@@ -3873,6 +4008,15 @@ pub(crate) struct Program {
     /// The actors another host could run, in source order.
     #[allow(dead_code)]
     pub(crate) actor_interfaces: Vec<ActorInterface>,
+    /// For each function and then each task that suspends, how each local is laid
+    /// out. `None` if another host cannot put its values away and read them back.
+    #[allow(dead_code)]
+    pub(crate) local_layouts: Vec<Vec<Option<ActorValueLayout>>>,
+    /// For each error class the fields that follow the message, in the same way. The
+    /// upper half of an error's code word, without `ERROR_HAS_FIELDS`, is the number of
+    /// its class from 1, or 0 for a plain `Error`.
+    #[allow(dead_code)]
+    pub(crate) error_layouts: Vec<Option<Vec<ActorValueLayout>>>,
     /// The code word and name of each error class, to report an uncaught one.
     pub(crate) errors: Vec<(i64, String)>,
 }
@@ -4131,6 +4275,8 @@ struct Declarations {
     implements: HashSet<(usize, usize)>,
     functions: Vec<Signature>,
     function_names: HashMap<(usize, String, usize), usize>,
+    /// The extensions that each file declares or imports by name.
+    extensions: extension::Active,
     generic_borrows: HashMap<(usize, String, usize), GenericBorrowDispatch>,
     method_names: HashMap<(usize, String, usize), usize>,
     /// Methods of copied classes that checked code calls.
@@ -4353,7 +4499,7 @@ impl Declarations {
                 let elements = ty
                     .args
                     .iter()
-                    .map(|ty| self.resolve_member(unit, ty))
+                    .map(|ty| self.resolve_type(unit, ty))
                     .collect::<Result<Vec<_>, _>>()?;
                 let first = *elements.first().ok_or_else(|| error("empty tuple type"))?;
                 if !matches!(first, Ty::Text | Ty::Int | Ty::Double | Ty::Bool)
@@ -4368,7 +4514,7 @@ impl Declarations {
             if name == "$union" {
                 let mut members = Vec::new();
                 for member in &ty.args {
-                    let member = self.resolve_member(unit, member)?;
+                    let member = self.resolve_sent(unit, member)?;
                     if members.contains(&member) {
                         return Err(error("duplicate union member"));
                     }
@@ -4386,14 +4532,14 @@ impl Declarations {
                 let [payload] = ty.args.as_slice() else {
                     return Err(error("Channel requires payload type"));
                 };
-                let payload = self.resolve_member(unit, payload)?;
+                let payload = self.resolve_sent(unit, payload)?;
                 return Ok(self.channel_type(payload));
             }
             if name == "TryWriteResult" {
                 let [payload] = ty.args.as_slice() else {
                     return Err(error("TryWriteResult requires one payload type"));
                 };
-                let Ty::Channel(id) = self.channel_type(self.resolve_member(unit, payload)?) else {
+                let Ty::Channel(id) = self.channel_type(self.resolve_sent(unit, payload)?) else {
                     unreachable!()
                 };
                 return Ok(Ty::TryWrite(id));
@@ -4402,7 +4548,7 @@ impl Declarations {
                 let [payload] = ty.args.as_slice() else {
                     return Err(error("Future requires one payload"));
                 };
-                return Ok(self.future_type(self.resolve_member(unit, payload)?));
+                return Ok(self.future_type(self.resolve_sent(unit, payload)?));
             }
             if name == "ActorRef" {
                 let [actor] = ty.args.as_slice() else {
@@ -4414,7 +4560,7 @@ impl Declarations {
                 let [payload] = ty.args.as_slice() else {
                     return Err(error("ActorMail requires one payload"));
                 };
-                return match self.resolve_member(unit, payload)? {
+                return match self.resolve_sent(unit, payload)? {
                     Ty::Text => Ok(Ty::ActorMailString),
                     Ty::HttpRequest => Ok(Ty::ActorMailHttpRequest),
                     Ty::Class(id) => Ok(Ty::GenericMail(id)),
@@ -4429,7 +4575,7 @@ impl Declarations {
                 let [element] = ty.args.as_slice() else {
                     return Err(error("Option requires one payload type"));
                 };
-                let element = self.resolve_member(unit, element)?;
+                let element = self.resolve_type(unit, element)?;
                 if element == Ty::Void {
                     return Err(error("void Option payload"));
                 }
@@ -4439,8 +4585,8 @@ impl Declarations {
                 let [success, failure] = ty.args.as_slice() else {
                     return Err(error("Result requires success and failure payload types"));
                 };
-                let success = self.resolve_member(unit, success)?;
-                let failure = self.resolve_member(unit, failure)?;
+                let success = self.resolve_type(unit, success)?;
+                let failure = self.resolve_type(unit, failure)?;
                 if failure == Ty::Void {
                     return Err(error("void Result payload"));
                 }
@@ -4450,7 +4596,7 @@ impl Declarations {
                 let [element] = ty.args.as_slice() else {
                     return Err(error("Array requires one element type"));
                 };
-                let element = self.resolve_member(unit, element)?;
+                let element = self.resolve_type(unit, element)?;
                 if element == Ty::Void {
                     return Err(error("Array cannot contain void"));
                 }
@@ -4461,7 +4607,7 @@ impl Declarations {
                 let [payload] = ty.args.as_slice() else {
                     return Err(error("Shared requires one nominal payload"));
                 };
-                let Ty::Class(index) = self.resolve_member(unit, payload)? else {
+                let Ty::Class(index) = self.resolve_type(unit, payload)? else {
                     return Err(error("Shared payload must be a class"));
                 };
                 return Ok(Ty::Shared(index));
@@ -4505,9 +4651,11 @@ impl Declarations {
             _ => return Err(error("unsupported nominal type path")),
         };
         if let Some(provider) = self.units[owner].provider {
-            return provider
-                .ty(name)
-                .ok_or_else(|| error("unknown provider type"));
+            match provider.ty(name) {
+                Some(ty) => return Ok(ty),
+                None if provider.has_source() => {}
+                None => return Err(error("unknown provider type")),
+            }
         }
         if let Some(class) = self.class_names.get(&(owner, name.clone())).copied() {
             if !self.admits((owner, name, None), unit, self.classes[class].public) {
@@ -4865,7 +5013,7 @@ impl Declarations {
         };
         if function.result.lifetime.is_some()
             || target.name.len() != 1
-            || !target.args.is_empty()
+            || !(target.args.is_empty() || function::is_function(target))
             || target.lifetime.is_some()
         {
             return Err(error(
@@ -4873,7 +5021,7 @@ impl Declarations {
             ));
         }
         let result = self.resolve_type(unit, target)?;
-        let (Ty::Class(parent_class), Ty::Class(_)) = (parent, result) else {
+        let (Ty::Class(parent_class), Ty::Class(_) | Ty::Function(_)) = (parent, result) else {
             return Err(error(
                 "E_LIFETIME: elided field result requires plain nominal classes",
             ));
@@ -4925,6 +5073,7 @@ impl Declarations {
         {
             return Err(error("duplicate callable"));
         }
+        self.check_receiver(unit, &function)?;
         let named_lifetime = self.named_lifetime_contract(unit, owner, &function)?;
         let mut params = Vec::new();
         let implicit_receiver = owner.is_some()
@@ -4967,10 +5116,11 @@ impl Declarations {
             if !names.insert(param.name.clone()) {
                 return Err(error("duplicate parameter"));
             }
-            params.push(
-                Self::formal(param, ty, function.copy)
-                    .ok_or_else(|| error("unsupported parameter ownership"))?,
-            );
+            let mut formal = Self::formal(param, ty, function.copy)
+                .ok_or_else(|| error("unsupported parameter ownership"))?;
+            // Like the receiver of a method, it is lent and never handed over.
+            formal.transfer &= index > 0 || extension::written(&function.name) == function.name;
+            params.push(formal);
         }
         let result = if let Some(contract) = &named_lifetime {
             contract.result.ty
@@ -4979,7 +5129,7 @@ impl Declarations {
         };
         self.validate_frozen_type(result)?;
         let index = self.functions.len();
-        let callable_name = function.name.clone();
+        let callable_name = extension::written(&function.name).to_owned();
         let inserted = if let Some(class) = owner {
             if function.static_method {
                 self.static_names
@@ -5243,6 +5393,7 @@ impl Declarations {
             implements: HashSet::new(),
             functions: Vec::new(),
             function_names: HashMap::new(),
+            extensions: HashMap::new(),
             generic_borrows: HashMap::new(),
             method_names: HashMap::new(),
             called_copies: RefCell::new(BTreeSet::new()),
@@ -5336,8 +5487,9 @@ impl Declarations {
                     .insert(result.actor_names[&(unit, actor.name.clone())]);
             }
         }
-        result.register_errors()?;
+        let errors = result.register_errors()?;
         result.register_enums()?;
+        result.register_error_fields(&errors)?;
         result.check_equalities()?;
         result.register_targets()?;
         for unit in 0..result.units.len() {
@@ -5387,7 +5539,7 @@ impl Declarations {
                 let mut fields = Vec::new();
                 let mut names = HashSet::new();
                 for field in class.fields {
-                    let ty = result.resolve_member(unit, &field.ty)?;
+                    let ty = result.resolve_type(unit, &field.ty)?;
                     if ty == Ty::Void || !names.insert(field.name.clone()) {
                         return Err(error("invalid class field"));
                     }
@@ -5469,7 +5621,7 @@ impl Declarations {
                         let [reply] = interface.args.as_slice() else {
                             return Err(error("UnaryRequest requires one reply shape"));
                         };
-                        let reply = result.resolve_member(unit, reply)?;
+                        let reply = result.resolve_sent(unit, reply)?;
                         if result.unary_requests.insert(id, reply).is_some() {
                             return Err(error("duplicate UnaryRequest contract"));
                         }
@@ -5483,6 +5635,7 @@ impl Declarations {
             }
             for class in result.units[unit].classes.clone() {
                 let id = result.class_names[&(unit, class.name.clone())];
+                result.check_function_fields(&class, id)?;
                 if let Some(constructor) = class.constructor {
                     let index = result.functions.len();
                     result.register_function(
@@ -5526,6 +5679,7 @@ impl Declarations {
             }
         }
         result.share_functions();
+        result.activate_extensions()?;
         let mut actor_names = HashSet::new();
         for unit in 0..result.units.len() {
             for actor in result.units[unit].actors.clone() {
@@ -5539,6 +5693,11 @@ impl Declarations {
                 if result.is_mail_actor(result.actors.len()) {
                     result.register_mail_actor(unit, qualified, actor)?;
                     continue;
+                }
+                if actor.durable {
+                    return Err(error(
+                        "E_ACTOR_PERSISTENCE_MODIFIER: a durable actor receives ActorMail of a value type",
+                    ));
                 }
                 if !actor.migrations.is_empty() {
                     return Err(error(format!(
@@ -5562,8 +5721,8 @@ impl Declarations {
                     {
                         return Err(error("generic actor member suspension profile unavailable"));
                     }
-                    let message = result.resolve_member(unit, &request)?;
-                    let reply = result.resolve_member(unit, &reply)?;
+                    let message = result.resolve_sent(unit, &request)?;
+                    let reply = result.resolve_sent(unit, &reply)?;
                     let requests = result.union_members(message);
                     let allowed = result.union_members(reply);
                     let mut protocols = Vec::new();
@@ -5601,7 +5760,7 @@ impl Declarations {
                     let init_types = if let Some((init, _)) = &actor.init {
                         init.params
                             .iter()
-                            .map(|param| result.resolve_member(unit, &param.ty))
+                            .map(|param| result.resolve_sent(unit, &param.ty))
                             .collect::<Result<Vec<_>, _>>()?
                     } else {
                         vec![]
@@ -5632,8 +5791,8 @@ impl Declarations {
                     None
                 };
                 let pipe = if let Some((input, output)) = actor.pipe_contract {
-                    let input = result.resolve_member(unit, &input)?;
-                    let output = result.resolve_member(unit, &output)?;
+                    let input = result.resolve_sent(unit, &input)?;
+                    let output = result.resolve_sent(unit, &output)?;
                     if !matches!(input, Ty::Text | Ty::Class(_))
                         || !actor.receive.suspends
                         || actor.members.iter().any(|(m, _)| m.suspends)
@@ -5643,7 +5802,7 @@ impl Declarations {
                     let init_types = if let Some((init, _)) = &actor.init {
                         init.params
                             .iter()
-                            .map(|p| result.resolve_member(unit, &p.ty))
+                            .map(|p| result.resolve_sent(unit, &p.ty))
                             .collect::<Result<Vec<_>, _>>()?
                     } else {
                         vec![]
@@ -5715,7 +5874,7 @@ impl Declarations {
                 signature.actor = Some(id);
                 let mut fields = Vec::new();
                 for field in actor.fields {
-                    let ty = result.resolve_member(unit, &field.ty)?;
+                    let ty = result.resolve_sent(unit, &field.ty)?;
                     let has_initial = field.init.is_some();
                     if pipe.is_some()
                         && !matches!(
@@ -5886,6 +6045,7 @@ impl Declarations {
                 }
             }
         }
+        result.refuse_kept_handles()?;
         result.infer_kept_parameters();
         result.infer_receivers();
         result.check_implementations()?;
@@ -5966,8 +6126,10 @@ impl Declarations {
     /// Find the `mut` and `rebind` parameters whose body keeps the value: it
     /// checks when the value is owned, but not when it is lent. A body that
     /// fails both ways keeps the loan as written, and the ordinary check
-    /// reports the error. The answer never depends on another function, because
-    /// passing `take!` on needs an owned value however the callee uses it.
+    /// reports the error. If it uses an owned value after a move, the value
+    /// counts as kept, so that the report names the move and not the loan. The
+    /// answer never depends on another function, because passing `take!` on
+    /// needs an owned value however the callee uses it.
     fn infer_kept_parameters(&mut self) {
         let marks = self.structural_marks();
         let mut kept = Vec::new();
@@ -5985,17 +6147,25 @@ impl Declarations {
             let checks = |owned: HashSet<usize>| {
                 let mut checker = Checker::new(self, signature);
                 checker.owned_parameters = owned;
+                checker.inferring = true;
                 if signature.implicit_receiver {
                     checker.receiver_effects = Some(ReceiverEffects::default());
                 }
-                checker.callable(&mut None).is_ok()
+                checker.callable(&mut None).map(drop)
             };
-            if checks(HashSet::new()) || !checks(open.iter().copied().collect()) {
+            if checks(HashSet::new()).is_ok() {
+                continue;
+            }
+            let owned = checks(open.iter().copied().collect());
+            if owned
+                .as_ref()
+                .is_err_and(|failure| !failure.contains("E_MOVED:"))
+            {
                 continue;
             }
             for &lent in &open {
                 let others = open.iter().copied().filter(|other| *other != lent);
-                if open.len() == 1 || !checks(others.collect()) {
+                if open.len() == 1 || checks(others.collect()) != owned {
                     kept.push((index, lent));
                 }
             }
@@ -6113,6 +6283,7 @@ struct Checker<'a> {
     uses_cli: bool,
     uses_channel_probe: bool,
     uses_nio: bool,
+    uses_files: bool,
     tail_initial_reads: usize,
     channel_reads: usize,
     tasks: Vec<TaskSignature>,
@@ -6123,6 +6294,8 @@ struct Checker<'a> {
     task_base: usize,
     capture_limit: Option<usize>,
     external_reads: HashSet<usize>,
+    /// The lambda that is checked next is only lent to a call.
+    lends_lambda: bool,
     uses_pop: bool,
     uses_codepoints: bool,
     uses_double_text: bool,
@@ -6151,6 +6324,9 @@ struct Checker<'a> {
     needs: liveness::Needs,
     arm_needs: liveness::Needs,
     handler_needs: liveness::Needs,
+    /// What is needed after this statement, until the `if` or `match` that is
+    /// its whole value starts.
+    value_needs: Option<BTreeSet<String>>,
     /// False inside a cleanup that must finish without suspending.
     cleanup_suspends: bool,
     uses_cleanup: bool,
@@ -6169,8 +6345,51 @@ struct Checker<'a> {
     /// Parameters to read as owned, only while `infer_kept_parameters` reads
     /// the body.
     owned_parameters: HashSet<usize>,
+    /// Which parameters a callee keeps is not known yet.
+    inferring: bool,
     /// The statement being checked, if the source has a plan.
     site: Option<u32>,
+}
+/// The loans of the calls that are being written: reads, reads of fields and
+/// exclusive ones.
+type CallLoans = (HashSet<usize>, HashSet<(usize, usize)>, HashSet<usize>);
+/// Only one arm of a value runs, so a loan that one makes cannot be in the way
+/// of another arm.
+struct ArmLoans {
+    before: CallLoans,
+    arms: CallLoans,
+}
+impl ArmLoans {
+    fn before(checker: &Checker) -> Self {
+        Self {
+            before: (
+                checker.temporary_loans.clone(),
+                checker.temporary_field_loans.clone(),
+                checker.temporary_exclusive.clone(),
+            ),
+            arms: CallLoans::default(),
+        }
+    }
+    /// An arm ends here. The next one starts like the first.
+    fn next_arm(&mut self, checker: &mut Checker) {
+        let (reads, fields, writes) = self.before.clone();
+        let reads = std::mem::replace(&mut checker.temporary_loans, reads);
+        let fields = std::mem::replace(&mut checker.temporary_field_loans, fields);
+        let writes = std::mem::replace(&mut checker.temporary_exclusive, writes);
+        self.arms.0.extend(reads);
+        self.arms.1.extend(fields);
+        self.arms.2.extend(writes);
+    }
+    /// The last arm ends here, and all of them have a value of type `ty`. One
+    /// that may be a loan keeps the loans of every arm.
+    fn after(mut self, checker: &mut Checker, ty: Ty) {
+        self.next_arm(checker);
+        if ty.owner() {
+            checker.temporary_loans = self.arms.0;
+            checker.temporary_field_loans = self.arms.1;
+            checker.temporary_exclusive = self.arms.2;
+        }
+    }
 }
 impl<'d> Checker<'d> {
     fn new(declarations: &'d Declarations, signature: &'d Signature) -> Self {
@@ -6188,6 +6407,7 @@ impl<'d> Checker<'d> {
             uses_cli: false,
             uses_channel_probe: false,
             uses_nio: false,
+            uses_files: false,
             tail_initial_reads: 0,
             channel_reads: 0,
             tasks: Vec::new(),
@@ -6198,6 +6418,7 @@ impl<'d> Checker<'d> {
             task_base: 0,
             capture_limit: None,
             external_reads: HashSet::new(),
+            lends_lambda: false,
             uses_pop: false,
             uses_codepoints: false,
             uses_double_text: false,
@@ -6220,6 +6441,7 @@ impl<'d> Checker<'d> {
             needs: Default::default(),
             arm_needs: Default::default(),
             handler_needs: Default::default(),
+            value_needs: None,
             cleanup_suspends: true,
             uses_cleanup: false,
             in_cleanup: false,
@@ -6232,6 +6454,7 @@ impl<'d> Checker<'d> {
             checked_rows: HashSet::new(),
             receiver_effects: None,
             owned_parameters: HashSet::new(),
+            inferring: false,
             site: None,
         }
     }
@@ -6407,11 +6630,13 @@ impl<'d> Checker<'d> {
                 "E_BORROW: take! requires a consuming formal, not a read or write loan; declare the parameter mut or rebind",
             ));
         }
+        if loan == Loan::Take && formal.loan != Loan::Take {
+            self.require_kept(formal)?;
+        }
         let lent = match arg {
             // `None` is a fresh value that only looks like a name.
-            // So is the name of a declared function; only a local can hold one.
-            Expr::Name(name) if matches!(formal.ty, Ty::Function(_)) => scope.contains_key(name),
-            Expr::Member(..) if matches!(formal.ty, Ty::Function(_)) => false,
+            // So is the name of a declared function.
+            _ if matches!(formal.ty, Ty::Function(_)) && self.function_literal(scope, arg) => false,
             Expr::Name(name) => name != "None",
             // `Tree.Leaf` is a fresh value too, also while its type arguments are open.
             Expr::Member(owner, _) => {
@@ -6433,7 +6658,10 @@ impl<'d> Checker<'d> {
                 reason.replace("{}", &formal.name)
             )));
         }
+        self.lends_lambda =
+            loan != Loan::Take && matches!(arg, Expr::Lambda(..) | Expr::Function(_));
         let mut value = self.argument_value(scope, arg, formal.ty, exclusive)?;
+        self.lends_lambda = false;
         if exclusive && value.access != Access::Write {
             // An incoming writable loan may be forwarded without inventing
             // a new mutable right for a bare owning value.
@@ -6730,7 +6958,6 @@ impl<'d> Checker<'d> {
         if held::target(&value.value).is_some() {
             return Err(held::not_awaited());
         }
-        function::not_inside(value.ty)?;
         if matches!(value.ty, Ty::Result(_))
             && self.declarations.sum_payload(value.ty, false)? == Ty::Error
         {
@@ -7176,6 +7403,7 @@ impl<'d> Checker<'d> {
             | Ty::Enum(_)
             | Ty::Class(_)
             | Ty::Shared(_)
+            | Ty::Function(_)
             | Ty::Owning(_) => true,
             Ty::Array(kind) => self.exchangeable(self.declarations.array_element(kind)),
             Ty::Option(_) => self
@@ -7216,6 +7444,47 @@ impl<'d> Checker<'d> {
             ));
         }
         Ok((class, index, field.ty))
+    }
+    /// Reads the field `name` of `receiver`, an object of `class`.
+    fn class_field(
+        &self,
+        receiver: TypedValue,
+        class: usize,
+        name: &str,
+        moved: Option<&HashSet<usize>>,
+    ) -> Result<TypedValue, String> {
+        let (index, field) = self.declarations.classes[class]
+            .fields
+            .iter()
+            .enumerate()
+            .find(|(_, field)| field.name == *name)
+            .ok_or_else(|| error(format!("unknown field {name}")))?;
+        if moved.is_some_and(|moved| moved.contains(&index)) {
+            return Err(error("use after field move"));
+        }
+        if !self.sees_field(class, field) {
+            return Err(error("private field"));
+        }
+        if receiver.access == Access::Own && field.ty.owner() {
+            return Err(error(
+                "E_BORROW_AMBIGUOUS: loan from temporary record projection",
+            ));
+        }
+        let mut value = TypedValue::borrowed(
+            field.ty,
+            if field.ty == Ty::Text {
+                Value::TextField(class, index, Box::new(receiver.value))
+            } else {
+                Value::Field(class, index, Box::new(receiver.value))
+            },
+        );
+        if field.ty.owner() {
+            value.root = receiver.root;
+            value.place = receiver.place;
+            value.writable =
+                receiver.writable && field.writable_ref && !matches!(field.ty, Ty::Shared(_));
+        }
+        Ok(value)
     }
     fn array_get(
         &mut self,
@@ -7297,7 +7566,6 @@ impl<'d> Checker<'d> {
                     Some(_) => return Err(error("Some requires Option context")),
                     None => {
                         let value = self.expression_expected(scope, payload, None)?;
-                        function::not_inside(value.ty)?;
                         if value.ty == Ty::Void {
                             return Err(error("void Some payload"));
                         }
@@ -7379,14 +7647,23 @@ impl<'d> Checker<'d> {
         arm: &Expr,
         expected: Option<Ty>,
     ) -> Result<TypedValue, String> {
+        if let Some(audit) = &mut self.audit
+            && audit.pending() > 0
+        {
+            // The arm's statements would end what the whole one still holds.
+            audit.unsupported("statements inside an argument outside ownership graph profile");
+        }
         let mut inner = scope.clone();
         let first = self.locals;
         let code = self.arm_bindings(&mut inner, before, arm)?;
-        let value = self.expression_expected(&mut inner, arm, expected)?;
+        let value = self.value_arm(&mut inner, arm, expected, &None)?;
         if value.root.is_some_and(|root| root >= first) {
             return Err(error(
                 "E_LIFETIME: the value of an if arm cannot borrow a binding of that arm",
             ));
+        }
+        if let Some(audit) = &mut self.audit {
+            audit.leave_scope(&inner, scope);
         }
         Self::merge_moves(scope, &inner);
         Ok(TypedValue {
@@ -7402,12 +7679,34 @@ impl<'d> Checker<'d> {
         no: &Expr,
         expected: Option<Ty>,
     ) -> Result<TypedValue, String> {
+        let after = self.value_needs.take();
         let condition = self.expression(scope, condition)?.expect(Ty::Bool, false)?;
         let mut alternate = scope.clone();
+        let paths = self.audit.as_mut().map(|audit| {
+            let moves = audit.pending();
+            let (yes, no) = audit.split();
+            audit.enter(yes);
+            (moves, no)
+        });
+        let mut loans = ArmLoans::before(self);
         let taken = self.state_taken.clone();
-        let yes = self.expression_expected(scope, yes, expected)?;
+        let yes = self.value_arm(scope, yes, expected, &after)?;
+        loans.next_arm(self);
         let yes_taken = std::mem::replace(&mut self.state_taken, taken);
-        let no = self.expression_expected(&mut alternate, no, expected.or(Some(yes.ty)))?;
+        let yes_end = match (&mut self.audit, paths) {
+            (Some(audit), Some((moves, no))) => {
+                let end = audit.leave_value(moves);
+                audit.enter(no);
+                end
+            }
+            _ => None,
+        };
+        let no = self.value_arm(&mut alternate, no, expected.or(Some(yes.ty)), &after)?;
+        if let (Some(audit), Some((moves, _))) = (&mut self.audit, paths) {
+            let no_end = audit.leave_value(moves);
+            audit.join(yes_end, no_end);
+        }
+        loans.after(self, yes.ty);
         let no_taken = std::mem::take(&mut self.state_taken);
         self.join_state_taken(yes_taken, false, no_taken, false)?;
         if yes.ty != no.ty
@@ -7854,6 +8153,11 @@ impl<'d> Checker<'d> {
                     | Expr::Task(..)
                     | Expr::Spawn(..)
                     | Expr::StateGuard(..)
+                    | Expr::IsError(..)
+                    | Expr::Caught(..)
+                    | Expr::Choose(..)
+                    | Expr::Match(..)
+                    | Expr::Arm(..)
             ) {
                 audit.unsupported("expression outside bounded ownership observation");
             }
@@ -8089,6 +8393,11 @@ impl<'d> Checker<'d> {
                 } else {
                     self.expression(scope, receiver)?
                 };
+                if self.extension(receiver.ty, name).is_some() {
+                    return Err(error(format!(
+                        "E_UNSUPPORTED: an extension is not a value; call {name}(...) or write a lambda"
+                    )));
+                }
                 if receiver.ty.http_receiver() {
                     return self.http_member(receiver, name);
                 }
@@ -8174,42 +8483,8 @@ impl<'d> Checker<'d> {
                     Ty::Class(id) | Ty::Shared(id) => id,
                     _ => return Err(error("field receiver must be nominal")),
                 };
-                let (index, field) = self.declarations.classes[class]
-                    .fields
-                    .iter()
-                    .enumerate()
-                    .find(|(_, field)| field.name == *name)
-                    .ok_or_else(|| error(format!("unknown field {name}")))?;
-                if direct
-                    .as_ref()
-                    .is_some_and(|binding| binding.moved_fields.contains(&index))
-                {
-                    return Err(error("use after field move"));
-                }
-                if !self.sees_field(class, field) {
-                    return Err(error("private field"));
-                }
-                if receiver.access == Access::Own && field.ty.owner() {
-                    return Err(error(
-                        "E_BORROW_AMBIGUOUS: loan from temporary record projection",
-                    ));
-                }
-                let mut value = TypedValue::borrowed(
-                    field.ty,
-                    if field.ty == Ty::Text {
-                        Value::TextField(class, index, Box::new(receiver.value))
-                    } else {
-                        Value::Field(class, index, Box::new(receiver.value))
-                    },
-                );
-                if field.ty.owner() {
-                    value.root = receiver.root;
-                    value.place = receiver.place;
-                    value.writable = receiver.writable
-                        && field.writable_ref
-                        && !matches!(field.ty, Ty::Shared(_));
-                }
-                value
+                let moved = direct.as_ref().map(|binding| &binding.moved_fields);
+                self.class_field(receiver, class, name, moved)?
             }
             Expr::Index(array, index) => {
                 let array = self.expression(scope, array)?;
@@ -8391,7 +8666,7 @@ impl<'d> Checker<'d> {
                     if !matches!(value.value, Value::Await(..)) {
                         return self.trap_call(value, preserve);
                     }
-                    function::not_inside(value.ty)?;
+                    function::stays_here(value.ty)?;
                     let wrapped = self.trapped_schema(value.ty);
                     return self.trapped(
                         value.ty,
@@ -8880,11 +9155,14 @@ impl<'d> Checker<'d> {
         let enclosing_reads = self.temporary_loans.clone();
         let enclosing_fields = self.temporary_field_loans.clone();
         let enclosing_writes = self.temporary_exclusive.clone();
+        if let Some((step, args)) = self.protocol_call(scope, callee, args)? {
+            return self.call(scope, &step, &args, immediately_awaited);
+        }
         let function_value = match callee {
             Expr::Name(name) => scope
                 .get(name)
                 .is_some_and(|binding| matches!(binding.ty, Ty::Function(_))),
-            Expr::Call(..) => true,
+            Expr::Call(..) | Expr::Index(..) => true,
             _ => false,
         };
         if function_value {
@@ -8905,6 +9183,9 @@ impl<'d> Checker<'d> {
             return Ok(value);
         }
         if let Some(value) = self.stream_global(scope, callee, args)? {
+            return Ok(value);
+        }
+        if let Some(value) = self.mail_output(scope, callee, args)? {
             return Ok(value);
         }
         if let Some(method) = self.mail_method_callee(callee, args.len())? {
@@ -8981,7 +9262,10 @@ impl<'d> Checker<'d> {
         let index = match callee {
             Expr::Name(name) => self
                 .resolve_source_callable(scope, unit, name, args)?
-                .ok_or_else(|| error(format!("unknown function or arity {name}")))?,
+                .ok_or_else(|| {
+                    let extension = self.declarations.unbound_extension(unit, name);
+                    extension.unwrap_or_else(|| error(format!("unknown function or arity {name}")))
+                })?,
             Expr::Member(receiver, name) => {
                 if matches!(receiver.as_ref(), Expr::Name(module) if module == "process")
                     && !scope.contains_key("process")
@@ -9086,7 +9370,6 @@ impl<'d> Checker<'d> {
                     for arg in args {
                         let value = self.expression(scope, arg)?;
                         let ty = *element.get_or_insert(value.ty);
-                        function::not_inside(ty)?;
                         if let Some(unused) = self.declarations.must_use(ty) {
                             return Err(error(format!("{unused}, so an array cannot hold it")));
                         }
@@ -9117,15 +9400,20 @@ impl<'d> Checker<'d> {
                 } else if let Expr::Name(alias) = receiver.as_ref()
                     && let Some(imported) = self.declarations.units[unit].imports.get(alias)
                 {
-                    let index = *self
+                    let index = self
                         .declarations
                         .function_names
                         .get(&(*imported, name.clone(), args.len()))
+                        .copied()
+                        .or_else(|| {
+                            self.declarations
+                                .qualified_extension(*imported, name, args.len())
+                        })
                         .ok_or_else(|| self.declarations.units[*imported].no_member(alias, name))?;
                     let public = self.declarations.functions[index].public;
                     let target = (*imported, name.as_str(), Some(args.len()));
                     if !self.declarations.admits(target, unit, public) {
-                        return Err(error("private imported function"));
+                        return Err(error("E_PRIVATE: private imported function"));
                     }
                     index
                 } else {
@@ -9143,6 +9431,21 @@ impl<'d> Checker<'d> {
                     } else {
                         self.expression(scope, receiver)?
                     };
+                    if let Some(index) = self.extension(receiver.ty, name) {
+                        if self.declarations.functions[index].params[0].loan == Loan::BorrowMut {
+                            if let Expr::Member(source, _) = callee {
+                                self.audit_write(scope, source);
+                            }
+                            receiver = self.acquire_write(scope, receiver, &previous_reads)?;
+                        }
+                        return self.direct_call(
+                            scope,
+                            index,
+                            (vec![receiver.value], args),
+                            (enclosing_reads, enclosing_fields, enclosing_writes),
+                            immediately_awaited,
+                        );
+                    }
                     if receiver.ty.thread_receiver() {
                         return self.thread_method(receiver, name, args);
                     }
@@ -9476,6 +9779,19 @@ impl<'d> Checker<'d> {
                     {
                         return self.snapshot(class, receiver.value);
                     }
+                    let fields = &self.declarations.classes[class].fields;
+                    if fields
+                        .iter()
+                        .any(|field| field.name == *name && matches!(field.ty, Ty::Function(_)))
+                    {
+                        // The loan of the field lasts until the call has finished.
+                        let function = self.class_field(receiver, class, name, None)?;
+                        let value = self.function_call(scope, function, args)?;
+                        self.temporary_loans = enclosing_reads;
+                        self.temporary_field_loans = enclosing_fields;
+                        self.temporary_exclusive = enclosing_writes;
+                        return Ok(value);
+                    }
                     let index = *self
                         .declarations
                         .method_names
@@ -9533,6 +9849,25 @@ impl<'d> Checker<'d> {
             }
             _ => return Err(error("unsupported callable expression")),
         };
+        self.direct_call(
+            scope,
+            index,
+            (actuals, args),
+            (enclosing_reads, enclosing_fields, enclosing_writes),
+            immediately_awaited,
+        )
+    }
+    /// Calls a known function. `actuals` holds the receiver if there is one; the
+    /// other arguments are still unread. The loans are those from before the
+    /// call, which a finished call leaves as they were.
+    fn direct_call(
+        &mut self,
+        scope: &mut Scope,
+        index: usize,
+        (mut actuals, args): (Vec<Value>, &[Expr]),
+        (enclosing_reads, enclosing_fields, enclosing_writes): EnclosingLoans,
+        immediately_awaited: bool,
+    ) -> Result<TypedValue, String> {
         let signature = &self.declarations.functions[index];
         if let Some(contract) = &signature.named_lifetime {
             return self.returned_loan_call(scope, index, args, signature, contract);
@@ -9612,6 +9947,7 @@ impl<'d> Checker<'d> {
         let ty = signature.result;
         if signature.suspends {
             if !immediately_awaited {
+                self.require_awaited(signature, ty)?;
                 Self::no_rows(&actuals)?;
                 if let Some(audit) = &mut self.audit {
                     audit.unsupported("kept suspending call outside observed ownership profile");
@@ -9627,7 +9963,7 @@ impl<'d> Checker<'d> {
             if !self.can_suspend() {
                 return Err(error("suspending call requires suspendable owner"));
             }
-            function::not_inside(ty)?;
+            function::stays_here(ty)?;
             let Ty::Future(id) = self.declarations.future_type(ty) else {
                 unreachable!()
             };
@@ -9672,6 +10008,9 @@ impl<'d> Checker<'d> {
     fn record_exceptional_ownership(&mut self, scope: &Scope) {
         for handler in &mut self.exceptional_ownership {
             Self::merge_moves(handler, scope);
+        }
+        if let Some(audit) = &mut self.audit {
+            audit.may_throw(scope);
         }
     }
     fn enter_loop_edges(&mut self) {
@@ -9806,7 +10145,7 @@ impl<'d> Checker<'d> {
         right: &Scope,
     ) -> Result<(), String> {
         for (name, binding) in before {
-            if let Some(unused) = self.declarations.must_use(binding.ty)
+            if let Some(unused) = self.unfinished(binding.ty)
                 && let (Some(left), Some(right)) = (left.get(name), right.get(name))
                 && left.moved != right.moved
             {
@@ -9821,7 +10160,7 @@ impl<'d> Checker<'d> {
             if binding.index >= minimum
                 && binding.access == Access::Own
                 && !binding.moved
-                && let Some(unused) = self.declarations.must_use(binding.ty)
+                && let Some(unused) = self.unfinished(binding.ty)
             {
                 return Err(error(format!("{unused} or transferred")));
             }
@@ -10219,6 +10558,14 @@ impl<'d> Checker<'d> {
             self.end_unused_loans(scope, &body[statement_index..]);
             self.enter_statement(scope, &body[statement_index..]);
             self.widen_for_rounds(scope, statement);
+            if let Some(audit) = &mut self.audit
+                && scope.values().any(|binding| binding.widened)
+            {
+                // It may borrow before the graph gets to what makes it borrow.
+                audit.unsupported(
+                    "local that borrows after a round outside ownership graph profile",
+                );
+            }
             self.temporary_loans.clear();
             self.temporary_field_loans.clear();
             self.temporary_exclusive.clear();
@@ -10302,13 +10649,6 @@ impl<'d> Checker<'d> {
                         ));
                     }
                     let value = self.coerce(value, ty)?;
-                    // A function value never changes, so a second name may share it.
-                    let shared = matches!(ty, Ty::Function(_)) && value.access == Access::Read;
-                    let value = if shared {
-                        self.share_copy_sum(value)
-                    } else {
-                        value
-                    };
                     let returned_read_loan = matches!(&value.value, Value::Call(index, _)
                         if self.declarations.callable(*index).named_lifetime.is_some());
                     if returned_read_loan && flavor.rebinds() {
@@ -10333,7 +10673,9 @@ impl<'d> Checker<'d> {
                             || projected
                             || explicit_shared_loan
                             || lent
-                            || returned_read_loan)
+                            || returned_read_loan
+                            // A function never changes, so a loan of it can only read.
+                            || matches!(ty, Ty::Function(_)))
                         && value.root.is_some()
                     {
                         (Access::Read, value.root)
@@ -10343,7 +10685,6 @@ impl<'d> Checker<'d> {
                         ));
                     };
                     if let Some(audit) = &mut self.audit
-                        && !shared
                         && let Value::Local(source) = &value.value
                     {
                         audit.next_bind_from = Some(*source);
@@ -10850,6 +11191,9 @@ impl<'d> Checker<'d> {
                         _ => errors::Capability::Panicable,
                     };
                     let failure = self.failure_value(scope, expression, capability)?;
+                    if !matches!(statement, Stmt::Panic(_)) {
+                        self.require_finished(scope)?;
+                    }
                     if matches!(statement, Stmt::Throw(_))
                         && let Some(audit) = &mut self.audit
                     {
@@ -11246,7 +11590,7 @@ pub(crate) fn borrow_report(
         || !compiler_git_sha.bytes().all(|b| b.is_ascii_hexdigit())
         || source_sha256.len() != 64
         || !source_sha256.bytes().all(|b| b.is_ascii_hexdigit())
-        || !matches!(backend, "llvm" | "cranelift")
+        || !matches!(backend, "llvm" | "cranelift" | "rs")
     {
         return Err(error("invalid borrow report identity"));
     }
@@ -11430,6 +11774,7 @@ fn checked_units(
     let mut uses_cli = false;
     let mut uses_channel_probe = false;
     let mut uses_nio = false;
+    let mut uses_files = false;
     let mut uses_cleanup = false;
     let mut tasks = Vec::new();
     let mut lambdas = Vec::new();
@@ -11465,7 +11810,9 @@ fn checked_units(
         if let Some(audit) = &mut checker.audit
             && (signature.routine
                 || signature.name.contains('<')
-                || signature.result.owner() && signature.named_lifetime.is_none()
+                || signature.result.owner()
+                    && signature.named_lifetime.is_none()
+                    && !matches!(signature.result, Ty::Class(_))
                 || declarations
                     .classes
                     .iter()
@@ -11517,6 +11864,7 @@ fn checked_units(
         uses_cli |= checker.uses_cli;
         uses_channel_probe |= checker.uses_channel_probe;
         uses_nio |= checker.uses_nio;
+        uses_files |= checker.uses_files;
         uses_cleanup |= checker.uses_cleanup;
         tasks.extend(checker.tasks);
         lambdas.extend(checker.lambdas);
@@ -11590,11 +11938,15 @@ fn checked_units(
     }
     let mail_actors = declarations.mail_programs(&mail_tasks);
     let actor_interfaces = declarations.actor_interfaces()?;
+    let local_layouts = declarations.local_layouts(&functions, &tasks);
+    let error_layouts = declarations.error_layouts();
     let array_free = declarations.array_free_types();
     let threads = declarations.thread_entries.take();
     Ok(entry.map(|entry| Program {
         mail_actors,
         actor_interfaces,
+        local_layouts,
+        error_layouts,
         errors: declarations.error_identities(),
         functions,
         array_free,
@@ -11608,6 +11960,7 @@ fn checked_units(
         uses_cli,
         uses_channel_probe,
         uses_nio,
+        uses_files,
         uses_cleanup,
         uses_pop,
         uses_codepoints,
@@ -11680,6 +12033,67 @@ mod library_checks {
         assert!(matches!(adder.kind, ActorKind::Request));
         assert!(names(&adder.messages).contains("Ask"));
         assert_eq!(names(&adder.replies), "int");
+    }
+
+    #[test]
+    fn suspending_functions_have_layouts_for_their_locals() {
+        let program = parse(
+            r#"
+            define class Late extends Error as
+              pub val int by;
+              pub val String who;
+            end
+            fnc plain(String s): int { return 1; }
+            susp fnc waits(String s, Array<int> seen): int { await process.sleep_async(1); return seen.size; }
+            susp fnc fails(Error given): int {
+              try { await process.sleep_async(1); throw! new Late("late", 3, "me"); }
+              catch (Late late) { await process.sleep_async(late.by); return given.message.length; }
+            }
+            pub susp fnc main(): int {
+              val later = task<int> { await process.sleep_async(1); return 2; };
+              val first = await waits("a", [1]);
+              return first + await later;
+            }
+            "#,
+            &[],
+        );
+        let program = match program {
+            Ok(program) => program,
+            Err(error) => panic!("{error}"),
+        };
+        assert_eq!(
+            program.local_layouts.len(),
+            program.functions.len() + program.tasks.len()
+        );
+        let of = |function: usize| &program.local_layouts[function];
+        let waits = (program.functions.iter())
+            .position(|function| function.suspends && function.parameters == 2)
+            .unwrap();
+        let plain = (program.functions.iter())
+            .position(|function| !function.suspends && function.parameters == 1)
+            .unwrap();
+        assert!(of(plain).is_empty());
+        let kinds: Vec<_> = (of(waits)[..2].iter())
+            .map(|layout| {
+                let layout = layout.as_ref().unwrap();
+                layout.nodes[layout.root as usize].kind
+            })
+            .collect();
+        assert_eq!(kinds, [3, 8]);
+        let fails = (program.functions.iter())
+            .position(|function| function.suspends && function.parameters == 1)
+            .unwrap();
+        let errors = (of(fails).iter().flatten())
+            .filter(|layout| layout.nodes[layout.root as usize].kind == 11)
+            .count();
+        assert!(errors >= 2);
+        let [Some(late)] = &program.error_layouts[..] else {
+            panic!("one error class")
+        };
+        let kinds: Vec<_> = late.iter().map(|field| field.nodes[0].kind).collect();
+        assert_eq!(kinds, [1, 3]);
+        // A future stays on its host.
+        assert!(of(program.entry).iter().any(Option::is_none));
     }
 
     #[test]

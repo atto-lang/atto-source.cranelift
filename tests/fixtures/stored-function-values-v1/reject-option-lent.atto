@@ -1,0 +1,3 @@
+fnc wrap((fnc(int) => int) f): Option<fnc(int) => int> { return Some(take! f); }
+pub fnc main(): int {
+    print("ran"); match wrap(|int n| -> n) over on Some(g) -> { return g(42); } on None -> { return 1; } end }

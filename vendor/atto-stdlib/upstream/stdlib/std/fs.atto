@@ -1,0 +1,54 @@
+// Shared AttoLang std source: stdlib/std/fs.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+// Whole files as text, from atto-spec language/hosted-async-http-fs-v1.md.
+//
+// Every path is beneath the folder that the host gave the program, and the host decides which
+// of them it may read and which it may write. The caller waits without holding a thread.
+//
+// host_fs is the compiler's. Only this file can call it. It fails with the name of an
+// FsErrorKind as the message.
+define pub module fs as
+  define pub enum FsErrorKind {
+    not_found, already_exists, permission_denied, invalid_path, invalid_handle, not_file,
+    not_directory, directory_not_empty, invalid_option, invalid_utf8, closed, cancelled,
+    resource_limit, busy, unsupported, io_error, unknown_outcome
+  }
+
+  define pub class FsError extends Error as
+    pub val FsErrorKind kind;
+    pub val String operation;
+    pub val String path;
+  end
+
+  fnc fs_error_kind(String name): FsErrorKind {
+    if name == "not_found" do return FsErrorKind.not_found; fi
+    if name == "permission_denied" do return FsErrorKind.permission_denied; fi
+    if name == "invalid_path" do return FsErrorKind.invalid_path; fi
+    if name == "not_file" do return FsErrorKind.not_file; fi
+    if name == "invalid_utf8" do return FsErrorKind.invalid_utf8; fi
+    if name == "resource_limit" do return FsErrorKind.resource_limit; fi
+    return FsErrorKind.io_error;
+  }
+
+  fnc fs_error(String operation, String path, String reason): FsError {
+    return new FsError(operation + " " + path + ": " + reason, fs_error_kind(reason), operation, path);
+  }
+
+  // The whole file, which is at most 1 MiB of valid UTF-8.
+  pub susp fnc read_text(String path): String {
+    val read = trap! await host_fs.read_text(path);
+    do match read over
+      on Ok(text) -> { return text; }
+      on Err(error) -> { throw! fs_error("read_text", path, error.message); }
+    end
+  }
+
+  // Makes the file, or replaces all of it. Its folder has to exist.
+  pub susp fnc write_text(String path, String text): void {
+    val written = trap! await host_fs.write_text(path, text);
+    do match written over
+      on Ok(finished) -> { return; }
+      on Err(error) -> { throw! fs_error("write_text", path, error.message); }
+    end
+  }
+end

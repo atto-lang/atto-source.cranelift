@@ -59,6 +59,23 @@ EXPECTED = {
     "supervised-children": (0, ("started", "360")),
     "take-mail": (0, ("odd 11", "loop 129", "even+ 1023")),
     "text-state": (0, ["ab", LONG, LONG]),
+    "text-array-state": (0, ["first was renamed by 牛乳を買う, twice",
+                             "[ ] renamed by b, twice; [ ] b!; 牛乳を買う,,b,,",
+                             "first was renamed by b, twice",
+                             "[x] renamed by c, twice; [ ] b!; [ ] c!; 牛乳を買う,,b,,c,,",
+                             "first was renamed by c, twice",
+                             "[ ] renamed by d, twice; [ ] d!; [ ] c!; gone,,b,,c,,d,,",
+                             "first was renamed by d, twice",
+                             "[x] renamed by e, twice; [ ] e!; [ ] c!; gone,,b,,c,,d,,e,,",
+                             "one e,b,",
+                             "first was 牛乳を買う!",
+                             "[x] renamed by e, twice; [ ] e!; [ ] c!; one e,b,",
+                             "left one e,b,"]),
+    # The failed turns are 2, 3 and 4.
+    "text-array-state-full": (0, ["1 turn 1, 1 item 1", "2 turn 5, 2 item 5"]),
+    "text-array-state-restart": (0, ["turn 1, 40 row 0 of 1+1 / row 39 of 1", "turn 1,turn 2, 80 row 0 of 1+1+2 / row 39 of 2",
+                                     "turn 1,turn 2,turn 5, 120 row 0 of 1+1+2+5 / row 39 of 5"]),
+    "text-array-state-reuse": (0, ["173231622 " + "0123456789abcdef" * 16, "0123456789abcdef" * 16 + "2190005"]),
 }
 # Another correct result, where the order depends on timing.
 ALSO = {
@@ -71,7 +88,7 @@ REJECTED = {
     "array-state-escape": "cannot leak borrowed state",
     "array-state-grown-in-loop": "E_BORROW", "array-state-moved-out": "exclusive owned field",
     "array-state-replaced-in-loop": "a borrowed state field cannot be replaced",
-    "array-state-text": "E_STATE", "array-state-write-in-read": "E_MUTABILITY",
+    "array-state-objects": "E_STATE", "array-state-write-in-read": "E_MUTABILITY",
     "bare-receive-type": "receive signature", "critical-read-mutation": "exclusive critical-write loan",
     "critical-state-escape": "unbound name s", "critical-suspension": "outside a critical state loan",
     "direct-state-in-mtd": "unbound name self", "direct-state-in-receive": ("constructor-only", "unbound name self"),

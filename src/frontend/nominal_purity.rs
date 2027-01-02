@@ -23,6 +23,28 @@ struct Effects<'a> {
     placed: Vec<(Option<u32>, Reach)>,
     /// Every spawn and send, with its site and the one the checker gave it.
     mail: Vec<(Option<u32>, Option<u32>)>,
+    /// What it does with general actors.
+    mailed: Mailed,
+}
+/// What one body calls and starts, and what it does with general actors, as
+/// indexes of the lists in `Program`.
+#[derive(Default)]
+pub(super) struct Mailed {
+    pub(super) calls: BTreeSet<usize>,
+    pub(super) tasks: BTreeSet<usize>,
+    /// The actor, and the position of the message in its mail type.
+    pub(super) sends: BTreeSet<(usize, usize)>,
+    pub(super) starts: BTreeSet<usize>,
+    pub(super) broadcasts: bool,
+}
+pub(super) fn mailed(body: &[Instruction]) -> Mailed {
+    let mut effects = Effects::default();
+    effects.statements(body);
+    Mailed {
+        calls: effects.calls,
+        tasks: effects.tasks,
+        ..effects.mailed
+    }
 }
 pub(super) enum Reach {
     /// The function, or each implementation of an interface method.
@@ -251,13 +273,19 @@ impl<'a> Effects<'a> {
                     CliOp::MailSpawn(actor, _, site) => {
                         self.mail.push((self.site, *site));
                         self.placed.push((self.site, Reach::Spawn(*actor)));
+                        self.mailed.starts.insert(*actor);
                     }
-                    CliOp::MailSend(actor, _, _, site) => {
+                    CliOp::MailReserve(actor) => {
+                        self.mailed.starts.insert(*actor);
+                    }
+                    CliOp::MailSend(actor, message, _, site) => {
                         self.mail.push((self.site, *site));
+                        self.mailed.sends.insert((*actor, *message));
                         self.placed.push((self.site, Reach::Send(*actor)));
                     }
                     CliOp::MailStart(site) | CliOp::MailBroadcast(site) => {
                         self.mail.push((self.site, *site));
+                        self.mailed.broadcasts |= matches!(op, CliOp::MailBroadcast(_));
                     }
                     _ => {}
                 }
@@ -376,7 +404,9 @@ fn actor_cli(op: CliOp) -> bool {
             op,
             CliOp::Bytes(..)
                 | CliOp::ByteOptionSet(_)
-                | CliOp::Nio(NioOp::Sleep | NioOp::ThreadJoin(_))
+                | CliOp::Nio(
+                    NioOp::Sleep | NioOp::ThreadJoin(_) | NioOp::ReadText | NioOp::WriteText
+                )
                 | CliOp::ThreadCreate(..)
                 | CliOp::ThreadRun
                 | CliOp::ThreadRunResult(_)
@@ -397,6 +427,7 @@ fn actor_cli(op: CliOp) -> bool {
                 | CliOp::MailTargets
                 | CliOp::MailBroadcast(..)
                 | CliOp::MailReport
+                | CliOp::MailOutput(_)
                 | CliOp::MailStateGet(_)
                 | CliOp::MailStateSet(_)
                 | CliOp::MailStateArray(..)

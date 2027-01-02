@@ -1,0 +1,49 @@
+// Tasks are cancelled while they wait for a file. A file is then whole or as it was.
+// flags: --allow-read=. --allow-write=. --carriers 1
+// flags: --allow-read=. --allow-write=. --carriers 4
+// before: for i in $(seq 0 99); do printf old > "f-$i"; done
+// after: for i in $(seq 0 99); do case "$(head -c 4 "f-$i")" in old | 0123) ;; *) exit 1 ;; esac; done; [[ "$(ls -A | wc -l)" -eq 100 ]]
+// order: cleaned: 0123456789abcdef | done
+import namespace fs from std.fs;
+susp fnc churn(int id, String text): int {
+  for (let int i = 0; i < 1000; set i <- i + 1) {
+    await fs.write_text("f-" + to_string(id), text);
+    val back = await fs.read_text("f-" + to_string(id));
+  }
+  return 1;
+}
+susp fnc cleans(): int {
+  try { await process.sleep_async(60000); }
+  finally {
+    await fs.write_text("f-99", "0123456789abcdef");
+    val back = await fs.read_text("f-99");
+    stdio.println("cleaned: " + back);
+  }
+  return 1;
+}
+pub susp fnc main(): int {
+  let String text = "0123456789abcdef";
+  for (let int i = 0; i < 8; set i <- i + 1) { set text <- text + text; }
+  for (let int round = 0; round < 11; set round <- round + 1) {
+    try {
+      task scope {
+        for (let int i = 0; i < 9; set i <- i + 1) {
+          val id = round * 9 + i;
+          val each = text;
+          val one = task<int> { return await churn(id, each); };
+        }
+        await process.sleep_async(round);
+        throw! new Error("enough");
+      }
+    } catch (Error e) { }
+  }
+  try {
+    task scope {
+      val cleaner = task<int> { return await cleans(); };
+      await process.sleep_async(5);
+      throw! new Error("enough");
+    }
+  } catch (Error e) { }
+  stdio.println("done");
+  return 42;
+}

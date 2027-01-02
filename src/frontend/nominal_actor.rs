@@ -71,8 +71,13 @@ impl Declarations {
         Ty::Channel(id)
     }
     pub(super) fn actor_value_layout(&self, ty: Ty) -> Result<ActorValueLayout, String> {
+        self.value_layout(ty, false)
+    }
+    /// With `stays`, also of what an actor can keep but not send: errors and products.
+    pub(super) fn value_layout(&self, ty: Ty, stays: bool) -> Result<ActorValueLayout, String> {
         fn visit(
             d: &Declarations,
+            stays: bool,
             ty: Ty,
             stack: &mut Vec<Ty>,
             layout: &mut ActorValueLayout,
@@ -121,11 +126,17 @@ impl Declarations {
                     (7, Declarations::sum_schema(ty).unwrap(), vec![ok, err], 0)
                 }
                 Ty::Array(id) => (8, 0, vec![d.array_element(id)], 0),
+                Ty::Product(id) if stays => {
+                    let (element, count) = d.product_types.borrow()[id];
+                    (4, Declarations::product_schema(id), vec![element; count], 0)
+                }
+                // Its class, which `Program::error_layouts` lists, is in the record.
+                Ty::Error | Ty::ErrorClass(_) if stays => (11, ERROR_SCHEMA, vec![], 0),
                 _ => return Err(error("non-Sendable actor/task transfer shape")),
             };
             let mut edges = Vec::new();
             for child in children {
-                edges.push(visit(d, child, stack, layout)?);
+                edges.push(visit(d, stays, child, stack, layout)?);
             }
             let child_begin = layout.edges.len() as u64;
             let child_count = edges.len() as u64;
@@ -146,7 +157,7 @@ impl Declarations {
             edges: vec![],
             root: 0,
         };
-        layout.root = visit(self, ty, &mut vec![], &mut layout)?;
+        layout.root = visit(self, stays, ty, &mut vec![], &mut layout)?;
         Ok(layout)
     }
     pub(super) fn actor_index(&self, unit: usize, ty: &TypeSyntax) -> Result<usize, String> {
@@ -477,6 +488,7 @@ impl Checker<'_> {
             }
         }
         let id = self.declarations.actor_index(self.signature.unit, actor)?;
+        self.only_started(id)?;
         if self.declarations.is_mail_actor(id) {
             return self.mail_spawn(scope, id, args, capacity, selection);
         }
@@ -780,6 +792,7 @@ impl Checker<'_> {
             uses_cli: true,
             uses_channel_probe: false,
             uses_nio: false,
+            uses_files: false,
             tail_initial_reads: 0,
             channel_reads: 0,
             tasks: Vec::new(),
@@ -790,6 +803,7 @@ impl Checker<'_> {
             task_base: self.task_base + self.tasks.len(),
             capture_limit: Some(self.locals),
             external_reads: HashSet::new(),
+            lends_lambda: false,
             uses_pop: false,
             uses_codepoints: false,
             uses_double_text: false,
@@ -812,6 +826,7 @@ impl Checker<'_> {
             needs: Default::default(),
             arm_needs: Default::default(),
             handler_needs: Default::default(),
+            value_needs: None,
             cleanup_suspends: true,
             uses_cleanup: false,
             in_cleanup: false,
@@ -824,6 +839,7 @@ impl Checker<'_> {
             checked_rows: HashSet::new(),
             receiver_effects: None,
             owned_parameters: HashSet::new(),
+            inferring: false,
             site: self.site,
         };
         let (mut instructions, returned) = inner.statements(&mut task_scope, body)?;
@@ -916,7 +932,7 @@ impl Checker<'_> {
             captures,
             layout: v2.then(|| layout.clone()),
         });
-        function::not_inside(result)?;
+        function::stays_here(result)?;
         let Ty::Future(payload) = self.declarations.future_type(result) else {
             unreachable!()
         };

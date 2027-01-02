@@ -1,0 +1,13 @@
+// A program that was granted nothing reads and writes nothing.
+// before: echo no > file.txt
+// after: [[ "$(cat file.txt)" == no ]]
+// exit: 1
+// says: FsError: read_text file.txt: permission_denied
+// order: write_text file.txt: permission_denied
+import namespace fs from std.fs;
+pub susp fnc main(): int {
+  try { await fs.write_text("file.txt", "yes"); }
+  catch (fs.FsError e) { stdio.println(e.message); }
+  val text = await fs.read_text("file.txt");
+  return 42;
+}

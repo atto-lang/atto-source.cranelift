@@ -1,0 +1,5 @@
+// expect: E_HOST_OPERATION: only atto.std/fs can call host_fs.read_text, so import that file
+pub susp fnc main(): int {
+  val text = await host_fs.read_text("file.txt");
+  return 42;
+}

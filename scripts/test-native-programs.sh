@@ -11,6 +11,8 @@
 #   // never: text             no line contains this
 #   // threads: own:Busy=2     while it runs, so many of its threads have this
 #                              name (on Linux, where others can see the names)
+#   // before: command         runs in a new empty folder, in which the program then starts
+#   // after: command          has to succeed there when the program has ended
 #   // stop: text              it gets SIGTERM once it has printed this line
 #   // scheduled: yes          it also runs in chosen orders, like in atto test --race:
 #                              the same order twice gives the same record
@@ -51,8 +53,15 @@ in_order() { # in_order LOG 'a | b | c'
 
 run_once() { # run_once NAME FILE BINARY RUN FLAGS
     local name="$1" file="$2" log="$3/run-$4.log" flags="$5" status=0 pid end want seen count text
+    local folder="$3/folder-$4"
+    rm -rf "$folder"
+    mkdir -p "$folder"
+    if ! (cd "$folder" && bash -euo pipefail -c "$(said before "$file")") > "$log" 2>&1; then
+        fail "$name" 'its folder could not be made' "$log"
+        return
+    fi
     # shellcheck disable=SC2086
-    "$3/native-cli" $flags > "$log" 2>&1 &
+    (cd "$folder" && exec "$3/native-cli" $flags) > "$log" 2>&1 &
     pid=$!
     end=$((SECONDS + 120))
     want="$(said threads "$file")"
@@ -104,6 +113,9 @@ run_once() { # run_once NAME FILE BINARY RUN FLAGS
             return
         fi
     done <<< "$(said never "$file")"
+    if ! (cd "$folder" && bash -euo pipefail -c "$(said after "$file")") >> "$log" 2>&1; then
+        fail "$name" "its folder is not as expected afterwards ($flags)" "$log"
+    fi
 }
 
 # The orders that `atto test --race` tries. There every actor is on one carrier.

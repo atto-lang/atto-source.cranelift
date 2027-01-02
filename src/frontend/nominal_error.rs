@@ -207,7 +207,9 @@ impl Parser {
 }
 
 impl Declarations {
-    pub(super) fn register_errors(&mut self) -> Result<(), String> {
+    /// Names every error class. Their fields come later, because a field can have
+    /// the type of an enum.
+    pub(super) fn register_errors(&mut self) -> Result<Vec<RawError>, String> {
         for unit in 0..self.units.len() {
             for raw in self.units[unit].errors.clone() {
                 let key = (unit, raw.name.clone());
@@ -262,15 +264,18 @@ impl Declarations {
                 raws.push(raw);
             }
         }
+        Ok(raws)
+    }
+    pub(super) fn register_error_fields(&mut self, raws: &[RawError]) -> Result<(), String> {
         for class in 0..self.errors.len() {
             let mut fields = Vec::new();
             for at in self.error_ancestry(class)?.into_iter().rev() {
                 let unit = self.errors[at].unit;
                 for raw in &raws[at].fields {
                     let ty = self.resolve_type(unit, &raw.ty)?;
-                    if !matches!(ty, Ty::Int | Ty::Bool | Ty::Text) {
+                    if !matches!(ty, Ty::Int | Ty::Bool | Ty::Text | Ty::Enum(_)) {
                         return Err(error(
-                            "E_ERROR_CLASS: a field of an error class is an int, a bool or a String",
+                            "E_ERROR_CLASS: a field of an error class is an int, a bool, a String or an enum without fields",
                         ));
                     }
                     if raw.init.as_ref().is_some_and(|init| {
@@ -335,6 +340,12 @@ impl Declarations {
                     .iter()
                     .any(|class| self.errors[*class].capabilities.contains(&capability))
             })
+    }
+    /// The fields of every error class, as in `Program::error_layouts`.
+    pub(super) fn error_layouts(&self) -> Vec<Option<Vec<ActorValueLayout>>> {
+        let layout = |field: &ErrorField| self.value_layout(field.ty, true).ok();
+        let fields = |class: &ErrorClass| class.fields.iter().map(layout).collect();
+        self.errors.iter().map(fields).collect()
     }
     fn error_identity(&self, class: usize) -> i64 {
         let fields = if self.errors[class].fields.is_empty() {
@@ -523,7 +534,11 @@ impl Checker<'_> {
                 "E_CATCH_TYPE: a catch clause names Error or a class that can be thrown",
             ));
         }
-        let failure = Self::local(scope, name)?.index;
+        let binding = Self::local(scope, name)?;
+        let failure = binding.index;
+        if let Some(audit) = &mut self.audit {
+            audit.read(binding);
+        }
         // Errors the runtime makes have no class here, so for Error the test
         // rules out the classes that are not one.
         let every = selected == Ty::Error;

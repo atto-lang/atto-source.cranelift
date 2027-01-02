@@ -1,0 +1,50 @@
+// Every actor waits for files of its own, and the one that needs none goes on meanwhile.
+// An actor takes its next message while a receive waits, so a later text can be in the file.
+// flags: --allow-read=. --allow-write=. --carriers 1
+// flags: --allow-read=. --allow-write=. --carriers 4
+// after: for i in 0 1 2 3 4 5 6 7; do [[ "$(cat "note-$i")" == "$i:20" ]]; done
+// order: counted 200
+// never: WRONG
+import namespace fs from std.fs;
+define actor Notes as
+  let int count = 0;
+  susp receive(ActorMail<int> mail): void using state.write {
+    val id = mail.value;
+    val path = "note-" + to_string(id);
+    val next = self.handle_state(critical-write |s| -> { set s.count <- s.count + 1; return s.count; });
+    val text = to_string(id) + ":" + to_string(next);
+    await fs.write_text(path, text);
+    val back = await fs.read_text(path);
+    if back.starts_with(to_string(id) + ":") == false do stdio.println("WRONG " + back); fi
+  }
+end
+define actor Counter as
+  let int count = 0;
+  receive(ActorMail<int> mail): void using state.write {
+    self.handle_state(critical-write |s| -> { set s.count <- s.count + mail.value; });
+  }
+  tear_down(): void using state.read {
+    val count = self.handle_state(critical-read |s| -> s.count);
+    stdio.println("counted " + to_string(count));
+  }
+end
+susp fnc notes(int id): int {
+  val notes = await spawn Notes();
+  for (let int i = 0; i < 20; set i <- i + 1) { notes.send(id); }
+  stop! notes;
+  await notes.get_done();
+  return id;
+}
+pub susp fnc main(): int {
+  val counter = await spawn Counter();
+  task scope {
+    for (let int id = 0; id < 8; set id <- id + 1) {
+      val at = id;
+      val one = task<int> { return await notes(at); };
+    }
+    for (let int i = 0; i < 200; set i <- i + 1) { counter.send(1); }
+  }
+  stop! counter;
+  await counter.get_done();
+  return 42;
+}

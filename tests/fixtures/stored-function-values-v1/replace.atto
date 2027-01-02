@@ -1,0 +1,13 @@
+define pub class C as
+    let (fnc(int) => int) f;
+    pub constructor() { self.f = |int n| -> n; }
+    pub fnc set_f(rebind (fnc(int) => int) g): void { set self.f <- take! g; return; }
+    pub fnc run(int n): int { return self.f(n); }
+end
+pub fnc main(): int {
+    val C c = new C();
+    if c.run(7) != 7 do return 1; fi
+    val int step = 2;
+    c.set_f(|int n| -> n + step);
+    return c.run(40);
+}

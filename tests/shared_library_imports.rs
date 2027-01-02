@@ -111,6 +111,30 @@ fn modules_functions_and_types_can_be_imported() {
     );
 }
 
+/// A library name has dots, with or without quotes, for every kind of import.
+#[test]
+fn names_with_dots_can_be_imported() {
+    accepts(
+        "import module deque from alloc.deque;\n\
+         import module collection from \"core.collection\";\n\
+         import module tcp_policy from core.net.tcp_policy;\n\
+         import fnc severity_name from std.log;\n\
+         fnc last(mut collection.Back<int> items): int { return items.pop_back().unwrap(); }\n\
+         pub fnc main(): int {\n\
+           let mut deque.Deque items = deque.new_deque(4);\n\
+           items.push_back(42);\n\
+           if severity_name(30) != \"INFO\"; do return 1; fi\n\
+           return last(borrow! items);\n\
+         }\n",
+    );
+    for unit in ["core.missing", "\"core.missing\"", "core..num", "core"] {
+        refuses(
+            &format!("import module num from {unit};\npub fnc main(): int {{ return 42; }}\n"),
+            "E_LI",
+        );
+    }
+}
+
 /// `deque` implements an interface of `collection`, which the program imports too.
 #[test]
 fn a_type_that_arrives_twice_stays_one_type() {
@@ -143,4 +167,11 @@ fn unknown_files_and_names_are_refused() {
         "import fnc missing from \"atto.std/log\";\npub fnc main(): int { return missing(); }\n",
         "missing",
     );
+}
+
+#[test]
+fn programs_that_read_and_write_files_compile() {
+    let copy = include_str!("fixtures/files-v1/pass/copy.atto");
+    assert!(copy.contains("from std.fs;"));
+    accepts(copy);
 }

@@ -1,0 +1,25 @@
+// Extension methods on string (alloc layer): name.surrounded("<", ">").
+// Import the ones you use: import extension repeated from "./string_methods.atto".
+// Results are new strings; the receiver never changes.
+
+pub extension mtd (string self) is_empty(): bool {
+  return self == "";
+}
+
+// This string, or fallback when this string is empty.
+pub extension mtd (string self) or_if_empty(string fallback): string {
+  if self == "" do return fallback; fi
+  return self;
+}
+
+pub extension mtd (string self) surrounded(string left, string right): string {
+  return left + self + right;
+}
+
+// This string count times, or "" when count <= 0.
+pub extension mtd (string self) repeated(int count): string {
+  if count <= 0 do return ""; fi
+  val string half = self.repeated(Integer.div_trunc(count, 2));
+  if (count & 1) == 0 do return half + half; fi
+  return half + half + self;
+}

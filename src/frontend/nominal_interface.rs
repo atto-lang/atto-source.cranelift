@@ -66,4 +66,24 @@ impl Declarations {
         }
         Ok(interfaces)
     }
+    pub(super) fn local_layouts(
+        &self,
+        functions: &[Function],
+        tasks: &[TaskSignature],
+    ) -> Vec<Vec<Option<ActorValueLayout>>> {
+        let layouts = |function: &Function| {
+            let locals = function.local_types.iter();
+            locals.map(|ty| self.value_layout(*ty, true).ok()).collect()
+        };
+        (functions.iter())
+            .map(|function| {
+                if function.suspends {
+                    layouts(function)
+                } else {
+                    vec![]
+                }
+            })
+            .chain(tasks.iter().map(|task| layouts(&task.function)))
+            .collect()
+    }
 }

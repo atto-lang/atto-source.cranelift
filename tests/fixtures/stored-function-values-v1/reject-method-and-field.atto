@@ -1,0 +1,7 @@
+define pub class C as
+    let (fnc(int) => int) run;
+    pub constructor() { self.run = |int n| -> n + 2; }
+    pub fnc run(int n): int { return n; }
+end
+pub fnc main(): int {
+    print("ran"); return new C().run(40); }

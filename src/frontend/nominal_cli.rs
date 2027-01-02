@@ -15,6 +15,10 @@ pub(super) enum Provider {
     Flow,
 }
 impl Provider {
+    /// Whether its unit is a file of the library, and the compiler only adds to it.
+    pub(super) fn has_source(self) -> bool {
+        self == Self::Fs
+    }
     pub(super) fn ty(self, name: &str) -> Option<Ty> {
         match (self, name) {
             (Self::Fs, "TextTail") => Some(Ty::TextTail),
@@ -106,6 +110,8 @@ pub(crate) enum CliOp {
     MailTargets,
     MailBroadcast(Option<u32>),
     MailReport,
+    /// An output of the message for the host: 1 int, 2 bool, 3 String.
+    MailOutput(i64),
     MailStateGet(usize),
     MailStateSet(usize),
     /// Array of the running actor by position, and how many arrays from there
@@ -605,6 +611,7 @@ impl Checker<'_> {
                         let (ty, schema) = self.result(Ty::SqliteConnection, Ty::DbError);
                         (ty, CliOp::SqliteOpen(schema), &[Ty::Text])
                     }
+                    _ if provider.has_source() => return Ok(None),
                     _ => return Err(error("unknown imported provider operation")),
                 };
                 let args = self.cli_args(scope, args, params)?;

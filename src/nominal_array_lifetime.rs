@@ -12,7 +12,7 @@
 //! Text and objects have a bounded table too, in the region of the invocation.
 //! The same analysis finds the rounds after which none of theirs is reachable.
 use super::{Binary, Function, Guest, Instruction, Program, Ty};
-use crate::nominal_frontend::{CliOp, NioOp};
+use crate::nominal_frontend::{CliOp, NioOp, STATE_TEXT_ARRAY};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -54,6 +54,8 @@ pub(super) struct ArrayLifetimes {
     leaves_arrays: Vec<bool>,
     /// The tables of text and objects that a call adds to.
     makes: Vec<u8>,
+    /// Some actor has an array of text in its state.
+    copies_state_text: bool,
 }
 enum Node<'a> {
     Code(&'a Instruction),
@@ -237,10 +239,11 @@ fn not_followed(kind: Kind, value: &Guest) -> bool {
 fn copies_its_values(op: CliOp) -> bool {
     matches!(
         op,
-        CliOp::Nio(NioOp::Sleep)
+        CliOp::Nio(NioOp::Sleep | NioOp::ReadText | NioOp::WriteText)
             | CliOp::Write(..)
             | CliOp::MailSend(..)
             | CliOp::MailRestarted
+            | CliOp::MailOutput(_)
             | CliOp::MailStateGet(_)
             | CliOp::MailStateSet(_)
             | CliOp::MailStateArray(..)
@@ -529,6 +532,8 @@ impl<'a> Region<'a> {
                     | Guest::ArrayPop(..)
                     | Guest::TrapFlat(..)
                     | Guest::InterfaceCast(_) => RECORDS,
+                    // An actor's own array gives each reader a copy of its text.
+                    Guest::ArrayGet(..) if self.lifetimes.copies_state_text => TEXT,
                     Guest::TextFromCodepoints(..)
                     | Guest::Cli(..)
                     | Guest::Await(..)
@@ -571,6 +576,10 @@ impl ArrayLifetimes {
             stores: vec![Stores::default(); count],
             leaves_arrays: vec![false; count],
             makes: vec![0; count],
+            copies_state_text: program
+                .mail_actors
+                .iter()
+                .any(|actor| actor.state_kinds.contains(&STATE_TEXT_ARRAY)),
         };
         if kind == Kind::Arrays && !program.uses_arrays {
             return lifetimes;

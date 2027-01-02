@@ -1,0 +1,36 @@
+// Text that is replaced or erased gives its memory back. This writes about
+// 180 MB of text, and an actor's heap holds 64 MB.
+define inverted class Item as
+  pub let String title;
+  pub constructor(String title) { self.title = title; }
+end
+define actor Rows as
+  state {
+    let InvertedArray<Item> items = new InvertedArray<Item>();
+    let int bytes = 0;
+  }
+  receive(ActorMail<int> mail): void using state.read, state.write {
+    val int n = mail.value;
+    self.handle_state(critical-write |s| -> {
+      let String pad = "0123456789abcdef";
+      while pad.length < 256 do set pad <- pad + pad; done
+      if n eq 0 do
+        for (let int i = 0; i < 3000; i++) { s.items.push(new Item(pad)); }
+      fi
+      for (let int i = 0; i < s.items.size; i++) { set s.items[i].title <- pad + to_string(n * 10000 + i); }
+      for (let int i = 0; i < 10; i++) { s.items.erase_swap(i * 7); s.items.push(new Item(pad)); }
+      let int total = 0;
+      for (const item of s.items) { total = total + item.title.length; }
+      s.bytes = s.bytes + total;
+    });
+    if n eq 219 do
+      stdio.println(self.handle_state(critical-read |s| -> to_string(s.bytes) + " " + s.items[2999].title));
+      stdio.println(self.handle_state(critical-read |s| -> s.items[5].title));
+    fi
+  }
+end
+pub fnc main(): int {
+  val r = spawn Rows();
+  for (let int i = 0; i < 220; i++) { r.send(i); }
+  return 0;
+}

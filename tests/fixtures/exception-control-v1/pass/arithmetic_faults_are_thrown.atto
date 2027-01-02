@@ -3,17 +3,23 @@
 // out: shift count out of range
 // out: integer overflow
 // out: integer overflow
+// out: division by zero
+// out: division by zero
 // exit: 0
 fnc plus(int n): int { return n + 9223372036854775807; }
 fnc shift(int n): int { return n >>> 64; }
 fnc negate(int n): int { return -n; }
 fnc times(int n): int { return n * n; }
 fnc over(int n): int { return Integer.div_trunc(10, n); }
+fnc rest(int n): int { return Integer.rem(10, n); }
+fnc modulus(int n): int { return Integer.mod(10, n); }
 pub susp fnc main(): int {
   try { val int x = plus(1); } catch (err) { stdio.println(err.message); }
   try { val int x = over(0); } catch (err) { stdio.println(err.message); }
   try { val int x = shift(1); } catch (err) { stdio.println(err.message); }
   try { val int x = times(4294967296); } catch (err) { stdio.println(err.message); }
   try { val int x = negate(-9223372036854775807 - 1); } catch (err) { stdio.println(err.message); }
+  try { val int x = rest(0); } catch (err) { stdio.println(err.message); }
+  try { val int x = modulus(0); } catch (err) { stdio.println(err.message); }
   return 0;
 }
