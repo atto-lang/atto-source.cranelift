@@ -1,0 +1,9 @@
+// expect: critical state arm cannot leak borrowed state
+define enum Level { Low, High { by: int, note: String } }
+define actor Meter as
+  state { let Level level = Level.Low; }
+  receive(ActorMail<int> mail): void using state.read, state.write {
+    val now = self.handle_state(critical-read |s| -> borrow! s.level); stdio.println(now eq Level.Low ? "a" : "b");
+  }
+end
+pub susp fnc main(): int { val m = await spawn Meter(); m.send(7); return 42; }

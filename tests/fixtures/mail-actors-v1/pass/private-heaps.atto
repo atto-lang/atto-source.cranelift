@@ -1,0 +1,27 @@
+// Text and records built by one actor never disturb another actor's.
+define class Item as
+  pub val int id;
+  pub val String text;
+end
+define actor Builder as
+  state { let String kept = ""; let int seen = 0; }
+  susp receive(ActorMail<Item> mail): void using state.read, state.write {
+    let String local = "";
+    for (let int i = 0; i < 20; set i <- i + 1) {
+      val made = new Item(i, mail.value.text + to_string(i));
+      set local <- made.text;
+      if i eq 10 do await sleep(1ms); fi
+    }
+    val int seen = self.handle_state(critical-write |s| -> { s.kept = local + ":" + mail.value.text; s.seen += 1; return s.seen; });
+    if seen eq 50 do stdio.println(self.handle_state(critical-read |s| -> s.kept)); fi
+  }
+end
+pub susp fnc main() -> int {
+  val a = await spawn Builder();
+  val b = await spawn Builder();
+  for (let int i = 0; i < 50; set i <- i + 1) {
+    a.send(new Item(i, "a"));
+    b.send(new Item(i, "b"));
+  }
+  return 0;
+}

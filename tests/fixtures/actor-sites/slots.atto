@@ -1,0 +1,27 @@
+// A reserved actor that starts later, and one message to several actors.
+define actor Sink receives int as
+  receive(ActorMail<int> mail): void { stdio.println(mail.value); return; }
+end
+define actor Fan receives int as
+  state { val ActorTargets<int> targets; }
+  init(ActorTargets<int> list): void using state.write { self.handle_state(critical-write |s| -> { s.targets = list; }); return; }
+  receive(ActorMail<int> mail): void using state.read {
+    val report = self.targets.broadcast(mail.value);
+    stdio.println(report.count);
+    return;
+  }
+end
+fnc sinks(int n): Result<ActorTargets<int>, TargetsError> {
+  val list = ActorTargets<int>.builder(n);
+  for (let i = 0; i < 2; i++) {
+    list.add(spawn Sink());
+  }
+  return list.build();
+}
+pub fnc main(): Result<int, TargetsError> {
+  val slot = ActorSlot<Fan>.reserve();
+  val fan = slot.actor_ref();
+  fan.send(5);
+  slot.spawn(sinks(3)?);
+  return Ok(0);
+}

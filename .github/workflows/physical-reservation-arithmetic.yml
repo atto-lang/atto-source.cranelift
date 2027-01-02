@@ -4,6 +4,11 @@ on:
     paths: ['src/physical_reservation_ledger_v1.rs','verification/formal/physical_reservation_arithmetic.smt2','.github/workflows/physical-reservation-arithmetic.yml']
 permissions:
   contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: physical-reservation-arithmetic-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref != 'refs/heads/main' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   proof:
     runs-on: ubuntu-24.04
@@ -16,7 +21,7 @@ jobs:
       - run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
-          test "$(git hash-object src/physical_reservation_ledger_v1.rs)" = "854751ac602b167b72fb9459da20be626c5fb3ef"
+          test "$(git hash-object src/physical_reservation_ledger_v1.rs)" = "ef3172974f85914397624f715fffcc42bed7b62f"
           sudo apt-get update
           sudo apt-get install -y z3
           z3 -version

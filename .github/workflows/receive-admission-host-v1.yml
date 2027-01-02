@@ -7,6 +7,11 @@ on:
       - '.github/workflows/receive-admission-host-v1.yml'
 permissions:
   contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: receive-admission-host-v1-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref != 'refs/heads/main' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   host-reference:
     runs-on: ubuntu-24.04
@@ -23,7 +28,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED"
           test "$(git hash-object --no-filters 'src/receive_admission_v1.rs')" = "$(git rev-parse 'HEAD:src/receive_admission_v1.rs')"
-          test "$(git hash-object --no-filters 'src/receive_admission_v1.rs')" = 'bc256c603058d542c258d37f6de4279b19f47175'
+          test "$(git hash-object --no-filters 'src/receive_admission_v1.rs')" = '59e7360fcc358fb2272f375a7b329d489cf0e290'
           rustc --version
           for opt in 0 3; do
             rustc --edition=2021 --test -D warnings -C opt-level="$opt" 'src/receive_admission_v1.rs' -o "$RUNNER_TEMP/admission"

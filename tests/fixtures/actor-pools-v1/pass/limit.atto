@@ -1,0 +1,18 @@
+// flags: --isolated-actors 2
+// order: got 1
+// Run with --isolated-actors 2. The third is refused, and the program can go on.
+define isolated actor Own as
+  receive(ActorMail<int> mail): void { stdio.println("got " + to_string(mail.value)); }
+end
+pub susp fnc main(): int {
+  val a = await spawn Own();
+  val b = await spawn Own();
+  val refused = trap! (await spawn Own());
+  if refused.is_ok() do return 1; fi
+  a.send(1);
+  stop! a;
+  await a.get_done();
+  stop! b;
+  await b.get_done();
+  return 42;
+}

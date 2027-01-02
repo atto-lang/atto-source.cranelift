@@ -1,0 +1,4 @@
+// E_MOVED
+pub fnc main(): int {
+    let string s = "a"; let string t = "b"; set s <- take! t; return t eq "b" ? 42 : 1;
+}

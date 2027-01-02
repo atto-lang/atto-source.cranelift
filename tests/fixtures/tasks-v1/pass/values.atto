@@ -1,0 +1,48 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// order: int 7 | bool true | text two words | pair 3 left | list 3 6 | shape 12 | none | done
+// The result of a task can be any value. It moves to whoever awaits it.
+define enum Shape { Dot, Box { w: int, h: int } }
+define class Pair as
+  pub val int n;
+  pub val String text;
+end
+fnc area(Shape shape): int {
+  return match shape over
+    on Box { w, h } -> w * h
+    on Dot -> 0
+  end;
+}
+pub susp fnc main(): int {
+  val a = task<int> { await process.sleep_async(5); return 7; };
+  val b = task<bool> { return 2 > 1; };
+  val c = task<String> { await process.sleep_async(1); return "two" + " words"; };
+  val d = task<Pair> { return new Pair(3, "left"); };
+  val e = task<Array<int>> {
+    val made = new Array<int>();
+    made.add(1); made.add(2); made.add(3);
+    await process.sleep_async(1);
+    return made;
+  };
+  val f = task<Shape> { return Shape.Box { w: 3, h: 4 }; };
+  val g = task<Shape> { return Shape.Dot; };
+  val h = task<void> { await process.sleep_async(20); stdio.println("done"); };
+  val n = await a;
+  stdio.println("int " + to_string(n));
+  val yes = await b;
+  stdio.println("bool " + (yes ? "true" : "false"));
+  val text = await c;
+  stdio.println("text " + text);
+  val pair = await d;
+  stdio.println("pair " + to_string(pair.n) + " " + pair.text);
+  val list = await e;
+  let int sum = 0;
+  for (let int i = 0; i < list.size; set i <- i + 1) { set sum <- sum + list[i]; }
+  stdio.println("list " + to_string(list.size) + " " + to_string(sum));
+  val box = await f;
+  stdio.println("shape " + to_string(area(box)));
+  val dot = await g;
+  if area(dot) == 0 do stdio.println("none"); fi
+  await h;
+  return 42;
+}

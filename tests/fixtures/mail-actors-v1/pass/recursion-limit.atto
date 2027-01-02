@@ -1,0 +1,26 @@
+// Endless recursion fails one actor, in every kind of callable.
+fnc down(int n): int { if n eq 0 { return 0; } return 1 + down(n - 1); }
+fnc ping(int n): int { if n eq 0 { return 0; } return 1 + pong(n - 1); }
+fnc pong(int n): int { if n eq 0 { return 0; } return 1 + ping(n - 1); }
+define serial actor Deep as
+  state { let int runs = 0; }
+  fnc own(int n): int { if n eq 0 { return 0; } return 1 + self.own(n - 1); }
+  receive(ActorMail<int> mail): void using state.read, state.write {
+    val int depth = mail.value;
+    self.handle_state(critical-write |s| -> { s.runs = s.runs + 1; });
+    let int got = self.own(depth);
+    set got <- got + ping(depth);
+    set got <- got + down(depth);
+    val int runs = self.handle_state(critical-read |s| -> s.runs);
+    stdio.println(to_string(runs) + " depth " + to_string(got));
+  }
+end
+define actor Other as
+  receive(ActorMail<int> mail): void { stdio.println("other " + to_string(mail.value)); }
+end
+pub susp fnc main(): int {
+  val d = await spawn Deep(); val o = await spawn Other();
+  d.send(100); d.send(100000000); d.send(100);
+  o.send(1);
+  return 0;
+}

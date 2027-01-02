@@ -1,12 +1,21 @@
 name: Standalone Cranelift scalar wrapper elision
+# Runs nightly, and on a change to its own files. ci.yml and nominal-native-guests.yml test every change.
 on:
   pull_request:
     paths:
-      - 'src/**'
-      - 'verification/scalar-wrapper-named-barrier.smt2'
-      - '.github/workflows/scalar-wrapper-elision.yml'
+      - verification/scalar-wrapper-named-barrier.smt2
+      - .github/workflows/scalar-wrapper-elision.yml
+  schedule:
+    - cron: 47 12 * * *
+  workflow_dispatch:
+
 permissions:
   contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: scalar-wrapper-elision-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref != 'refs/heads/main' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   native:
     runs-on: ubuntu-24.04
@@ -14,12 +23,12 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends z3
       - name: Execute abstract named-argument barrier proof
         env:
-          EXPECTED: ${{ github.event.pull_request.head.sha }}
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED"
@@ -30,11 +39,11 @@ jobs:
           printf '%s\n' unsat unsat sat sat sat | diff - "$RUNNER_TEMP/proof.log"
       - name: Verify candidate and execute linked IR, JIT and AOT differential
         env:
-          EXPECTED: ${{ github.event.pull_request.head.sha }}
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED"
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
           rustc --version --verbose
           cargo test --locked --lib linked_native::wrapper_elision::tests -- --nocapture | tee "$RUNNER_TEMP/wrappers.log"
-          grep -E '^test result: ok\. 3 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/wrappers.log"
+          grep -E '^test result: ok\. 4 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/wrappers.log"

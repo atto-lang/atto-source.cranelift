@@ -1,0 +1,59 @@
+// flags: --carriers 1 --threads 4
+// scheduled: yes
+// flags: --carriers 4 --threads 4
+// order: shared 30 | own 30 | 90
+// Tasks, shared and isolated actors and native threads work for each other.
+fnc spin(int n): int {
+  let int x = 1;
+  for (let int i = 0; i < 20000000; set i <- i + 1) { set x <- Integer.rem(x * 31 + i, 1000003); }
+  return x > 0 ? n : 0;
+}
+define class Ask implements UnaryRequest<int> as pub val int value; end
+define unary actor Echo receives Ask sends int as
+  receive(ActorMail<Ask> mail): int { return mail.value.value; }
+end
+define actor Shared as
+  state { let int sum = 0; }
+  susp receive(ActorMail<int> mail): void using state.write {
+    await process.sleep_async(1);
+    self.handle_state(critical-write |s| -> { set s.sum <- s.sum + mail.value; });
+  }
+  tear_down(): void using state.read {
+    val sum = self.handle_state(critical-read |s| -> s.sum);
+    stdio.println("shared " + to_string(sum));
+  }
+end
+define isolated actor Own as
+  state { let int sum = 0; }
+  susp receive(ActorMail<int> mail): void using state.write {
+    let value = await thread.create(spin, mail.value).run().join();
+    self.handle_state(critical-write |s| -> { set s.sum <- s.sum + value; });
+  }
+  tear_down(): void using state.read {
+    val sum = self.handle_state(critical-read |s| -> s.sum);
+    stdio.println("own " + to_string(sum));
+  }
+end
+pub susp fnc main(): int {
+  val echo = await spawn Echo();
+  val shared = await spawn Shared();
+  val own = await spawn Own();
+  let int sum = 0;
+  for (let int i = 0; i < 3; set i <- i + 1) {
+    val asks = task<int> { val reply = await echo.request(new Ask(10)); return reply.is_ok() ? reply.unwrap() : 0; };
+    val spins = task<int> { return await thread.create(spin, 20).run().join(); };
+    shared.send(10);
+    own.send(10);
+    val a = await asks;
+    val b = await spins;
+    set sum <- sum + a + b;
+  }
+  stop! shared;
+  await shared.get_done();
+  stop! own;
+  await own.get_done();
+  stop! echo;
+  await echo.get_done();
+  stdio.println(to_string(sum));
+  return 42;
+}

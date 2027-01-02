@@ -1,0 +1,5 @@
+// reject: E_BORROW
+// A loan of it is used after the owner has moved into the result.
+define class P as pub val int v; end
+fnc f(): Option<P> { val p = new P(1); val b = borrow! p; val Option<P> q = Some(take! p); val r = b.v; return q; }
+pub susp fnc main(): int { val q = f(); return 42; }

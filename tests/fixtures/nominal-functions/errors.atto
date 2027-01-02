@@ -1,0 +1,17 @@
+fnc fold(Array<int> items, int start, (fnc(int, int) => int) step): int {
+  let int out = start;
+  for (const x of items) { set out <- step(out, x); }
+  return out;
+}
+fnc risky(int n): int { if n > 2 { throw! new Error("big"); } return n; }
+fnc safe((fnc(int) => int) f, int n): int { try { return f(n); } catch (e) { return -1; } }
+pub fnc main(): int {
+  val a = new Array<int>(); a.add(1); a.add(2); a.add(3);
+  val int k = 10;
+  if fold(a, 0, |int acc, int x| -> acc + x * k) != 60 { return 1; }
+  if safe(risky, 2) != 2 || safe(risky, 3) != -1 { return 2; }
+  if safe(|n| -> { if n > 1 { throw! new Error("big"); } return n; }, 5) != -1 { return 3; }
+  val nested = |int n| : int -> { val inner = |int m| -> m + n; return inner(n) + k; };
+  if nested(4) != 18 { return 4; }
+  return 42;
+}

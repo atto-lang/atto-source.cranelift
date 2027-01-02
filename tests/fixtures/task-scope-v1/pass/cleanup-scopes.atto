@@ -1,0 +1,33 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// stop: waiting
+// exit: 143
+// order: task heard | task cleaned | gone | waiting | receive heard | receive cleaned
+// never: late
+// The cleanup of a cancelled task and of an ending actor opens scopes of its
+// own. A failure stops only the body of such a scope.
+susp fnc fails(int ms): int { await process.sleep_async(ms); throw! new Error("boom"); }
+susp fnc cleans(string who): void {
+  try { task scope { val k = task<int> { return await fails(5); }; loop { await process.sleep_async(0); } } }
+  catch (e) { await process.sleep_async(5); }
+  try { task scope { val k = task<int> { return await fails(5); }; await process.sleep_async(600000); stdio.println("late"); } }
+  catch (e) { stdio.println(who + " heard"); }
+  task scope { val k = task<void> { await process.sleep_async(20); stdio.println(who + " cleaned"); }; }
+}
+define actor Worker as
+  susp receive(ActorMail<int> mail): void {
+    val t = task<int> { try { await process.sleep_async(600000); stdio.println("late"); } finally { await cleans("task"); } return 1; };
+    await process.sleep_async(200);
+    t.cancel_task();
+    val gone = trap! await t.get_ready();
+    if gone.is_err() do stdio.println("gone"); fi
+    try { task scope { val k = task<int> { await process.sleep_async(600000); return 1; }; stdio.println("waiting"); } stdio.println("late"); }
+    finally { await cleans("receive"); }
+  }
+end
+pub susp fnc main(): int {
+  val w = await spawn Worker();
+  w.send(1);
+  await process.sleep_async(600000);
+  return 0;
+}

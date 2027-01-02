@@ -1,0 +1,7 @@
+// E_MOVED
+define class Parcel as
+    pub let int value = 42;
+end
+pub fnc main(): int {
+    let b = new Parcel(); let a <- take! b; return b.value;
+}

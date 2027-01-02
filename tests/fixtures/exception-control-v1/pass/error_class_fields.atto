@@ -1,0 +1,58 @@
+// out: HttpError: not found status=404 url=/a retry=false code=0
+// out: as parent: not found status=404
+// out: after a task: gone status=410 url=/b retry=true
+// out: after trap and a task: gone status=410 url=/b retry=true
+// out: message only: just text
+// out: empty: []
+// out: default: limit=3
+// exit: nonzero
+// err: HttpError: last
+define class StatusError extends Error as
+  pub val int status;
+end
+define class HttpError extends StatusError as
+  pub val String url;
+  pub val bool retry;
+end
+define class Note extends Error as end
+define class Limited extends Error as
+  pub val int limit = 3;
+end
+fnc get(int n): int {
+  if n == 1 do throw! new HttpError("not found", 404, "/a", false); fi
+  if n == 2 do throw! new HttpError("gone", 410, "/" + "b", true); fi
+  if n == 3 do throw! new Note("just text"); fi
+  if n == 4 do throw! new Note(); fi
+  if n == 5 do throw! new Limited("too many"); fi
+  return n;
+}
+fnc show(String name, HttpError e): void {
+  stdio.println(name + e.message + " status=" + to_string(e.status) + " url=" + e.url + " retry=" + (e.retry ? "true" : "false"));
+  return;
+}
+susp fnc later(int n): int { await process.sleep_async(1); return get(n); }
+pub susp fnc main(): int {
+  try { val int v = get(1); }
+  catch (HttpError e) {
+    stdio.println("HttpError: " + e.message + " status=" + to_string(e.status) + " url=" + e.url + " retry=" + (e.retry ? "true" : "false") + " code=" + to_string(e.code));
+  }
+  try { val int v = get(1); }
+  catch (StatusError e) { stdio.println("as parent: " + e.message + " status=" + to_string(e.status)); }
+  val a = task<int> { return await later(2); };
+  try { val int v = await a.get_ready(); }
+  catch (Note e) { stdio.println("WRONG"); }
+  catch (HttpError e) { show("after a task: ", e); }
+  val b = task<int> { val t = task<int> { return await later(2); }; return await t.get_ready(); };
+  val r = trap! await b.get_ready();
+  try {
+    do match r over
+      on Ok(v) -> { stdio.println("WRONG"); }
+      on Err(e) -> { throw! e; }
+    end
+  }
+  catch (HttpError e) { show("after trap and a task: ", e); }
+  try { val int v = get(3); } catch (Note e) { stdio.println("message only: " + e.message); }
+  try { val int v = get(4); } catch (Note e) { stdio.println("empty: [" + e.message + "]"); }
+  try { val int v = get(5); } catch (Limited e) { stdio.println("default: limit=" + to_string(e.limit)); }
+  throw! new HttpError("last", 500, "/", false);
+}

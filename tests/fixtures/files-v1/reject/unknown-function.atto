@@ -1,0 +1,6 @@
+// expect: unknown imported member
+import namespace fs from std.fs;
+pub susp fnc main(): int {
+  val text = await fs.read_everything("file.txt");
+  return 42;
+}

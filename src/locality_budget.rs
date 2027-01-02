@@ -90,8 +90,16 @@ mod tests {
         assert_eq!(b.select(2, Preference::Ready(2)), Some(0));
         assert_eq!(b.select(2, Preference::None), Some(0));
         assert_eq!(b.select(0, Preference::Ready(1)), None);
-        assert_eq!(b.stats(), LocalityStats { fifo: 1, preference_hits: 4,
-            preference_misses: 2, forced_fifo: 1, budget_fifo_unclassified: 0 });
+        assert_eq!(
+            b.stats(),
+            LocalityStats {
+                fifo: 1,
+                preference_hits: 4,
+                preference_misses: 2,
+                forced_fifo: 1,
+                budget_fifo_unclassified: 0
+            }
+        );
     }
 
     #[test]
@@ -100,7 +108,10 @@ mod tests {
         for _ in 0..LOCALITY_BYPASS_LIMIT {
             assert_eq!(b.select_lazy(2, true, || Preference::Ready(1)), Some(1));
         }
-        assert_eq!(b.select_lazy(2, true, || panic!("lookup must be skipped")), Some(0));
+        assert_eq!(
+            b.select_lazy(2, true, || panic!("lookup must be skipped")),
+            Some(0)
+        );
         assert_eq!(b.select_lazy(0, true, || panic!("empty queue")), None);
         assert_eq!(b.select_lazy(2, false, || panic!("no preference")), Some(0));
         assert_eq!(b.stats().budget_fifo_unclassified, 1);
@@ -109,7 +120,10 @@ mod tests {
         assert_eq!(b.stats().fifo, 1);
         b.bypasses = LOCALITY_BYPASS_LIMIT;
         b.stats.budget_fifo_unclassified = u64::MAX;
-        assert_eq!(b.select_lazy(2, true, || panic!("lookup must be skipped")), Some(0));
+        assert_eq!(
+            b.select_lazy(2, true, || panic!("lookup must be skipped")),
+            Some(0)
+        );
         assert_eq!(b.stats().budget_fifo_unclassified, u64::MAX);
     }
 
@@ -117,7 +131,10 @@ mod tests {
     fn saturation_and_empty_reset() {
         let mut b = LocalityBudget {
             bypasses: LOCALITY_BYPASS_LIMIT,
-            stats: LocalityStats { preference_hits: u64::MAX, ..Default::default() },
+            stats: LocalityStats {
+                preference_hits: u64::MAX,
+                ..Default::default()
+            },
         };
         assert_eq!(b.select(0, Preference::None), None);
         assert_eq!(b.select(2, Preference::Ready(1)), Some(1));

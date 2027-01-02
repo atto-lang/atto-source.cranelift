@@ -1,0 +1,3 @@
+// reject: type mismatch
+fnc f(): Option<int> { return Some(1); }
+pub fnc main(): int { val Result<Option<int>, Error> r = trap! f(); return 0; }

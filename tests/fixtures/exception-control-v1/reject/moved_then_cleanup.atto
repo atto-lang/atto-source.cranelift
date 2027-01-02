@@ -1,0 +1,2 @@
+// reject: E_MOVED
+pub susp fnc main(): int { val e = new Error("x"); defer { stdio.println(e.message); }; throw! e; }

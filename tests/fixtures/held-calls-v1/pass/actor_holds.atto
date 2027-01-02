@@ -1,0 +1,30 @@
+// exit 0, prints 42 43
+define class Item as
+  pub let int x;
+end
+susp fnc later(rebind Item item): int {
+  await process.sleep_async(5);
+  return item.x;
+}
+susp fnc plain(int x): int { return x; }
+fnc start(int x): Future<int> {
+  if (x > 41) {
+    return later(new Item(x));
+  }
+  return plain(42);
+}
+define actor A as
+  susp receive(ActorMail<int> mail): void {
+    val p = start(mail.value);
+    await process.sleep_async(2);
+    val int n = await p;
+    stdio.println(to_string(n));
+    return;
+  }
+end
+pub fnc main(): int {
+  val a = spawn A();
+  a.send(41);
+  a.send(43);
+  return 0;
+}

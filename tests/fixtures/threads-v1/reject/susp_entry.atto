@@ -1,0 +1,12 @@
+// expect: E_THREAD
+fnc id(int n): int {
+  return n;
+}
+susp fnc later(int n): int {
+  await process.sleep_async(1);
+  return n;
+}
+pub susp fnc main(): int {
+  let h = thread.create(later, 1).run();
+  return await h.join();
+}

@@ -1,0 +1,15 @@
+// An arm of a value if may bind names before its value.
+fnc pick(int x): int {
+    const int y = if x > 1 then
+        const int twice = x * 2;
+        twice + 32;
+    else
+        0
+    fi;
+    return y;
+}
+
+pub susp fnc main(): int {
+    await process.sleep_async(1);
+    return pick(5);
+}

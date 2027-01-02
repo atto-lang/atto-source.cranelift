@@ -1,0 +1,230 @@
+// Shared AttoLang alloc source: stdlib/alloc/map.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+//
+// alloc/map: a hash map from int to int with a fixed capacity.
+//
+// Entries that share a bucket form a list. The lists are linked by index, and a
+// removed entry goes on a free list. So removals leave nothing behind that later
+// lookups have to step over. An update never moves an entry.
+//
+// The hash is public and has no secret. Someone who chooses the keys can put them
+// all in one bucket, and every lookup then walks all of them.
+define module map as
+  pub define class IntMap as
+    let int bound;
+    let mut Array<int> heads = new Array<int>();   // first entry per bucket, or -1
+    let mut Array<int> keys = new Array<int>();
+    let mut Array<int> values = new Array<int>();
+    let mut Array<int> links = new Array<int>();   // next entry in the list, or -1
+    let mut int free_head = -1;
+    let mut int count = 0;
+
+    pub constructor(int capacity) {
+      if capacity < 1 || capacity > 1048576 do
+        throw! new Error("map: capacity outside 1..1048576");
+      fi
+      self.bound = capacity;
+      for (let int i = 0; i < capacity; set i <- i + 1) do self.heads.add(-1); done
+    }
+
+    // Adds the quotient to the remainder. With the remainder alone, keys that are
+    // multiples of the capacity would all share one bucket.
+    bucket_for(int key): int {
+      let int bucket = Integer.rem(key, self.bound) +
+                       Integer.rem(Integer.div_trunc(key, self.bound), self.bound);
+      if bucket < 0 do set bucket <- bucket + self.bound; fi
+      if bucket < 0 do set bucket <- bucket + self.bound; fi
+      if bucket >= self.bound do set bucket <- bucket - self.bound; fi
+      return bucket;
+    }
+
+    // The entry that holds key, or -1.
+    find(int key): int {
+      let int index = self.heads.get(self.bucket_for(key));
+      while index != -1 do
+        if self.keys.get(index) == key do return index; fi
+        set index <- self.links.get(index);
+      done
+      return -1;
+    }
+
+    pub len(): int { return self.count; }
+    pub capacity(): int { return self.bound; }
+    pub is_empty(): bool { return self.count == 0; }
+
+    pub get(int key): Option<int> {
+      val int index = self.find(key);
+      if index == -1 do return None; fi
+      return Some(self.values.get(index));
+    }
+
+    // Use get to tell a missing key from a value that equals fallback.
+    pub get_or(int key, int fallback): int {
+      val int index = self.find(key);
+      if index == -1 do return fallback; fi
+      return self.values.get(index);
+    }
+
+    pub contains_key(int key): bool { return self.find(key) != -1; }
+
+    pub contains_entry(int key, int value): bool {
+      val int index = self.find(key);
+      return index != -1 && self.values.get(index) == value;
+    }
+
+    // Every key once. The order is not specified.
+    pub key_list(): Array<int> {
+      let mut Array<int> found = new Array<int>();
+      for (let int bucket = 0; bucket < self.bound; set bucket <- bucket + 1) do
+        let int index = self.heads.get(bucket);
+        while index != -1 do
+          found.add(self.keys.get(index));
+          set index <- self.links.get(index);
+        done
+      done
+      return take! found;
+    }
+
+    // Answers the replaced value, or None for a new key. When the map is full, a new
+    // key gets Err("CapacityExceeded") and nothing changes.
+    pub try_insert(mut self)(int key, int value): Result<Option<int>, String> {
+      val int existing = self.find(key);
+      if existing != -1 do
+        val int previous = self.values.get(existing);
+        self.values.set(existing, value);
+        return Ok(Some(previous));
+      fi
+      if self.count >= self.bound do return Err("CapacityExceeded"); fi
+      let int slot = self.free_head;
+      if slot != -1 do
+        self.free_head = self.links.get(slot);
+        self.keys.set(slot, key);
+        self.values.set(slot, value);
+      else
+        set slot <- self.keys.size;
+        self.keys.add(key);
+        self.values.add(value);
+        self.links.add(-1);
+      fi
+      val int bucket = self.bucket_for(key);
+      self.links.set(slot, self.heads.get(bucket));
+      self.heads.set(bucket, slot);
+      self.count = self.count + 1;
+      return Ok(None);
+    }
+
+    // Answers the removed value.
+    pub remove(mut self)(int key): Option<int> {
+      val int bucket = self.bucket_for(key);
+      let int previous = -1;
+      let int index = self.heads.get(bucket);
+      while index != -1 do
+        val int next = self.links.get(index);
+        if self.keys.get(index) == key do
+          if previous == -1 do
+            self.heads.set(bucket, next);
+          else
+            self.links.set(previous, next);
+          fi
+          val int removed = self.values.get(index);
+          self.keys.set(index, 0);
+          self.values.set(index, 0);
+          self.links.set(index, self.free_head);
+          self.free_head = index;
+          self.count = self.count - 1;
+          return Some(removed);
+        fi
+        set previous <- index;
+        set index <- next;
+      done
+      return None;
+    }
+
+    // Keeps the memory. Old keys and values are overwritten with 0.
+    pub clear(mut self)(): void {
+      for (let int bucket = 0; bucket < self.bound; set bucket <- bucket + 1) do
+        self.heads.set(bucket, -1);
+      done
+      self.free_head = -1;
+      for (let int i = 0; i < self.keys.size; set i <- i + 1) do
+        self.keys.set(i, 0);
+        self.values.set(i, 0);
+        self.links.set(i, self.free_head);
+        self.free_head = i;
+      done
+      self.count = 0;
+    }
+
+    // How many of this map's keys other has too, or -1 as soon as a shared key has
+    // different values.
+    shared_keys(IntMap other): int {
+      let int agreed = 0;
+      for (let int bucket = 0; bucket < self.bound; set bucket <- bucket + 1) do
+        let int index = self.heads.get(bucket);
+        while index != -1 do
+          val int key = self.keys.get(index);
+          if other.contains_key(key) do
+            if !other.contains_entry(key, self.values.get(index)) do return -1; fi
+            set agreed <- agreed + 1;
+          fi
+          set index <- self.links.get(index);
+        done
+      done
+      return agreed;
+    }
+
+    // The maps may have different capacities in all comparisons below.
+
+    pub has_overlap(IntMap other): bool {
+      if other.is_empty() do return false; fi
+      for (let int bucket = 0; bucket < self.bound; set bucket <- bucket + 1) do
+        let int index = self.heads.get(bucket);
+        while index != -1 do
+          if other.contains_key(self.keys.get(index)) do return true; fi
+          set index <- self.links.get(index);
+        done
+      done
+      return false;
+    }
+
+    // Every key of other is in this map.
+    pub contains_keys(IntMap other): bool {
+      if other.len() > self.count do return false; fi
+      let int matched = 0;
+      for (let int bucket = 0; bucket < self.bound; set bucket <- bucket + 1) do
+        let int index = self.heads.get(bucket);
+        while index != -1 do
+          if other.contains_key(self.keys.get(index)) do set matched <- matched + 1; fi
+          set index <- self.links.get(index);
+        done
+      done
+      return matched == other.len();
+    }
+
+    // Every key of other is in this map with the same value.
+    pub contains_entries(IntMap other): bool {
+      return other.len() <= self.count && self.shared_keys(other) == other.len();
+    }
+
+    pub same_keys(IntMap other): bool {
+      return self.count == other.len() && self.contains_keys(other);
+    }
+
+    // No key has different values in the two maps. True when they share no key.
+    pub conflict_free(IntMap other): bool { return self.shared_keys(other) >= 0; }
+
+    // The maps share a key and agree on every shared key. Two empty maps also match.
+    pub overlapping_values_equal(IntMap other): bool {
+      if self.count == 0 && other.is_empty() do return true; fi
+      return self.shared_keys(other) > 0;
+    }
+  end
+
+  // Refuses a capacity outside 1..1048576 instead of throwing.
+  pub fnc try_new_map(int capacity): Result<IntMap, String> {
+    if capacity < 1 || capacity > 1048576 do return Err("InvalidCapacity"); fi
+    return Ok(new IntMap(capacity));
+  }
+
+  pub fnc new_map(int capacity): IntMap { return new IntMap(capacity); }
+end

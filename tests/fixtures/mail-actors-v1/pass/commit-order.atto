@@ -1,0 +1,42 @@
+// Many receives of one ordinary actor overlap. Mail reaches the sink in the
+// order the turns commit, so each number it logs is one more than the last.
+define enum Step { Go { n: int }, Check }
+define actor Sink receives Step as
+  state { let int last = 0; let int bad = 0; }
+  receive(ActorMail<Step> mail): void using state.read, state.write {
+    do match mail.value over
+      on Go { n } -> {
+        if (n neq self.handle_state(critical-read |s| -> s.last) + 1) { self.handle_state(critical-write |s| -> { s.bad = s.bad + 1; }); }
+        self.handle_state(critical-write |s| -> { s.last = n; });
+      }
+      on Check -> { stdio.println(self.handle_state(critical-read |s| -> s.last)); stdio.println(self.handle_state(critical-read |s| -> s.bad)); }
+    end
+    return;
+  }
+end
+define actor Source receives int as
+  state { val ActorRef<Sink> sink; let int turn = 0; }
+  init(ActorRef<Sink> sink): void using state.write { self.handle_state(critical-write |s| -> { s.sink = sink; }); return; }
+  susp receive(ActorMail<int> mail): void using state.read, state.write {
+    await sleep(1ms);
+    val sink = self.handle_state(critical-read |s| -> s.sink);
+    for (let i = 0; i < 4; i++) {
+      self.handle_state(critical-write |s| -> { s.turn = s.turn + 1; });
+      val n = self.handle_state(critical-read |s| -> s.turn);
+      do match sink.send(Step.Go { n: n }) over
+        on Ok(ack) -> { }
+        on Err(why) -> { panic! Error(why.message); }
+      end
+    }
+    return;
+  }
+end
+pub susp fnc main(): int {
+  val sink = spawn Sink();
+  val a = spawn Source(sink);
+  for (let i = 0; i < 100; i++) { a.send(i); }
+  stop! a;
+  await a.get_done();
+  sink.send(Step.Check);
+  return 0;
+}

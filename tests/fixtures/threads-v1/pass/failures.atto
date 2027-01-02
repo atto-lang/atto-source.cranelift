@@ -1,0 +1,41 @@
+// A thread that throws or panics fails its join, and the program goes on.
+fnc broken(int n): int {
+  if n == 1 do throw! new Error("no"); fi
+  if n == 2 do panic new Error("never"); fi
+  val items = Array.of(1);
+  return items.get(n);
+}
+fnc deep(int n): int {
+  if n == 0 do return 0; fi
+  return 1 + deep(n - 1);
+}
+// Without trap! the failure of the thread is thrown where it is joined.
+susp fnc pass_on(): int {
+  let value = await thread.create(broken, 1).run().join();
+  return value;
+}
+pub susp fnc main(): int {
+  let int failed = 0;
+  for (let int n = 1; n < 4; set n <- n + 1) {
+    let handle = thread.create(broken, n).run();
+    match trap! await handle.join() over
+      on Ok(value) -> { return 1; }
+      on Err(failure) -> { set failed <- failed + 1; }
+    end
+  }
+  let small = thread.create(deep, 400) with { stack_size = 256 * 1024; };
+  let shallow = small.run();
+  match trap! await shallow.join() over
+    on Ok(value) -> { return 2; }
+    on Err(failure) -> { set failed <- failed + 1; }
+  end
+  let roomy = thread.create(deep, 400).run();
+  let depth = await roomy.join();
+  if depth != 400 do return 3; fi
+  match trap! await pass_on() over
+    on Ok(value) -> { return 4; }
+    on Err(failure) -> { set failed <- failed + 1; }
+  end
+  let fine = thread.create(broken, 0).run();
+  return failed * 8 + await fine.join() + 1;
+}

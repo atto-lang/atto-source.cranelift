@@ -4,16 +4,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
+import {classic_form} from './classic_form.mjs';
 
-const library = readFileSync(new URL('../stdlib/net/udp_stream_budget.atto',import.meta.url),'utf8');
+// The module's contents, without its `define module … end`.
+const library = classic_form(readFileSync(new URL('../stdlib/net/udp_stream_budget.atto',import.meta.url),'utf8'));
 const guest = readFileSync(new URL('./fixtures/udp-stream-budget-main.atto',import.meta.url),'utf8');
 
 function asJavaScript(source) {
   const unannotated=source.replace(/\/\/[^\n]*/g,'');
   const result=unannotated
-    .replace(/\bdefine module UdpStream as\b/g,'const UdpStream = (() => {')
     .replace(/\bdefine pub class Budget as\b/g,'class Budget {')
-    .replace(/\bmut int (\w+) =/g,'$1 =')
+    .replace(/\b(?:let )?(?:mut )?int (\w+) =/g,'$1 =')
     .replace(/\bconstructor\(([^)]*)\)/g,(_,s)=>'constructor('+argumentsOf(s)+')')
     .replace(/\bpub fnc budget\(([^)]*)\): Budget \{/g,(_,s)=>'function budget('+argumentsOf(s)+') {')
     .replace(/\bpub fnc main\(\): int \{/g,'function main() {')
@@ -31,8 +32,11 @@ function asJavaScript(source) {
 function argumentsOf(parameters) {
   return parameters.split(',').map(s=>s.trim().split(/\s+/).at(-1)).filter(Boolean).join(',');
 }
+function asModule(source) {
+  return 'const UdpStream = (() => {'+asJavaScript(source)+'\nreturn {budget};\n})();';
+}
 function load(source) {
-  const converted=asJavaScript(source).replace(/\n\}\s*$/,'\nreturn {budget};\n})();');
+  const converted=asModule(source);
   const env=Object.create(null);
   runInNewContext(converted+'\nthis.exposed_UdpStream = UdpStream;',env,{timeout:2000});
   return env.exposed_UdpStream;
@@ -64,7 +68,7 @@ class Reference {
 
 test('29 source-model stateful guest fixture checks return 42',()=>{
   const sandbox=Object.create(null);
-  runInNewContext(asJavaScript(library).replace(/\n\}\s*$/,'\nreturn {budget};\n})();')+
+  runInNewContext(asModule(library)+
      '\n'+asJavaScript(guest),sandbox,{timeout:2000});
   assert.equal((guest.match(/\bif /g)??[]).length,29);
   assert.equal(sandbox.main(),42n);

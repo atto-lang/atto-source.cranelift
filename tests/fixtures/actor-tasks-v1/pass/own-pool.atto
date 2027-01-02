@@ -1,0 +1,38 @@
+// flags: --carriers 1
+// order: computing | main goes on | shared 7 | computed 1
+// threads: own:Busy=1
+// A task of an isolated actor computes on that actor's own carrier. On the one
+// carrier of the shared pool, main and the task of a shared actor go on.
+fnc spin(int n): int {
+  let int x = 1;
+  for (let int i = 0; i < n; set i <- i + 1) { set x <- Integer.rem(x * 31 + i, 1000003); }
+  return x < 0 ? 0 : 1;
+}
+define isolated actor Busy as
+  susp receive(ActorMail<int> mail): void {
+    val a = task<int> { stdio.println("computing"); return spin(600000000); };
+    val one = await a;
+    stdio.println("computed " + to_string(one));
+  }
+end
+define actor Shared as
+  susp receive(ActorMail<int> mail): void {
+    val n = mail.value;
+    val a = task<int> { await process.sleep_async(5); return n + 1; };
+    val seven = await a;
+    stdio.println("shared " + to_string(seven));
+  }
+end
+pub susp fnc main(): int {
+  val busy = await spawn Busy();
+  val shared = await spawn Shared();
+  busy.send(1);
+  await process.sleep_async(50);
+  stdio.println("main goes on");
+  shared.send(6);
+  stop! shared;
+  await shared.get_done();
+  stop! busy;
+  await busy.get_done();
+  return 42;
+}

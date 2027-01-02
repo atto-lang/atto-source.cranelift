@@ -1,0 +1,8 @@
+// expect: unknown thread option colour
+fnc id(int n): int {
+  return n;
+}
+pub susp fnc main(): int {
+  let h = thread.create(id, 1) with { colour = 3; };
+  return await h.run().join();
+}

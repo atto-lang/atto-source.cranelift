@@ -27,6 +27,7 @@ cranelift-module = "=0.137.0"
 cranelift-native = "=0.137.0"
 cranelift-object = "=0.137.0"
 libc = "=0.2.191"
+toml = { version = "=0.8.23", default-features = false, features = ["parse"] }
 
 [profile.release]
 overflow-checks = true
@@ -45,6 +46,7 @@ overflow-checks = true
 # Kani and the isolated Loom crate compile shared proof sources. The root
 # does not enable Loom or add a dependency; register only its expected cfg value.
 [features]
+native-session-v1 = []
 sqlite-native-host-v1 = []
 
 [lints.rust]

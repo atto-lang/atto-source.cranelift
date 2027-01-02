@@ -343,27 +343,27 @@ fn entry_projection_preserves_first_fault_for_both_fields() {
     // slot must not move its evaluation ahead of the first.
     for (source, diagnostic) in [
         (
-            "fnc main(a:int):int{return Entry.of(a/0,9223372036854775807+a).key;}",
+            "fnc main(a:int):int{return Entry.of(Integer.div_trunc(a, 0),9223372036854775807+a).key;}",
             "integer divisor zero",
         ),
         (
-            "fnc main(a:int):int{return Entry.of(a/0,9223372036854775807+a).value;}",
+            "fnc main(a:int):int{return Entry.of(Integer.div_trunc(a, 0),9223372036854775807+a).value;}",
             "integer divisor zero",
         ),
         (
-            "fnc main(a:int):int{return Entry.of(9223372036854775807+a,a/0).key;}",
+            "fnc main(a:int):int{return Entry.of(9223372036854775807+a,Integer.div_trunc(a, 0)).key;}",
             "i64 arithmetic overflow",
         ),
         (
-            "fnc main(a:int):int{return Entry.of(9223372036854775807+a,a/0).value;}",
+            "fnc main(a:int):int{return Entry.of(9223372036854775807+a,Integer.div_trunc(a, 0)).value;}",
             "i64 arithmetic overflow",
         ),
         (
-            "fnc main(a:int):int{return Entry.of(42,a/0).key;}",
+            "fnc main(a:int):int{return Entry.of(42,Integer.div_trunc(a, 0)).key;}",
             "integer divisor zero",
         ),
         (
-            "fnc main(a:int):int{return Entry.of(a/0,42).value;}",
+            "fnc main(a:int):int{return Entry.of(Integer.div_trunc(a, 0),42).value;}",
             "integer divisor zero",
         ),
     ] {

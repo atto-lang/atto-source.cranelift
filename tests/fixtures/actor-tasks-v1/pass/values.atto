@@ -1,0 +1,36 @@
+// flags: --carriers 1
+// scheduled: yes
+// flags: --carriers 4
+// order: one and two | 66
+// A receive starts tasks, which take copies of its values, and awaits them.
+susp fnc late(int ms, int n): int {
+  await process.sleep_async(ms);
+  return n;
+}
+define actor Worker as
+  state { let int sum = 0; }
+  susp receive(ActorMail<int> mail): void using state.write {
+    val n = mail.value;
+    val name = "one";
+    val a = task<int> { return await late(3, n + 1); };
+    val b = task<int> { return n + 2; };
+    val c = task<String> { await process.sleep_async(1); return name + " and two"; };
+    val x = await a;
+    val y = await b;
+    val text = await c;
+    if n == 10 do stdio.println(text); fi
+    self.handle_state(critical-write |s| -> { set s.sum <- s.sum + x + y; });
+  }
+  tear_down(): void using state.read {
+    val sum = self.handle_state(critical-read |s| -> s.sum);
+    stdio.println(to_string(sum));
+  }
+end
+pub susp fnc main(): int {
+  val w = await spawn Worker();
+  w.send(10);
+  w.send(20);
+  stop! w;
+  await w.get_done();
+  return 42;
+}

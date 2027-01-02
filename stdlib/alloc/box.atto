@@ -24,7 +24,7 @@ define module alloc_box as
     return new OwnedBox<T>();
   }
 
-  pub fnc boxed<T>(take! T value) -> OwnedBox<T> {
+  pub fnc boxed<T>(rebind T value) -> OwnedBox<T> {
     let mut OwnedBox<T> result = new OwnedBox<T>();
     result.replace(take! value);
     return take! result;
@@ -40,7 +40,7 @@ define module alloc_box as
 
   // Replacement consumes the new value and transfers the previous owner.
   // The slot is reinitialized before this method returns.
-  pub mtd (mut self: OwnedBox<T>) replace(take! T next) -> Option<T> {
+  pub mtd (mut self: OwnedBox<T>) replace(rebind T next) -> Option<T> {
     let Option<T> previous = take! self.slot;
     self.slot = Some(take! next);
     return take! previous;

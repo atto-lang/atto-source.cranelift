@@ -1,0 +1,90 @@
+// flags: --carriers 1
+// scheduled: yes
+// flags: --carriers 4
+// flags: --carriers 2 --isolated-actors 4
+// order: both | 7 | sleep boom | sibling cleanup | sibling boom | inner child | outer boom | helper child | helper boom | slow | refused boom | rounds | kept 11
+// never: late
+// never: restarted
+// A scope in a receive, in a function it calls and in a task of the actor. What
+// the actor had stored before the stop stays, and the receive goes on.
+susp fnc fails(int ms): int { await process.sleep_async(ms); throw! new Error("boom"); }
+susp fnc say(int ms, string text): void { await process.sleep_async(ms); stdio.println(text); }
+susp fnc both(): int {
+  task scope {
+    val a = task<void> { await say(40, "slow one"); };
+    val b = task<void> { await say(1, "fast one"); };
+  }
+  stdio.println("both");
+  task scope { val c = task<int> { await process.sleep_async(1); return 7; }; return await c; }
+}
+susp fnc sleeps(): void {
+  task scope { val c = task<int> { return await fails(5); }; await process.sleep_async(600000); stdio.println("late"); }
+}
+susp fnc sibling(): void {
+  task scope {
+    val d = task<int> { try { await process.sleep_async(600000); } finally { stdio.println("sibling cleanup"); } return 1; };
+    val c = task<int> { return await fails(200); };
+    try { val n = await d; } catch (e) { stdio.println("late"); }
+    stdio.println("late");
+  }
+}
+susp fnc outer(): void {
+  task scope {
+    val c = task<int> { return await fails(200); };
+    task scope {
+      val k = task<int> { try { await process.sleep_async(600000); } finally { stdio.println("inner child"); } return 1; };
+    }
+    stdio.println("late");
+  }
+}
+susp fnc helper(): int {
+  val k = task<int> { try { await process.sleep_async(600000); } finally { stdio.println("helper child"); } return 1; };
+  await process.sleep_async(600000);
+  return 1;
+}
+susp fnc through(): void {
+  task scope { val c = task<int> { return await fails(200); }; val n = await helper(); stdio.println("late"); }
+}
+susp fnc refused(): void {
+  task scope {
+    defer { stdio.println("slow"); };
+    val c = task<int> { return await fails(5); };
+    try { val x = await c; } catch (e) { }
+    for (let int i = 0; i < 3000; set i <- i + 1) { val k = task<int> { return 1; }; }
+    stdio.println("late");
+  }
+}
+define isolated actor Worker as
+  state { let int kept = 0; }
+  susp receive(ActorMail<int> mail): void using state.write {
+    val seven = await both();
+    stdio.println(to_string(seven));
+    self.handle_state(critical-write |s| -> { set s.kept <- s.kept + mail.value; });
+    try { await sleeps(); } catch (e) { stdio.println("sleep " + e.message); }
+    try { await sibling(); } catch (e) { stdio.println("sibling " + e.message); }
+    val inside = task<int> {
+      try { await outer(); } catch (e) { stdio.println("outer " + e.message); }
+      try { await through(); } catch (e) { stdio.println("helper " + e.message); }
+      return 1;
+    };
+    val one = await inside;
+    try { await refused(); } catch (e) { stdio.println("refused " + e.message); }
+    let int rounds = 0;
+    for (let int i = 0; i < 300; set i <- i + 1) {
+      try { task scope { val t = task<int> { return await fails(0); }; await process.sleep_async(600000); } } catch (e) { set rounds <- rounds + 1; }
+    }
+    if rounds == 300 do stdio.println("rounds"); fi
+    self.handle_state(critical-write |s| -> { set s.kept <- s.kept + one; });
+  }
+  tear_down(): void using state.read {
+    val kept = self.handle_state(critical-read |s| -> s.kept);
+    stdio.println("kept " + to_string(kept));
+  }
+end
+pub susp fnc main(): int {
+  val w = await spawn Worker();
+  w.send(10);
+  stop! w;
+  await w.get_done();
+  return 42;
+}

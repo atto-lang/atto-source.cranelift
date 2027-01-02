@@ -1,0 +1,17 @@
+// out: caught x
+// out: done 1
+// out: ok
+// out: done 2
+// exit: 0
+define actor A as
+  state { let int n = 0; }
+  susp receive(ActorMail<int> mail): void using state.read, state.write {
+    val int v = mail.value;
+    try {
+      await sleep(2ms);
+      if v eq 1 do throw! new Error("x"); fi
+      stdio.println("ok");
+    } catch (err) { stdio.println("caught " + err.message); } finally { stdio.println("done " + to_string(v)); }
+  }
+end
+pub susp fnc main(): int { val a = await spawn A(); a.send(1); await process.sleep_async(20); a.send(2); return 0; }

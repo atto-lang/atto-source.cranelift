@@ -1,0 +1,9 @@
+[package]
+name = "atto-tenancy"
+version = "0.1.0"
+edition = "2024"
+publish = false
+links = "tenantvm"
+
+# Its own workspace: this links libtenantvm, which the compiler does not need.
+[workspace]

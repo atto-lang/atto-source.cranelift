@@ -1,0 +1,38 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// order: stopped | boom | counted 1 | ended
+// says: Worker
+// never: late
+// never: skipped
+// A panic in an actor skips cleanup, also behind a scope that was stopped. A
+// task of the scope that panics takes the actor with it.
+susp fnc stopped(): void {
+  task scope {
+    val c = task<int> { await process.sleep_async(5); throw! new Error("boom"); };
+    try { await process.sleep_async(600000); } finally { stdio.println("stopped"); }
+  }
+}
+define serial actor Worker as
+  susp receive(ActorMail<int> mail): void {
+    if mail.value == 3 do stdio.println("counted 1"); return; fi
+    try { await stopped(); } catch (e) { stdio.println(e.message); }
+    try {
+      if mail.value == 1 do panic! new Error("lost"); fi
+      task scope {
+        val c = task<int> { await process.sleep_async(5); panic! new Error("gone"); };
+        await process.sleep_async(600000);
+        stdio.println("late");
+      }
+    } finally { stdio.println("skipped"); }
+  }
+end
+pub susp fnc main(): int {
+  val w = await spawn Worker();
+  w.send(1);
+  w.send(2);
+  w.send(3);
+  stop! w;
+  await w.get_done();
+  stdio.println("ended");
+  return 42;
+}

@@ -1,0 +1,23 @@
+define enum Note { Tick { n: int }, Stop }
+define actor Sink receives Note as
+  receive(ActorMail<Note> mail): void { return; }
+end
+define actor Other receives int as
+  receive(ActorMail<int> mail): void { return; }
+end
+define actor Fan receives int as
+  state { val ActorTargets<Note> targets; let int seen = 0; }
+  init(ActorTargets<Note> list): void using state.write { self.handle_state(critical-write |s| -> { s.targets = list; }); return; }
+  receive(ActorMail<int> mail): void using state.read, state.write {
+    val report = self.targets.broadcast(Note.Tick { n: mail.value });
+    val list = self.handle_state(critical-read |s| -> s.targets);
+    if (report.count eq 0) { return; }
+    return;
+  }
+end
+pub fnc main(): Result<int, TargetsError> {
+  val sink = spawn Sink();
+  val slot = ActorSlot<Fan>.reserve();
+  slot.spawn(ActorTargets<Note>.of(sink)?);
+  return Ok(0);
+}

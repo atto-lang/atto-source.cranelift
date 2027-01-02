@@ -7,7 +7,8 @@ import fnc window from './replay_stream';
 
 fnc verify(bool condition, String label): void {
   if !condition; do
-    rt fail("VIDEO-REPLAY-FAIL|" + label);
+    stdio.stdout.println("VIDEO-REPLAY-FAIL|" + label);
+    throw! new Error("video replay check failed");
   fi
   stdio.stdout.println("VIDEO-REPLAY-PASS|" + label);
 }

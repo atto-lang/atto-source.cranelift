@@ -1,0 +1,30 @@
+// An awaited helper that raises ends the receive's step, like one that
+// throws: what was written before the raise is kept. After a panic it is not.
+// out: 1: 99
+// out: 2: 99
+// out: 3: 100
+susp fnc fails(int kind): int {
+  if kind eq 1 { throw! new Error("thrown"); }
+  if kind eq 2 { raise! new Error("raised"); }
+  panic! new Error("panicked");
+}
+define serial actor Bank as
+  state { let int a = 100; }
+  susp receive(ActorMail<int> mail): void using state.read, state.write {
+    val int kind = mail.value;
+    if kind >= 10 {
+      stdio.println(to_string(kind - 10) + ": " + to_string(self.handle_state(critical-read |s| -> s.a)));
+      return;
+    }
+    self.handle_state(critical-write |s| -> { s.a = s.a - 1; });
+    val int n = await fails(kind);
+  }
+end
+pub susp fnc main(): int {
+  for (let int kind = 1; kind < 4; set kind <- kind + 1) {
+    val b = await spawn Bank();
+    b.send(kind); b.send(10 + kind);
+    await process.sleep_async(100);
+  }
+  return 0;
+}

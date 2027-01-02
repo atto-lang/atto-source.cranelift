@@ -1,0 +1,5 @@
+// reject: belongs at the call
+// Ownership operators belong to call sites.
+define class P as pub let int v; end
+fnc read(rebind take! P p): int { return p.v; }
+pub susp fnc main(): int { return read(new P(1)); }

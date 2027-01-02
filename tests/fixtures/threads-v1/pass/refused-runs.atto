@@ -1,0 +1,23 @@
+// What run refuses. It never changes a value to one that fits.
+fnc same(int n): int { return n; }
+susp fnc refused(String name, int stack): bool {
+  let worker = thread.create(same, 1) with { name = name; stack_size = stack; };
+  match trap! worker.run() over
+    on Ok(handle) -> {
+      let value = await handle.join();
+      return false;
+    }
+    on Err(failure) -> { return true; }
+  end
+}
+pub susp fnc main(): int {
+  val long = await refused("sixteen bytes!!!", 1048576);
+  val empty = await refused("", 1048576);
+  val small = await refused("ok", 1000);
+  val zero = await refused("ok", 0);
+  val negative = await refused("ok", 0 - 1);
+  val huge = await refused("ok", 1099511627776);
+  val good = await refused("fifteen bytes!!", 1048576);
+  if long && empty && small && zero && negative && huge && !good do return 42; fi
+  return 1;
+}

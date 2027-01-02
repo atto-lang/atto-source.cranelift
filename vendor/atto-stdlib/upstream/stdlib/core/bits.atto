@@ -1,0 +1,88 @@
+// Bit counting and single-bit access on the 64-bit two's complement form of
+// int, plus 32-bit rotation (core layer). Bit 0 is the lowest bit.
+define module bits as
+  // 2 to the power index, or -1 outside 0..62. Bit 63 is the sign bit.
+  pub fnc power_of_two(int index): int {
+    if index < 0 || index > 62 do return -1; fi
+    let mut int value = 1;
+    let mut int i = 0;
+    while i < index do
+      set value <- value + value;
+      set i <- i + 1;
+    done
+    return value;
+  }
+
+  pub fnc count_ones(int x): int {
+    if x < 0 do return 64 - count_ones_nonnegative(~x); fi
+    return count_ones_nonnegative(x);
+  }
+
+  fnc count_ones_nonnegative(int x): int {
+    let mut int rest = x;
+    let mut int count = 0;
+    while rest > 0 do
+      set rest <- rest & (rest - 1);
+      set count <- count + 1;
+    done
+    return count;
+  }
+
+  // Bits needed to write x in binary: 0 for zero, 64 for any negative value.
+  pub fnc bit_length(int x): int {
+    if x < 0 do return 64; fi
+    let mut int rest = x;
+    let mut int count = 0;
+    while rest > 0 do
+      set rest <- Integer.div_trunc(rest, 2);
+      set count <- count + 1;
+    done
+    return count;
+  }
+
+  pub fnc leading_zeros(int x): int { return 64 - bit_length(x); }
+
+  // 64 for zero.
+  pub fnc trailing_zeros(int x): int {
+    if x == 0 do return 64; fi
+    let mut int rest = x;
+    let mut int count = 0;
+    while (rest & 1) == 0 do
+      set rest <- Integer.div_trunc(rest, 2);
+      set count <- count + 1;
+    done
+    return count;
+  }
+
+  // False for an index outside 0..63.
+  pub fnc test_bit(int x, int index): bool {
+    if index == 63 do return x < 0; fi
+    val int mask = power_of_two(index);
+    if mask < 0 do return false; fi
+    return (x & mask) != 0;
+  }
+
+  // The lowest count bits set, for count in 0..63; otherwise -1.
+  pub fnc low_mask(int count): int {
+    if count == 63 do return 9223372036854775807; fi
+    val int limit = power_of_two(count);
+    if limit < 0 do return -1; fi
+    return limit - 1;
+  }
+
+  // Rotate an unsigned 32-bit value left. -1 if x or count is out of range.
+  pub fnc rotate_left_u32(int x, int count): int {
+    if x < 0 || x > 4294967295 do return -1; fi
+    if count < 0 || count > 31 do return -1; fi
+    // Below 2^63: x is under 2^32 and the factor is at most 2^31.
+    val int wide = x * power_of_two(count);
+    val int high = Integer.div_trunc(wide, 4294967296);
+    return wide - high * 4294967296 + high;
+  }
+
+  pub fnc rotate_right_u32(int x, int count): int {
+    if count == 0 do return rotate_left_u32(x, 0); fi
+    if count == 32 do return -1; fi
+    return rotate_left_u32(x, 32 - count);
+  }
+end

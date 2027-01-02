@@ -1,0 +1,40 @@
+// Every spawn and send has a line of its own, so its line tells which one it is.
+define actor Sink as
+  receive(ActorMail<int> mail): void { stdio.println(mail.value); return; }
+end
+define actor Hub as
+  // Compiled into its caller, twice, and once inside an argument.
+  note(ActorRef<Sink> sink, int value): int {
+    sink.send(value);
+    return value + 1;
+  }
+  last(ActorRef<Sink> sink, int value): bool {
+    return sink.send(value).is_ok();
+  }
+  receive(ActorMail<int> mail): void {
+    val sink = spawn Sink();
+    if mail.value == 1 {
+      sink.send(10);
+    } else {
+      if mail.value == 2 {
+        sink.send(20);
+      } else {
+        sink.send(30);
+      }
+    }
+    for (let int i = 0; i < 2; set i <- i + 1) {
+      sink.send(100 + i);
+    }
+    val next = self.note(sink, 200);
+    sink.send(self.note(sink, next));
+    if self.last(sink, 300) { stdio.println(301); }
+    return;
+  }
+end
+pub fnc main(): int {
+  val hub = spawn Hub();
+  hub.send(1);
+  hub.send(2);
+  hub.send(3);
+  return 0;
+}

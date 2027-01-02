@@ -1,0 +1,25 @@
+define class AddRequest implements UnaryRequest<int> as
+  pub val int left;
+  pub val int right;
+end
+
+define unary actor AddService receives AddRequest sends int as
+  receive(ActorMail<AddRequest> mail): int {
+    return mail.value.left + mail.value.right;
+  }
+end
+
+pub susp fnc main(): int {
+  val first = await spawn AddService() under workers;
+  val first_result = await first.request(new AddRequest(20, 22));
+  if first_result.unwrap() neq 42 do return 1; fi
+  stop! first;
+  await first.get_done();
+
+  val second = await spawn AddService() with { supervisor = workers; };
+  val second_result = await second.request(new AddRequest(19, 23));
+  if second_result.unwrap() neq 42 do return 2; fi
+  stop! second;
+  await second.get_done();
+  return 0;
+}

@@ -1,0 +1,11 @@
+// E_BORROW: take requires an owner without any active loans
+define class Box as
+  pub let int value;
+  constructor(int value) { self.value = value; }
+end
+pub fnc main(): int {
+  let b = new Box(1); let a = new Box(2);
+  for (let i = 0; i < 3; set i++) { try { if (i == 0) { break; } } finally { set a <- b; } }
+  const c = take! b;
+  return a.value;
+}

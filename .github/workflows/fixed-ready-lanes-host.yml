@@ -1,0 +1,40 @@
+name: Fixed ready lanes native host qualification
+on:
+  pull_request:
+    paths:
+      - 'src/ready_lanes_host.rs'
+      - 'src/lib.rs'
+      - 'formal/verify_fixed_ready_lanes.mjs'
+      - '.github/workflows/fixed-ready-lanes-host.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Execute exact-head native host tests
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
+          REPO_ID: ${{ github.repository_id }}
+        run: |
+          set -euo pipefail
+          test "$HEAD_REPO_ID" = "$REPO_ID"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object --no-filters src/ready_lanes_host.rs)" = c2799486cc3974edd86aeb5cd2a6756f08c15d83
+          test "$(git hash-object --no-filters formal/verify_fixed_ready_lanes.mjs)" = cf9412cc0ee3d29195c679d880d003be089740cc
+          timeout 60 node formal/verify_fixed_ready_lanes.mjs | tee "$RUNNER_TEMP/lanes-model.json"
+          grep -Fx '{"scope":"SERIALIZED_FIXED_LANES_REFERENCE_ONLY","limits":[0,1,2,4],"states":7164,"transitions":644760,"checks":4513320,"mutants":{"stale":23216,"domain":3216,"spend":6660,"unbounded":928}}' "$RUNNER_TEMP/lanes-model.json"
+          for opt in 0 3; do
+            rustc --edition=2021 -D warnings -C opt-level="$opt" --test src/ready_lanes_host.rs -o "$RUNNER_TEMP/ready-lanes"
+            timeout 60 "$RUNNER_TEMP/ready-lanes" --test-threads=1
+          done
+          cargo check --locked --lib
+          cargo test --locked --lib ready_lanes_host::tests -- --test-threads=1
+          test -z "$(git status --porcelain --untracked-files=all)"

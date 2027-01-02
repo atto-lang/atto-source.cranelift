@@ -1,0 +1,34 @@
+// Every actor owns its arrays. A constructor parameter sizes them.
+define enum Color { Red, Green }
+define actor Cells as
+  state {
+    let Array<bool> marks = new Array<bool>();
+    let Array<Color> colors = new Array<Color>();
+    val int size;
+  }
+  init(int size) using state.write {
+    self.handle_state(critical-write |s| -> {
+      s.size = size;
+      for (let int i = 0; i < size; i++) { s.marks.add(i == 0 || i == 2); s.colors.add(Color.Red); }
+    });
+  }
+  receive(ActorMail<int> mail): void using state.read, state.write {
+    val int at = mail.value;
+    self.handle_state(critical-write |s| -> { s.marks.set(at, !s.marks[at]); s.colors.set(at, Color.Green); });
+    val int sum = self.handle_state(critical-read |s| -> {
+      let int total = s.size * 1000;
+      for (let int i = 0; i < s.marks.size; i++) {
+        if (s.marks[i]) { set total <- total + 1; }
+        if (s.colors[i] == Color.Green) { set total <- total + 100; }
+      }
+      return total;
+    });
+    stdio.println(sum);
+  }
+end
+pub fnc main(): int {
+  val a = spawn Cells(4);
+  val b = spawn Cells(7);
+  a.send(1); b.send(0); a.send(2);
+  return 0;
+}

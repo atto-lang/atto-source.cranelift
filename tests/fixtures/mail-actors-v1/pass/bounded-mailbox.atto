@@ -1,0 +1,12 @@
+define serial actor Slow as
+  susp receive(ActorMail<int> mail): void { await process.sleep_async(1); }
+end
+pub fnc main(): int {
+  val s = spawn Slow();
+  let int refused = 0;
+  for (let int i = 0; i < 700; set i++) {
+    if s.send(i).is_err() do set refused <- refused + 1; fi
+  }
+  if refused > 0 do stdio.println("refused some"); fi
+  return 0;
+}

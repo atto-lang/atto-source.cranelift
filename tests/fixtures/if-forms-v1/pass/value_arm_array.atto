@@ -1,0 +1,17 @@
+// What an arm of a value if makes for itself is freed, also in a long loop.
+fnc work(): int {
+    let int total = 0;
+    for (let int i = 0; i < 20000; set i <- i + 1) do
+        val int part = if i >= 0 then
+            val Array<int> owned = Array.of(i, 1);
+            owned[0] + owned[1];
+        else 0 fi;
+        set total <- total + part;
+    done
+    return total == 199990000 + 20000 ? 42 : 1;
+}
+
+pub susp fnc main(): int {
+    await process.sleep_async(1);
+    return work();
+}

@@ -1,0 +1,21 @@
+// The form of atto-spec chapter 30. Exit 78498 % 251 = 186.
+fnc count_primes(int limit): int {
+  let int found = 0;
+  for (let int n = 2; n <= limit; set n <- n + 1) {
+    let bool prime = true;
+    for (let int d = 2; d * d <= n; set d <- d + 1) {
+      if Integer.rem(n, d) == 0 do
+        set prime <- false;
+        break;
+      fi
+    }
+    if prime do set found <- found + 1; fi
+  }
+  return found;
+}
+pub susp fnc main(): int {
+  let worker = thread.create(count_primes, 1000000) with { name = "primes"; stack_size = 1024 * 1024; };
+  let handle = worker.run();
+  let count = await handle.join();
+  return Integer.rem(count, 251);
+}

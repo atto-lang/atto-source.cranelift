@@ -1,0 +1,5 @@
+// reject: E_BORROW
+// An earlier argument still borrows it.
+define class P as pub let int v; end
+fnc both(P p, rebind P q): int { return p.v + q.v; }
+pub susp fnc main(): int { val a = new P(1); return both(a, take! a); }

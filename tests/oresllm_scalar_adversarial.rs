@@ -85,8 +85,8 @@ fn eager_checked_overflow_cannot_hide_under_zero_or_bitxor() {
     for expr in [
         "0 * (9223372036854775807 + 1)",
         "(9223372036854775807 + 1) * 0",
-        "Integer.bitXor(1, 9223372036854775807 + 1)",
-        "Integer.bitXor(9223372036854775807 + 1, 0)",
+        "Integer.bit_xor(1, 9223372036854775807 + 1)",
+        "Integer.bit_xor(9223372036854775807 + 1, 0)",
         "0 - (-9223372036854775808 - 1)",
         "(-9223372036854775808) * -1",
     ] {
@@ -101,9 +101,12 @@ fn eager_checked_overflow_cannot_hide_under_zero_or_bitxor() {
 
 #[test]
 fn checked_division_scalar_intersection_executes() {
-    accept("1 / 2", 0);
-    accept("-7 / 2", -3);
-    for expr in ["1 / 0", "-9223372036854775808 / -1"] {
+    accept("Integer.div_trunc(1, 2)", 0);
+    accept("Integer.div_trunc(-7, 2)", -3);
+    for expr in [
+        "Integer.div_trunc(1, 0)",
+        "Integer.div_trunc(-9223372036854775808, -1)",
+    ] {
         let output = cli(&guest(expr), "run");
         assert_eq!(output.status.code(), Some(1), "{expr}");
         assert!(output.stdout.is_empty(), "{expr}");

@@ -1,0 +1,7 @@
+fnc changing() -> int {
+  let int local = 0;
+  set local <- 42;
+  return local;
+}
+fnc intermediate() -> int { return changing(); }
+pub fnc main() -> int { return true ? 42 : intermediate(); }

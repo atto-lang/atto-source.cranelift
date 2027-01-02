@@ -1,0 +1,8 @@
+// expect-reject
+// expect-error: invalid counter parallelism
+import module sharded_counter from "atto.std/sharded_counter";
+pub fnc main(): void {
+  val counts = sharded_counter.new_int(0);
+  stdio.stdout.write(sharded_counter.value_int(counts));
+  return;
+}

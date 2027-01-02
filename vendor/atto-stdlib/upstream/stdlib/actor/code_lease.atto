@@ -1,0 +1,100 @@
+// Code-image lease ledger (actor layer). One ledger per loaded code image.
+//
+// A runtime may unload an image only when nothing can still execute it:
+// every incarnation running the image, and every pending code route that
+// names it, holds one LEASE; every deployment cohort that may route to it
+// holds one REFERENCE. Retirement is admissible only when both reach zero,
+// and a retired ledger never admits a new lease (no resurrection).
+//
+// Status codes match the deployment ABI (actor/deployment.atto and each
+// backend's native deployment API): 0 OK, 4 BUSY, 7 INVALID_ARGUMENT.
+// Counters are bounded and fail closed instead of wrapping.
+
+pub define class CodeImageLedger as
+  private let mut int image_id = 0;
+  private let mut int leases = 0;
+  private let mut int references = 0;
+  private let mut bool retired = false;
+
+  constructor(int id) {
+    self.image_id = id;
+  }
+
+  // Returns a ledger, or one with image id 0 (unusable) for id < 1.
+  pub static fnc open(int id): CodeImageLedger {
+    if id < 1 do
+      return new CodeImageLedger(0);
+    fi
+    return new CodeImageLedger(id);
+  }
+
+  pub id(): int {
+    return self.image_id;
+  }
+
+  pub lease_count(): int {
+    return self.leases;
+  }
+
+  pub reference_count(): int {
+    return self.references;
+  }
+
+  pub is_retired(): bool {
+    return self.retired;
+  }
+
+  pub retire_admissible(): bool {
+    return self.image_id >= 1 && self.retired == false
+        && self.leases == 0 && self.references == 0;
+  }
+end
+
+// Acquire one lease. Returns the new lease count, or -1 if the image is
+// retired, unusable, or the counter would exceed its bound.
+pub mtd (mut self: CodeImageLedger) acquire_lease(): int {
+  if self.image_id < 1 || self.retired || self.leases >= 4294967295 do
+    return -1;
+  fi
+  self.leases = self.leases + 1;
+  return self.leases;
+}
+
+// Release one lease. Returns the remaining count, or -1 on underflow
+// (a double release is a runtime bug and must be reported, not absorbed).
+pub mtd (mut self: CodeImageLedger) release_lease(): int {
+  if self.leases <= 0 do
+    return -1;
+  fi
+  self.leases = self.leases - 1;
+  return self.leases;
+}
+
+pub mtd (mut self: CodeImageLedger) add_reference(): int {
+  if self.image_id < 1 || self.retired || self.references >= 4294967295 do
+    return -1;
+  fi
+  self.references = self.references + 1;
+  return self.references;
+}
+
+pub mtd (mut self: CodeImageLedger) drop_reference(): int {
+  if self.references <= 0 do
+    return -1;
+  fi
+  self.references = self.references - 1;
+  return self.references;
+}
+
+// 0 OK (now retired; the runtime may unload), 4 BUSY (leased or
+// referenced), 7 INVALID_ARGUMENT (unusable or already retired).
+pub mtd (mut self: CodeImageLedger) retire(): int {
+  if self.image_id < 1 || self.retired do
+    return 7;
+  fi
+  if self.leases != 0 || self.references != 0 do
+    return 4;
+  fi
+  self.retired = true;
+  return 0;
+}

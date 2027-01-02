@@ -1,0 +1,13 @@
+// 7
+define class Box as
+  pub let int value;
+  constructor(int value) { self.value = value; }
+end
+define class Shelf as
+  pub let Box item;
+  constructor(rebind Box item) { self.item = take! item; }
+end
+fnc fill(mut Shelf s): void { let Box b = new Box(7); set s.item <- take! b; }
+pub fnc main(): int {
+  let mut s = new Shelf(new Box(1)); fill(borrow! s); return s.item.value;
+}

@@ -1,0 +1,10 @@
+// signal: TERM
+// out: waiting
+// out: cleanup starts
+// exit: 143
+pub susp fnc main(): int {
+  susp defer { stdio.println("cleanup starts"); await process.sleep_async(60000); stdio.println("WRONG"); };
+  stdio.println("waiting");
+  await process.sleep_async(60000);
+  return 0;
+}

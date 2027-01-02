@@ -1,0 +1,11 @@
+// Ended from outside while a thread computes for far longer than the test waits.
+fnc spin(int n): int {
+  let int x = 1;
+  for (let int i = 0; i < n; set i <- i + 1) { set x <- Integer.rem(x * 31 + i, 1000003); }
+  return x;
+}
+pub susp fnc main(): int {
+  let handle = thread.create(spin, 4000000000000).run();
+  stdio.println("started");
+  return await handle.join();
+}

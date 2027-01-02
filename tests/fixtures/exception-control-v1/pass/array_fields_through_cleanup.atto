@@ -1,0 +1,47 @@
+// out: 103
+// out: 23
+// out: 10
+// out: raise passed
+// exit: nonzero
+// An array in a field of an object is loaded once. Every way out of the loop
+// and the cleanup still see its present elements.
+define class Box as
+  pub val Array<int> items;
+  pub val int limit;
+end
+fnc first_over(Box box): int {
+  let int seen = 0;
+  try {
+    for (let int i = 0; i < box.items.size; set i <- i + 1) {
+      set seen <- seen + 1;
+      if box.items.get(i) > box.limit do throw! new Error("over"); fi
+      if box.items.get(i) < 0 do raise! new Error("negative"); fi
+    }
+    return 100 + box.items.size;
+  } catch (e) {
+    return seen * 10 + box.items.size;
+  } finally {
+    for (let int i = 0; i < box.items.size; set i <- i + 1) { set seen <- seen + box.items.get(i); }
+  }
+}
+fnc count(Box box, int stop): int {
+  let int total = 0;
+  for (let int i = 0; i < 4; set i <- i + 1) {
+    defer { set total <- total + box.items.get(0); };
+    if i == stop do continue; fi
+    if i == 3 do break; fi
+    set total <- total + box.items.size;
+  }
+  return total;
+}
+pub susp fnc main(): int {
+  val small = new Box(Array.of(1, 2, 3), 9);
+  val large = new Box(Array.of(1, 20, 3), 9);
+  stdio.println(first_over(small));
+  stdio.println(first_over(large));
+  // Four cleanups of 1, and two turns that add the size.
+  stdio.println(count(small, 1));
+  // The handler in `first_over` does not see the raised error.
+  try { first_over(new Box(Array.of(1, 0 - 1), 9)); } catch (e) { stdio.println("WRONG"); } finally { stdio.println("raise passed"); }
+  return 0;
+}

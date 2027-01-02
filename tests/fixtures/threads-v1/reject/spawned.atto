@@ -1,0 +1,8 @@
+// expect: unknown operation thread.spawn
+fnc id(int n): int {
+  return n;
+}
+pub susp fnc main(): int {
+  let h = thread.spawn(id, 1);
+  return await h.join();
+}

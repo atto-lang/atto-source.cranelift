@@ -12,12 +12,15 @@ use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{DataDescription, Linkage, Module, default_libcall_names};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 
-mod telemetry;
+#[allow(dead_code)] // used by the CLI and tests, not the library build
 pub(crate) mod regex_guest;
+mod telemetry;
 pub use crate::frontend::native_readonly::Plan as ReadonlyPlan;
 pub use crate::frontend::point_placement::Plan as PlacementPlan;
 pub use native_readonly::ReadonlyResourceReceipt;
 pub use telemetry::{LossReport, Span};
+
+pub(crate) const TEXT_RUNTIME_FAILURE: i32 = 10;
 
 pub struct Compiled {
     pub(crate) module: JITModule, // Own executable allocations until after every native call.
@@ -1188,6 +1191,40 @@ fn emit_scalar_object(source: &Program, unsigned: bool) -> Result<Vec<u8>, Strin
 pub(crate) fn emit_qualified_provider(source: &Program, export: &str) -> Result<Vec<u8>, String> {
     emit_scalar_object_named(source, false, Some(export))
 }
+/// Add one scalar program to `module` as a private function with the internal
+/// entry ABI: four i64 values and an output pointer, returning a status.
+#[allow(dead_code)] // library only: the binaries compile this file too
+pub(crate) fn define_local_scalar(
+    module: &mut ObjectModule,
+    source: &Program,
+    name: &str,
+) -> Result<cranelift_module::FuncId, String> {
+    let (mut ctx, id) = prepare_ir_named(
+        source,
+        module,
+        Linkage::Local,
+        false,
+        None,
+        false,
+        Some(name),
+    )?;
+    module
+        .define_function(id, &mut ctx)
+        .map_err(|e| e.to_string())?;
+    Ok(id)
+}
+
+/// Verify generated IR, then compile it into `module`.
+#[allow(dead_code)] // library only: the binaries compile this file too
+pub(crate) fn define_checked(
+    module: &mut ObjectModule,
+    id: cranelift_module::FuncId,
+    ctx: &mut cranelift_codegen::Context,
+) -> Result<(), String> {
+    validate_ir(&ctx.func, module.isa())?;
+    module.define_function(id, ctx).map_err(|e| e.to_string())
+}
+
 fn emit_scalar_object_named(
     source: &Program,
     unsigned: bool,
@@ -1267,25 +1304,23 @@ impl Compiled {
         let function: Entry = unsafe { std::mem::transmute(code) };
         let mut out = 0_i64;
         let status = unsafe { function(padded[0], padded[1], padded[2], padded[3], &mut out) };
-        if status == 0 {
-            Ok(out)
-        } else if status == 1 {
-            Err("i64 arithmetic overflow".into())
-        } else if status == 2 {
-            Err("integer divisor zero".into())
-        } else if status == 3 {
-            Err("negative integer exponent".into())
-        } else if status == 6 {
-            Err("E_STACK".into())
-        } else if status == 7 {
-            Err("E_REFINEMENT_VIOLATION".into())
-        } else if status == 8 {
-            Err("E_I32_OVERFLOW".into())
-        } else if status == 9 {
-            Err("E_SHIFT_DISTANCE".into())
-        } else {
-            Err("invalid generated native status".into())
-        }
+        scalar_entry_result(status, out)
+    }
+}
+
+/// Decode the scalar entry ABI's status. JIT and linked code share it.
+pub(crate) fn scalar_entry_result(status: i32, out: i64) -> Result<i64, String> {
+    match status {
+        0 => Ok(out),
+        1 => Err("i64 arithmetic overflow".into()),
+        2 => Err("integer divisor zero".into()),
+        3 => Err("negative integer exponent".into()),
+        6 => Err("E_STACK".into()),
+        7 => Err("E_REFINEMENT_VIOLATION".into()),
+        8 => Err("E_I32_OVERFLOW".into()),
+        9 => Err("E_SHIFT_DISTANCE".into()),
+        TEXT_RUNTIME_FAILURE => Err("E_LINK_TEXT_OPERATION".into()),
+        _ => Err("invalid generated native status".into()),
     }
 }
 
@@ -1315,7 +1350,7 @@ mod verification_tests {
 
     #[test]
     fn native_tagged_numeric_contract_preserves_status_payload_and_canaries() {
-        let source = "fnc main(a:int,b:int):int{return a/b;}";
+        let source = "fnc main(a:int,b:int):int{return Integer.div_trunc(a, b);}";
         for (a, b, expected) in [
             (7, -3, [91, 0, -2, 0, 95]),
             (i64::MIN, 1, [91, 0, i64::MIN, 0, 95]),
@@ -1326,8 +1361,8 @@ mod verification_tests {
         ] {
             assert_eq!(tagged_guest(source, [a, b, 0, 0]), (0, expected));
         }
-        let left_first = "fnc main(a:int,b:int):int{return (a+1) ^^ (b/0);}";
-        let right_first = "fnc main(a:int,b:int):int{return (b/0) ^^ (a+1);}";
+        let left_first = "fnc main(a:int,b:int):int{return (a+1) ^^ Integer.div_trunc(b, 0);}";
+        let right_first = "fnc main(a:int,b:int):int{return Integer.div_trunc(b, 0) ^^ (a+1);}";
         assert_eq!(
             tagged_guest(left_first, [i64::MAX, 1, 0, 0]),
             (0, [91, 1, 0, 0x10001, 95])
@@ -1365,7 +1400,12 @@ mod verification_tests {
             i64::MAX,
         ];
         for op in ["+", "-", "*", "/", "^^"] {
-            let source = format!("fnc main(a:int,b:int):int{{return a {op} b;}}");
+            let body = if op == "/" {
+                "Integer.div_trunc(a, b)".to_owned()
+            } else {
+                format!("a {op} b")
+            };
+            let source = format!("fnc main(a:int,b:int):int{{return {body};}}");
             let program = crate::frontend::parse(&source).unwrap();
             let mut module = jit_module().unwrap();
             let (mut ctx, id) =
@@ -1456,7 +1496,7 @@ mod verification_tests {
 
     #[test]
     fn ir_render_does_not_require_native_finalization_and_matches_compiled_clif() {
-        let parsed = crate::frontend::parse("fnc main(a:int):int{return Integer.bitXor(a+40,2);}")
+        let parsed = crate::frontend::parse("fnc main(a:int):int{return Integer.bit_xor(a+40,2);}")
             .expect("valid typed scalar");
         let emitted_only = render_ir(&parsed).expect("verified non-executable CLIF");
         assert!(emitted_only.contains("function"));
@@ -1522,8 +1562,11 @@ mod native_named_signed64_differential {
         // The same guest compositions are expected by Java and .NET; the
         // LLVM reference and C-generated WASM ABI tests check equivalent math.
         for (expr, expected) in [
-            ("Integer.bitXor(Integer.mod(-9,4),Integer.pow(2,3))", 11_i64),
-            ("Integer.rem(Integer.bitXor(5,3),Integer.pow(2,2))", 2),
+            (
+                "Integer.bit_xor(Integer.mod(-9,4),Integer.pow(2,3))",
+                11_i64,
+            ),
+            ("Integer.rem(Integer.bit_xor(5,3),Integer.pow(2,2))", 2),
             ("Integer.pow(Integer.rem(-9,4)+3,3)", 8),
             ("Integer.mod(Integer.pow(-2,3),5)", 2),
             ("Integer.pow(-2,63)", i64::MIN),
@@ -1706,7 +1749,7 @@ mod native_named_signed64_differential {
             "seq! (1,2,42)",
             "(> 1,2,42)",
             "seq! (1, (> 2,42))",
-            "seq! (1,Integer.bitAnd(7,3),42)",
+            "seq! (1,Integer.bit_and(7,3),42)",
             "seq! (1,2)+40",
         ] {
             let source = format!("fnc main():int{{return {expression};}}");
@@ -2562,7 +2605,7 @@ mod incoming_scalar_ssa_evidence {
 
     #[test]
     fn unmarked_scalar_formal_is_not_an_assignable_slot() {
-        assert!(parse("fnc main(a:int):int{a=a+2;return a;}").is_err());
+        assert!(parse("fnc main(a:int):int{set a <- a+2;return a;}").is_err());
     }
 }
 
@@ -2853,17 +2896,35 @@ pub fn emit_hosted_stdio_object(source: &str) -> Result<Vec<u8>, String> {
         .declare_function("atto_host_stdout_record", Linkage::Import, &sink_sig)
         .map_err(|e| e.to_string())?;
     let stderr = if plan.endpoint_mode {
-        Some(module.declare_function("atto_host_stderr_record", Linkage::Import, &sink_sig).map_err(|e| e.to_string())?)
-    } else { None };
+        Some(
+            module
+                .declare_function("atto_host_stderr_record", Linkage::Import, &sink_sig)
+                .map_err(|e| e.to_string())?,
+        )
+    } else {
+        None
+    };
     let metadata = if plan.records.iter().any(|(_, sink)| *sink == 2) {
-        Some(module.declare_function("atto_host_stdmeta_record", Linkage::Import, &sink_sig).map_err(|e| e.to_string())?)
-    } else { None };
+        Some(
+            module
+                .declare_function("atto_host_stdmeta_record", Linkage::Import, &sink_sig)
+                .map_err(|e| e.to_string())?,
+        )
+    } else {
+        None
+    };
     let shutdown = if plan.endpoint_mode {
         let mut shutdown_sig = module.make_signature();
         shutdown_sig.params.push(AbiParam::new(types::I32));
         shutdown_sig.returns.push(AbiParam::new(types::I32));
-        Some(module.declare_function("atto_host_stdio_shutdown", Linkage::Import, &shutdown_sig).map_err(|e| e.to_string())?)
-    } else { None };
+        Some(
+            module
+                .declare_function("atto_host_stdio_shutdown", Linkage::Import, &shutdown_sig)
+                .map_err(|e| e.to_string())?,
+        )
+    } else {
+        None
+    };
     let mut sig = module.make_signature();
     sig.returns.push(AbiParam::new(types::I64));
     let id = module
@@ -2884,7 +2945,11 @@ pub fn emit_hosted_stdio_object(source: &str) -> Result<Vec<u8>, String> {
         let mut data = DataDescription::new();
         data.define(bytes.into_boxed_slice());
         module.define_data(id, &data).map_err(|e| e.to_string())?;
-        data_refs.push((module.declare_data_in_func(id, &mut ctx.func), len, sink_index));
+        data_refs.push((
+            module.declare_data_in_func(id, &mut ctx.func),
+            len,
+            sink_index,
+        ));
     }
     let mut fb = FunctionBuilderContext::new();
     let mut b = FunctionBuilder::new(&mut ctx.func, &mut fb);
@@ -2893,7 +2958,14 @@ pub fn emit_hosted_stdio_object(source: &str) -> Result<Vec<u8>, String> {
     for (data, len, sink_index) in data_refs {
         let address = b.ins().symbol_value(ptr, data);
         let n = b.ins().iconst(ptr, len as i64);
-        let call = b.ins().call(match sink_index { 2 => metadata.expect("metadata plan has host import"), 1 => stderr.expect("stderr plan has endpoint mode"), _ => sink }, &[address, n]);
+        let call = b.ins().call(
+            match sink_index {
+                2 => metadata.expect("metadata plan has host import"),
+                1 => stderr.expect("stderr plan has endpoint mode"),
+                _ => sink,
+            },
+            &[address, n],
+        );
         let status = b.inst_results(call)[0];
         let failed = b.ins().icmp_imm_s(IntCC::NotEqual, status, 0);
         let reject = b.create_block();
@@ -2905,7 +2977,9 @@ pub fn emit_hosted_stdio_object(source: &str) -> Result<Vec<u8>, String> {
             let call = b.ins().call(shutdown, &[intended]);
             let status = b.inst_results(call)[0];
             b.ins().sextend(types::I64, status)
-        } else { b.ins().iconst(types::I64, 74) };
+        } else {
+            b.ins().iconst(types::I64, 74)
+        };
         b.ins().return_(&[error]);
         b.switch_to_block(next);
     }
@@ -2914,7 +2988,9 @@ pub fn emit_hosted_stdio_object(source: &str) -> Result<Vec<u8>, String> {
         let call = b.ins().call(shutdown, &[intended]);
         let status = b.inst_results(call)[0];
         b.ins().sextend(types::I64, status)
-    } else { b.ins().iconst(types::I64, plan.result) };
+    } else {
+        b.ins().iconst(types::I64, plan.result)
+    };
     b.ins().return_(&[value]);
     b.seal_all_blocks();
     b.finalize(module.target_config());

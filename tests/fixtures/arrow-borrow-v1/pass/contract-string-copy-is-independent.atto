@@ -1,0 +1,4 @@
+// 42
+pub fnc main(): int {
+    let string s = "a"; let string t = "b"; set s <- copy! t; set t <- "c"; return s eq "b" ? 42 : 1;
+}

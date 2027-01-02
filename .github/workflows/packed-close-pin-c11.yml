@@ -7,6 +7,11 @@ on:
     paths: ['verification/native/packed_close_pin_reference.c', '.github/workflows/packed-close-pin-c11.yml']
 permissions:
   contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: packed-close-pin-c11-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   native-reference:
     runs-on: ubuntu-24.04

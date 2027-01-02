@@ -136,10 +136,12 @@ impl Reader {
         Ok(Re::Alt(alts))
     }
 }
+/// Scalar ranges, whether they are negated, and the destination node.
+type Edge = (Vec<(u32, u32)>, bool, usize);
 #[derive(Default)]
 struct State {
     eps: Vec<usize>,
-    edge: Option<(Vec<(u32, u32)>, bool, usize)>,
+    edge: Option<Edge>,
     accept: Option<usize>,
 }
 #[derive(Default)]
@@ -334,6 +336,7 @@ impl Parser {
     fn name(&mut self) -> R<String> {
         let name = self.id()?;
         if name.len() > 64
+            || crate::frontend::primitive_spelling::is_type_name(&name)
             || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
             || matches!(
                 name.as_str(),

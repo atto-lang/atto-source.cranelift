@@ -1,0 +1,10 @@
+// out: cleanup
+// err: not for trap
+// exit: 1
+fnc raising(): Option<int> { raise! new Error("not for trap"); }
+pub susp fnc main(): int {
+  defer stdio.println("cleanup");
+  val r = trap! raising();
+  stdio.println("WRONG");
+  return 0;
+}

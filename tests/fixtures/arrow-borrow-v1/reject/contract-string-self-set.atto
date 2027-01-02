@@ -1,0 +1,4 @@
+// E_SELF_MOVE
+pub fnc main(): int {
+    let string s = "a"; set s <- s; return s eq "a" ? 42 : 1;
+}

@@ -1,0 +1,13 @@
+// 5
+define class Box as
+  pub let int value;
+  constructor(int value) { self.value = value; }
+end
+define class Shelf as
+  pub let Box item;
+  constructor(rebind Box item) { self.item = take! item; }
+end
+fnc pick(bool c): bool { return c; }
+pub fnc main(): int {
+  let b = new Box(5); let d = new Box(6); let Box a <- b; set a <- pick(false) ? new Box(4) : new Box(5); return a.value;
+}

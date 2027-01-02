@@ -1,0 +1,4 @@
+// out: ok
+// exit: 0
+fnc f(): int { throw new Error("x"); }
+pub susp fnc main(): int { val r = trap f(); if r.is_err() do stdio.println("ok"); fi return 0; }

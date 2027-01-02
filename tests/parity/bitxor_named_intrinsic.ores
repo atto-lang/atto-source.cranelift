@@ -1,1 +1,1 @@
-pub fnc main(): int { return Integer.bitXor(-1, 9223372036854775807); }
+pub fnc main(): int { return Integer.bit_xor(-1, 9223372036854775807); }

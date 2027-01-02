@@ -1,0 +1,7 @@
+define actor Counter as
+  state { let int count = 0; }
+  receive(ActorMail<int> mail): void {
+    self.handle_state(critical-write |s| -> { s.count = 1; });
+  }
+end
+pub fnc main(): int { return 0; }

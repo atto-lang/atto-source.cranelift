@@ -277,7 +277,7 @@ fn all_strict_named_integer_vectors_run_native_guest_and_ir() {
     for case in CASES {
         contract_case(case);
         let operation = if case.operation == "bit_xor" {
-            "bitXor"
+            "bit_xor"
         } else {
             case.operation
         };

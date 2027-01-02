@@ -1,0 +1,109 @@
+// Shared AttoLang alloc source: stdlib/alloc/bitset.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+//
+// alloc/bitset: a fixed number of bits, packed 63 to a word. The sign bit stays
+// unused, so every word and mask is a nonnegative int.
+define module bitset as
+  pub define class BitSet as
+    let int bits;
+    let mut Array<int> words = new Array<int>();
+
+    pub constructor(int length) {
+      if length < 0 || length > 1048576 do
+        throw! new Error("bitset: length outside 0..1048576");
+      fi
+      self.bits = length;
+      val int count = Integer.div_trunc(length + 62, 63);
+      for (let int i = 0; i < count; set i <- i + 1) do self.words.add(0); done
+    }
+
+    pub len(): int { return self.bits; }
+    // True for a set with no bits at all. Use count_ones for a set with no bit on.
+    pub is_empty(): bool { return self.bits == 0; }
+
+    pub get(int index): Option<bool> {
+      if index < 0 || index >= self.bits do return None; fi
+      val int word = self.words.get(Integer.div_trunc(index, 63));
+      return Some(((word >>> Integer.rem(index, 63)) & 1) == 1);
+    }
+
+    // Answers the previous bit. A wrong index changes nothing.
+    pub try_set(mut self)(int index, bool value): Result<bool, String> {
+      if index < 0 || index >= self.bits do return Err("IndexOutOfBounds"); fi
+      val int slot = Integer.div_trunc(index, 63);
+      val int mask = 1 <<< Integer.rem(index, 63);
+      val int before = self.words.get(slot);
+      val bool was_set = (before & mask) != 0;
+      if value && !was_set do self.words.set(slot, before + mask); fi
+      if !value && was_set do self.words.set(slot, before - mask); fi
+      return Ok(was_set);
+    }
+
+    pub clear_all(mut self)(): void {
+      for (let int i = 0; i < self.words.size; set i <- i + 1) do self.words.set(i, 0); done
+    }
+
+    pub count_ones(): int {
+      let int total = 0;
+      for (let int i = 0; i < self.words.size; set i <- i + 1) do
+        let int word = self.words.get(i);
+        // Each step removes the lowest bit that is on.
+        while word != 0 do
+          set word <- word & (word - 1);
+          set total <- total + 1;
+        done
+      done
+      return total;
+    }
+
+    // The first bit at start or later that is on. None for a negative start.
+    pub next_set(int start): Option<int> {
+      if start < 0 || start >= self.bits do return None; fi
+      let int slot = Integer.div_trunc(start, 63);
+      let int offset = Integer.rem(start, 63);
+      while slot < self.words.size do
+        let int word = self.words.get(slot) >>> offset;
+        if word != 0 do
+          while (word & 1) == 0 do
+            set word <- word >>> 1;
+            set offset <- offset + 1;
+          done
+          return Some(slot * 63 + offset);
+        fi
+        set offset <- 0;
+        set slot <- slot + 1;
+      done
+      return None;
+    }
+
+    pub first_set(): Option<int> { return self.next_set(0); }
+
+    // Both answer how many bits are on afterwards. Sets of different lengths are
+    // refused and nothing changes.
+    pub try_union_with(mut self)(BitSet other): Result<int, String> {
+      if self.bits != other.bits do return Err("LengthMismatch"); fi
+      for (let int i = 0; i < self.words.size; set i <- i + 1) do
+        // a or b, written without |, which not every compiler accepts yet.
+        val int word = self.words.get(i);
+        val int added = other.words.get(i);
+        self.words.set(i, word + (added - (word & added)));
+      done
+      return Ok(self.count_ones());
+    }
+
+    pub try_intersect_with(mut self)(BitSet other): Result<int, String> {
+      if self.bits != other.bits do return Err("LengthMismatch"); fi
+      for (let int i = 0; i < self.words.size; set i <- i + 1) do
+        self.words.set(i, self.words.get(i) & other.words.get(i));
+      done
+      return Ok(self.count_ones());
+    }
+  end
+
+  pub fnc try_new_bitset(int length): Result<BitSet, String> {
+    if length < 0 || length > 1048576 do return Err("InvalidBitCount"); fi
+    return Ok(new BitSet(length));
+  }
+
+  pub fnc new_bitset(int length): BitSet { return new BitSet(length); }
+end

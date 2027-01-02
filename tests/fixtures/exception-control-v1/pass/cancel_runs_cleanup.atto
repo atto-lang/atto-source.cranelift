@@ -1,0 +1,37 @@
+// out: started
+// out: inner cleanup
+// out: slow cleanup waited
+// out: outer cleanup
+// out: joined true
+// out: not started: true
+// exit: 0
+susp fnc nested(): int {
+  defer stdio.println("inner cleanup");
+  await process.sleep_async(60000);
+  stdio.println("WRONG resumed");
+  return 1;
+}
+susp fnc work(): int {
+  defer stdio.println("outer cleanup");
+  try {
+    susp defer { await process.sleep_async(1); stdio.println("slow cleanup waited"); };
+    stdio.println("started");
+    return await nested();
+  } catch (err) {
+    stdio.println("WRONG caught " + err.message);
+    return 2;
+  }
+}
+pub susp fnc main(): int {
+  val t = task<int> { return await work(); };
+  await process.sleep_async(20);
+  t.cancel_task();
+  t.cancel_task();
+  val r = trap! await t.get_ready();
+  stdio.println("joined " + to_string(r.is_err()));
+  val u = task<int> { return await work(); };
+  u.cancel_task();
+  val s = trap! await u.get_ready();
+  stdio.println("not started: " + to_string(s.is_err()));
+  return 0;
+}

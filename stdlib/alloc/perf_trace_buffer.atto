@@ -1,4 +1,6 @@
-// cranelift compiler-owned alloc-tier trace storage candidate.
+// Shared AttoLang alloc source: stdlib/alloc/perf_trace_buffer.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+// alloc-tier trace storage candidate.
 // One actor/worker owns each Buffer; no cross-owner mutable sharing.
 // No producer-side I/O, implicit locking, thread, runtime compiler or exporter.
 // Producer allocation may occur when enabled until capacity is reached;
@@ -19,10 +21,11 @@ define module perf_trace_buffer as
     let mut Array<Event> events = new Array<Event>();
     let int capacity;
     let mut int dropped = 0;
+    let mut bool dropped_lower_bound = false;
 
     pub constructor(int capacity) {
       if capacity < 1 || capacity > 65536; do
-        rt fail("perf_trace_buffer: capacity must be 1..65536");
+        throw! new Error("perf_trace_buffer: capacity must be 1..65536");
       fi
       self.capacity = capacity;
     }
@@ -40,7 +43,9 @@ define module perf_trace_buffer as
       if self.events.size >= self.capacity; do
         if self.dropped < 2147483647; do
           self.dropped = self.dropped + 1;
+          return false;
         fi
+        self.dropped_lower_bound = true;
         return false;
       fi
       self.events.add(new Event(kind, trace_id, span_id, parent_span_id,
@@ -62,12 +67,20 @@ define module perf_trace_buffer as
       return self.events.size;
     }
 
+    // Legacy count is exact only when dropped_is_lower_bound() is false.
     pub dropped_count() -> int {
       return self.dropped;
     }
 
+    pub dropped_is_lower_bound() -> bool {
+      return self.dropped_lower_bound;
+    }
+
+    // A copy: the buffer keeps ownership of its own events.
     pub at(int index) -> Event {
-      return self.events.get(index);
+      return new Event(self.events[index].kind, self.events[index].trace_id, self.events[index].span_id,
+                       self.events[index].parent_span_id, self.events[index].probe_id,
+                       self.events[index].elapsed_ns, self.events[index].value);
     }
   end
 

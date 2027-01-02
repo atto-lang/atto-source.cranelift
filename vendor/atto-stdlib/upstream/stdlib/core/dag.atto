@@ -1,0 +1,44 @@
+// Dependency graphs of at most 62 slots. rows.get(i) holds the slots that slot i
+// reads, one bit for each. Nothing is allocated. The caller owns the rows and
+// decides what a slot stands for. A graph with a cycle is valid here;
+// alloc.dag_plan refuses it.
+define module dag as
+  pub fnc valid_mask(int count, int bits): bool {
+    if count < 0 || count > 62 || bits < 0 do return false; fi
+    return bits < (1 <<< count);
+  }
+
+  pub fnc valid(Array<int> rows): bool {
+    if rows.size > 62 do return false; fi
+    for (let int i = 0; i < rows.size; set i <- i + 1) do
+      if !valid_mask(rows.size, rows.get(i)) do return false; fi
+    done
+    return true;
+  }
+
+  // The slots whose inputs differ between two versions of one graph. None when a
+  // version is not valid or the number of slots changed.
+  pub fnc changed_rows(Array<int> before, Array<int> after): Option<int> {
+    if before.size != after.size || !valid(before) || !valid(after) do return None; fi
+    let int changed = 0;
+    for (let int i = 0; i < before.size; set i <- i + 1) do
+      if before.get(i) != after.get(i) do set changed <- changed | (1 <<< i); fi
+    done
+    return Some(changed);
+  }
+
+  // The changed slots and every slot that reads one of them, directly or through
+  // others. Also ends when the graph has a cycle.
+  pub fnc affected(Array<int> rows, int changed): Option<int> {
+    if !valid(rows) || !valid_mask(rows.size, changed) do return None; fi
+    let int dirty = changed;
+    for (let int pass = 0; pass < rows.size; set pass <- pass + 1) do
+      val int before = dirty;
+      for (let int i = 0; i < rows.size; set i <- i + 1) do
+        if (rows.get(i) & dirty) != 0 do set dirty <- dirty | (1 <<< i); fi
+      done
+      if dirty == before do return Some(dirty); fi
+    done
+    return Some(dirty);
+  }
+end

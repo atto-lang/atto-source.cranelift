@@ -1,0 +1,31 @@
+// flags: --carriers 1
+// scheduled: yes
+// flags: --carriers 4
+// order: 5050 | withdrawn | 8 | 9
+// Tasks hand values to each other. A full channel makes the writer wait, and a
+// cancelled reader takes nothing with it.
+pub susp fnc main(): int {
+  val numbers = Channel<int>.bounded(2);
+  val writer = task<void> {
+    for (let int i = 1; i <= 100; set i <- i + 1) { writech numbers, i; }
+  };
+  let int sum = 0;
+  for (let int i = 0; i < 100; set i <- i + 1) {
+    val n = readch numbers;
+    set sum <- sum + n;
+  }
+  await writer;
+  stdio.println(to_string(sum));
+  val reader = task<int> { return readch numbers; };
+  await process.sleep_async(5);
+  reader.cancel_task();
+  val gone = trap! await reader.get_ready();
+  if gone.is_err() do stdio.println("withdrawn"); fi
+  writech numbers, 8;
+  writech numbers, 9;
+  val eight = readch numbers;
+  val nine = readch numbers;
+  stdio.println(to_string(eight));
+  stdio.println(to_string(nine));
+  return 42;
+}

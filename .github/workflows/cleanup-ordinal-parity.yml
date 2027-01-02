@@ -7,6 +7,11 @@ on:
     paths: ['src/cleanup_capture_map.rs','verification/cleanup-ordinal/**','.github/workflows/cleanup-ordinal-parity.yml']
 permissions:
   contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: cleanup-ordinal-parity-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   parity:
     runs-on: ubuntu-24.04

@@ -1,0 +1,15 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// exit: 1
+// order: main is done | a task that nobody awaited failed: nobody listens
+// A failure is never lost: without anybody awaiting the task, main has failed.
+pub susp fnc main(): int {
+  val a = task<int> {
+    val inner = task<int> { throw! new Error("nobody listens"); };
+    await process.sleep_async(200);
+    return 1;
+  };
+  await process.sleep_async(600);
+  stdio.println("main is done");
+  return 42;
+}

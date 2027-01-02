@@ -1,0 +1,18 @@
+// A rename with no way back. It fails for an actor whose total is 13.
+define serial actor Counter as
+  state { let int sum = 0; let int count = 0; let int spare = 1; }
+
+  upgrade from (int total, int count, int scratch) as |old, s| -> {
+    s.sum = old.total + Integer.div_trunc(0, old.total - 13);
+    drop! old.scratch;
+  }
+
+  receive(ActorMail<int> mail): void {
+    self.handle_state(critical-write |s| -> {
+      s.sum = s.sum + mail.value;
+      s.count = s.count + 1;
+    });
+    self.send(self.handle_state(critical-read |s| -> s.sum * 1000 + s.count * 10 + s.spare));
+    return;
+  }
+end

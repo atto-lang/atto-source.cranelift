@@ -1,0 +1,18 @@
+// exit 42
+define class Item as
+  pub let int x;
+end
+susp fnc later(rebind Item item): int {
+  await process.sleep_async(5);
+  return item.x;
+}
+susp fnc plain(int x): int { return x; }
+define class Maker as
+  pub let int x;
+  pub make(int y): Future<int> { return later(new Item(self.x + y)); }
+end
+pub susp fnc main(): int {
+  val m = new Maker(40);
+  val p = m.make(2);
+  return await p;
+}

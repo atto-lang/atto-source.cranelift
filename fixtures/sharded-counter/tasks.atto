@@ -1,0 +1,33 @@
+// expect-exit: 0
+// expect-stdout-json: "0|8042|3.75"
+import module sharded_counter from "atto.std/sharded_counter";
+pub async fnc main(): void {
+  val requests: ShardedCounter<int> = sharded_counter.new_int(8);
+  stdio.stdout.write(sharded_counter.value_int(requests));
+  val Future<void> left = cpu task {
+    for (let i = 0; i < 4000; set i <- i + 1) {
+      sharded_counter.add_int(requests, 3);
+    }
+    return;
+  };
+  val Future<void> right = cpu task {
+    for (let i = 0; i < 4000; set i <- i + 1) {
+      sharded_counter.add_int(requests, -1);
+    }
+    return;
+  };
+  await left;
+  await right;
+  if !sharded_counter.resize_int(requests, 1) then stdio.stdout.write("resize failed"); fi
+  sharded_counter.add_int(requests, 42);
+  stdio.stdout.write("|");
+  stdio.stdout.write(sharded_counter.value_int(requests));
+
+  val weights = sharded_counter.new_float(2);
+  sharded_counter.add_float(weights, 4.25);
+  sharded_counter.add_float(weights, -0.5);
+  if sharded_counter.resize_float(weights, 0) then stdio.stdout.write("invalid resize"); fi
+  stdio.stdout.write("|");
+  stdio.stdout.write(sharded_counter.value_float(weights));
+  return;
+}

@@ -1,0 +1,18 @@
+// out: first cleanup
+// out: joined true
+// err: cleanup after cancellation failed: broken cleanup
+// exit: 0
+susp fnc work(): int {
+  defer stdio.println("first cleanup");
+  defer { throw! new Error("broken cleanup"); };
+  await process.sleep_async(60000);
+  return 1;
+}
+pub susp fnc main(): int {
+  val t = task<int> { return await work(); };
+  await process.sleep_async(20);
+  t.cancel_task();
+  val r = trap! await t.get_ready();
+  stdio.println("joined " + to_string(r.is_err()));
+  return 0;
+}

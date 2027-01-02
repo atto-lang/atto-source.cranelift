@@ -68,6 +68,6 @@ test('core Future receipts reject post-await use, live loans, repeat takes and g
     assert.match(source,new RegExp('expect-error: '+diagnostic+'\\b'));
     assert.match(source,/use namespace std\.actor\./);
     assert.match(source,proof);
-    if(diagnostic!=='E_RESERVED')assert.match(source,/take! ActorFuture<int> receipt/);
+    if(diagnostic!=='E_RESERVED')assert.match(source,/rebind ActorFuture<int> receipt/);
   }
 });

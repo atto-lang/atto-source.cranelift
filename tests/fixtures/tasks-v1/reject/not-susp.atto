@@ -1,0 +1,6 @@
+// expect: task admission requires suspendable owner scope
+fnc plain(): int {
+  val a = task<int> { return 1; };
+  return 2;
+}
+pub susp fnc main(): int { return plain(); }

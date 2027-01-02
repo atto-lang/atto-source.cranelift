@@ -50,15 +50,19 @@ fn actual_jit_closed_and_dynamic_option_match() {
     let ws = Workspace::new();
     let file = ws.0.join("guest.atto");
     for (init, fallback, cases) in [
-        ("Some(n+1)", "42/0", vec![("41", "42\n"), ("-1", "0\n")]),
+        (
+            "Some(n+1)",
+            "Integer.div_trunc(42, 0)",
+            vec![("41", "42\n"), ("-1", "0\n")],
+        ),
         ("None", "n+1", vec![("41", "42\n")]),
         (
-            "n eq 0 ? Some(84/(n+2)) : None",
-            "42/n",
+            "n eq 0 ? Some(Integer.div_trunc(84, n+2)) : None",
+            "Integer.div_trunc(42, n)",
             vec![("0", "42\n"), ("2", "21\n"), ("-2", "-21\n")],
         ),
         (
-            "n eq 0 ? None : Some(42/n)",
+            "n eq 0 ? None : Some(Integer.div_trunc(42, n))",
             "40+n+2",
             vec![("0", "42\n"), ("2", "21\n")],
         ),
@@ -82,9 +86,9 @@ fn errors_before_trap_and_in_selected_arm_are_not_caught() {
     let ws = Workspace::new();
     let file = ws.0.join("guest.atto");
     for (init, fallback, arg) in [
-        ("Some(42/n)", "123", "0"),
-        ("None", "42/n", "0"),
-        ("n eq 0 ? Some(42/n) : None", "123", "0"),
+        ("Some(Integer.div_trunc(42, n))", "123", "0"),
+        ("None", "Integer.div_trunc(42, n)", "0"),
+        ("n eq 0 ? Some(Integer.div_trunc(42, n)) : None", "123", "0"),
         ("Some(n+1)", "123", "9223372036854775807"),
         ("None", "n+1", "9223372036854775807"),
     ] {
@@ -149,7 +153,11 @@ fn native_objects_execute_both_tags_and_preserve_output_on_fault() {
     let file = ws.0.join("guest.atto");
     let obj = ws.0.join("guest.o");
     let harness = ws.0.join("harness.c");
-    fs::write(&file, source("n eq 0 ? Some(42) : None", "84/(n-2)")).unwrap();
+    fs::write(
+        &file,
+        source("n eq 0 ? Some(42) : None", "Integer.div_trunc(84, n-2)"),
+    )
+    .unwrap();
     let artifact = invoke("emit-object", &file, &[]);
     assert!(
         artifact.status.success(),
@@ -238,11 +246,26 @@ fn closed_scalar_result_executes_selected_payload_and_preserves_initializer_faul
     let ws = Workspace::new();
     let file = ws.0.join("result.atto");
     for (init, fallback, arg, expected) in [
-        ("Ok(n+1)", "42/0", "41", "42\n"),
+        ("Ok(n+1)", "Integer.div_trunc(42, 0)", "41", "42\n"),
         ("Err(n+1)", "42", "41", "42\n"),
-        ("n eq 0 ? Ok(42) : Err(42/n)", "42", "0", "42\n"),
-        ("n eq 0 ? Err(9) : Ok(42/n)", "42", "0", "42\n"),
-        ("n eq 0 ? Err(9) : Ok(42/n)", "42", "2", "21\n"),
+        (
+            "n eq 0 ? Ok(42) : Err(Integer.div_trunc(42, n))",
+            "42",
+            "0",
+            "42\n",
+        ),
+        (
+            "n eq 0 ? Err(9) : Ok(Integer.div_trunc(42, n))",
+            "42",
+            "0",
+            "42\n",
+        ),
+        (
+            "n eq 0 ? Err(9) : Ok(Integer.div_trunc(42, n))",
+            "42",
+            "2",
+            "21\n",
+        ),
     ] {
         fs::write(&file, result_source(init, fallback)).unwrap();
         success(invoke("check", &file, &[]), b"");
@@ -250,7 +273,7 @@ fn closed_scalar_result_executes_selected_payload_and_preserves_initializer_faul
     }
     for (init, fallback, arg, expected) in [
         (
-            "Err(42/n)",
+            "Err(Integer.div_trunc(42, n))",
             "42",
             "0",
             "orescranelift: integer divisor zero\n",
@@ -262,14 +285,14 @@ fn closed_scalar_result_executes_selected_payload_and_preserves_initializer_faul
             "orescranelift: i64 arithmetic overflow\n",
         ),
         (
-            "n eq 0 ? Err(42/n) : Ok(42)",
+            "n eq 0 ? Err(Integer.div_trunc(42, n)) : Ok(42)",
             "42",
             "0",
             "orescranelift: integer divisor zero\n",
         ),
         (
             "Err(9)",
-            "42/n",
+            "Integer.div_trunc(42, n)",
             "0",
             "orescranelift: integer divisor zero\n",
         ),
@@ -317,7 +340,7 @@ fn closed_result_linked_object_preserves_discarded_payload_fault() {
     let harness = ws.0.join("result.c");
     fs::write(
         &file,
-        result_source("n eq 0 ? Ok(42) : Err(84/(n-2))", "42"),
+        result_source("n eq 0 ? Ok(42) : Err(Integer.div_trunc(84, n-2))", "42"),
     )
     .unwrap();
     let artifact = invoke("emit-object", &file, &[]);

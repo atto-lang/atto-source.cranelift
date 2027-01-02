@@ -1,0 +1,14 @@
+{"profile":"atto-actor-image-int-v1","actor":"Ledger","abi":"cdecl","flags":0,
+"state_schema_id":"3d2ee6657253ff17","protocol_id":"6bdb942ae01f8da6","control_id":"a5f0ec01398210eb",
+"symbols":{"descriptor":"atto_actor_Ledger_abi_v1","fields":"atto_actor_Ledger_fields_v1","migrations":"atto_actor_Ledger_migrations_v1","init":"oreslang_actor_Ledger_init","on_message":"oreslang_actor_Ledger_on_message"},
+"message_type":"int64","result_type":"int64","replies":true,
+"fields":[
+{"name":"total","name_id":"2dcede7d543a4ffd","type":"int64","mutable":true,"upgrade_value":null},
+{"name":"step","name_id":"af0b4e191da20cef","type":"int64","mutable":false,"upgrade_value":10},
+{"name":"seen","name_id":"2cfadb18d3ecd12a","type":"int64","mutable":true,"upgrade_value":-7}
+],
+"migrations":[
+{"direction":"upgrade","fields":["total","count"]},
+{"direction":"upgrade","fields":["amount"]},
+{"direction":"downgrade","fields":["total","count"]}
+]}

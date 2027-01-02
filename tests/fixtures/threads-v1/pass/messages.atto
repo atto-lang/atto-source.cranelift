@@ -1,0 +1,48 @@
+// The reason of a failure arrives where it is caught, and no old one is left over.
+fnc same(int n): int {
+  if n < 0 do throw! new Error("negative"); fi
+  return n;
+}
+susp fnc refused(): int {
+  let value = await thread.create(same, 1) with { name = ""; }.run().join();
+  return value;
+}
+susp fnc thrown(): int {
+  let value = await thread.create(same, 0 - 1).run().join();
+  return value;
+}
+susp fnc other(): int {
+  await process.sleep_async(0 - 1);
+  return 0;
+}
+susp fnc reason(int which): String {
+  if which == 1 do
+    match trap! thread.create(same, 1) with { stack_size = 1; }.run() over
+      on Ok(handle) -> { let value = await handle.join(); return "ran"; }
+      on Err(failure) -> { return failure.message; }
+    end
+  fi
+  if which == 2 do
+    match trap! await refused() over
+      on Ok(value) -> { return "ran"; }
+      on Err(failure) -> { return failure.message; }
+    end
+  fi
+  match trap! await thrown() over
+    on Ok(value) -> { return "ran"; }
+    on Err(failure) -> { return failure.message; }
+  end
+}
+pub susp fnc main(): int {
+  val stack = await reason(1);
+  val name = await reason(2);
+  val threw = await reason(3);
+  if stack != "a thread's stack has 256 KiB to 1 GiB" do return 1; fi
+  if name != "a thread's name has 1 to 15 bytes" do return 2; fi
+  if threw != "the thread's function threw" do return 3; fi
+  match trap! await other() over
+    on Ok(value) -> { return 4; }
+    on Err(failure) -> { if failure.message == threw do return 5; fi }
+  end
+  return 42;
+}

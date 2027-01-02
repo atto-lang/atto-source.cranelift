@@ -1,0 +1,8 @@
+// expect: a created thread must be run
+fnc id(int n): int {
+  return n;
+}
+pub susp fnc main(): int {
+  let t = thread.create(id, 1);
+  return 42;
+}

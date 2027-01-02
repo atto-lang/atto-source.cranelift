@@ -1,0 +1,5 @@
+// E_AWAIT: type mismatch
+susp fnc plain(int x): int { return x; }
+pub fnc main(): int {
+  return plain(42);
+}

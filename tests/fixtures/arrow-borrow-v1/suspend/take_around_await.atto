@@ -1,0 +1,10 @@
+// 11
+define class Box as
+  pub let int value;
+  constructor(int value) { self.value = value; }
+end
+susp fnc later(int n): int { return n; }
+susp fnc box(int n): Box { return new Box(n); }
+pub susp fnc main(): int {
+let Box a = new Box(1); let b = new Box(6); set a <- take! b; val int n = await later(5); return a.value + n;
+}

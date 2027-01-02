@@ -30,7 +30,11 @@ int main(void) {
 "#,
     )
     .unwrap();
-    fs::write(&source, "pub fnc main(a:int,b:int):int{return a/b;}").unwrap();
+    fs::write(
+        &source,
+        "pub fnc main(a:int,b:int):int{return Integer.div_trunc(a, b);}",
+    )
+    .unwrap();
     let artifact = Command::new(env!("CARGO_BIN_EXE_orescranelift"))
         .arg("emit-object")
         .arg(&source)
@@ -82,19 +86,34 @@ fn checked_division_native_object_fault_order_and_atomic_output() {
     let harness = dir.join("host.c");
     fs::write(&harness, include_str!("fixtures/checked_division_order.c")).unwrap();
     for (mode, guest) in [
-        (0, "pub fnc main(a:int,b:int):int{return a/b;}"),
-        (1, "pub fnc main(a:int,b:int):int{return (a+1)/b;}"),
+        (
+            0,
+            "pub fnc main(a:int,b:int):int{return Integer.div_trunc(a, b);}",
+        ),
+        (
+            1,
+            "pub fnc main(a:int,b:int):int{return Integer.div_trunc(a+1, b);}",
+        ),
         (
             2,
-            "pub fnc main(a:int,b:int):int{return seq! (a/b,9223372036854775807+1);}",
+            "pub fnc main(a:int,b:int):int{return seq! (Integer.div_trunc(a, b),9223372036854775807+1);}",
         ),
         (
             3,
-            "pub fnc main(a:int,b:int):int{val unused=a/b;return 42;}",
+            "pub fnc main(a:int,b:int):int{val unused=Integer.div_trunc(a, b);return 42;}",
         ),
-        (4, "pub fnc main(a:int,b:int):int{return a/(b+1);}"),
-        (5, "pub fnc main(a:int,b:int):int{return seq! (a+1,a/b);}"),
-        (6, "pub fnc main(a:int,b:int):int{return (a+1)/(b+1);}"),
+        (
+            4,
+            "pub fnc main(a:int,b:int):int{return Integer.div_trunc(a, b+1);}",
+        ),
+        (
+            5,
+            "pub fnc main(a:int,b:int):int{return seq! (a+1,Integer.div_trunc(a, b));}",
+        ),
+        (
+            6,
+            "pub fnc main(a:int,b:int):int{return Integer.div_trunc(a+1, b+1);}",
+        ),
     ] {
         let source = dir.join(format!("guest-{mode}.atto"));
         let object = dir.join(format!("guest-{mode}.o"));

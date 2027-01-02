@@ -1,0 +1,19 @@
+// Each actor keeps its own count while many run at once.
+define actor Counter as
+  state { let int count = 0; }
+  susp receive(ActorMail<int> mail): void using state.read, state.write {
+    val int n = mail.value;
+    self.handle_state(critical-write |s| -> { s.count += n; });
+    await process.sleep_async(1);
+    val int now = self.handle_state(critical-write |s| -> { s.count += 1; return s.count; });
+    if now eq 40 do stdio.println("full"); fi
+  }
+end
+fnc start(): void {
+  val c = spawn Counter();
+  for (let int i = 0; i < 20; set i++) { c.send(1); }
+}
+pub fnc main(): int {
+  for (let int i = 0; i < 100; set i++) { start(); }
+  return 0;
+}

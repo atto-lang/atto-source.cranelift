@@ -1,0 +1,30 @@
+// Deterministic byte hashing (core layer). NOT cryptographic, and not safe
+// against chosen-key flooding: never use it for untrusted map keys.
+// The state is a residue below 1000000007. An invalid state or octet gives -1.
+define module hash as
+  pub fnc initial_state(): int { return 17; }
+
+  pub fnc step_byte(int state, int octet): int {
+    if state < 0 || state >= 1000000007 do return -1; fi
+    if octet < 0 || octet > 255 do return -1; fi
+    // At most 31000000441, so five conditional subtractions always suffice.
+    let mut int next = state * 31 + octet;
+    if next >= 16000000112 do set next <- next - 16000000112; fi
+    if next >= 8000000056 do set next <- next - 8000000056; fi
+    if next >= 4000000028 do set next <- next - 4000000028; fi
+    if next >= 2000000014 do set next <- next - 2000000014; fi
+    if next >= 1000000007 do set next <- next - 1000000007; fi
+    return next;
+  }
+
+  pub fnc two_bytes(int first, int second): int {
+    val int head = step_byte(initial_state(), first);
+    if head < 0 do return -1; fi
+    return step_byte(head, second);
+  }
+
+  pub fnc from_bool(bool value): int {
+    if value do return step_byte(initial_state(), 1); fi
+    return step_byte(initial_state(), 0);
+  }
+end

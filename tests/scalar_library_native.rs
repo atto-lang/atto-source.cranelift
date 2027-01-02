@@ -9,7 +9,23 @@ use std::{
 #[test]
 fn real_core_library_compiles_and_links_all_symbols() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let source = root.join("core/types.atto");
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("atto-library-{}-{nonce}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    struct Cleanup(std::path::PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let _cleanup = Cleanup(dir.clone());
+    // The shared file has no namespace header. A library object needs one.
+    let source = dir.join("types.atto");
+    let shared = fs::read_to_string(root.join("core/types.atto")).unwrap();
+    fs::write(&source, format!("use namespace types;\n{shared}")).unwrap();
     let cli = env!("CARGO_BIN_EXE_orescranelift");
     let ir = Command::new(cli).arg("ir").arg(&source).output().unwrap();
     assert!(
@@ -33,19 +49,6 @@ fn real_core_library_compiles_and_links_all_symbols() {
         String::from_utf8_lossy(&obj.stderr)
     );
     assert!(obj.stdout.starts_with(b"\x7fELF"));
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("atto-library-{}-{nonce}", std::process::id()));
-    fs::create_dir(&dir).unwrap();
-    struct Cleanup(std::path::PathBuf);
-    impl Drop for Cleanup {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-    let _cleanup = Cleanup(dir.clone());
     let object = dir.join("core.o");
     let driver = dir.join("probe.c");
     let bin = dir.join("probe");

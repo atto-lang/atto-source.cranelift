@@ -1,0 +1,13 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// order: warm
+define enum Temp { Cold, At { degrees: double } }
+define actor Meter as
+  state { let Temp temp = Temp.Cold; }
+  receive(ActorMail<int> mail): void using state.read, state.write {
+    val next = Temp.At { degrees: 1.5 }; self.handle_state(critical-write |s| -> { s.temp = next; });
+    val now = self.handle_state(critical-read |s| -> s.temp);
+    stdio.println(match now over on Temp.Cold -> "cold", on Temp.At { degrees } -> degrees > 1.0 ? "warm" : "cool" end);
+  }
+end
+pub susp fnc main(): int { val m = await spawn Meter(); m.send(7); await process.sleep_async(50); return 42; }

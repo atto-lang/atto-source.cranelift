@@ -1,0 +1,3 @@
+// out: caught a
+// exit: 0
+pub susp fnc main(): int { try { throw! Error("a"); } catch (e) { stdio.println("caught " + e.message); } return 0; }

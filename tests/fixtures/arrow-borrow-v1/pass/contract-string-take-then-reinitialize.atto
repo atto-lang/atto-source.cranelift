@@ -1,0 +1,4 @@
+// 42
+pub fnc main(): int {
+    let string prev = "a"; let string cur = "b"; set prev <- take! cur; set cur <- "c"; return prev eq "b" && cur eq "c" ? 42 : 1;
+}

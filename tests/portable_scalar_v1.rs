@@ -118,17 +118,16 @@ fn portable_shared_scalar_matrix_executes_in_real_cranelift_jit() {
     }
 }
 
-// The frozen v1 inventory predates checked division. Keep its original
-// case and manifest bytes, but record the intentional current-profile
-// divergence explicitly rather than counting v1 denial parity as achieved.
+// The frozen v1 inventory refuses this case, and so does the compiler: int / int
+// gives a double, which it does not have.
 #[test]
-fn historical_div_int_case_now_executes_checked_quotient() {
+fn historical_div_int_case_is_refused() {
     assert_manifest_case("div-int", "7 / 2", None);
     let fixture = Fixture::new();
     let result = run_source(&fixture, "div-int", "7 / 2");
-    assert!(result.status.success());
-    assert_eq!(result.stdout, b"3\n");
-    assert!(result.stderr.is_empty());
+    assert!(!result.status.success());
+    assert!(result.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("E_INT_DIVISION"));
 }
 
 #[test]

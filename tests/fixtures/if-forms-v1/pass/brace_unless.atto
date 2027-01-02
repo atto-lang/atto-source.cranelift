@@ -1,0 +1,12 @@
+// Braces end an if on their own.
+fnc pick(int x): int {
+    unless x > 9 {
+        return 42;
+    }
+    return 1;
+}
+
+pub susp fnc main(): int {
+    await process.sleep_async(1);
+    return pick(5);
+}

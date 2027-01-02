@@ -1,0 +1,12 @@
+fnc h(Option<int> o): int {
+  return match o over
+    on Some(v) when v > 3 -> { return v + 1; }
+    on Some(v) -> { return v * 2; }
+    on None -> { return 1; }
+  end
+}
+fnc low(int n): int {
+  if n == -9223372036854775808 { return 1; }
+  return 0;
+}
+pub fnc main(): int { val Option<int> a = Some(4); val Option<int> b = Some(1); val Option<int> c = None; return h(a) + h(b) + h(c) + low(3); }

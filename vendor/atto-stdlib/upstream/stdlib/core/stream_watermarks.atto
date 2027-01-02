@@ -1,0 +1,24 @@
+// Shared AttoLang core source: stdlib/core/stream_watermarks.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+// Hosted std backpressure decisions. The runtime enforces admission.
+pub fnc stream_should_pause(int queued_bytes, int high_watermark): bool {
+  if queued_bytes < 0 do return true; fi
+  if high_watermark <= 0 do return true; fi
+  return queued_bytes >= high_watermark;
+}
+
+pub fnc stream_may_resume(int queued_bytes, int low_watermark, int high_watermark): bool {
+  if queued_bytes < 0 do return false; fi
+  if low_watermark < 0 do return false; fi
+  if high_watermark <= 0 do return false; fi
+  if low_watermark >= high_watermark do return false; fi
+  return queued_bytes <= low_watermark;
+}
+
+pub fnc stream_can_accept(int queued_bytes, int incoming_bytes, int hard_limit): bool {
+  if queued_bytes < 0 do return false; fi
+  if incoming_bytes < 0 do return false; fi
+  if hard_limit < 0 do return false; fi
+  if queued_bytes > hard_limit do return false; fi
+  return incoming_bytes <= hard_limit - queued_bytes;
+}

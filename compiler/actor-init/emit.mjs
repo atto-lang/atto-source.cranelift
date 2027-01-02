@@ -13,17 +13,17 @@ export function emit(p) {
     (k) => 'data.slot' + k,
     (op, a, b) => a + ' ' + op + ' ' + b,
   );
-  const update = p.counter ? 'self.total = self.total + mail.value;' : '';
+  const update = p.counter ? 'self.handle_state(critical-write |s| -> { s.total = s.total + mail.value; });' : '';
   const schema = p.fields.map((_, k) => 'int slot' + k + ';').join(' ');
   const guest =
     'define actor Child as init { ' +
     schema +
-    ' } let int total; on_start(): void { const data=self.take_init(); self.total = ' +
+    ' } state { let int total; } on_start(): void { const data=self.take_init(); self.handle_state(critical-write |s| -> { s.total = ' +
     expr +
-    '; return; } receive(ActorMail<int> mail): void { ' +
+    '; }); return; } receive(ActorMail<int> mail): void { ' +
     update +
-    ' self.send(self.total); return; } end';
-  lines.push('let code=ActorGenerationV1::compile(' + JSON.stringify(guest) + ')?;');
+    ' self.send(self.handle_state(critical-read |s| -> s.total)); return; } end';
+  lines.push('let code=ActorGenerationV1::compile_jit(' + JSON.stringify(guest) + ')?;');
   for (const [i, { args }] of p.instances.entries()) {
     const pairs = [];
     for (const a of args) {

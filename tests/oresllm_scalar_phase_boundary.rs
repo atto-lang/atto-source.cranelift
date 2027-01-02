@@ -95,15 +95,15 @@ fn shared_scalar_compile_rejections_are_not_jit_overflow() {
 }
 #[test]
 fn checked_division_has_distinct_compile_and_execute_phases() {
-    let ir = invoke("ir", "7 / 2");
+    let ir = invoke("ir", "Integer.div_trunc(7, 2)");
     assert!(ir.status.success());
     assert!(!ir.stdout.is_empty());
     assert!(ir.stderr.is_empty());
-    let guest = invoke("run", "7 / 2");
+    let guest = invoke("run", "Integer.div_trunc(7, 2)");
     assert!(guest.status.success());
     assert_eq!(guest.stdout, b"3\n");
     assert!(guest.stderr.is_empty());
-    let fault = invoke("run", "7 / 0");
+    let fault = invoke("run", "Integer.div_trunc(7, 0)");
     assert_eq!(fault.status.code(), Some(1));
     assert!(fault.stdout.is_empty());
     assert!(String::from_utf8_lossy(&fault.stderr).starts_with("orescranelift: "));

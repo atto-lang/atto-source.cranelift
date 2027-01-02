@@ -1,0 +1,6 @@
+// reject: E_BORROW
+// A parameter that was lent cannot be given away.
+define class P as pub let int v; end
+fnc read(rebind P p): int { return p.v; }
+fnc f(P p): int { return read(take! p); }
+pub susp fnc main(): int { val a = new P(1); return f(a); }

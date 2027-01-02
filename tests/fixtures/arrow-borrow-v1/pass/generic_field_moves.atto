@@ -1,0 +1,17 @@
+// 9
+define class Box as
+  pub let int value;
+  constructor(int value) { self.value = value; }
+end
+define class Shelf as
+  pub let Box item;
+  constructor(rebind Box item) { self.item = take! item; }
+end
+define class Cell<T> as
+  pub let T held;
+  constructor(rebind T held) { self.held = take! held; }
+  pub put(rebind T next): void { set self.held <- take! next; return; }
+end
+pub fnc main(): int {
+  let mut c = new Cell<int>(4); c.put(9); return c.held;
+}

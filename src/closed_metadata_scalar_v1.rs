@@ -1,6 +1,7 @@
 //! Opt-in literal-only metadata, lowered to the existing checked linked scalar graph.
 //! No runtime capture, rest argument, receiver, JIT, or general parser fallback.
 use crate::callable_metadata_plan_v1::{CAP, Item, Slot, Type, build};
+use crate::frontend::primitive_spelling::{canonical, is_type_name};
 use crate::functional_pipelines::{Fn, Raw, ScalarType};
 use std::collections::{HashMap, HashSet};
 
@@ -57,7 +58,7 @@ fn lex(source: &str) -> Result<Vec<&str>, String> {
         if out.len() == 4096 {
             return Err(deny());
         }
-        out.push(&source[start..i]);
+        out.push(canonical(&source[start..i]));
     }
     Ok(out)
 }
@@ -110,6 +111,7 @@ impl<'a> Parser<'a> {
         let name = self.peek();
         let mut chars = name.bytes();
         if name.len() > 128
+            || is_type_name(name)
             || name.starts_with(PREFIX)
             || !chars
                 .next()

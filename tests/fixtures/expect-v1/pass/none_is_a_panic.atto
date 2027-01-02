@@ -1,0 +1,5 @@
+// exit: 1
+// says: before
+// says: a name is required
+fnc name(): Option<String> { return None; }
+pub susp fnc main(): int { stdio.println("before"); stdio.println(name().expect("a name is required")); return 0; }

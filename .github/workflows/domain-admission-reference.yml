@@ -1,0 +1,30 @@
+name: Domain admission fencing reference
+on:
+  pull_request:
+    paths:
+      - 'formal/verify_domain_admission.mjs'
+      - '.github/workflows/domain-admission-reference.yml'
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Replay exact-head domain admission reference
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
+          REPO_ID: ${{ github.repository_id }}
+        run: |
+          set -euo pipefail
+          test "$HEAD_REPO_ID" = "$REPO_ID"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          timeout 30 node formal/verify_domain_admission.mjs | tee "$RUNNER_TEMP/domain.json"
+          grep -Fx '{"scope":"ABSTRACT_DOMAIN_SNAPSHOT_AND_LOCK_RANK","good":{"states":83,"edges":111,"bad":0,"accepted":26},"mutant":{"states":99,"edges":123,"bad":16,"accepted":42},"rankEdges":10}' "$RUNNER_TEMP/domain.json"
+          test -z "$(git status --porcelain --untracked-files=all)"

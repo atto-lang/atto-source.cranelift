@@ -7,6 +7,11 @@ on:
     paths: ['src/continuation_backing_v1.rs','verification/continuation_backing_v1.rs','src/multi_pool_scoped_allocation_v1.rs','src/multi_pool_reservation_ledger_v1.rs','.github/workflows/continuation-owned-backing.yml']
 permissions:
   contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: continuation-owned-backing-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   backing:
     runs-on: ubuntu-24.04
@@ -26,7 +31,7 @@ jobs:
           test "$(git hash-object 'src/continuation_backing_v1.rs')" = dc95ec524d794727c8cf81215c370a03d9999a88
           test "$(git hash-object 'verification/continuation_backing_v1.rs')" = 65eb472472ca1d4aa3c6b3e62f19b600afbec58f
           test "$(git hash-object 'src/multi_pool_scoped_allocation_v1.rs')" = 6f659ccf863ad59ce0b51cf2e344ed9650073d30
-          test "$(git hash-object 'src/multi_pool_reservation_ledger_v1.rs')" = a49463e0de0453c58026a7f1129699e468a12c76
+          test "$(git hash-object 'src/multi_pool_reservation_ledger_v1.rs')" = a57a14ed2c62367a42e0859fe8b2b26d534680a8
           rustc --version
           for opt in 0 3; do
            rustc --edition=2021 -D warnings -C opt-level="$opt" -C overflow-checks=yes verification/continuation_backing_v1.rs -o "$RUNNER_TEMP/driver-$opt"

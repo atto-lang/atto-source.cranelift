@@ -1,0 +1,24 @@
+// exit 42
+define class Item as
+  pub let int x;
+end
+susp fnc later(rebind Item item): int {
+  await process.sleep_async(5);
+  return item.x;
+}
+susp fnc plain(int x): int { return x; }
+susp fnc total(rebind Array<int> all, String s): int {
+  await process.sleep_async(5);
+  return all[0] + all[1] + s.length;
+}
+fnc start(): Future<int> {
+  val Array<int> all = [30, 9];
+  return total(take! all, "a" + "bc");
+}
+pub susp fnc main(): int {
+  val p = start();
+  val Array<int> noise = [1, 2, 3];
+  await process.sleep_async(5);
+  val int n = await p;
+  return n + noise.size - 3;
+}

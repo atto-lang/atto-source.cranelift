@@ -1,0 +1,36 @@
+// flags: --carriers 1
+// order: computing | tick 0 | tick 4 | computed
+// threads: own:Ticker=1
+// Run with one carrier in the shared pool. A shared actor keeps that carrier
+// busy, and an isolated actor still gets its turns.
+fnc spin(int n): int {
+  let int x = 1;
+  for (let int i = 0; i < n; set i <- i + 1) { set x <- Integer.rem(x * 31 + i, 1000003); }
+  return x;
+}
+define actor Busy as
+  receive(ActorMail<int> mail): void {
+    stdio.println("computing");
+    if spin(mail.value) < 0 do stdio.println("never"); fi
+    stdio.println("computed");
+  }
+end
+define isolated actor Ticker as
+  susp receive(ActorMail<int> mail): void {
+    for (let int i = 0; i < mail.value; set i <- i + 1) {
+      await process.sleep_async(20);
+      stdio.println("tick " + to_string(i));
+    }
+  }
+end
+pub susp fnc main(): int {
+  val ticker = await spawn Ticker();
+  val busy = await spawn Busy();
+  ticker.send(5);
+  busy.send(600000000);
+  stop! busy;
+  stop! ticker;
+  await ticker.get_done();
+  await busy.get_done();
+  return 42;
+}

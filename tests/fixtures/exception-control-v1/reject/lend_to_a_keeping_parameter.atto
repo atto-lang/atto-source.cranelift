@@ -1,0 +1,5 @@
+// reject: E_OWNERSHIP
+// The body returns the value, so lending it is not enough.
+define class P as pub let int v; end
+fnc identity(rebind P p): P { return p; }
+pub susp fnc main(): int { val a = new P(1); val b = identity(a); return b.v; }

@@ -94,7 +94,7 @@ pub(super) fn scan(source: &str) -> R<Option<Vec<Token>>> {
                     }
                     word.push('!');
                 }
-                Ident(word)
+                Ident(crate::frontend::primitive_spelling::canonical(&word).to_owned())
             }
             '0'..='9' => {
                 while chars

@@ -1,0 +1,14 @@
+// exit 42, prints 1 2
+susp fnc fails(int n): int {
+  defer { stdio.println(to_string(n)); };
+  await process.sleep_async(5);
+  if n > 1 do throw! new Error("no"); fi
+  return n;
+}
+pub susp fnc main(): int {
+  val p = fails(2);
+  val q = fails(1);
+  let int seen = 0;
+  try { set seen <- await p; } catch (e) { set seen <- 41; }
+  return seen + await q;
+}

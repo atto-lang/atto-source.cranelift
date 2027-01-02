@@ -1,0 +1,45 @@
+// A receive that fails takes the waiting ones of its actor with it. Their
+// threads end by themselves, and the next incarnation can start new ones.
+define enum Job { Slow, Leave, Count { n: int } }
+fnc spin(int n): int {
+  let int x = 1;
+  for (let int i = 0; i < n; set i <- i + 1) { set x <- Integer.rem(x * 31 + i, 1000003); }
+  return n;
+}
+define actor Worker as
+  state { let int kept = 0; }
+  susp receive(ActorMail<Job> mail): void using state.read, state.write {
+    do match mail.value over
+      on Slow -> {
+        let value = await thread.create(spin, 50000000).run().join();
+        stdio.println("wrong");
+      }
+      on Leave -> {
+        let handle = thread.create(spin, 20000000).run();
+        if spin(1) == 1 do throw! new Error("gone"); fi
+        let value = await handle.join();
+      }
+      on Count { n } -> {
+        let value = await thread.create(spin, n).run().join();
+        self.handle_state(critical-write |s| -> { set s.kept <- s.kept + value; });
+      }
+    end
+  }
+  tear_down(): void using state.read {
+    val kept = self.handle_state(critical-read |s| -> s.kept);
+    stdio.println("kept " + to_string(kept));
+  }
+end
+pub susp fnc main(): int {
+  val worker = await spawn Worker();
+  worker.send(Job.Slow);
+  worker.send(Job.Slow);
+  await process.sleep_async(20);
+  worker.send(Job.Leave);
+  await process.sleep_async(20);
+  worker.send(Job.Count { n: 40 });
+  worker.send(Job.Count { n: 2 });
+  stop! worker;
+  await worker.get_done();
+  return 42;
+}

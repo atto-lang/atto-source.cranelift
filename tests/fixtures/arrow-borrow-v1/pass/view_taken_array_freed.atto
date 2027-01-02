@@ -1,0 +1,15 @@
+// 27
+define class Box as
+  pub let Array<int> items;
+  constructor(rebind Array<int> items) { self.items = take! items; }
+end
+pub fnc main(): int {
+  let mut box = new Box([1, 2, 3]);
+  let sum = 0;
+  for (let i = 0; i < box.items.size; set i++) { set sum <- sum + box.items[i]; }
+  let Array<int> kept = take! box.items;
+  for (let i = 0; i < kept.size; set i++) { set sum <- sum + kept[i]; }
+  set kept <- [7, 8];
+  for (let i = 0; i < kept.size; set i++) { set sum <- sum + kept[i]; }
+  return sum;
+}

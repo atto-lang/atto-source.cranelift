@@ -1,0 +1,19 @@
+// flags: --carriers 1
+// order: to eat | to peer | from copy
+// An ActorRef is copied like an int: `take!` ends the use of the name, and the other copies stay usable.
+define actor Log as
+  receive(ActorMail<String> mail): void { stdio.println(mail.value); }
+end
+define enum Link { Nobody, Peer { to: ActorRef<Log> } }
+fnc eat(rebind ActorRef<Log> log, String text): void { log.send(text); return; }
+pub susp fnc main(): int {
+  val log = await spawn Log();
+  val copy = log;
+  val other = log;
+  eat(take! log, "to eat");
+  val link = Link.Peer { to: take! other };
+  do match link over on Peer { to } -> { eat(take! to, "to peer"); } on Nobody -> { } end
+  copy.send("from copy");
+  await process.sleep_async(50);
+  return 42;
+}

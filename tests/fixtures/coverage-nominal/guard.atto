@@ -1,0 +1,6 @@
+fnc f(int n): int {
+  guard n > 1, n < 9 else return 4; end
+  if n == 3 { return 3; }
+  return n;
+}
+pub fnc main(): int { return f(1) + f(3) + f(5) + f(10); }

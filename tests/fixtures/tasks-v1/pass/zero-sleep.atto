@@ -1,0 +1,13 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// order: main goes on | rounds
+// A sleep of zero lets the others on its carrier run.
+pub susp fnc main(): int {
+  val busy = task<int> {
+    try { loop { await process.sleep_async(0); } }
+    finally { stdio.println("rounds"); }
+  };
+  for (let int i = 0; i < 5; set i <- i + 1) { await process.sleep_async(40); }
+  stdio.println("main goes on");
+  return 42;
+}

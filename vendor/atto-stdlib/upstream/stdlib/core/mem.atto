@@ -1,0 +1,35 @@
+// core/mem: alignment arithmetic for power-of-two alignments.
+define module mem as
+  pub fnc is_power_of_two(int value): bool {
+    if value <= 0 do return false; fi
+    return (value & (value - 1)) == 0;
+  }
+  pub fnc log2_floor(int value): int {
+    let int k = 0;
+    let int p = 1;
+    loop {
+      if p >= 4611686018427387904 do break; fi
+      if (p <<< 1) > value do break; fi
+      set p <- p <<< 1;
+      set k <- k + 1;
+    }
+    return k;
+  }
+  pub fnc align_down(int value, int align): Option<int> {
+    if value < 0 || align <= 0 do return None; fi
+    val int mask = align - 1;
+    if (align & mask) != 0 do return None; fi
+    return Some(value & (0 - align));
+  }
+  pub fnc align_up(int value, int align): Option<int> {
+    if value < 0 || align <= 0 do return None; fi
+    val int mask = align - 1;
+    if (align & mask) != 0 || value > 9223372036854775807 - mask do return None; fi
+    return Some((value + mask) & (0 - align));
+  }
+  pub fnc is_aligned(int value, int align): bool {
+    if value < 0 || align <= 0 do return false; fi
+    val int mask = align - 1;
+    return (align & mask) == 0 && (value & mask) == 0;
+  }
+end

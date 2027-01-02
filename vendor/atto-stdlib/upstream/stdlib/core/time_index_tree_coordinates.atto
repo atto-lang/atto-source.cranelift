@@ -1,0 +1,48 @@
+// Full Atto only. Pure coordinate kernels; no storage, allocator, loan,
+// clock or actor authority. The caller validates the actual backing shape.
+// Fenwick uses one-based nodes. Some(0) terminates; None is invalid input.
+pub fnc time_fenwick_prefix_next(int length, int node) -> Option<int> {
+  if length <= 0 || node <= 0 || node > length do return None; fi
+  const int low_bit = node & (-node);
+  return Some(node - low_bit);
+}
+pub fnc time_fenwick_update_next(int length, int node) -> Option<int> {
+  if length <= 0 || node <= 0 || node > length do return None; fi
+  const int low_bit = node & (-node);
+  if low_bit > length - node do return Some(0); fi
+  return Some(node + low_bit);
+}
+// A one-based complete binary tree can represent all nodes through
+// 2*leaf_base-1. Do not compute 2*leaf_base at the signed-i64 boundary.
+fnc time_segment_base_valid(int leaf_base) -> bool {
+  if leaf_base <= 0 || leaf_base > 4611686018427387904 do return false; fi
+  return (leaf_base & (leaf_base - 1)) eq 0;
+}
+// Internal: caller checks the length bound before entering the loop.
+fnc time_segment_leaf_base_checked(int length) -> int {
+  let mut int leaf_base = 1;
+  while leaf_base < length do
+    set leaf_base <- leaf_base + leaf_base;
+  done
+  return leaf_base;
+}
+pub fnc time_segment_leaf_base(int length) -> Option<int> {
+  if length < 0 || length > 4611686018427387904 do return None; fi
+  return Some(time_segment_leaf_base_checked(length));
+}
+pub fnc time_segment_leaf_position(int leaf_base, int length, int offset) -> Option<int> {
+  if !time_segment_base_valid(leaf_base) do return None; fi
+  if length < 0 || length > leaf_base || offset < 0 || offset >= length do return None; fi
+  return Some(leaf_base + offset);
+}
+pub fnc time_segment_parent(int leaf_base, int node) -> Option<int> {
+  if !time_segment_base_valid(leaf_base) do return None; fi
+  if node <= 0 || node > leaf_base + (leaf_base - 1) do return None; fi
+  return Some(Integer.div_trunc(node, 2));
+}
+pub fnc time_segment_child(int leaf_base, int node, bool right_child) -> Option<int> {
+  if !time_segment_base_valid(leaf_base) do return None; fi
+  if node <= 0 || node >= leaf_base do return None; fi
+  if right_child do return Some(node + node + 1); fi
+  return Some(node + node);
+}

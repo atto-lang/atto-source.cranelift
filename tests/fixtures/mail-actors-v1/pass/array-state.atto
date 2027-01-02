@@ -1,0 +1,42 @@
+// An actor keeps an array and a column store in its state. Ordinary object
+// code changes the rows, and each message sees what the last one left.
+define inverted class Particle as
+  pub let int x;
+  pub let int v;
+  pub val int id;
+  pub constructor(int x, int v, int id) { self.x = x; self.v = v; self.id = id; }
+  pub step(mut self)(int dt): void { self.x = self.x + self.v * dt; return; }
+end
+define actor World as
+  state {
+    let Array<int> history = new Array<int>();
+    let InvertedArray<Particle> ps = new InvertedArray<Particle>();
+    let int turns = 0;
+  }
+  receive(ActorMail<int> mail): void using state.read, state.write {
+    val int n = mail.value;
+    self.handle_state(critical-write |s| -> {
+      s.turns += 1;
+      s.history.add(n);
+      s.ps.push(new Particle(n, n + 1, s.turns));
+      for (borrow! mut p of s.ps) { p.step(10); }
+    });
+    val int sum = self.handle_state(critical-read |s| -> {
+      let int total = 0;
+      for (const p of s.ps) { set total <- total + p.x * p.id; }
+      for (let int i = 0; i < s.history.size; i++) { set total <- total + s.history[i] * 100000; }
+      return total;
+    });
+    stdio.println(sum);
+  }
+  tear_down(): void using state.read {
+    stdio.println("rows " + to_string(self.handle_state(critical-read |s| -> s.ps.size)));
+  }
+end
+pub susp fnc main(): int {
+  val w = await spawn World();
+  w.send(1); w.send(2); w.send(3);
+  stop! w;
+  await w.get_done();
+  return 0;
+}

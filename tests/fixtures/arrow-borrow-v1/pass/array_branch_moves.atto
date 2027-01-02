@@ -1,0 +1,13 @@
+// 5
+define class Box as
+  pub let int value;
+  constructor(int value) { self.value = value; }
+end
+define class Shelf as
+  pub let Box item;
+  constructor(rebind Box item) { self.item = take! item; }
+end
+fnc pick(bool c): bool { return c; }
+pub fnc main(): int {
+  let Array<int> a = [1]; if (pick(true)) { let Array<int> c = take! a; } set a <- [1, 2, 3, 4, 5]; return a.size;
+}

@@ -7,6 +7,11 @@ on:
     paths: ['src/phase_locked_release.rs', 'src/lib.rs', '.github/workflows/phase-locked-release-host.yml']
 permissions:
   contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: phase-locked-release-host-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   arithmetic:
     runs-on: ubuntu-24.04

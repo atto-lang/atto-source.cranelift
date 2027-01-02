@@ -17,12 +17,13 @@ const widths={int_value_bits:64n,bool_value_bits:1n,byte_value_bits:8n,
 const names=[...Object.keys(widths),...Object.keys(ranges)];
 function parseSource(raw){
   const src=raw.replace(/\/\/[^\r\n]*/g,'').trim();
-  assert.match(src,/^use namespace types;\s/);
+  // The folder gives the namespace. A header in this file would have to be reviewed.
+  assert.doesNotMatch(src,/\bnamespace\b/);
   assert.doesNotMatch(src,/\bdefine\s+(?:pub\s+)?module\b/);
   assert.doesNotMatch(src,/\b(import|alloc|std|ffi|extern|host|reflect|await|spawn|unsafe|new|rt)\b|\busing\s+/);
   const decl=/pub fnc ([a-z][a-z_0-9]*)\((int value)?\) -> (int|bool) \{\s*return ([^;{}]+);\s*\}/g;
   const matches=[...src.matchAll(decl)];
-  const remaining=src.replace(decl,'').replace(/^use namespace types;\s*/,'').trim();
+  const remaining=src.replace(decl,'').trim();
   assert.equal(remaining,'','non-reference code must be reviewed rather than guessed');
   assert.equal(matches.length,names.length);
   const result=new Map();
@@ -84,7 +85,7 @@ test('mutated boundaries, spoofed exports and hosted imports are rejected',()=>{
     source.replace('value <= 127','value <= 128'),
     source.replace('value >= 0; // Only checks signed-int','value >= -1; // Only checks signed-int'),
     source.replace('return true; // int is an i64','return false; // int is an i64'),
-    source.replace('use namespace types;','use namespace hostile;'),
+    'use namespace hostile;\n'+source,
     source.replace('pub fnc fits_i8','pub fnc fits_i16'),
     source+'\nimport * as fs from "std/fs";'
   ];

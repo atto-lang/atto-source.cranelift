@@ -1,0 +1,36 @@
+// expect-exit: 0
+// expect-stdout-json: "24000|8|1.5"
+import module sharded_counter from "atto.std/sharded_counter";
+pub async fnc main(): void {
+  val requests = sharded_counter.new_int(1);
+  val Future<void> left = cpu task {
+    for (let i = 0; i < 8000; set i <- i + 1) {
+      sharded_counter.add_int(requests, 1);
+    }
+    return;
+  };
+  val Future<void> right = cpu task {
+    for (let i = 0; i < 8000; set i <- i + 1) {
+      sharded_counter.add_int(requests, 2);
+    }
+    return;
+  };
+  for (let i = 0; i < 32; set i <- i + 1) {
+    if !sharded_counter.resize_int(requests, 8) then stdio.stdout.write("grow failed"); fi
+    val sample = sharded_counter.value_int(requests);
+    if sample < 0 || sample > 24000 then stdio.stdout.write("bad sample"); fi
+    if !sharded_counter.resize_int(requests, 1) then stdio.stdout.write("shrink failed"); fi
+  }
+  await left;
+  await right;
+  if sharded_counter.resize_int(requests, 4097) then stdio.stdout.write("bad width"); fi
+  stdio.stdout.write(sharded_counter.value_int(requests));
+  stdio.stdout.write("|");
+  stdio.stdout.write(requests.retained_shards());
+  val weights = sharded_counter.automatic_float();
+  sharded_counter.add_float(weights, 1.5);
+  sharded_counter.resize_float(weights, 1);
+  stdio.stdout.write("|");
+  stdio.stdout.write(sharded_counter.value_float(weights));
+  return;
+}

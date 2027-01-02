@@ -2,6 +2,7 @@
 //! Cranelift Program IR. Queue readiness/order is statically known, but every
 //! payload, projection and returned expression executes as checked native code.
 //! No external producer, unproven dynamic count, actor or scheduler claim.
+use crate::frontend::primitive_spelling::{canonical_after, is_type_name};
 use crate::frontend::{Expr, Program};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -142,7 +143,8 @@ impl Parser {
             if i - start > 128 || tokens.len() >= 8192 {
                 return Err(err("token budget"));
             }
-            tokens.push(src[start..i].to_string());
+            let previous = tokens.last().map(String::as_str);
+            tokens.push(canonical_after(previous, &src[start..i]).to_string());
         }
         tokens.push("<eof>".into());
         Ok(Self {
@@ -179,7 +181,7 @@ impl Parser {
     }
     fn name(&mut self) -> R<String> {
         let n = self.peek();
-        if !n.as_bytes().first().is_some_and(|b|b.is_ascii_alphabetic()||*b==b'_')||!n.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_')||
+        if is_type_name(n)||!n.as_bytes().first().is_some_and(|b|b.is_ascii_alphabetic()||*b==b'_')||!n.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_')||
             "pub suspends fnc main int bool val let const Channel Future Array new writech readch select nb await when fair first random default over end return if then fi true false".split_whitespace().any(|x|x==n){return Err(err("lexical name required"))}
         let n = n.to_owned();
         self.pos += 1;

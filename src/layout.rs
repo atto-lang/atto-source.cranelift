@@ -648,7 +648,11 @@ mod kani_layout_cells {
     // partial final tile; all field and row selectors are nondeterministic.
     fn check(mode: LayoutMode) {
         let shape = [ScalarField::I64, ScalarField::Bool, ScalarField::F64];
-        let width = if kani::any() { AddressWidth::Bits32 } else { AddressWidth::Bits64 };
+        let width = if kani::any() {
+            AddressWidth::Bits32
+        } else {
+            AddressWidth::Bits64
+        };
         let plan = plan_layout(&shape, 5, mode, width, 160).unwrap();
         let f: usize = kani::any();
         let r: u64 = kani::any();
@@ -668,7 +672,7 @@ mod kani_layout_cells {
                 let b = plan.field_offset(g, s).unwrap();
                 let z = shape[g].bytes();
                 if f == g && r == s {
-                    assert_eq!(a,b);
+                    assert_eq!(a, b);
                 } else {
                     assert!(a + w <= b || b + z <= a);
                 }
@@ -679,11 +683,17 @@ mod kani_layout_cells {
 
     #[kani::proof]
     #[kani::unwind(12)]
-    fn actual_layout_aos_cells() { check(LayoutMode::Aos); }
+    fn actual_layout_aos_cells() {
+        check(LayoutMode::Aos);
+    }
     #[kani::proof]
     #[kani::unwind(12)]
-    fn actual_layout_soa_cells() { check(LayoutMode::Soa); }
+    fn actual_layout_soa_cells() {
+        check(LayoutMode::Soa);
+    }
     #[kani::proof]
     #[kani::unwind(12)]
-    fn actual_layout_aosoa_cells() { check(LayoutMode::AoSoa { lanes: 4 }); }
+    fn actual_layout_aosoa_cells() {
+        check(LayoutMode::AoSoa { lanes: 4 });
+    }
 }

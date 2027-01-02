@@ -1,0 +1,79 @@
+// flags: --carriers 1
+// scheduled: yes
+// flags: --carriers 4
+// order: catch boom | trap boom | heard boom | child boom | heard boom | sibling boom | heard boom | refused boom | own | 7 | ready boom | 5
+// never: late
+// The body cannot catch that it is stopped. It can hear the failure itself by
+// awaiting the task, and its next wait stops it then. A result that is ready
+// comes first, and a stopped read takes no item.
+susp fnc fails(int ms): int { await process.sleep_async(ms); throw! new Error("boom"); }
+susp fnc reads(Channel<int> never): int { val x = readch never; return x; }
+susp fnc catches(Channel<int> never): void {
+  task scope {
+    val c = task<int> { return await fails(5); };
+    try { val x = readch never; } catch (e) { stdio.println("late"); }
+    stdio.println("late");
+  }
+}
+susp fnc traps(Channel<int> never): void {
+  task scope {
+    val c = task<int> { return await fails(5); };
+    val r = trap! await reads(never);
+    stdio.println("late");
+  }
+}
+susp fnc child(): void {
+  task scope {
+    val c = task<int> { return await fails(5); };
+    try { val x = await c; } catch (e) { stdio.println("heard " + e.message); }
+    await process.sleep_async(600000);
+    stdio.println("late");
+  }
+}
+susp fnc sibling(): void {
+  task scope {
+    val d = task<int> { await process.sleep_async(600000); return 1; };
+    val c = task<int> { return await fails(5); };
+    try { val x = await c; } catch (e) { stdio.println("heard " + e.message); }
+    try { val x = await d; } catch (e) { stdio.println("late"); }
+    stdio.println("late");
+  }
+}
+susp fnc refused(): void {
+  task scope {
+    val c = task<int> { return await fails(5); };
+    try { val x = await c; } catch (e) { stdio.println("heard " + e.message); }
+    try { for (let int i = 0; i < 3000; set i <- i + 1) { val k = task<int> { return 1; }; } } catch (e) { stdio.println("late"); }
+    stdio.println("late");
+  }
+}
+susp fnc own(): void {
+  task scope {
+    val c = task<int> { await process.sleep_async(600000); return 1; };
+    throw! new Error("own");
+  }
+}
+susp fnc ready(Channel<int> two): void {
+  task scope {
+    val c = task<int> { return await fails(20); };
+    val x = readch two;
+    stdio.println(to_string(x));
+    val y = readch two;
+    stdio.println("late");
+  }
+}
+pub susp fnc main(): int {
+  val never = Channel<int>.bounded(1);
+  try { await catches(never); } catch (e) { stdio.println("catch " + e.message); }
+  try { await traps(never); } catch (e) { stdio.println("trap " + e.message); }
+  try { await child(); } catch (e) { stdio.println("child " + e.message); }
+  try { await sibling(); } catch (e) { stdio.println("sibling " + e.message); }
+  try { await refused(); } catch (e) { stdio.println("refused " + e.message); }
+  try { await own(); } catch (e) { stdio.println(e.message); }
+  writech never, 7;
+  try { await ready(never); } catch (e) { stdio.println("ready " + e.message); }
+  writech never, 5;
+  val five = readch never;
+  stdio.println(to_string(five));
+  return 42;
+}

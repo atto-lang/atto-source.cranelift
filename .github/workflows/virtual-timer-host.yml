@@ -7,6 +7,11 @@ on:
     paths: ['src/virtual_timer_host.rs', 'tests/virtual_timer_host.rs', 'formal/virtual-timer-replay.mjs', '.github/workflows/virtual-timer-host.yml', 'src/phase_locked*.rs']
 permissions:
   contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: virtual-timer-host-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   virtual-clock:
     runs-on: ubuntu-24.04

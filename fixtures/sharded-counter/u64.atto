@@ -1,0 +1,45 @@
+// expect-exit: 0
+// expect-stdout-json: "18446744073709551615|0|9223372036854775808|0|12000|8"
+import module sharded_counter as c from "atto.std/sharded_counter";
+pub async fnc main(): void {
+  val count: ShardedCounter<u64> = c.new_u64(1);
+  val maximum: u64 = 18446744073709551615u64;
+  count.add(maximum);
+  val sample: u64 = c.value_u64(count);
+  if sample < 9223372036854775808u64 do stdio.stdout.write("signed"); fi
+  stdio.stdout.write(sample);
+  stdio.stdout.write("|");
+  count.add(1u64);
+  stdio.stdout.write(c.value_u64(count));
+  stdio.stdout.write("|");
+  count.add(9223372036854775808u64);
+  stdio.stdout.write(count.load_shard(0));
+  stdio.stdout.write("|");
+
+  c.resize_u64(count, 8);
+  val Future<void> carry = cpu task {
+    count.add(9223372036854775808u64);
+    return;
+  };
+  await carry;
+  stdio.stdout.write(c.value_u64(count));
+  stdio.stdout.write("|");
+  val Future<void> a = cpu task {
+    for (let i = 0; i < 4000; set i <- i + 1) { count.add(1u64); }
+    return;
+  };
+  val Future<void> b = cpu task {
+    for (let i = 0; i < 4000; set i <- i + 1) { count.add(2u64); }
+    return;
+  };
+  c.resize_u64(count, 1);
+  await b;
+  await a;
+  if c.resize_u64(count, 4097) do stdio.stdout.write("bad width"); fi
+  val copy = c.automatic_u64();
+  copy.add(c.value_u64(count));
+  stdio.stdout.write(c.value_u64(copy));
+  stdio.stdout.write("|");
+  stdio.stdout.write(count.retained_shards());
+  return;
+}

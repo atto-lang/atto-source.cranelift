@@ -1,0 +1,22 @@
+// Full Atto only. Pure signed-i64 arithmetic for staged Fenwick updates.
+// The caller authenticates the old leaf and cell; no writes or loans here.
+// None means the exact mathematical result is unrepresentable.
+fnc time_fenwick_add_checked(int cell, int delta) -> Option<int> {
+  if delta > 0 && cell > 9223372036854775807 - delta do return None; fi
+  if delta < 0 && cell < (-9223372036854775807 - 1) - delta do return None; fi
+  return Some(cell + delta);
+}
+pub fnc time_fenwick_add_delta(int cell, int delta) -> Option<int> {
+  return time_fenwick_add_checked(cell, delta);
+}
+pub fnc time_fenwick_replace_cell(int cell, int old_value, int new_value) -> Option<int> {
+  // Same-sign leaf values can be subtracted without overflowing.
+  if (old_value >= 0 && new_value >= 0) || (old_value < 0 && new_value < 0) do
+    return time_fenwick_add_checked(cell, new_value - old_value);
+  fi
+  // Otherwise -old and new point in the same direction. An overflow
+  // at the first subtraction cannot be cancelled by the last addition.
+  if old_value > 0 && cell < (-9223372036854775807 - 1) + old_value do return None; fi
+  if old_value < 0 && cell > 9223372036854775807 + old_value do return None; fi
+  return time_fenwick_add_checked(cell - old_value, new_value);
+}

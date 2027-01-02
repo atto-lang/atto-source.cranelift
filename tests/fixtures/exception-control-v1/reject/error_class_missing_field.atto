@@ -1,0 +1,5 @@
+// reject: E_ERROR_CLASS
+define class Foo extends Error as
+  val int n;
+end
+pub fnc main(): int { throw! new Foo("text"); }

@@ -1,0 +1,13 @@
+// core/net/pool_expiry_policy: may an idle pooled connection be used again?
+// All times come from the caller, in one unit and from one clock.
+
+// 0 keep, 1 too old, 2 idle for too long, 3 invalid input (do not use it).
+// Expected order: opened <= last_idle <= now. Age is checked before idle time.
+pub fnc pool_expiry_decision(int now, int opened, int last_idle,
+                             int age_limit, int idle_limit): int {
+  if opened < 0 || last_idle < opened || now < last_idle do return 3; fi
+  if age_limit < 1 || idle_limit < 1 do return 3; fi
+  if now - opened >= age_limit do return 1; fi
+  if now - last_idle >= idle_limit do return 2; fi
+  return 0;
+}

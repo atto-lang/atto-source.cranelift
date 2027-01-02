@@ -1,11 +1,29 @@
 name: Canonical functional tuple guest regression
+# Runs nightly, and on a change to its own files. ci.yml and nominal-native-guests.yml test every change.
 on:
-  pull_request:
   push:
-    branches: [main]
+    branches:
+      - main
+    paths:
+      - .github/workflows/functional-tuple-guest-regression.yml
+      - tests/fixtures/net-native-tuple-corpus-v1.json
+      - tests/net_native_tuple_shared.py
+  pull_request:
+    paths:
+      - .github/workflows/functional-tuple-guest-regression.yml
+      - tests/fixtures/net-native-tuple-corpus-v1.json
+      - tests/net_native_tuple_shared.py
+  schedule:
+    - cron: 44 11 * * *
   workflow_dispatch:
+
 permissions:
   contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: functional-tuple-guest-regression-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   guest:
     runs-on: ubuntu-24.04

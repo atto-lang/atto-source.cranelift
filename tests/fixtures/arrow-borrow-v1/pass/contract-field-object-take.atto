@@ -1,0 +1,12 @@
+// 42
+define class Parcel as
+    pub let int value = 42;
+end
+define class Shelf as
+    pub let Parcel item = new Parcel();
+    pub let string label = "a";
+    pub let int count = 0;
+end
+pub fnc main(): int {
+    let mut Shelf shelf = new Shelf(); let b = new Parcel(); set shelf.item <- take! b; return shelf.item.value;
+}

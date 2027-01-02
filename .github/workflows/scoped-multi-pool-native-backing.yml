@@ -7,6 +7,11 @@ on:
     paths: ['src/multi_pool*','verification/multi_pool_scoped_allocation_v1.rs','.github/workflows/scoped-multi-pool-native-backing.yml']
 permissions:
   contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: scoped-multi-pool-native-backing-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   scope:
     runs-on: ubuntu-24.04
@@ -23,7 +28,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
-          test "$(git hash-object src/multi_pool_reservation_ledger_v1.rs)" = a49463e0de0453c58026a7f1129699e468a12c76
+          test "$(git hash-object src/multi_pool_reservation_ledger_v1.rs)" = a57a14ed2c62367a42e0859fe8b2b26d534680a8
           test "$(git hash-object src/multi_pool_scoped_allocation_v1.rs)" = 6f659ccf863ad59ce0b51cf2e344ed9650073d30
           test "$(git hash-object verification/multi_pool_scoped_allocation_v1.rs)" = 54359507dda6f9f58c3c57b0d060efa5157b7ed5
           for opt in 0 3; do

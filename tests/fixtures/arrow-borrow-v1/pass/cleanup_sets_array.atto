@@ -1,0 +1,16 @@
+// 34
+define class Box as
+  pub let int value;
+  constructor(int value) { self.value = value; }
+end
+fnc risky(int n): int {
+  let Array<int> xs = [1, 2, 3]; let sum = 0;
+  try {
+    for (let i = 0; i < 300; set i++) { set xs <- [i, n]; }
+    if (n == 2) { throw! new Error("no"); }
+    set sum <- xs.size;
+  } catch (e) { set xs <- [1, 2, 3, 4]; set sum <- xs.size * 2; }
+  finally { set xs <- [9]; set sum <- sum * 3 + xs.size; }
+  return sum + xs[0];
+}
+pub fnc main(): int { return risky(1) - risky(2) + 52; }

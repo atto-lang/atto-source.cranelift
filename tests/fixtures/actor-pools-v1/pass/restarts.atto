@@ -1,0 +1,33 @@
+// flags: --carriers 1
+// scheduled: yes
+// flags: --carriers 4
+// order: started | actor Worker restarted after a failure | started | kept 142
+// An isolated actor under the workers supervisor restarts with its state, on
+// the same carrier, and the supervisor in the shared pool hears of its end.
+define enum Job { Add { n: int }, Fail, Wait }
+define isolated actor Worker as
+  state { let int kept = 0; }
+  on_start(): void { stdio.println("started"); }
+  susp receive(ActorMail<Job> mail): void using state.read, state.write {
+    do match mail.value over
+      on Add { n } -> { self.handle_state(critical-write |s| -> { set s.kept <- s.kept + n; }); }
+      on Fail -> { panic! new Error("asked to fail"); }
+      on Wait -> { await process.sleep_async(100000); }
+    end
+  }
+  tear_down(): void using state.read {
+    val kept = self.handle_state(critical-read |s| -> s.kept);
+    stdio.println("kept " + to_string(kept));
+  }
+end
+pub susp fnc main(): int {
+  val worker = await spawn Worker() under workers;
+  worker.send(Job.Add { n: 2 });
+  worker.send(Job.Wait);
+  worker.send(Job.Add { n: 40 });
+  worker.send(Job.Fail);
+  worker.send(Job.Add { n: 100 });
+  stop! worker;
+  await worker.get_done();
+  return 42;
+}

@@ -1,0 +1,8 @@
+// expect: no ownership join
+fnc id(int n): int {
+  return n;
+}
+pub susp fnc main(): int {
+  let h = thread.create(id, 1).run();
+  while true do let x = await h.join(); done return 1;
+}

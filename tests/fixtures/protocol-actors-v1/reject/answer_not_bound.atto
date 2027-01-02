@@ -1,0 +1,46 @@
+// expect: E_PROTOCOL_REPLY_REQUIRED
+define protocol Counting as
+  initial Idle
+  state Idle as
+    on Start -> Running replies bool
+  end
+  state Running as
+    on Add -> Running replies int
+    on Finish -> Done replies String
+  end
+  terminal state Done
+end
+define class Start implements UnaryRequest<bool> as pub val int base; end
+define class Add implements UnaryRequest<int> as pub val int n; end
+define class Finish implements UnaryRequest<String> as pub val int code; end
+define actor Counter implements Counting as
+  state { let int sum = 0; }
+  receive(ActorMail<Start | Add | Finish> mail): void using state.read, state.write {
+    do match mail.value over
+      on is Start as val start -> {
+        val first = start.base;
+        self.handle_state(critical-write |s| -> { s.sum = first; });
+        mail.respond_with(true).unwrap();
+      }
+      on is Add as val add -> {
+        val more = add.n;
+        val sum = self.handle_state(critical-write |s| -> { s.sum = s.sum + more; return s.sum; });
+        mail.respond_with(sum).unwrap();
+      }
+      on is Finish as val finish -> {
+        val sum = self.handle_state(critical-read |s| -> s.sum);
+        mail.respond_with("sum " + to_string(sum)).unwrap();
+      }
+    end
+  }
+end
+susp fnc talk(): Result<int, RequestError> {
+  val idle = await spawn Counter();
+  val (started, running) = (await idle.call(new Start(40)))?;
+  val step = (await running.call(new Finish(0)))?;
+  return Ok(42);
+}
+pub susp fnc main(): int {
+  val result = await talk();
+  return result.unwrap();
+}

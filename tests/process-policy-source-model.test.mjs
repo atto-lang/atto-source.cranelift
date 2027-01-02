@@ -7,16 +7,16 @@ const source=readFileSync(new URL('../stdlib/process_policy.atto',import.meta.ur
 const fixture=readFileSync(new URL('./fixtures/std-process-policy-v1/main.atto',import.meta.url),'utf8');
 function translate(input) {
   const clean=input.replace(/\/\/[^\n]*/g,'')
-    .replace(/^\s*define pub module process_policy as\s*$/m,'')
+    .replace(/^\s*define module ProcessPolicy as\s*$/m,'')
     .replace(/^\s*end\s*$/m,'')
-    .replace(/^\s*import module process_policy from "\.\.\/\.\.\/\.\.\/stdlib\/process_policy";\s*$/m,'')
-    .replace(/\bprocess_policy\./g,'');
+    .replace(/^\s*import module ProcessPolicy from "\.\.\/\.\.\/\.\.\/stdlib\/process_policy";\s*$/m,'')
+    .replace(/\bProcessPolicy\./g,'');
   if (/\b(import|require|eval|new|class|actor|while|for)\b/.test(clean)) throw Error('outside pure source model');
   const js=clean.replace(/pub fnc (\w+)\(([^)]*)\): (?:int|bool) \{/g,(_,name,args)=>
     'function '+name+'('+args.split(',').map(x=>x.trim().split(/\s+/).at(-1)).filter(Boolean).join(',')+') {')
-    .replace(/\bif ([^\n]+?) then return ([^\n]+?); fi/g,(_,c,v)=>'if ('+c+') { return '+v+'; }')
+    .replace(/\bif ([^\n]+?) do return ([^\n]+?); fi/g,(_,c,v)=>'if ('+c+') { return '+v+'; }')
     .replace(/(?<![\w])\d+(?![\w])/g,x=>x+'n');
-  if (/\b(?:pub|fnc|then|fi|define)\b/.test(js)) throw Error('unsupported source-model grammar');
+  if (/\b(?:pub|fnc|then|do|fi|define)\b/.test(js)) throw Error('unsupported source-model grammar');
   return js;
 }
 function load(s=source,guest='') {

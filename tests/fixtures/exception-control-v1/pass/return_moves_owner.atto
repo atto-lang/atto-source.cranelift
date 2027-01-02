@@ -1,0 +1,29 @@
+// exit: 42
+// `return p` of an owned local moves it, like `return take! p`.
+// out: f
+define class P as pub val int v; end
+define class Bad extends Error as pub val int n; end
+fnc plain(): P { val p = new P(1); return p; }
+fnc some(): Option<P> { val p = new P(2); return Some(p); }
+fnc ok(): Result<P, Error> { val p = new P(3); return Ok(p); }
+fnc opt(): Result<Option<int>, Error> { val Option<int> n = Some(4); return Ok(n); }
+fnc err(): Result<int, Error> { val e = new Bad("five", 5); return Err(e); }
+fnc pick(bool a): P { val p = new P(6); val q = new P(7); return a ? p : q; }
+fnc early(bool a): P { val p = new P(8); if a { return p; } return new P(p.v + 1); }
+fnc guarded(): P { val p = new P(10); try { return p; } finally { stdio.println("f"); } }
+fnc looped(): P { for (const i of Array.of(1, 2)) { val p = new P(i); if i eq 2 { return p; } } return new P(0); }
+fnc nums(): Array<int> { val a = Array.of(1, 2, 3); return a; }
+// The long form stays legal.
+fnc explicit(): P { val p = new P(12); return take! p; }
+pub susp fnc main(): int {
+  val a = plain(); val b = some(); val c = ok(); val d = opt(); val e = err();
+  val f = pick(true); val g = pick(false); val h = early(true); val i = early(false);
+  val j = guarded(); val k = looped(); val l = nums(); val m = explicit();
+  if b.is_none() { return 1; }
+  if c.is_err() { return 2; }
+  if d.is_err() { return 3; }
+  if e.is_ok() { return 4; }
+  val sum = a.v + f.v + g.v + h.v + i.v + j.v + k.v + m.v;
+  if sum != 1+6+7+8+9+10+2+12 { return 5; }
+  return 42;
+}

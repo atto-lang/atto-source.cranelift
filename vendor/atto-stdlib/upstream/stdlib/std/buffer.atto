@@ -1,0 +1,107 @@
+// Owned bytes with checked reads and writes of 8, 16 and 32-bit unsigned
+// values in either byte order: atto-spec language/byte-buffer-v1.md.
+// A refused write changes nothing. Offsets count bytes and need no alignment.
+// Failures throw an Error whose message starts with the error name of that
+// document. Not here yet: view, view_mut and the try_* forms.
+import module io from "atto.core/io";
+import module byte_bounds from "atto.core/byte_bounds";
+import module u32_endian from "atto.core/u32_endian";
+import module byte_region from "atto.alloc/byte_region";
+
+define pub module buffer as
+  define pub class ByteBuffer implements io.ByteBlock as
+    let mut byte_region.ByteRegion storage;
+
+    pub constructor(int count) {
+      if count < 0 do
+        throw! new Error("BufferAllocationError: negative buffer length");
+      fi
+      self.storage = byte_region.allocate_zeroed(count);
+    }
+
+    pub static fnc allocate(int count): ByteBuffer { return new ByteBuffer(count); }
+
+    pub length(): int { return self.storage.length(); }
+    pub byte_len(): int { return self.storage.length(); }
+    pub byte_at(int offset): int { return self.storage.byte_at(offset); }
+    pub set_byte(mut self)(int offset, int value): bool { return self.storage.set_byte(offset, value); }
+
+    require_range(int offset, int width): void {
+      if !io.range_valid(self.storage.length(), offset, width) do
+        throw! new Error("BufferBoundsError: byte range out of bounds");
+      fi
+    }
+
+    require_value(bool valid): void {
+      if !valid do throw! new Error("BufferValueError: value out of range"); fi
+    }
+
+    pub read_u8(int offset): int {
+      self.require_range(offset, 1);
+      return self.storage.byte_at(offset);
+    }
+
+    pub read_u16_le(int offset): int {
+      self.require_range(offset, 2);
+      return self.storage.byte_at(offset) + self.storage.byte_at(offset + 1) * 256;
+    }
+
+    pub read_u16_be(int offset): int {
+      self.require_range(offset, 2);
+      return self.storage.byte_at(offset) * 256 + self.storage.byte_at(offset + 1);
+    }
+
+    pub read_u32_le(int offset): int {
+      self.require_range(offset, 4);
+      return u32_endian.u32_pack_le(
+        self.storage.byte_at(offset), self.storage.byte_at(offset + 1),
+        self.storage.byte_at(offset + 2), self.storage.byte_at(offset + 3));
+    }
+
+    pub read_u32_be(int offset): int {
+      self.require_range(offset, 4);
+      return u32_endian.u32_pack_be(
+        self.storage.byte_at(offset), self.storage.byte_at(offset + 1),
+        self.storage.byte_at(offset + 2), self.storage.byte_at(offset + 3));
+    }
+
+    // The range and the value are checked before the first byte is written.
+    pub write_u8(mut self)(int offset, int value): void {
+      self.require_range(offset, 1);
+      self.require_value(byte_bounds.byte_u8_valid(value));
+      self.storage.write_byte(offset, value);
+    }
+
+    pub write_u16_le(mut self)(int offset, int value): void {
+      self.require_range(offset, 2);
+      self.require_value(byte_bounds.byte_u16_valid(value));
+      self.storage.write_byte(offset, u32_endian.u32_low8(value));
+      self.storage.write_byte(offset + 1, u32_endian.u32_lane1(value));
+    }
+
+    pub write_u16_be(mut self)(int offset, int value): void {
+      self.require_range(offset, 2);
+      self.require_value(byte_bounds.byte_u16_valid(value));
+      self.storage.write_byte(offset, u32_endian.u32_lane1(value));
+      self.storage.write_byte(offset + 1, u32_endian.u32_low8(value));
+    }
+
+    pub write_u32_le(mut self)(int offset, int value): void {
+      self.require_range(offset, 4);
+      self.require_value(byte_bounds.byte_u32_valid(value));
+      self.storage.write_byte(offset, u32_endian.u32_low8(value));
+      self.storage.write_byte(offset + 1, u32_endian.u32_lane1(value));
+      self.storage.write_byte(offset + 2, u32_endian.u32_lane2(value));
+      self.storage.write_byte(offset + 3, u32_endian.u32_lane3(value));
+    }
+
+    pub write_u32_be(mut self)(int offset, int value): void {
+      self.require_range(offset, 4);
+      self.require_value(byte_bounds.byte_u32_valid(value));
+      self.storage.write_byte(offset, u32_endian.u32_lane3(value));
+      self.storage.write_byte(offset + 1, u32_endian.u32_lane2(value));
+      self.storage.write_byte(offset + 2, u32_endian.u32_lane1(value));
+      self.storage.write_byte(offset + 3, u32_endian.u32_low8(value));
+    }
+  end
+end

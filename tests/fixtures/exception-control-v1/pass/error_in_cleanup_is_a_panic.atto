@@ -1,0 +1,7 @@
+// out: outer
+// exit: nonzero
+fnc f(): int {
+  try { defer { throw! new Error("from cleanup"); }; throw! new Error("first"); }
+  catch (err) { stdio.println("WRONG"); return 1; }
+}
+pub susp fnc main(): int { defer { stdio.println("outer"); }; return f(); }

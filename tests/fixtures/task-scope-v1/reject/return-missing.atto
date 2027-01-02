@@ -1,0 +1,3 @@
+// expect: return
+susp fnc f(bool b): int { task scope { if b do return 1; fi } }
+pub susp fnc main(): int { return await f(true); }

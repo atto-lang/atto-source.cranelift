@@ -1,0 +1,46 @@
+// A function value that throws runs its own cleanup, then its caller's.
+// out: 2 -1 2
+// out: 301
+// out: trapped big
+// exit: 0
+define class Count as
+  pub let int n;
+end
+fnc use((fnc(int) => int) f, mut Count count, int n): int {
+  defer { set count.n <- count.n + 1; };
+  return f(n);
+}
+fnc safe((fnc(int) => int) f, mut Count count, int n): int {
+  try { return use(f, borrow! count, n); } catch (e) { return -1; }
+}
+fnc big(int n): int {
+  if n > 5 do throw! new Error("big"); fi
+  return n + 1;
+}
+pub susp fnc main(): int {
+  let mut Count count = new Count(0);
+  val int low = safe(big, borrow! count, 1);
+  val int high = safe(big, borrow! count, 9);
+  stdio.println(to_string(low) + " " + to_string(high) + " " + to_string(count.n));
+  val fnc(int) => int own = |n| -> {
+    let int steps = 0;
+    try {
+      defer { set steps <- steps + n; };
+      if n > 5 do throw! new Error("big"); fi
+      return steps;
+    } catch (e) {
+      set steps <- steps * 10 + 1;
+    } finally {
+      set steps <- steps + 0;
+    }
+    return steps;
+  };
+  stdio.println(to_string(own(30)));
+  val fnc(int) => int f = |n| -> big(n);
+  val one = trap! f(7);
+  do match one over
+    on Ok(v) -> { return 2; }
+    on Err(e) -> { stdio.println("trapped " + e.message); }
+  end
+  return 0;
+}

@@ -1,0 +1,16 @@
+// flags: --isolated-actors 0
+// exit: 1
+// says: E_SPAWN_QUOTA: isolated actor limit, see --isolated-actors
+// never: ran
+// A program that may have no isolated actors is refused one. It does not run
+// the actor on the shared carriers instead.
+define isolated actor Own as
+  receive(ActorMail<int> mail): void { stdio.println("ran"); }
+end
+pub susp fnc main(): int {
+  val a = await spawn Own();
+  a.send(1);
+  stop! a;
+  await a.get_done();
+  return 42;
+}

@@ -1,0 +1,5 @@
+// reject: E_DUPLICATE
+define class Foo extends Error as
+  val String message;
+end
+pub fnc main(): int { return 0; }

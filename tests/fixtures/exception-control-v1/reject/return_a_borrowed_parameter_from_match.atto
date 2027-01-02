@@ -1,0 +1,5 @@
+// reject: E_BORROW
+// Nor does a match arm.
+define class P as pub val int v; end
+fnc f(bool b, P p): P { return match b over on true -> p on false -> new P(1) end; }
+pub susp fnc main(): int { val p = new P(1); val q = f(true, p); return q.v; }

@@ -11,20 +11,20 @@ define module zorde as
     let Array<int> payload;
 
     // Factory-only construction after full byte and version admission.
-    constructor(int schema_id, int schema_version, Array<int> payload) {
+    constructor(int schema_id, int schema_version, rebind Array<int> payload) {
       self.schema_id = schema_id;
       self.schema_version = schema_version;
-      self.payload = payload;
+      self.payload = take! payload;
     }
     pub schema(): int { return self.schema_id; }
     pub version(): int { return self.schema_version; }
     // Detached snapshot: caller may not mutate frame-owned bytes.
     pub bytes(): Array<int> {
       let mut Array<int> out = new Array<int>();
-      for (let int i = 0; i < self.payload.size; i = i + 1) {
+      for (let int i = 0; i < self.payload.size; set i <- i + 1) {
         out.add(self.payload.get(i));
       }
-      return out;
+      return take! out;
     }
     pub length(): int { return self.payload.size; }
   end
@@ -54,14 +54,14 @@ define module zorde as
       let int probe = value;
       let int needed = 1;
       while probe >= 128; do
-        probe = probe / 128;
-        needed = needed + 1;
+        set probe <- Integer.div_trunc(probe, 128);
+        set needed <- needed + 1;
       done
       if needed > self.maximum - self.content.size; do return false; fi
       let int remaining = value;
       while remaining >= 128; do
-        self.content.add((remaining - (remaining / 128) * 128) + 128);
-        remaining = remaining / 128;
+        self.content.add(Integer.rem(remaining, 128) + 128);
+        set remaining <- Integer.div_trunc(remaining, 128);
       done
       self.content.add(remaining);
       return true;
@@ -70,10 +70,10 @@ define module zorde as
     // All-or-nothing append. Invalid byte or quota does not mutate writer.
     pub write_bytes(mut self)(Array<int> values): bool {
       if values.size > self.maximum - self.content.size; do return false; fi
-      for (let int i = 0; i < values.size; i = i + 1) {
+      for (let int i = 0; i < values.size; set i <- i + 1) {
         if values.get(i) < 0 || values.get(i) > 255; do return false; fi
       }
-      for (let int i = 0; i < values.size; i = i + 1) {
+      for (let int i = 0; i < values.size; set i <- i + 1) {
         self.content.add(values.get(i));
       }
       return true;
@@ -85,14 +85,14 @@ define module zorde as
       let int width = 1;
       let int probe = length;
       while probe >= 128; do
-        width = width + 1;
-        probe = probe / 128;
+        set width <- width + 1;
+        set probe <- Integer.div_trunc(probe, 128);
       done
       if width > self.maximum - self.content.size ||
          length > self.maximum - self.content.size - width; do
         return false;
       fi
-      for (let int i = 0; i < length; i = i + 1) {
+      for (let int i = 0; i < length; set i <- i + 1) {
         if values.get(i) < 0 || values.get(i) > 255; do return false; fi
       }
       // All operations below are proved to fit and contain valid octets.
@@ -102,10 +102,10 @@ define module zorde as
     pub size(): int { return self.content.size; }
     pub finish(): Array<int> {
       let mut Array<int> copy = new Array<int>();
-      for (let int i = 0; i < self.content.size; i = i + 1) {
+      for (let int i = 0; i < self.content.size; set i <- i + 1) {
         copy.add(self.content.get(i));
       }
-      return copy;
+      return take! copy;
     }
   end
 
@@ -116,14 +116,14 @@ define module zorde as
     pub constructor(Array<int> bytes) {
       if bytes.size > 1048576; do throw! new Error("zorde: oversized reader"); fi
       let mut Array<int> detached = new Array<int>();
-      for (let int i = 0; i < bytes.size; i = i + 1) {
+      for (let int i = 0; i < bytes.size; set i <- i + 1) {
         let int value = bytes.get(i);
         if value < 0 || value > 255; do
           throw! new Error("zorde: nonbyte input");
         fi
         detached.add(value);
       }
-      self.content = detached;
+      self.content = take! detached;
     }
 
     pub remaining(): int { return self.content.size - self.position; }
@@ -141,35 +141,35 @@ define module zorde as
         return Err("TruncatedPayload");
       fi
       let mut Array<int> out = new Array<int>();
-      for (let int i = 0; i < count; i = i + 1) {
+      for (let int i = 0; i < count; set i <- i + 1) {
         out.add(self.content.get(self.position + i));
       }
       self.position = self.position + count;
-      return Ok(out);
+      return Ok(take! out);
     }
 
     // Failed/truncated/noncanonical varuint leaves cursor unchanged.
     pub read_varuint(mut self)(): Result<int, String> {
       let int value = 0;
       let int multiplier = 1;
-      for (let int i = 0; i < 5; i = i + 1) {
+      for (let int i = 0; i < 5; set i <- i + 1) {
         if i >= self.content.size - self.position; do
           return Err("TruncatedVaruint");
         fi
         let int byte_value = self.content.get(self.position + i);
-        let int digit = byte_value - (byte_value / 128) * 128;
+        let int digit = Integer.rem(byte_value, 128);
         if i == 4 && (digit > 7 || byte_value >= 128); do
           return Err("VaruintOverflow");
         fi
         if i > 0 && digit == 0 && byte_value < 128; do
           return Err("NonCanonicalVaruint");
         fi
-        value = value + digit * multiplier;
+        set value <- value + digit * multiplier;
         if byte_value < 128; do
           self.position = self.position + i + 1;
           return Ok(value);
         fi
-        if i < 4; do multiplier = multiplier * 128; fi
+        if i < 4; do set multiplier <- multiplier * 128; fi
       }
       return Err("VaruintOverflow");
     }
@@ -192,7 +192,7 @@ define module zorde as
         self.position = start;
         return Err("TruncatedPayload");
       fi
-      return Ok(contents.unwrap());
+      return Ok((take! contents).unwrap());
     }
   end
 
@@ -211,7 +211,7 @@ define module zorde as
 
   pub fnc checked_reader(Array<int> bytes): Result<Reader, String> {
     if bytes.size > 1048576; do return Err("InputLimit"); fi
-    for (let int i = 0; i < bytes.size; i = i + 1) {
+    for (let int i = 0; i < bytes.size; set i <- i + 1) {
       if bytes.get(i) < 0 || bytes.get(i) > 255; do
         return Err("InvalidWireByte");
       fi
@@ -249,7 +249,7 @@ define module zorde as
     // via the Result factory. The frame decoder cannot invoke rt.fail.
     let checked = checked_reader(wire);
     if checked.is_err(); do return Err("InvalidWireByte"); fi
-    let mut Reader r = checked.unwrap();
+    let mut Reader r = (take! checked).unwrap();
     // Fixed-size prefix: validate scalar bytes from the detached reader.
     // No temporary header array, no exposed loan, no unchecked indexing.
     let magic_z = r.read_byte();
@@ -280,7 +280,7 @@ define module zorde as
     fi
     let payload_result = r.read_bytes(length);
     if payload_result.is_err(); do return Err("TruncatedPayload"); fi
-    return Ok(new Frame(schema_id, schema_version, payload_result.unwrap()));
+    return Ok(new Frame(schema_id, schema_version, (take! payload_result).unwrap()));
   }
 
   // Generated codecs should bind one expected schema/version at the caller.
@@ -293,12 +293,12 @@ define module zorde as
     fi
     let decoded = decode_frame(wire);
     if decoded.is_err(); do return Err("InvalidFrame"); fi
-    let Frame frame = decoded.unwrap();
+    let Frame frame = (take! decoded).unwrap();
     if frame.schema() != schema_id; do return Err("WrongSchema"); fi
     if frame.version() != schema_version; do
       return Err("UnsupportedSchemaVersion");
     fi
-    return Ok(frame);
+    return Ok(take! frame);
   }
 
   // Closed, scalar-only sample of source-authored AOT codec instances.
@@ -330,9 +330,9 @@ define module zorde as
     fi
     let int encoded = 0;
     if value < 0; do
-      encoded = (-value - 1) * 2 + 1;
+      set encoded <- (-value - 1) * 2 + 1;
     else
-      encoded = value * 2;
+      set encoded <- value * 2;
     fi
     let mut Writer writer = new Writer(5);
     if !writer.write_varuint(encoded); do return Err("I31EncodeFailure"); fi
@@ -349,7 +349,7 @@ define module zorde as
       return Err("InvalidI31Payload");
     fi
     let int zigzag = value.unwrap();
-    if zigzag - (zigzag / 2) * 2 == 0; do return Ok(zigzag / 2); fi
-    return Ok(-(zigzag / 2) - 1);
+    if Integer.rem(zigzag, 2) == 0; do return Ok(Integer.div_trunc(zigzag, 2)); fi
+    return Ok(-Integer.div_trunc(zigzag, 2) - 1);
   }
 end

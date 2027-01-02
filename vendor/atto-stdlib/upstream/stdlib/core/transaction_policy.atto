@@ -1,0 +1,33 @@
+// Rules for a transaction that several participants commit together. They only
+// decide. The coordinator authenticates the participants and stores its decision.
+define module transaction_policy as
+  // States: 0 active, 1 prepared, 2 committed, 3 aborted. Staying in a state is
+  // allowed, so a repeated message is harmless. "Unknown" is what a client sees
+  // and is never a state of the coordinator.
+  pub fnc valid_transition(int before, int after): bool {
+    if before < 0 || before > 3 || after < 0 || after > 3 do return false; fi
+    if before == after do return true; fi
+    if before == 0 do return after == 1 || after == 3; fi
+    return before == 1 && after != 0;
+  }
+
+  // Every participant must be prepared. A majority is not enough.
+  pub fnc may_commit(int participants, int prepared, bool abort_requested): bool {
+    return !abort_requested && participants > 0 && participants <= 64 && participants == prepared;
+  }
+
+  // What a client knows after asking: 0 ask again by transaction ID, 1 committed,
+  // 2 aborted, -1 the answers contradict each other. Never retry after -1.
+  pub fnc outcome(bool committed, bool aborted): int {
+    if committed && aborted do return -1; fi
+    if committed do return 1; fi
+    if aborted do return 2; fi
+    return 0;
+  }
+
+  // Whether an amount can move without a negative balance or an overflow.
+  pub fnc may_transfer(int source, int destination, int amount): bool {
+    if source < 0 || destination < 0 || amount <= 0 do return false; fi
+    return source >= amount && destination <= 9223372036854775807 - amount;
+  }
+end

@@ -1,0 +1,63 @@
+// out: ok 7
+// out: err value is None
+// out: err boom
+// out: kept none
+// out: single layer ok 3
+// out: single layer err own
+// out: inside ok 4
+// out: inside err value is None
+// out: actor err value is None
+// out: actor ok 5
+// exit: 0
+susp fnc find(int n): Option<int> {
+  await process.sleep_async(1);
+  if n eq 9 do throw! new Error("boom"); fi
+  if n < 0 do return None; fi
+  return Some(n);
+}
+susp fnc checked(int n): Result<int, Error> {
+  await process.sleep_async(1);
+  if n < 0 do return Err(new Error("own")); fi
+  return Ok(n);
+}
+susp fnc inside(int n): Result<Option<int>, Error> {
+  await process.sleep_async(1);
+  if n eq 0 do return Ok(None); fi
+  return Ok(Some(n));
+}
+fnc show(String name, rebind Result<int, Error> r): void {
+  do match r over
+    on Ok(v) -> { stdio.println(name + "ok " + to_string(v)); }
+    on Err(e) -> { stdio.println(name + "err " + e.message); }
+  end
+  return;
+}
+define actor Finder as
+  state { let int n = 0; }
+  susp receive(ActorMail<int> mail): void using state.read, state.write {
+    val r = trap! await find(mail.value);
+    show("actor ", take! r);
+  }
+end
+pub susp fnc main(): int {
+  val a = task<Option<int>> { return await find(7); };
+  show("", trap! await a.get_ready());
+  val b = task<Option<int>> { return await find(0 - 1); };
+  show("", trap! await b.get_ready());
+  show("", trap! await find(9));
+  val kept = trap!? await find(0 - 1);
+  do match kept over
+    on Ok(o) -> { stdio.println("kept " + (o.is_none() ? "none" : "some")); }
+    on Err(e) -> { stdio.println("WRONG"); }
+  end
+  val Result<int, Error> c = trap! await checked(3);
+  show("single layer ", take! c);
+  show("single layer ", trap! await checked(0 - 1));
+  show("inside ", trap! await inside(4));
+  show("inside ", trap! await inside(0));
+  val f = await spawn Finder();
+  f.send(0 - 1);
+  await process.sleep_async(20);
+  f.send(5);
+  return 0;
+}

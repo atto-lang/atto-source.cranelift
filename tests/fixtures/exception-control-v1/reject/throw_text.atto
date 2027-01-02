@@ -1,0 +1,2 @@
+// reject: E_FAILURE_TRAIT
+pub fnc main(): int { throw! 42; }

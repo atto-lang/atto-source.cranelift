@@ -1,0 +1,99 @@
+// Portable actor-per-key shard routing (core layer: pure, no allocation,
+// no scheduler). Every Atto backend's keyed-actor table must agree with
+// these definitions bit for bit; contracts/v1/actor-shard/
+// shard-index-vectors-v1.json holds the shared vectors, vendored verbatim
+// from atto-platform-conformance contracts/atto-theatre-shard-index-v1-goldens.json.
+//
+// shard(digest, count) = (unsigned big-endian 256-bit digest) mod count
+//
+// The digest is the SHA-256 of the actor key's canonical identity bytes and
+// arrives as eight 32-bit words w0..w7 (w0 most significant), each in
+// [0, 2^32). count is the fixed virtual shard count in [1, 2^31 - 1]. The
+// shard index is a ROUTING PROJECTION only: digest equality is never actor
+// identity or authority, and placement ownership is fenced separately.
+//
+// The remainder is extended one octet at a time, r' = (256 r + b) mod count
+// (formal/theatre-shard-remainder). The reduction never divides by count:
+// atto-source.rs and Wasm reject a variable divisor outright, so 256 r + b
+// < 256 count is reduced by eight conditional subtractions of count * 2^k,
+// k = 7..0 (verification/formal/shard-route-ladder-v1.smt2). Every
+// intermediate is below 2^39, so checked signed i64 arithmetic never
+// overflows. Only the subset every backend compiles is used: literal
+// divisors, `if ... do ... fi` guards, no statements after a guarded
+// return, no `|` and no variable shift counts.
+//
+// Shard routing and deployment cohorts are independent projections of the
+// same key: core/deploy_route.atto buckets the key with a salted
+// splitmix64, so a 1% canary samples every shard rather than whole shards.
+
+fnc word_valid(int v) -> bool {
+  return v >= 0 && v <= 4294967295;
+}
+
+pub fnc shard_count_valid(int count) -> bool {
+  return count >= 1 && count <= 2147483647;
+}
+
+// x - d when x >= d, otherwise x.
+fnc sub_if_ge(int x, int d) -> int {
+  if x >= d do
+    return x - d;
+  fi
+  return x;
+}
+
+// (256 r + octet) mod count, for 0 <= r < count and 0 <= octet <= 255.
+fnc shard_step(int r, int octet, int count) -> int {
+  val x0 = r * 256 + octet;
+  val x1 = sub_if_ge(x0, count * 128);
+  val x2 = sub_if_ge(x1, count * 64);
+  val x3 = sub_if_ge(x2, count * 32);
+  val x4 = sub_if_ge(x3, count * 16);
+  val x5 = sub_if_ge(x4, count * 8);
+  val x6 = sub_if_ge(x5, count * 4);
+  val x7 = sub_if_ge(x6, count * 2);
+  return sub_if_ge(x7, count);
+}
+
+// Extends the remainder by one big-endian 32-bit word.
+fnc shard_fold_word(int r, int w, int count) -> int {
+  val r3 = shard_step(r, Integer.div_trunc(w, 16777216), count);
+  val r2 = shard_step(r3, Integer.div_trunc(w, 65536) & 255, count);
+  val r1 = shard_step(r2, Integer.div_trunc(w, 256) & 255, count);
+  return shard_step(r1, w & 255, count);
+}
+
+// One checked streaming step: the remainder after appending word w to a
+// prefix whose remainder is r. Returns -1 on any out-of-range input.
+pub fnc shard_index_fold_word_v1(int r, int w, int count) -> int {
+  if shard_count_valid(count) == false || r < 0 || r >= count || word_valid(w) == false do
+    return -1;
+  fi
+  return shard_fold_word(r, w, count);
+}
+
+// The shard in [0, count) for a 256-bit digest, or -1 when count or any
+// word is out of range (fail closed: no actor is activated on -1).
+pub fnc shard_index_v1(int count, int w0, int w1, int w2, int w3, int w4, int w5, int w6, int w7) -> int {
+  if shard_count_valid(count) == false
+     || word_valid(w0) == false || word_valid(w1) == false
+     || word_valid(w2) == false || word_valid(w3) == false
+     || word_valid(w4) == false || word_valid(w5) == false
+     || word_valid(w6) == false || word_valid(w7) == false do
+    return -1;
+  fi
+  val r0 = shard_fold_word(0, w0, count);
+  val r1 = shard_fold_word(r0, w1, count);
+  val r2 = shard_fold_word(r1, w2, count);
+  val r3 = shard_fold_word(r2, w3, count);
+  val r4 = shard_fold_word(r3, w4, count);
+  val r5 = shard_fold_word(r4, w5, count);
+  val r6 = shard_fold_word(r5, w6, count);
+  return shard_fold_word(r6, w7, count);
+}
+
+// A keyed activation or migration write is admitted only by the shard's
+// current placement epoch (stale-owner fencing). Epochs start at 1.
+pub fnc shard_placement_accepts(int owner_epoch, int table_epoch) -> bool {
+  return owner_epoch >= 1 && owner_epoch == table_epoch;
+}

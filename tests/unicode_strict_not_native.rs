@@ -1,4 +1,5 @@
 //! Strict typed predicate Unicode NOT, real object execution, no JIT.
+#[cfg(target_os = "linux")]
 use std::{fs, process::Command};
 #[cfg(target_os = "linux")]
 #[test]
@@ -27,7 +28,7 @@ fn unicode_not_native_predicate_and_no_artifact_denials() {
         "if ¬false && ¬¬true { return 42; } else { return 0; }",
         "if !false && !!true { return 42; } else { return 0; }",
         "if !(false || false) { return 42; } else { return 0; }",
-        "val x = 1; if ¬(x == 0) { return 42/x; } else { return 0; }",
+        "val x = 1; if ¬(x == 0) { return Integer.div_trunc(42, x); } else { return 0; }",
     ] {
         let out = compile(body);
         assert!(

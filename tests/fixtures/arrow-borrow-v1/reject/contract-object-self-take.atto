@@ -1,0 +1,7 @@
+// E_SELF_MOVE
+define class Parcel as
+    pub let int value = 42;
+end
+pub fnc main(): int {
+    let a = new Parcel(); set a <- take! a; return a.value;
+}

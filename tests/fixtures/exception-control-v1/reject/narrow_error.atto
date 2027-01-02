@@ -1,0 +1,4 @@
+// reject: type mismatch
+define class Foo extends Error as end
+fnc f(): Result<int, Foo> { return Err(new Error("wide")); }
+pub fnc main(): int { return 0; }

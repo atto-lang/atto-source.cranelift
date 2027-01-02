@@ -4,7 +4,7 @@
 pub fnc regular_extent_valid(int origin, int period, int count) -> bool {
   if origin < 0 || period <= 0 || count < 0 then return false; fi
   if count == 0 then return true; fi
-  return count - 1 <= (9223372036854775807 - origin) / period;
+  return count - 1 <= Integer.div_trunc(9223372036854775807 - origin, period);
 }
 
 // Half-open interval; invalid or mismatched domains are rejected by caller.
@@ -28,7 +28,7 @@ pub fnc ring_index(int capacity, int head, int offset) -> Option<int> {
 // Binary search midpoint for a nonempty half-open index interval.
 pub fnc time_index_midpoint(int lo, int hi) -> Option<int> {
   if lo < 0 || hi <= lo then return None; fi
-  return Some(lo + (hi - lo) / 2);
+  return Some(lo + Integer.div_trunc(hi - lo, 2));
 }
 
 // Empty, reversed and merely touching intervals never overlap.
@@ -42,11 +42,11 @@ pub fnc time_intervals_overlap(int a, int b, int c, int d) -> bool {
 pub fnc time_nearest_tick(int left, int query, int right) -> Option<int> {
   if left > query || query > right then return None; fi
   if left >= 0 || right < 0 then
-    if query <= left + (right - left) / 2 then return Some(left); fi
+    if query <= left + Integer.div_trunc(right - left, 2) then return Some(left); fi
     return Some(right);
   fi
   let int total = left + right;
-  let int half = total / 2;
+  let int half = Integer.div_trunc(total, 2);
   // Twice the truncated half is representable even at signed-i64 MIN.
   if total < 0 && total != half * 2 then
     if query <= half - 1 then return Some(left); fi

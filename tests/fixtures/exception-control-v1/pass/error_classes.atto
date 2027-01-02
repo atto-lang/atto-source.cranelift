@@ -1,0 +1,71 @@
+// out: NotFound message=[] code=0
+// out: missing: Lookup
+// out: denied: Denied
+// out: plain: Error plain
+// out: overflow: Error integer overflow
+// out: outer got what the inner clause let through
+// out: finally
+// out: rethrown NotFound
+// out: catch without a name
+// out: typed result: Denied
+// out: trapped, then still NotFound
+// out: widened Result: err
+// out: forward class
+// exit: 0
+fnc early(): void { throw! new Later(); }
+define class Lookup extends Error as end
+define class NotFound extends Lookup implements Throwable, Raisable as end
+define class Denied extends Error as end
+define class Later extends Error as end
+fnc find(int n): int {
+  if n == 1 do throw! new NotFound(); fi
+  if n == 2 do throw! new Denied(); fi
+  if n == 3 do throw! new Error("plain"); fi
+  if n == 4 do return n + 9223372036854775807; fi
+  return n;
+}
+fnc name(int n): String {
+  try { val int v = find(n); return "found"; }
+  catch (Lookup e) { return "Lookup"; }
+  catch (Denied e) { return "Denied"; }
+  catch (Error e) { return "Error " + e.message; }
+}
+fnc typed(): Result<int, Denied> { return Err(new Denied()); }
+fnc widened(): Result<int, Error> { return Err(new NotFound()); }
+fnc again(): void {
+  try { val int v = find(1); }
+  catch (NotFound e) { throw! e; }
+  return;
+}
+pub susp fnc main(): int {
+  try { val int v = find(1); }
+  catch (NotFound e) { stdio.println("NotFound message=[" + e.message + "] code=" + to_string(e.code)); }
+  stdio.println("missing: " + name(1));
+  stdio.println("denied: " + name(2));
+  stdio.println("plain: " + name(3));
+  stdio.println("overflow: " + name(4));
+  try {
+    try { val int v = find(1); }
+    catch (Denied e) { stdio.println("WRONG"); }
+    finally { }
+  } catch (Lookup e) { stdio.println("outer got what the inner clause let through"); }
+  try {
+    try { again(); } catch (Denied e) { stdio.println("WRONG"); } finally { stdio.println("finally"); }
+  } catch (NotFound e) { stdio.println("rethrown NotFound"); }
+  try { val int v = find(2); } catch { stdio.println("catch without a name"); }
+  val t = typed();
+  if t.is_err() { stdio.println("typed result: Denied"); }
+  try {
+    do match trap! find(1) over
+      on Ok(v) -> { stdio.println("WRONG"); }
+      on Err(e) -> { throw! e; }
+    end
+  }
+  catch (Denied d) { stdio.println("WRONG"); }
+  catch (NotFound d) { stdio.println("trapped, then still NotFound"); }
+  val Result<int, Error> w = trap! typed();
+  if w.is_err() { stdio.println("widened Result: err"); }
+  val u = widened();
+  try { early(); } catch (Later e) { stdio.println("forward class"); }
+  return 0;
+}

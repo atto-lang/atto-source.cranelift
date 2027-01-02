@@ -48,9 +48,12 @@ fn real_native_conditional_return() {
             "^?=[-9223372036854775808,42] -9223372036854775808; return 1;",
             i64::MIN,
         ),
-        ("^? false ? 1/0 : 42; return 1;", 42),
-        ("^? 42; ^? 1/0; return 1;", 42),
-        ("^? 0; return? true ? 0 : 1/0; return 42;", 42),
+        ("^? false ? Integer.div_trunc(1, 0) : 42; return 1;", 42),
+        ("^? 42; ^? Integer.div_trunc(1, 0); return 1;", 42),
+        (
+            "^? 0; return? true ? 0 : Integer.div_trunc(1, 0); return 42;",
+            42,
+        ),
     ] {
         let out = invoke("run", body);
         assert!(
@@ -93,7 +96,7 @@ fn malformed_and_wrong_types_never_emit_native_ir() {
 }
 #[test]
 fn chosen_operand_fault_is_not_suppressed() {
-    let out = invoke("run", "^? 1/0; return 42;");
+    let out = invoke("run", "^? Integer.div_trunc(1, 0); return 42;");
     assert!(!out.status.success());
     assert!(out.stdout.is_empty());
     assert!(String::from_utf8_lossy(&out.stderr).contains("zero"));
@@ -118,7 +121,7 @@ fn captured_scalar_frames_use_latest_slots_and_lazy_suffix() {
             43,
         ),
         (
-            "pub fnc main(): int { val a=42; ^? a; ^? 1/0; return 7; }",
+            "pub fnc main(): int { val a=42; ^? a; ^? Integer.div_trunc(1, 0); return 7; }",
             &[],
             42,
         ),

@@ -1,0 +1,38 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// order: returned | inner cleanup | next | ended
+// never: late
+// What a receive has not awaited when it returns is cancelled, with the tasks
+// that were started inside. Their cleanup runs, the receive keeps its result,
+// and a serial actor takes its next message after that.
+define serial actor Worker as
+  susp receive(ActorMail<int> mail): void {
+    if mail.value == 2 do stdio.println("next"); return; fi
+    val a = task<int> {
+      val inner = task<int> {
+        try { await process.sleep_async(600000); stdio.println("late"); }
+        finally { await process.sleep_async(5); stdio.println("inner cleanup"); }
+        return 1;
+      };
+      val n = await inner;
+      stdio.println("late");
+      return 1;
+    };
+    await process.sleep_async(300);
+    val endless = task<int> {
+      loop { await process.sleep_async(0); }
+      return 1;
+    };
+    await process.sleep_async(5);
+    stdio.println("returned");
+  }
+  tear_down(): void { stdio.println("ended"); }
+end
+pub susp fnc main(): int {
+  val w = await spawn Worker();
+  w.send(1);
+  w.send(2);
+  stop! w;
+  await w.get_done();
+  return 42;
+}

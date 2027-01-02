@@ -1,0 +1,61 @@
+// Deployment operation receipts (core layer: pure, no clock, no allocation).
+// Lets a controller resend a request whose reply was lost without running it
+// twice (atto-spec architecture/actor-deployment-api-v1.md s2 and s8).
+// Normative vectors: contracts/v1/hot-deploy/receipt-vectors-v1.txt.
+//
+// The runtime issues sequence numbers 1, 2, 3, ... inside a namespace that no
+// other runtime instance ever uses. It keeps the last receipts in a fixed
+// table and the highest sequence ever run, which outlives those receipts.
+//
+//   same_namespace  the ID was issued by this runtime instance
+//   sequence        the ID's sequence number
+//   issued          last sequence number issued
+//   high            highest sequence number run so far
+//   retained        the table still holds this ID's receipt
+//   same_request    that receipt is for exactly this request
+//
+// Results: 0 RUN       run it, record the outcome, set high = sequence
+//          1 REPLAY    return the recorded receipt, change nothing
+//          2 CONFLICT  this ID already belongs to a different request
+//          3 EXPIRED   at or below high with no receipt: it ran and was
+//                      evicted, or a later ID ran first. Never run it now
+//          4 UNKNOWN   another instance's ID: its outcome is not known here
+//          5 INVALID   never issued
+//
+// A refused operation is an outcome too: its ID replays the refusal.
+
+fnc known_admit(int sequence, int issued, int high) -> int {
+  if sequence < 1 || sequence > issued do
+    return 5;
+  fi
+  return sequence <= high ? 3 : 0;
+}
+
+fnc local_admit(int sequence, int issued, int high, bool retained, bool same_request) -> int {
+  if retained && sequence >= 1 && sequence <= issued do
+    return same_request ? 1 : 2;
+  fi
+  return known_admit(sequence, issued, high);
+}
+
+pub fnc receipt_admit(bool same_namespace, int sequence, int issued, int high,
+                      bool retained, bool same_request) -> int {
+  if same_namespace == false do
+    return 4;
+  fi
+  return local_admit(sequence, issued, high, retained, same_request);
+}
+
+// Next sequence number, or 0 when they run out: numbers never wrap.
+pub fnc receipt_issue(int issued) -> int {
+  return issued < 0 || issued == 9223372036854775807 ? 0 : issued + 1;
+}
+
+// Table slot for a sequence number, or -1 for bad input. A receipt is kept
+// until `capacity` later numbers have been issued, at the earliest.
+pub fnc receipt_slot(int sequence, int capacity) -> int {
+  if sequence < 1 || capacity < 1 do
+    return 0 - 1;
+  fi
+  return Integer.mod(sequence, capacity);
+}

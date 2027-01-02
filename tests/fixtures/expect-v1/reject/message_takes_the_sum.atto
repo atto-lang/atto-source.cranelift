@@ -1,0 +1,4 @@
+// expect: E_
+define class Box as pub val int n; pub constructor(int n) { self.n = n; } end
+fnc eat(Option<Box> b): String { return "eaten"; }
+pub susp fnc main(): int { val Option<Box> b = Some(new Box(3)); return b.expect(eat(take! b)).n; }

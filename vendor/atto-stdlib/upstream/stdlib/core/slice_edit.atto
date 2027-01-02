@@ -1,0 +1,84 @@
+// Changing a range of an array that the caller owns, in place and without
+// allocating. A wrong range changes nothing and gives false.
+import module slice from "atto.core/slice";
+
+define module slice_edit as
+  pub fnc swap_int(mut Array<int> values, int a, int b): bool {
+    if a < 0 || b < 0 || a >= values.size || b >= values.size do return false; fi
+    val int kept = values.get(a);
+    values.set(a, values.get(b));
+    values.set(b, kept);
+    return true;
+  }
+
+  pub fnc fill_int(mut Array<int> values, int offset, int count, int value): bool {
+    if !slice.valid_range(offset, count, values.size) do return false; fi
+    for (let int i = 0; i < count; set i <- i + 1) do
+      values.set(offset + i, value);
+    done
+    return true;
+  }
+
+  pub fnc reverse_int(mut Array<int> values, int offset, int count): bool {
+    if !slice.valid_range(offset, count, values.size) do return false; fi
+    let int low = offset;
+    let int high = offset + count - 1;
+    while low < high do
+      val int kept = values.get(low);
+      values.set(low, values.get(high));
+      values.set(high, kept);
+      set low <- low + 1;
+      set high <- high - 1;
+    done
+    return true;
+  }
+
+  // Moves a range inside one array. The two ranges may overlap.
+  pub fnc copy_within_int(mut Array<int> values, int source, int target, int count): bool {
+    if !slice.valid_range(source, count, values.size) do return false; fi
+    if !slice.valid_range(target, count, values.size) do return false; fi
+    for (let int i = 0; i < count; set i <- i + 1) do
+      // Start at the end that the copy has not overwritten yet.
+      let int at = i;
+      if target > source do set at <- count - 1 - i; fi
+      values.set(target + at, values.get(source + at));
+    done
+    return true;
+  }
+
+  // Heapsort: smallest first, no recursion, and never more than about
+  // 2 * count * log2(count) comparisons.
+  pub fnc sort_int(mut Array<int> values, int offset, int count): bool {
+    if !slice.valid_range(offset, count, values.size) do return false; fi
+    let int start = count >>> 1;
+    let int end_at = count;
+    while end_at > 1 do
+      if start > 0 do
+        set start <- start - 1;
+      else
+        set end_at <- end_at - 1;
+        val int top = values.get(offset);
+        values.set(offset, values.get(offset + end_at));
+        values.set(offset + end_at, top);
+      fi
+      // Sink the value at `start` until both its children are smaller.
+      let int parent = start;
+      let bool sinking = true;
+      while sinking do
+        let int child = parent * 2 + 1;
+        if child + 1 < end_at && values.get(offset + child) < values.get(offset + child + 1) do
+          set child <- child + 1;
+        fi
+        if child < end_at && values.get(offset + parent) < values.get(offset + child) do
+          val int moved = values.get(offset + parent);
+          values.set(offset + parent, values.get(offset + child));
+          values.set(offset + child, moved);
+          set parent <- child;
+        else
+          set sinking <- false;
+        fi
+      done
+    done
+    return true;
+  }
+end

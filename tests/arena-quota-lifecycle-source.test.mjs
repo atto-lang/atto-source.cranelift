@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 const pins={
- 'core/arena_limits':'d0a368c312ed27debf0cefb31b68c16cbcf5266e',
- 'alloc/arena_lifecycle':'fbd7346de30eecb8b92ec7fe53ea39a5e9907b81'
+ 'core/arena_limits':'541e158913935647d9032a55f24e75a7a6ddde97',
+ 'alloc/arena_lifecycle':'1e95189c87762a4698f6da2a040dbacd2b14a7fa'
 };
 for(const [path,pin] of Object.entries(pins))test('exact reference '+path,()=>{
  const b=readFileSync(new URL('../stdlib/policy/'+path+'.atto',import.meta.url));

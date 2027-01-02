@@ -1,0 +1,9 @@
+// if c then a else b fi is a value.
+fnc pick(int x): int {
+    return if x > 1 then if x > 3 then 42 else 2 fi else 1 fi;
+}
+
+pub susp fnc main(): int {
+    await process.sleep_async(1);
+    return pick(5);
+}

@@ -1,0 +1,5 @@
+// expect: only a general actor, whose receive takes ActorMail<T>, can be isolated yet
+define isolated actor Quiet as
+  receive(String line): void { stdio.println(line); }
+end
+pub susp fnc main(): int { return 0; }

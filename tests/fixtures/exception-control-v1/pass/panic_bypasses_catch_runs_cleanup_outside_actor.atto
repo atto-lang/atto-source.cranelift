@@ -1,0 +1,8 @@
+// out: cleanup inner
+// out: cleanup outer
+// exit: nonzero
+fnc inner(): int { defer { stdio.println("cleanup inner"); }; panic! new Error("stop"); }
+fnc outer(): int {
+  try { val r = trap! inner(); return 1; } catch (err) { stdio.println("WRONG"); return 2; } finally { stdio.println("cleanup outer"); }
+}
+pub susp fnc main(): int { return outer(); }

@@ -8,8 +8,8 @@ import {tmpdir} from 'node:os';
 import {spawnSync} from 'node:child_process';
 const compiler=resolve(process.env.ATTOC||'target/release/orescranelift');
 const pins=[
- ['stdlib/policy/core/arena_limits.atto','d0a368c312ed27debf0cefb31b68c16cbcf5266e'],
- ['stdlib/policy/alloc/arena_lifecycle.atto','fbd7346de30eecb8b92ec7fe53ea39a5e9907b81'],
+ ['stdlib/policy/core/arena_limits.atto','3ae9beff5871758b77ed2dfd8ee6e28971dea4bf'],
+ ['stdlib/policy/alloc/arena_lifecycle.atto','1e95189c87762a4698f6da2a040dbacd2b14a7fa'],
  ['tests/fixtures/arena-quota-lifecycle-guest.atto','2b1eb28f07b792f2727abe9a5691849f024e304a']
 ];
 const bodies=pins.map(([path,pin])=>{

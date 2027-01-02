@@ -1,0 +1,24 @@
+// An array in the state keeps what the cleanups add before the restart, and not what the failed turn added.
+// order: kept 2 | sum 21
+define actor Worker as
+  state { let Array<int> kept = new Array<int>(); }
+  susp receive(ActorMail<int> mail): void using state.read, state.write {
+    val int n = mail.value;
+    if n == 3 do self.handle_state(critical-write |s| -> { s.kept.add(500); }); throw! new Error("asked"); fi
+    if n == 4 do
+      stdio.println("kept " + to_string(self.handle_state(critical-read |s| -> s.kept.size)));
+      stdio.println("sum " + to_string(self.handle_state(critical-read |s| -> s.kept[0] * 10 + s.kept[1])));
+      return;
+    fi
+    try { await process.sleep_async(600000); }
+    finally { self.handle_state(critical-write |s| -> { s.kept.add(n); }); }
+  }
+end
+pub susp fnc main(): int {
+  val w = spawn Worker();
+  w.send(1); w.send(2);
+  await process.sleep_async(300);
+  w.send(3);
+  w.send(4);
+  return 42;
+}

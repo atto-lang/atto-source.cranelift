@@ -280,14 +280,29 @@ impl TemporalHeap {
         let s = lock(&self.state)?;
         let (mut live, mut retiring) = (0usize, 0usize);
         for slot in s.slots.iter().flatten() {
-            let counter = if slot.draining { &mut retiring } else { &mut live };
-            *counter = counter.checked_add(slot.extent).ok_or(Error::Slab(SlabError::BudgetExceeded))?;
+            let counter = if slot.draining {
+                &mut retiring
+            } else {
+                &mut live
+            };
+            *counter = counter
+                .checked_add(slot.extent)
+                .ok_or(Error::Slab(SlabError::BudgetExceeded))?;
         }
-        let charged = live.checked_add(retiring).ok_or(Error::Slab(SlabError::BudgetExceeded))?;
-        let backing = s.slab.aggregate_backing_capacity_bytes().ok_or(Error::Slab(SlabError::BudgetExceeded))?;
+        let charged = live
+            .checked_add(retiring)
+            .ok_or(Error::Slab(SlabError::BudgetExceeded))?;
+        let backing = s
+            .slab
+            .aggregate_backing_capacity_bytes()
+            .ok_or(Error::Slab(SlabError::BudgetExceeded))?;
         Ok(MemoryUsage {
-            open: s.open, live_payload_bytes: live, retiring_payload_bytes: retiring,
-            charged_payload_bytes: charged, slab_backing_capacity_bytes: backing, active_loans: s.active,
+            open: s.open,
+            live_payload_bytes: live,
+            retiring_payload_bytes: retiring,
+            charged_payload_bytes: charged,
+            slab_backing_capacity_bytes: backing,
+            active_loans: s.active,
         })
     }
     pub fn counts(&self) -> Result<(bool, usize, usize), Error> {
@@ -825,16 +840,21 @@ mod tests {
                 w.write(0, 42).unwrap();
                 let snapshot = || {
                     let m = h.memory_usage().unwrap();
-                    (m.open, m.live_payload_bytes, m.retiring_payload_bytes,
-                     m.charged_payload_bytes, m.active_loans)
+                    (
+                        m.open,
+                        m.live_payload_bytes,
+                        m.retiring_payload_bytes,
+                        m.charged_payload_bytes,
+                        m.active_loans,
+                    )
                 };
-                assert_eq!(snapshot(), (true, 3*n+3, 0, 3*n+3, 3));
+                assert_eq!(snapshot(), (true, 3 * n + 3, 0, 3 * n + 3, 3));
                 h.destroy(&a).unwrap();
-                assert_eq!(snapshot(), (true, 2*n+3, n, 3*n+3, 3));
+                assert_eq!(snapshot(), (true, 2 * n + 3, n, 3 * n + 3, 3));
                 h.stop().unwrap();
-                assert_eq!(snapshot(), (false, 0, 2*n+1, 2*n+1, 3));
+                assert_eq!(snapshot(), (false, 0, 2 * n + 1, 2 * n + 1, 3));
                 assert!(h.acquire(&b, Mode::Read).is_err());
-                assert_eq!(snapshot(), (false, 0, 2*n+1, 2*n+1, 3));
+                assert_eq!(snapshot(), (false, 0, 2 * n + 1, 2 * n + 1, 3));
                 if reverse {
                     assert_eq!(w.read(0).unwrap(), 42);
                     drop(w);
@@ -844,10 +864,10 @@ mod tests {
                     drop(r1);
                 } else {
                     drop(r1);
-                    assert_eq!(snapshot(), (false, 0, 2*n+1, 2*n+1, 2));
+                    assert_eq!(snapshot(), (false, 0, 2 * n + 1, 2 * n + 1, 2));
                     assert_eq!(r2.read(0).unwrap(), 0);
                     drop(r2);
-                    assert_eq!(snapshot(), (false, 0, n+1, n+1, 1));
+                    assert_eq!(snapshot(), (false, 0, n + 1, n + 1, 1));
                     assert_eq!(w.read(0).unwrap(), 42);
                     drop(w);
                 }
@@ -856,5 +876,4 @@ mod tests {
         }
         println!("PINNED_PAYLOAD_CHARGE_PASS cases=128");
     }
-
 }

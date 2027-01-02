@@ -1,0 +1,4 @@
+// out: depth 200000
+// exit: 0
+susp fnc down(int n): int { if n eq 0 do return 0; fi val int r = await down(n - 1); return r + 1; }
+pub susp fnc main(): int { val int d = await down(200000); stdio.println("depth " + to_string(d)); return 0; }

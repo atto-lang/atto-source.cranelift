@@ -1,0 +1,19 @@
+// Full Atto only. Fixed 8-byte compact scalar slots; not allocation authority.
+// One-based nodes map to zero-based byte offsets. Empty Fenwick has zero bytes.
+pub fnc time_fenwick_storage_bytes(int length, int budget) -> Option<int> {
+  if length < 0 || budget < 0 do return None; fi
+  if length > Integer.div_trunc(budget, 8) do return None; fi
+  return Some(length * 8);
+}
+pub fnc time_segment_storage_bytes(int leaf_base, int budget) -> Option<int> {
+  if leaf_base <= 0 || leaf_base > 4611686018427387904 || budget < 0 do return None; fi
+  if (leaf_base & (leaf_base - 1)) != 0 do return None; fi
+  const int count = leaf_base + (leaf_base - 1);
+  if count > Integer.div_trunc(budget, 8) do return None; fi
+  return Some(count * 8);
+}
+pub fnc time_tree_storage_offset(int count, int node, int budget) -> Option<int> {
+  if count < 0 || budget < 0 || node <= 0 || node > count do return None; fi
+  if count > Integer.div_trunc(budget, 8) do return None; fi
+  return Some((node - 1) * 8);
+}

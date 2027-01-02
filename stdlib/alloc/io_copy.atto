@@ -1,0 +1,55 @@
+// Copies any Reader to any Writer through a buffer that the caller owns.
+// The copy can stop at any point and continue later without repeating or losing
+// a byte: bytes that were read but not yet accepted stay in the buffer.
+import module io from "atto.core/io";
+
+define pub module io_copy as
+  define pub class ByteCopy as
+    // The unsent part of the buffer is head..tail.
+    let mut int head = 0;
+    let mut int tail = 0;
+    let mut int sent = 0;
+    let mut bool ended = false;
+
+    pub total(): int { return self.sent; }
+    pub pending(): int { return self.tail - self.head; }
+    pub finished(): bool { return self.ended && self.head == self.tail; }
+
+    // Copies until the input ends. Ok(total) means finished. After Err, for
+    // example would_block(), call run again with the same buffer.
+    pub run(mut self)(mut io.Reader input, mut io.Writer out, mut io.ByteBlock buffer): Result<int, int> {
+      val int size = buffer.byte_len();
+      if size < 1 || self.tail > size do return Err(io.invalid_argument()); fi
+      while !self.finished() do
+        if self.head == self.tail do
+          self.head = 0;
+          self.tail = 0;
+          match input.read(borrow! buffer, 0, size) over
+            on Ok(got) -> {
+              match got over
+                on Some(n) -> {
+                  if n < 1 || n > size do return Err(io.io_failure()); fi
+                  self.tail = n;
+                }
+                on None -> { self.ended = true; }
+              end
+            }
+            on Err(code) -> { return Err(code); }
+          end
+        else
+          match out.write(borrow! buffer, self.head, self.tail - self.head) over
+            on Ok(n) -> {
+              if n < 1 || n > self.tail - self.head do return Err(io.io_failure()); fi
+              self.head = self.head + n;
+              self.sent = self.sent + n;
+            }
+            on Err(code) -> { return Err(code); }
+          end
+        fi
+      done
+      return Ok(self.sent);
+    }
+  end
+
+  pub fnc copy_state(): ByteCopy { return new ByteCopy(); }
+end

@@ -1,0 +1,28 @@
+// Lists reject a duplicate and more targets than their limit. The last `?`
+// makes main return Err.
+define actor Sink receives int as
+  receive(ActorMail<int> mail): void { stdio.println(mail.value); return; }
+end
+fnc make(int which, ActorRef<Sink> a, ActorRef<Sink> b): Result<ActorTargets<int>, TargetsError> {
+  if (which eq 0) { return ActorTargets<int>.of(a, b); }
+  if (which eq 1) { return ActorTargets<int>.of(a, a); }
+  if (which eq 2) { return ActorTargets<int>.of(); }
+  val list = ActorTargets<int>.builder(1);
+  list.add(a);
+  list.add(b);
+  return list.build();
+}
+fnc show(int which, ActorRef<Sink> a, ActorRef<Sink> b): int {
+  do match make(which, a, b) over
+    on Ok(list) -> { return 0; }
+    on Err(why) -> { return match why over on DuplicateTarget -> 1, on InvalidTarget -> 2, on ResourceLimit -> 3 end; }
+  end
+}
+pub fnc main(): Result<int, TargetsError> {
+  val a = spawn Sink();
+  val b = spawn Sink();
+  for (let i = 0; i < 4; i++) { stdio.println(show(i, a, b)); }
+  val none = ActorTargets<int>.of(b, b)?;
+  stdio.println(99);
+  return Ok(0);
+}

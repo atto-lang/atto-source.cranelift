@@ -1,0 +1,76 @@
+// Shared AttoLang core source: stdlib/core/policy/sync.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+//
+// core/policy/sync: the admission rules of locks, semaphores and barriers. These are
+// not locks: a true answer grants nothing. The runtime that owns the lock applies the
+// rule and changes its state in one atomic step.
+define module sync as
+  // A newcomer does not pass anyone who already waits.
+  pub fnc mutex_take_admissible(bool held, bool closed, int queued): bool {
+    return !held && !closed && queued == 0;
+  }
+
+  pub fnc mutex_enqueue_admissible(bool closed, int queued, int capacity): bool {
+    return !closed && queued >= 0 && capacity >= 1 && queued < capacity;
+  }
+
+  // The runtime has to check that owner and generation are genuine. A receipt
+  // releases a lock once.
+  pub fnc mutex_release_receipt_admissible(bool held, int active_owner,
+                                           int caller, int active_generation,
+                                           int receipt_generation, bool consumed): bool {
+    if !held || consumed || active_owner <= 0 || caller != active_owner do return false; fi
+    if active_generation < 0 || receipt_generation < 0 do return false; fi
+    return active_generation == receipt_generation;
+  }
+
+  // Readers stop entering as soon as a writer waits, so they cannot hold it off forever.
+  pub fnc read_take_admissible(int readers, bool writer_held, int pending_writers,
+                               int reader_limit): bool {
+    if writer_held || pending_writers != 0 || readers < 0 do return false; fi
+    return reader_limit >= 1 && readers < reader_limit;
+  }
+
+  pub fnc write_take_admissible(int readers, bool writer_held): bool {
+    return readers == 0 && !writer_held;
+  }
+
+  // Only the sole reader may become the writer.
+  pub fnc rw_upgrade_admissible(int readers, bool writer_held,
+                                int queued_writers, bool caller_has_read_lease): bool {
+    if !caller_has_read_lease || writer_held do return false; fi
+    return readers == 1 && queued_writers == 0;
+  }
+
+  pub fnc sem_take_admissible(int available, int requested, int capacity, bool closed): bool {
+    if closed || capacity < 1 || available < 0 || available > capacity do return false; fi
+    return requested >= 1 && requested <= available;
+  }
+
+  // Permits that were taken can be returned after closing, so closed is not checked.
+  pub fnc sem_return_admissible(int available, int released, int capacity, bool closed): bool {
+    if capacity < 1 || available < 0 || available > capacity do return false; fi
+    return released >= 1 && released <= capacity - available;
+  }
+
+  pub fnc barrier_arrival_admissible(int arrived, int parties, bool broken): bool {
+    if broken || parties < 1 || parties > 65536 do return false; fi
+    return arrived >= 0 && arrived < parties;
+  }
+
+  // The last one to arrive opens the barrier.
+  pub fnc barrier_last_arrival(int arrived, int parties, bool broken): bool {
+    return barrier_arrival_admissible(arrived, parties, broken) && arrived == parties - 1;
+  }
+
+  pub fnc next_epoch_admissible(int current, int proposed): bool {
+    if current < 0 || current >= 2147483647 do return false; fi
+    return proposed == current + 1;
+  }
+
+  // Waiters that were already granted the lock can no longer cancel.
+  pub fnc waiter_cancel_admissible(int waiting, int granted, int canceled): bool {
+    if waiting < 0 || granted < 0 || granted > waiting || canceled < 1 do return false; fi
+    return canceled <= waiting - granted;
+  }
+end

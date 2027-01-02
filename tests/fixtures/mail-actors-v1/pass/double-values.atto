@@ -1,0 +1,20 @@
+// A double in a message, in actor state, in a record array and as text.
+define enum Cmd { Go { by: double }, Show }
+define actor Walker receives Cmd as
+  state { let double at = 0.5; let int steps = 0; }
+  receive(ActorMail<Cmd> mail): void using state.read, state.write {
+    do match mail.value over
+      on Go { by } -> { self.handle_state(critical-write |s| -> { s.at = s.at + by; s.steps = s.steps + 1; }); }
+      on Show -> {
+        val now = self.handle_state(critical-read |s| -> -s.at);
+        stdio.println("at " + to_string(now));
+        stdio.println(now / 2 + self.handle_state(critical-read |s| -> s.steps));
+        stdio.println(1 / 0); stdio.println(0 / 0); stdio.println(4 / 2); stdio.println(1.0e16 * 10); stdio.println(0.00001);
+      }
+    end
+    return;
+  }
+end
+pub fnc main(): int {
+  val w = spawn Walker(); w.send(Cmd.Go { by: 0.1 }); w.send(Cmd.Go { by: 0.2 }); w.send(Cmd.Show); return 0;
+}

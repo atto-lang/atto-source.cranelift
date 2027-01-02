@@ -7,6 +7,11 @@ on:
     paths: ['formal/q15-neon/**','.github/workflows/q15-neon-reference.yml']
 permissions:
   contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: q15-neon-reference-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   reference:
     runs-on: ubuntu-24.04

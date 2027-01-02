@@ -1,0 +1,25 @@
+// Run with --threads 2: a third thread is refused until one has ended.
+fnc spin(int n): int {
+  let int x = 1;
+  for (let int i = 0; i < n; set i <- i + 1) { set x <- Integer.rem(x * 31 + i, 1000003); }
+  return x;
+}
+susp fnc third(): int {
+  match trap! thread.create(spin, 1).run() over
+    on Ok(handle) -> {
+      let value = await handle.join();
+      return 1;
+    }
+    on Err(failure) -> { return 0; }
+  end
+}
+pub susp fnc main(): int {
+  let a = thread.create(spin, 200000000).run();
+  let b = thread.create(spin, 200000000).run();
+  val full = await third();
+  let x = await a.join();
+  val room = await third();
+  let y = await b.join();
+  if x != y do return 2; fi
+  return full * 10 + room + 41;
+}

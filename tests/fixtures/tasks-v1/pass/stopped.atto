@@ -1,0 +1,19 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// exit: 143
+// stop: waiting
+// never: late
+// Told to stop while tasks sleep, wait for each other and read a channel.
+pub susp fnc main(): int {
+  val numbers = Channel<int>.bounded(1);
+  val a = task<int> {
+    val inner = task<int> { await process.sleep_async(600000); stdio.println("late"); return 1; };
+    return await inner;
+  };
+  val b = task<int> { return readch numbers; };
+  val c = task<int> { stdio.println("waiting"); await process.sleep_async(600000); return 1; };
+  val n = await c;
+  val m = await b;
+  stdio.println("late");
+  return 42;
+}

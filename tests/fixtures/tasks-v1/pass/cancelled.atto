@@ -1,0 +1,29 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// order: cancelled | finished | 5
+// never: late
+// A cancelled task ends where it waits. One that has ended keeps its result.
+pub susp fnc main(): int {
+  val sleeps = task<int> { await process.sleep_async(600000); stdio.println("late"); return 1; };
+  await process.sleep_async(5);
+  sleeps.cancel_task();
+  val gone = trap! await sleeps.get_ready();
+  if gone.is_err() do stdio.println("cancelled"); fi
+  val quick = task<int> { return 5; };
+  await process.sleep_async(200);
+  quick.cancel_task();
+  val kept = trap! await quick.get_ready();
+  if kept.is_ok() do stdio.println("finished"); fi
+  let int n = kept.is_ok() ? 5 : 0;
+  stdio.println(to_string(n));
+  for (let int i = 0; i < 300; set i <- i + 1) {
+    val waits = task<int> {
+      val inner = task<int> { await process.sleep_async(600000); return 1; };
+      return await inner;
+    };
+    waits.cancel_task();
+    val result = trap! await waits.get_ready();
+    if result.is_ok() do return 1; fi
+  }
+  return 42;
+}

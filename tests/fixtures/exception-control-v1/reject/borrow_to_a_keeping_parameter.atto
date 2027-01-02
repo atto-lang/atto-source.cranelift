@@ -1,0 +1,5 @@
+// reject: E_OWNERSHIP
+// Nor is an explicit loan.
+define class P as pub let int v; end
+fnc identity(mut P p): P { return p; }
+pub susp fnc main(): int { val mut P a = new P(1); val b = identity(borrow! a); return b.v; }

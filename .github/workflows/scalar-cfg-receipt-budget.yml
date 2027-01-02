@@ -8,6 +8,11 @@ on:
       - '.github/workflows/scalar-cfg-receipt-budget.yml'
 permissions:
   contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: scalar-cfg-receipt-budget-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref != 'refs/heads/main' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   budget:
     runs-on: ubuntu-24.04
@@ -25,8 +30,8 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           test -z "$(git status --porcelain --untracked-files=all)"
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
-          test "$(git hash-object src/index_scalar_cfg.rs)" = 90b9c1fdb79afb56349a89303d1acd2c031b4107
-          test "$(git hash-object src/index_declarations_v1.rs)" = 003ad5a08c6a3581a13b46660a0e65f55e47aa1f
+          test "$(git hash-object src/index_scalar_cfg.rs)" = 410b3dc4b2a0406f7c731e78d3663ceb40a235f4
+          test "$(git hash-object src/index_declarations_v1.rs)" = 6ee0e5e467082092fa3aa6701a2683b6a0729bbd
           test "$(git hash-object formal/quoted-cfg-receipt-budget.smt2)" = 269ad81bacb280d4846009a7bc71a571ffcf53ae
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends z3

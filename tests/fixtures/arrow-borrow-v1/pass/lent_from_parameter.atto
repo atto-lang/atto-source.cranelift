@@ -1,0 +1,13 @@
+// 10
+define class Box as
+  pub let int value;
+  constructor(int value) { self.value = value; }
+end
+define class Shelf as
+  pub let Box item;
+  constructor(rebind Box item) { self.item = take! item; }
+end
+fnc twice(Box p): int { let a <- p; let Box c = new Box(0); set c <- p; return a.value + c.value; }
+pub fnc main(): int {
+  let b = new Box(5); return twice(b);
+}

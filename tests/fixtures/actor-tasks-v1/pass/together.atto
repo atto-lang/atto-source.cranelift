@@ -1,0 +1,41 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// order: receive 1 | receive 2 | second | first | done 1
+// order: receive 1 | receive 2 | done 2
+// order: serial 1 | serial done 1 | serial 2 | serial done 2
+// Tasks of a receive wait at the same time, and while it awaits them the actor
+// takes its next message. A serial actor does not.
+define actor Worker as
+  susp receive(ActorMail<int> mail): void {
+    val n = mail.value;
+    stdio.println("receive " + to_string(n));
+    if n == 1 do
+      val a = task<int> { await process.sleep_async(400); stdio.println("first"); return 1; };
+      val b = task<int> { await process.sleep_async(200); stdio.println("second"); return 1; };
+      val x = await a;
+      val y = await b;
+    else
+      val c = task<int> { return 1; };
+      val z = await c;
+    fi
+    stdio.println("done " + to_string(n));
+  }
+end
+define serial actor Serial as
+  susp receive(ActorMail<int> mail): void {
+    val n = mail.value;
+    stdio.println("serial " + to_string(n));
+    val a = task<int> { await process.sleep_async(20); return 1; };
+    val x = await a;
+    stdio.println("serial done " + to_string(n));
+  }
+end
+pub susp fnc main(): int {
+  val w = await spawn Worker();
+  val s = await spawn Serial();
+  w.send(1); w.send(2); s.send(1); s.send(2);
+  stop! w; stop! s;
+  await w.get_done();
+  await s.get_done();
+  return 42;
+}

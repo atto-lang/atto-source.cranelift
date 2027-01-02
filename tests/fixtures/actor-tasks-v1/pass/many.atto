@@ -1,0 +1,41 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// order: 20000 | 200
+// An actor that starts tasks all the time does not grow, and many actors have
+// tasks at once.
+define actor Counter as
+  susp receive(ActorMail<int> mail): void {
+    let int sum = 0;
+    for (let int i = 0; i < mail.value; set i <- i + 1) {
+      val a = task<int> { return 1; };
+      val one = await a;
+      set sum <- sum + one;
+    }
+    stdio.println(to_string(sum));
+  }
+end
+define actor Wide as
+  susp receive(ActorMail<int> mail): void {
+    let int sum = 0;
+    for (let int i = 0; i < mail.value; set i <- i + 1) {
+      val a = task<int> { await process.sleep_async(1); return 1; };
+      val b = task<int> { await process.sleep_async(2); return 1; };
+      val c = task<int> { return 2; };
+      val x = await a; val y = await b; val z = await c;
+      set sum <- sum + x + y + z;
+    }
+    stdio.println(to_string(sum));
+  }
+end
+pub susp fnc main(): int {
+  val counter = await spawn Counter();
+  counter.send(20000);
+  stop! counter;
+  await counter.get_done();
+  for (let int i = 0; i < 20; set i <- i + 1) {
+    val wide = await spawn Wide();
+    for (let int j = 0; j < 20; set j <- j + 1) { wide.send(50); }
+    stop! wide;
+  }
+  return 42;
+}

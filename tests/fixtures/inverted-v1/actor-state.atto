@@ -1,0 +1,41 @@
+// An actor keeps its objects in columns. Prints 107, then 118.
+define inverted class Particle as
+  pub let int x;
+  pub let int v;
+  pub constructor(int x, int v) { self.x = x; self.v = v; }
+  pub step(mut self)(int dt): void { self.x = self.x + self.v * dt; return; }
+end
+define class Tick implements UnaryRequest<int> as
+  pub val int dt;
+end
+fnc total(InvertedArray<Particle> ps): int {
+  let int sum = 0;
+  for (const p of ps) { set sum <- sum + p.x; }
+  return sum;
+}
+define unary actor World receives Tick sends int as
+  state { let InvertedArray<Particle> ps; }
+  init(int count): void using state.write {
+    const mut fresh = new InvertedArray<Particle>();
+    for (let int i = 0; i < count; i++) { fresh.push(new Particle(i, i + 1)); }
+    self.handle_state(critical-write|s| -> { set s.ps <- take! fresh; });
+  }
+  receive(ActorMail<Tick> mail): int using state.write {
+    val dt = mail.value.dt;
+    return self.handle_state(critical-write|s| -> {
+      for (borrow! mut p of s.ps) { p.step(dt); }
+      s.ps[0].x = s.ps[0].x + 1;
+      return total(s.ps);
+    });
+  }
+end
+pub susp fnc main(): int {
+  val world = await spawn World(4) under workers;
+  val a = await world.request(new Tick(10));
+  val b = await world.request(new Tick(1));
+  stop! world;
+  await world.get_done();
+  stdio.println(a.unwrap());
+  stdio.println(b.unwrap());
+  return 0;
+}

@@ -1,0 +1,59 @@
+// Every await ends a step, whether or not the receive paused.
+define actor Peer as
+  receive(ActorMail<int> mail): void { }
+end
+susp fnc quick(int n): int { return n + 1; }
+susp fnc refuse(int n): int { if n > 0 { throw! new Error("refused"); } return n; }
+define serial actor Bank as
+  state { let int a = 100; let int test; let ActorRef<Peer> peer; }
+  init(ActorRef<Peer> p, int test): void using state.write { self.handle_state(critical-write |s| -> { s.peer = p; s.test = test; }); }
+  susp fnc later(bool wait): int using state.write {
+    if wait { await sleep(1ms); }
+    self.handle_state(critical-write |s| -> { s.a = s.a - 1; });
+    return 1;
+  }
+  susp fnc breaks(int n): int using state.write {
+    await sleep(1ms);
+    self.handle_state(critical-write |s| -> { s.a = s.a - 50; });
+    if n eq 1 { panic! new Error("inside the helper"); }
+    return 1;
+  }
+  susp receive(ActorMail<int> mail): void using state.read, state.write {
+    val int kind = mail.value;
+    if kind eq 0 {
+      val int test = self.handle_state(critical-read |s| -> s.test);
+      stdio.println(to_string(test) + ": " + to_string(self.handle_state(critical-read |s| -> s.a)));
+      return;
+    }
+    val p = self.handle_state(critical-read |s| -> s.peer);
+    if kind eq 1 {
+      self.handle_state(critical-write |s| -> { s.a = s.a - 1; });
+      await p.get_ready();
+    }
+    if kind eq 2 {
+      self.handle_state(critical-write |s| -> { s.a = s.a - 1; });
+      val int n = await quick(1);
+    }
+    if kind eq 3 { val int n = await self.later(false); }
+    if kind eq 4 { val int n = await self.later(true); }
+    if kind eq 5 {
+      self.handle_state(critical-write |s| -> { s.a = s.a - 1; });
+      val int n = await refuse(1);
+    }
+    if kind eq 6 { val int n = await self.breaks(1); }
+    if kind eq 7 {
+      self.handle_state(critical-write |s| -> { s.a = s.a - 50; });
+      stdio.println("printing is not an await");
+    }
+    if kind > 0 { panic! new Error("after the await"); }
+  }
+end
+pub susp fnc main(): int {
+  val p = await spawn Peer();
+  await p.get_ready();
+  for (let int kind = 1; kind < 8; set kind <- kind + 1) {
+    val b = await spawn Bank(p, kind);
+    b.send(kind); b.send(0);
+  }
+  return 0;
+}

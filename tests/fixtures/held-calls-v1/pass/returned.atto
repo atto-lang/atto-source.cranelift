@@ -1,0 +1,17 @@
+// exit 42
+define class Item as
+  pub let int x;
+end
+susp fnc later(rebind Item item): int {
+  await process.sleep_async(5);
+  return item.x;
+}
+susp fnc plain(int x): int { return x; }
+fnc start(): Future<int> {
+  let mut Item a = new Item(42);
+  return later(take! a);
+}
+pub susp fnc main(): int {
+  val int n = await start();
+  return n;
+}

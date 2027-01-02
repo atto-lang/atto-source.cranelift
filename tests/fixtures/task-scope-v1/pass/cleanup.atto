@@ -1,0 +1,89 @@
+// flags: --carriers 1
+// scheduled: yes
+// flags: --carriers 4
+// order: finally | second | first | order boom | slow | waits boom | body | shielded | running boom | bad | throws boom | inner child | inner scope | scope in defer boom | inner failed | again | defer fails boom | caught inside | after | finally fails boom
+// says: cleanup after cancellation failed
+// never: late
+// A stopped body cleans up like a cancelled task: once, newest first, and
+// cleanup that waits is not cut short.
+susp fnc fails(int ms): int { await process.sleep_async(ms); throw! new Error("boom"); }
+susp fnc slow(string text): void { await process.sleep_async(30); stdio.println(text); }
+susp fnc ordered(Channel<int> never): void {
+  task scope {
+    val c = task<int> { return await fails(5); };
+    defer { stdio.println("first"); };
+    defer { stdio.println("second"); };
+    try { val x = readch never; } finally { stdio.println("finally"); }
+    stdio.println("late");
+  }
+}
+susp fnc waits(Channel<int> never): void {
+  task scope {
+    val c = task<int> { return await fails(5); };
+    susp defer { await slow("slow"); };
+    val x = readch never;
+  }
+}
+susp fnc running(Channel<int> never): void {
+  task scope {
+    val c = task<int> { return await fails(200); };
+    try { stdio.println("body"); } finally { await process.sleep_async(400); stdio.println("shielded"); }
+    val x = readch never;
+    stdio.println("late");
+  }
+}
+fnc bad(): void { stdio.println("bad"); throw! new Error("cleanup"); }
+susp fnc throws(Channel<int> never): void {
+  task scope {
+    val c = task<int> { return await fails(5); };
+    defer { bad(); };
+    val x = readch never;
+  }
+}
+susp fnc nested(Channel<int> never): void {
+  task scope {
+    val c = task<int> { return await fails(5); };
+    susp defer {
+      task scope { val k = task<void> { await slow("inner child"); }; }
+      stdio.println("inner scope");
+    };
+    val x = readch never;
+  }
+}
+susp fnc fails_in_defer(Channel<int> never): void {
+  task scope {
+    val c = task<int> { return await fails(5); };
+    susp defer {
+      try { task scope { val k = task<int> { return await fails(5); }; loop { await process.sleep_async(0); } } }
+      catch (e) { stdio.println("inner failed"); }
+      await process.sleep_async(5);
+      stdio.println("again");
+    };
+    val x = readch never;
+  }
+}
+susp fnc fails_in_finally(Channel<int> never): void {
+  task scope {
+    val c = task<int> { return await fails(100); };
+    try { await process.sleep_async(1); } finally {
+      await process.sleep_async(300);
+      try { task scope { val k = task<int> { return await fails(5); }; val x = readch never; stdio.println("late"); } }
+      catch (e) { stdio.println("caught inside"); }
+      await process.sleep_async(5);
+      stdio.println("after");
+    }
+    val x = readch never;
+    stdio.println("late");
+  }
+}
+pub susp fnc main(): int {
+  val never = Channel<int>.bounded(1);
+  try { await ordered(never); } catch (e) { stdio.println("order " + e.message); }
+  try { await waits(never); } catch (e) { stdio.println("waits " + e.message); }
+  try { await running(never); } catch (e) { stdio.println("running " + e.message); }
+  try { await throws(never); } catch (e) { stdio.println("throws " + e.message); }
+  try { await nested(never); } catch (e) { stdio.println("scope in defer " + e.message); }
+  try { await fails_in_defer(never); } catch (e) { stdio.println("defer fails " + e.message); }
+  try { await fails_in_finally(never); } catch (e) { stdio.println("finally fails " + e.message); }
+  return 42;
+}

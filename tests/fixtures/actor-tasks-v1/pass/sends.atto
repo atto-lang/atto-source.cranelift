@@ -1,0 +1,49 @@
+// flags: --carriers 1
+// scheduled: yes
+// flags: --carriers 4
+// order: total 60
+// order: child 5 | total 60
+// Tasks of an actor send, and start actors that they stop again.
+define actor Total as
+  state { let int sum = 0; }
+  receive(ActorMail<int> mail): void using state.write {
+    self.handle_state(critical-write |s| -> { set s.sum <- s.sum + mail.value; });
+  }
+  tear_down(): void using state.read {
+    val sum = self.handle_state(critical-read |s| -> s.sum);
+    stdio.println("total " + to_string(sum));
+  }
+end
+define actor Child as
+  receive(ActorMail<int> mail): void { stdio.println("child " + to_string(mail.value)); }
+end
+define actor Worker as
+  state { let ActorRef<Total> total; }
+  init(ActorRef<Total> t): void using state.write { self.handle_state(critical-write |s| -> { set s.total <- t; }); }
+  susp receive(ActorMail<int> mail): void using state.read {
+    val n = mail.value;
+    val total = self.handle_state(critical-read |s| -> s.total);
+    val a = task<int> { total.send(n); await process.sleep_async(1); total.send(n); return 1; };
+    val b = task<int> {
+      val child = await spawn Child();
+      val tell = task<int> { child.send(5); return 1; };
+      val one = await tell;
+      stop! child;
+      await child.get_done();
+      total.send(n);
+      return 1;
+    };
+    val x = await a;
+    val y = await b;
+  }
+end
+pub susp fnc main(): int {
+  val total = await spawn Total();
+  val w = await spawn Worker(total);
+  w.send(20);
+  stop! w;
+  await w.get_done();
+  stop! total;
+  await total.get_done();
+  return 42;
+}

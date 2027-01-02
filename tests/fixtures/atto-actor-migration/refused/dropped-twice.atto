@@ -1,0 +1,11 @@
+// expect: field 'total' is dropped twice
+define serial actor Counter as
+  state { let int sum = 0; }
+
+  upgrade from (int total) as |old, s| -> { s.sum = 1; drop! old.total; drop! old.total; }
+
+  receive(ActorMail<int> mail): void {
+    self.handle_state(critical-write |s| -> { s.sum = s.sum + mail.value; });
+    return;
+  }
+end

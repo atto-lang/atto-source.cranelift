@@ -1,0 +1,51 @@
+// flags: --carriers 1
+// scheduled: yes
+// flags: --carriers 4
+// order: cleanup | got 1 | heard | twice 2 | ended
+// never: late
+// never: restarted
+// A function that starts tasks ends them before it returns. One that failed
+// before that, and that nobody awaited, is the failure of the function.
+susp fnc leaves(): int {
+  val a = task<int> {
+    try { await process.sleep_async(600000); stdio.println("late"); }
+    finally { stdio.println("cleanup"); }
+    return 1;
+  };
+  await process.sleep_async(200);
+  return 1;
+}
+susp fnc loses(): int {
+  val a = task<int> { throw! new Error("nobody listens"); };
+  await process.sleep_async(200);
+  return 1;
+}
+susp fnc twice(int n): int {
+  val a = task<int> { return await once(n); };
+  val b = task<int> { return await once(n); };
+  val x = await a;
+  val y = await b;
+  return x + y;
+}
+susp fnc once(int n): int {
+  val a = task<int> { await process.sleep_async(1); return n; };
+  return await a;
+}
+define actor Worker as
+  susp receive(ActorMail<int> mail): void {
+    val n = await leaves();
+    stdio.println("got " + to_string(n));
+    val lost = trap! await loses();
+    if lost.is_err() do stdio.println("heard"); fi
+    val two = await twice(1);
+    stdio.println("twice " + to_string(two));
+  }
+  tear_down(): void { stdio.println("ended"); }
+end
+pub susp fnc main(): int {
+  val w = await spawn Worker();
+  w.send(1);
+  stop! w;
+  await w.get_done();
+  return 42;
+}

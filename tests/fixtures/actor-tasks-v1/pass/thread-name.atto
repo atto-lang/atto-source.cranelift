@@ -1,0 +1,23 @@
+// flags: --carriers 1 --threads 2
+// order: counted 1
+// threads: thread=1
+// A thread without a name does not show the name of the actor that started it.
+fnc spin(int n): int {
+  let int x = 1;
+  for (let int i = 0; i < n; set i <- i + 1) { set x <- Integer.rem(x * 31 + i, 1000003); }
+  return x < 0 ? 0 : 1;
+}
+define isolated actor Busy as
+  susp receive(ActorMail<int> mail): void {
+    val a = task<int> { return await thread.create(spin, 600000000).run().join(); };
+    val one = await a;
+    stdio.println("counted " + to_string(one));
+  }
+end
+pub susp fnc main(): int {
+  val busy = await spawn Busy();
+  busy.send(1);
+  stop! busy;
+  await busy.get_done();
+  return 42;
+}

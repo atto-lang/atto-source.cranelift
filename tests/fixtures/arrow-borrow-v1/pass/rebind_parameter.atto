@@ -1,0 +1,13 @@
+// 11
+define class Box as
+  pub let int value;
+  constructor(int value) { self.value = value; }
+end
+define class Shelf as
+  pub let Box item;
+  constructor(rebind Box item) { self.item = take! item; }
+end
+fnc swap(rebind Box p): int { set p <- new Box(6); return p.value; }
+pub fnc main(): int {
+  let Box b = new Box(5); return swap(b) + b.value;
+}

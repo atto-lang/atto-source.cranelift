@@ -13,6 +13,11 @@ on:
       - '.github/workflows/ledger-accounting-induction.yml'
 permissions:
   contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: ledger-accounting-induction-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   proof:
     runs-on: ubuntu-24.04
@@ -25,7 +30,7 @@ jobs:
       - run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
-          test "$(git hash-object src/physical_reservation_ledger_v1.rs)" = 854751ac602b167b72fb9459da20be626c5fb3ef
+          test "$(git hash-object src/physical_reservation_ledger_v1.rs)" = ef3172974f85914397624f715fffcc42bed7b62f
           test "$(git hash-object verification/formal/ledger-accounting-induction.smt2)" = 4fa3b25a664a2d51a26beae4a6bcf8084e3d192f
           sudo apt-get update
           sudo apt-get install -y z3

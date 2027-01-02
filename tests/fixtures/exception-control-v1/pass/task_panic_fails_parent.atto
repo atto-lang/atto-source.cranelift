@@ -1,0 +1,10 @@
+// out: child cleanup
+// out: parent cleanup
+// exit: nonzero
+susp fnc g(): int { defer stdio.println("child cleanup"); await process.sleep_async(1); panic! new Error("boom"); }
+pub susp fnc main(): int {
+  defer { stdio.println("parent cleanup"); };
+  val t = task<int> { return await g(); };
+  try { val r = trap! await t.get_ready(); stdio.println("WRONG"); } catch (err) { stdio.println("WRONG"); }
+  return 0;
+}

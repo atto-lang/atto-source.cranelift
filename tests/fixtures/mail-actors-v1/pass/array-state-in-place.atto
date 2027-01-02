@@ -1,0 +1,50 @@
+// Each odd message changes the arrays in one way without growing them and
+// then fails. The even message after it still sees the first contents.
+define inverted class Cell as
+  pub let int a;
+  pub let int b;
+  pub constructor(int a, int b) { self.a = a; self.b = b; }
+  pub double(mut self)(): void { self.a = self.a * 2; self.b = self.b * 2; return; }
+end
+fnc bump(mut InvertedArray<Cell> cells): void {
+  for (borrow! mut c of cells) { c.b = c.b + 1; }
+  return;
+}
+fnc total(InvertedArray<Cell> cells): int {
+  let int sum = 0;
+  for (const c of cells) { set sum <- sum * 100 + c.a * 10 + c.b; }
+  return sum;
+}
+define actor Grid as
+  state {
+    let Array<int> xs = new Array<int>();
+    let InvertedArray<Cell> cells = new InvertedArray<Cell>();
+  }
+  on_start(): void using state.write {
+    self.handle_state(critical-write |s| -> {
+      if (s.xs.size == 0) {
+        s.xs.add(7);
+        s.cells.push(new Cell(1, 2));
+        s.cells.push(new Cell(3, 4));
+      }
+    });
+  }
+  receive(ActorMail<int> mail): void using state.read, state.write {
+    val int n = mail.value;
+    self.handle_state(critical-write |s| -> {
+      if (n == 1) { s.xs.set(0, s.xs[0] + 1); }
+      if (n == 3) { s.cells[0].a = s.cells[1].b + 5; }
+      if (n == 5) { for (borrow! mut c of s.cells) { c.a = 0; } }
+      if (n == 7) { s.cells[1].double(); }
+      if (n == 9) { val int seen = total(borrow! s.cells); if (seen > 0) { bump(borrow! mut s.cells); } }
+    });
+    if n eq 1 || n eq 3 || n eq 5 do panic! new Error("odd"); fi
+    val int now = self.handle_state(critical-read |s| -> s.xs[0] * 10000 + total(borrow! s.cells));
+    stdio.println(to_string(n) + " " + to_string(now));
+  }
+end
+pub fnc main(): int {
+  val g = spawn Grid();
+  g.send(0); g.send(1); g.send(2); g.send(3); g.send(4); g.send(5); g.send(6); g.send(7); g.send(9);
+  return 0;
+}

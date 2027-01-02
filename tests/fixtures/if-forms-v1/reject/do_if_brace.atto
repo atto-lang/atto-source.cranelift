@@ -1,0 +1,11 @@
+// expect: expected then, found {
+fnc pick(int x): int {
+    do if x > 1 {
+        return 42;
+    }
+    return 1;
+}
+
+pub fnc main(): int {
+    return pick(5);
+}

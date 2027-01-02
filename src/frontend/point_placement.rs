@@ -167,7 +167,10 @@ impl Plan {
         if self.owners.is_empty()
             || self.owners.len() > 8
             || self.root != self.owners.len() - 1
-            || self.owners.iter().any(|owner| owner.fields.is_empty() || owner.fields.len() > 8)
+            || self
+                .owners
+                .iter()
+                .any(|owner| owner.fields.is_empty() || owner.fields.len() > 8)
         {
             return Err(err());
         }
@@ -891,7 +894,9 @@ mod placement_plan_budget_tests {
     fn owner(name: &str, count: usize) -> Decl {
         Decl {
             name: name.to_owned(),
-            fields: (0..count).map(|i| (format!("f{i}"), FieldKind::Scalar(Kind::I64))).collect(),
+            fields: (0..count)
+                .map(|i| (format!("f{i}"), FieldKind::Scalar(Kind::I64)))
+                .collect(),
         }
     }
 
@@ -905,8 +910,14 @@ mod placement_plan_budget_tests {
                     owners: vec![owner("Unused", unused), owner("Root", root)],
                     root: 1,
                     parameters: vec![],
-                    steps: vec![Step::Construct(vec![Operand::Literal(42); root]),
-                        Step::Bind, Step::CopyField(0), Step::Detach, Step::Destroy, Step::Free],
+                    steps: vec![
+                        Step::Construct(vec![Operand::Literal(42); root]),
+                        Step::Bind,
+                        Step::CopyField(0),
+                        Step::Detach,
+                        Step::Destroy,
+                        Step::Free,
+                    ],
                     result: vec![(0, false)],
                 };
                 let expected = (1..=8).contains(&unused) && (1..=8).contains(&root);
@@ -917,7 +928,8 @@ mod placement_plan_budget_tests {
                     bad.root = 0;
                     assert!(bad.verify().is_err());
                     let mut bad = p.clone();
-                    bad.owners[0].fields = vec![("oversized".into(), FieldKind::ScalarArray(Kind::I64, 9))];
+                    bad.owners[0].fields =
+                        vec![("oversized".into(), FieldKind::ScalarArray(Kind::I64, 9))];
                     assert!(bad.verify().is_err());
                     let mut bad = p.clone();
                     bad.owners[0].fields = vec![("forward".into(), FieldKind::Inline(1))];

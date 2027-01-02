@@ -1,0 +1,20 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// exit: 1
+// order: cleanup | outer cleanup
+// says: up
+// never: late
+// What a task raises passes every catch, outside the scope too.
+susp fnc raises(Channel<int> never): void {
+  task scope {
+    val c = task<int> { await process.sleep_async(200); raise! new Error("up"); };
+    try { val x = readch never; } finally { stdio.println("cleanup"); }
+    stdio.println("late");
+  }
+}
+pub susp fnc main(): int {
+  val never = Channel<int>.bounded(1);
+  defer { stdio.println("outer cleanup"); };
+  try { await raises(never); } catch (e) { stdio.println("late"); }
+  return 42;
+}

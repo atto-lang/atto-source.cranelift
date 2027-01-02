@@ -1,0 +1,5 @@
+// reject: a readonly loan cannot acquire exclusive authority
+// `rebind` alone does not allow writes to the value.
+define class P as pub let int v; end
+fnc bump(rebind P p): P { set p.v <- 2; return p; }
+pub susp fnc main(): int { val b = bump(new P(1)); return b.v; }

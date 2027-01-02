@@ -1,0 +1,10 @@
+{"format":"atto-actor-interface-int-v1","actor":"Ledger","receives":["int"],"replies":["int"],"may_panic":true,
+"state":[
+{"name":"seen","type":"int","mutable":true,"upgrade_value":-7},
+{"name":"step","type":"int","mutable":false,"upgrade_value":10},
+{"name":"total","type":"int","mutable":true,"upgrade_value":null}
+],
+"upgrades_from":[["amount"],["count","total"]],"downgrades_to":[["count","total"]],
+"not_covered":["package_identity","message_names","supervision"],
+"messages_sha256":"9144378d85a141e6c37a2ac38d0fc400d922855f64580684afac6bee94b058bc",
+"state_sha256":"137870ff95bc2ec842f5c0cc9437428a34c538bbefeaf5e6d57d7d5582f88401"}

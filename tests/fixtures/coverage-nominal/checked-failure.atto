@@ -1,0 +1,2 @@
+fnc grow(int n): int { if n > 1 { return n * 9223372036854775807; } return n; }
+pub fnc main(): int { val a = grow(1); return grow(a + 1); }

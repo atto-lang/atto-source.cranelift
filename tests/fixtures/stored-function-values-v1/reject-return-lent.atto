@@ -1,0 +1,2 @@
+fnc keep((fnc(int) => int) f): (fnc(int) => int) { return f; }
+pub fnc main(): int { print("ran"); val g = keep(|int n| -> n + 2); return g(40); }

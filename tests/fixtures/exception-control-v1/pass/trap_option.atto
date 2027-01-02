@@ -1,0 +1,97 @@
+// out: present ok 42
+// out: absent err value is None code 0
+// out: bare ok 42
+// out: read 1
+// out: read 0
+// out: read 1
+// out: read 0
+// out: thrown err boom
+// out: kept some 42
+// out: kept none
+// out: kept thrown err boom
+// out: text ok hi
+// out: one layer: inner none
+// out: result inside: inner err
+// out: option in a result: err value is None
+// out: kept none
+// out: no catch ran
+// out: passed on: value is None
+// exit: 0
+fnc optional(bool present): Option<int> { if present do return Some(42); fi return None; }
+fnc seen(bool present): Option<int> {
+  stdio.println("read " + (present ? "1" : "0"));
+  return optional(present);
+}
+fnc throwing(): Option<int> { throw! new Error("boom"); }
+fnc words(): Option<String> { return Some("hi"); }
+fnc nested(): Option<Option<int>> { return Some(None); }
+fnc nested_result(): Option<Result<int, Error>> { return Some(Err(new Error("inner"))); }
+fnc inside(): Result<Option<int>, Error> { return Ok(None); }
+fnc show(String name, rebind Result<int, Error> r): void {
+  do match r over
+    on Ok(v) -> { stdio.println(name + " ok " + to_string(v)); }
+    on Err(e) -> { stdio.println(name + " err " + e.message); }
+  end
+  return;
+}
+fnc kept(rebind Result<Option<int>, Error> r): void {
+  do match r over
+    on Ok(o) -> {
+      if o.is_none() { stdio.println("kept none"); }
+      else { stdio.println("kept some " + to_string(o.unwrap())); }
+    }
+    on Err(e) -> { stdio.println("kept thrown err " + e.message); }
+  end
+  return;
+}
+fnc pass_on(): Result<int, Error> {
+  val int n = (trap! optional(false))?;
+  return Ok(n);
+}
+pub susp fnc main(): int {
+  show("present", trap! optional(true));
+  val absent = trap! optional(false);
+  do match absent over
+    on Ok(v) -> { stdio.println("WRONG"); }
+    on Err(e) -> { stdio.println("absent err " + e.message + " code " + to_string(e.code)); }
+  end
+  show("bare", trap optional(true));
+  val a = trap! seen(true);
+  val b = trap! seen(false);
+  val c = trap!? seen(true);
+  val d = trap!? seen(false);
+  show("thrown", trap! throwing());
+  kept(trap!? optional(true));
+  kept(trap!? optional(false));
+  kept(trap!? throwing());
+  val w = trap! words();
+  do match w over
+    on Ok(v) -> { stdio.println("text ok " + v); }
+    on Err(e) -> { stdio.println("WRONG"); }
+  end
+  val Result<Option<int>, Error> n = trap! nested();
+  do match n over
+    on Ok(o) -> { stdio.println("one layer: inner " + (o.is_none() ? "none" : "some")); }
+    on Err(e) -> { stdio.println("WRONG"); }
+  end
+  val Result<Result<int, Error>, Error> m = trap! nested_result();
+  do match m over
+    on Ok(o) -> { stdio.println("result inside: inner " + (o.is_err() ? "err" : "ok")); }
+    on Err(e) -> { stdio.println("WRONG"); }
+  end
+  show("option in a result:", trap! inside());
+  kept(trap!? inside());
+  try {
+    val x = trap! optional(false);
+    if x.is_err() { stdio.println("no catch ran"); }
+  } catch (err) { stdio.println("WRONG"); }
+  show2(pass_on());
+  return 0;
+}
+fnc show2(rebind Result<int, Error> r): void {
+  do match r over
+    on Ok(v) -> { stdio.println("WRONG"); }
+    on Err(e) -> { stdio.println("passed on: " + e.message); }
+  end
+  return;
+}

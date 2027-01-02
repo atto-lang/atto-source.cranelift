@@ -1,0 +1,7 @@
+define actor Kid as
+  receive(ActorMail<bool> mail): void { stdio.println(mail.value); }
+end
+define actor Boss as
+  receive(ActorMail<int> mail): void { val k = spawn Kid(); k.send(true); }
+end
+pub fnc main(): int { val b = spawn Boss(); b.send(1); return 0; }

@@ -1,12 +1,25 @@
 name: Closed signed-i64 value-loop native differential
+# Runs nightly, and on a change to its own files. ci.yml and nominal-native-guests.yml test every change.
 on:
-  pull_request:
-    paths: ['src/**', 'Cargo.toml', 'Cargo.lock', 'tests/value_recur_native.rs', '.github/workflows/value-recur-native.yml']
   push:
-    paths: ['src/**', 'Cargo.toml', 'Cargo.lock', 'tests/value_recur_native.rs', '.github/workflows/value-recur-native.yml']
+    paths:
+      - tests/value_recur_native.rs
+      - .github/workflows/value-recur-native.yml
+  pull_request:
+    paths:
+      - tests/value_recur_native.rs
+      - .github/workflows/value-recur-native.yml
+  schedule:
+    - cron: 5 13 * * *
   workflow_dispatch:
+
 permissions:
   contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: value-recur-native-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   native:
     runs-on: ubuntu-24.04

@@ -1,6 +1,6 @@
 // Host-side candidate evidence only. A trusted runner must genuinely compile
 // and execute the guest. Independent compiler/job/artifact provenance required.
-// Linux; launch this Node process from a trusted clean parent.
+// Needs O_NOFOLLOW (Linux, macOS); launch this Node process from a trusted clean parent.
 import {openSync,closeSync,fstatSync,lstatSync,readSync,constants} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
@@ -8,11 +8,11 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const manifestPath='tests/fixtures/std-metrics-json-zorde/expected-stdout.json';
-const manifestBlob='788b14be9760f3fb97044418a6f65012a7947840';
+const manifestBlob='31f7808df5e5280e675cb7791fde20f7a984d87d';
 const fixtures={
   metrics:['360296191eb7ef368aef7dca555e6a9d9cbf9448',36],
   json:['cc6eb203b756ba3dbe4abb0adc76566bf3b9600d',36],
-  zorde:['0f764e1f48d8cf9bc084b77566d0627d196f551e',55],
+  zorde:['d1efc2d15fded6f05a827e0bcb7ebb4918623f54',55],
 };
 const fail=(message)=>{throw new Error(message);};
 const require=(ok,message)=>{if(!ok)fail(message);};
@@ -50,7 +50,7 @@ function bounded(p,limit,collect,exec=false){
 function text(b){return new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(b);}
 function run(){
   const [runner,pin,...extra]=process.argv.slice(2);
-  require(process.platform==='linux'&&constants.O_NOFOLLOW&&constants.O_NONBLOCK,'Linux no-follow support required');
+  require(constants.O_NOFOLLOW&&constants.O_NONBLOCK,'no-follow open support required');
   require(extra.length===0&&runner&&/^[0-9a-f]{64}$/.test(pin??''),'absolute trusted runner and SHA256 required');
   const checkRunner=()=>{const b=bounded(runner,512*1024*1024,false,true);require(b.hash===pin,'runner digest mismatch');return b.stamp;};
   const identity=checkRunner();

@@ -17,7 +17,7 @@ import fnc one_shot from '../stdlib/std/time';
 import fnc interval from '../stdlib/std/time';
 
 fnc check(bool condition, String name): void {
-  if !condition; do rt fail("TIME-FAIL|" + name); fi
+  if !condition; do throw! new Error("TIME-FAIL|" + name); fi
   stdio.stdout.println("TIME-PASS|" + name);
 }
 

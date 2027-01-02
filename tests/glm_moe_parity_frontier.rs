@@ -260,13 +260,30 @@ fn undocumented_power_operator_still_rejects() {
 
 #[test]
 fn checked_integer_division_is_a_supported_scalar_intersection() {
-    expect_native("pub fnc main():int{return 3 / 2;}", &[], "1\n");
-    expect_native("pub fnc main():int{return -3 / 2;}", &[], "-1\n");
-    let fault = run_guest("run", "pub fnc main():int{return 3 / 0;}", &[]);
+    expect_native(
+        "pub fnc main():int{return Integer.div_trunc(3, 2);}",
+        &[],
+        "1\n",
+    );
+    expect_native(
+        "pub fnc main():int{return Integer.div_trunc(-3, 2);}",
+        &[],
+        "-1\n",
+    );
+    let fault = run_guest(
+        "run",
+        "pub fnc main():int{return Integer.div_trunc(3, 0);}",
+        &[],
+    );
     assert_eq!(fault.status.code(), Some(1));
     assert!(fault.stdout.is_empty());
     assert!(String::from_utf8_lossy(&fault.stderr).starts_with("orescranelift: "));
-    let output = run_guest("ir", "pub fnc main():int{return 3 / 2;}", &[]);
+    expect_unsupported("pub fnc main():int{return 3 / 2;}");
+    let output = run_guest(
+        "ir",
+        "pub fnc main():int{return Integer.div_trunc(3, 2);}",
+        &[],
+    );
     assert!(output.status.success());
     assert!(output.stderr.is_empty());
     assert!(String::from_utf8_lossy(&output.stdout).contains("function"));

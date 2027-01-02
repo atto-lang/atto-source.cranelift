@@ -1,0 +1,7 @@
+// 84
+define class Parcel as
+    pub let int value = 42;
+end
+pub fnc main(): int {
+    let b = new Parcel(); let a <- b; let c <- b; return a.value + c.value;
+}

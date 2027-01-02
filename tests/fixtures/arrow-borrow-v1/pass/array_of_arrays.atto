@@ -1,0 +1,12 @@
+// 6
+define class Box as
+  pub let int value;
+  constructor(int value) { self.value = value; }
+end
+define class Shelf as
+  pub let Box item;
+  constructor(rebind Box item) { self.item = take! item; }
+end
+pub fnc main(): int {
+  let Array<Array<int>> rows = [[1, 2], [3]]; let Array<int> r <- rows[0]; let n = r.size; set r <- [1, 2, 3]; return n + r.size + 1;
+}

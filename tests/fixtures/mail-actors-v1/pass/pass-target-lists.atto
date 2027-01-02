@@ -1,0 +1,44 @@
+// A new actor keeps a copy or takes the list. A helper reads a list and adds
+// to a builder it borrows. `init` may set a field in both branches.
+define actor Sink receives int as
+  state { let int total = 0; }
+  receive(ActorMail<int> mail): void using state.read, state.write {
+    val total = self.handle_state(critical-write |s| -> { s.total = s.total + mail.value; return s.total; });
+    if (total eq 111) { stdio.println(total); }
+    return;
+  }
+end
+define actor Fan receives int as
+  state { val ActorTargets<int> targets; val int scale; }
+  init(ActorTargets<int> list, bool big): void using state.write {
+    self.handle_state(critical-write |s| -> { s.targets = list; });
+    if (big) { self.handle_state(critical-write |s| -> { s.scale = 100; }); }
+    else { self.handle_state(critical-write |s| -> { s.scale = 1; }); }
+    return;
+  }
+  receive(ActorMail<int> mail): void using state.read {
+    val report = self.targets.broadcast(mail.value * self.handle_state(critical-read |s| -> s.scale));
+    if (report.admitted_count < report.count) { panic! Error("refused"); }
+    return;
+  }
+end
+fnc add_sinks(mut ActorTargetsBuilder<int> list, int n): void {
+  for (let i = 0; i < n; i++) { list.add(spawn Sink()); }
+  return;
+}
+fnc feed(ActorTargets<int> list): ActorRef<Fan> { return spawn Fan(copy! list, true); }
+pub fnc main(): Result<int, TargetsError> {
+  val builder = ActorTargets<int>.builder(4);
+  add_sinks(borrow! builder, 3);
+  add_sinks(borrow! builder, 1);
+  val sinks = builder.build()?;
+  val big = feed(sinks);
+  val small = spawn Fan(copy! sinks, false);
+  val slot = ActorSlot<Fan>.reserve();
+  val last = slot.actor_ref();
+  slot.spawn(take! sinks, false);
+  big.send(1);
+  small.send(4);
+  last.send(7);
+  return Ok(0);
+}

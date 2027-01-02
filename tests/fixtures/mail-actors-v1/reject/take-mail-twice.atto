@@ -1,0 +1,18 @@
+// The message has one owner.
+define class Parcel as
+  pub let int weight;
+end
+fnc weigh(Parcel p): int { return p.weight; }
+define actor Next as
+  receive(ActorMail<Parcel> mail): void { return; }
+end
+define actor Sorter as
+  state { let ActorRef<Next> next; }
+  init(ActorRef<Next> n): void using state.write { self.handle_state(critical-write |s| -> { s.next = n; }); }
+  receive(ActorMail<Parcel> mail): void using state.read {
+    val next = self.handle_state(critical-read |s| -> s.next);
+    next.send(take! mail.value);
+    next.send(take! mail.value);
+  }
+end
+pub susp fnc main(): int { return 0; }

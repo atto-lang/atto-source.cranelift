@@ -1,0 +1,4 @@
+pub susp fnc main() -> int {
+  val channel = Channel<int>.bounded(1);
+  return true ? 42 : channel.depth;
+}

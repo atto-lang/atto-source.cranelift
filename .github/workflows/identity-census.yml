@@ -6,6 +6,11 @@ on:
     paths: ['src/incremental_declaration_id.rs','src/lib.rs','tests/identity_census.rs','tests/identity_census.sh','tests/identity_negative_census.rs','tests/run_identity_negative_census.sh','verification/formal/identity-sequence-framing.smt2','verification/formal/identity-wire-framing.smt2','verification/formal/run-identity-wire-framing.sh','.github/workflows/identity-census.yml']
 permissions:
   contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: identity-census-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   census:
     runs-on: ubuntu-24.04

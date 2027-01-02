@@ -1,0 +1,2 @@
+fnc twice(int n): int { return n * 2; }
+pub fnc main(): int { print("ran"); val (fnc(int) => int) f = twice; val (fnc(int) => int) g = twice; return f == g ? 42 : 41; }

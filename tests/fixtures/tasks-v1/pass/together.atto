@@ -1,0 +1,26 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// order: started | second | first | 100
+// Tasks wait at the same time. One after the other these would take minutes.
+susp fnc late(int ms, int n): int {
+  await process.sleep_async(ms);
+  return n;
+}
+pub susp fnc main(): int {
+  val a = task<int> { await process.sleep_async(300); stdio.println("first"); return 1; };
+  val b = task<int> { await process.sleep_async(20); stdio.println("second"); return 2; };
+  stdio.println("started");
+  val one = await a;
+  val two = await b;
+  let int sum = one - two + 1;
+  for (let int round = 0; round < 25; set round <- round + 1) {
+    val c = task<int> { return await late(2, 1); };
+    val d = task<int> { return await late(1, 1); };
+    val e = task<int> { return await late(1, 1); };
+    val f = task<int> { return await late(2, 1); };
+    val w = await c; val x = await d; val y = await e; val z = await f;
+    set sum <- sum + w + x + y + z;
+  }
+  stdio.println(to_string(sum));
+  return 42;
+}

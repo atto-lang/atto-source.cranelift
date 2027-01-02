@@ -1,0 +1,10 @@
+// expect: unbound name h
+fnc id(int n): int {
+  return n;
+}
+pub susp fnc main(): int {
+  let h = thread.create(id, 1).run();
+  val p = task<int> {
+  return await h.join(); };
+  return await p;
+}

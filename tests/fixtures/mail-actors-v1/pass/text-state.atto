@@ -1,0 +1,16 @@
+// A String field grows, shrinks and is rolled back when a turn fails.
+define actor Log as
+  state { let String text = ""; }
+  receive(ActorMail<String> mail): void using state.read, state.write {
+    val String more = mail.value;
+    self.handle_state(critical-write |s| -> { s.text = s.text + more; });
+    if more eq "bad" do throw! new Error("refused"); fi
+    stdio.println(self.handle_state(critical-read |s| -> s.text));
+  }
+end
+pub fnc main(): int {
+  val log = spawn Log();
+  val other = spawn Log();
+  log.send("ab"); log.send("bad"); log.send("cdefghijklmnopqrstuvwxyz0123456789-é"); log.send("");
+  return 0;
+}

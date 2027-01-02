@@ -64,20 +64,39 @@ pub struct Row {
 }
 // Pure production admission shared by the actual append path and bounded proofs.
 fn append_admission(
-    current: u64, length: u64, capacity: u64, fields: usize,
-    generation: u64, row: u64, values: usize,
+    current: u64,
+    length: u64,
+    capacity: u64,
+    fields: usize,
+    generation: u64,
+    row: u64,
+    values: usize,
 ) -> Result<u64, Error> {
-    if generation != current { return Err(Error::Stale); }
-    if row != length { return Err(Error::Bounds); }
-    if length >= capacity { return Err(Error::Capacity); }
-    if values != fields { return Err(Error::Schema); }
+    if generation != current {
+        return Err(Error::Stale);
+    }
+    if row != length {
+        return Err(Error::Bounds);
+    }
+    if length >= capacity {
+        return Err(Error::Capacity);
+    }
+    if values != fields {
+        return Err(Error::Schema);
+    }
     current.checked_add(1).ok_or(Error::Exhausted)
 }
 
 fn row_admission(identity: u64, generation: u64, length: u64, row: Row) -> Result<(), Error> {
-    if row.owner != identity { return Err(Error::Foreign); }
-    if row.generation != generation { return Err(Error::Stale); }
-    if row.index >= length { return Err(Error::Bounds); }
+    if row.owner != identity {
+        return Err(Error::Foreign);
+    }
+    if row.generation != generation {
+        return Err(Error::Stale);
+    }
+    if row.index >= length {
+        return Err(Error::Bounds);
+    }
     Ok(())
 }
 
@@ -150,8 +169,14 @@ impl OwnerStorage {
     /// A fresh scope receives a distinct, non-resettable cancellation flag.
     pub fn open_scope(&mut self) -> (OwnerScope<'_>, CancellationHandle) {
         let state = Arc::new(ScopeSignal::new(None, 1));
-        (OwnerScope { owner: self, state: Arc::clone(&state), thread_bound: PhantomData },
-         CancellationHandle { state })
+        (
+            OwnerScope {
+                owner: self,
+                state: Arc::clone(&state),
+                thread_bound: PhantomData,
+            },
+            CancellationHandle { state },
+        )
     }
     pub fn generation(&self) -> u64 {
         self.generation
@@ -200,8 +225,15 @@ impl OwnerStorage {
         expected_row: u64,
         values: &[Value],
     ) -> Result<Row, Error> {
-        let next = append_admission(self.generation, self.length, self.layout.capacity(),
-            self.schema.fields.len(), generation, expected_row, values.len())?;
+        let next = append_admission(
+            self.generation,
+            self.length,
+            self.layout.capacity(),
+            self.schema.fields.len(),
+            generation,
+            expected_row,
+            values.len(),
+        )?;
         // Preflight every payload and cell before the first byte write. Fixed
         // scratch space; no dynamic allocation or fallible operation after preflight.
         let mut ranges = [(0usize, 0usize); MAX_FIELDS];
@@ -226,8 +258,7 @@ impl OwnerStorage {
     /// Zero initialization uses the same transactional append path as an
     /// explicit payload. The fixed stack scratch introduces no allocation.
     /// Exclusive ownership excludes all live leases during publication.
-    pub fn append_zeroed_row(&mut self, generation: u64, expected_row: u64)
-        -> Result<Row, Error> {
+    pub fn append_zeroed_row(&mut self, generation: u64, expected_row: u64) -> Result<Row, Error> {
         let mut values = [Value::I64(0); MAX_FIELDS];
         for (dst, field) in values.iter_mut().zip(&self.schema.fields) {
             *dst = match field.kind {
@@ -293,14 +324,20 @@ struct ScopeSignal {
 }
 impl ScopeSignal {
     fn new(parent: Option<Arc<ScopeSignal>>, depth: u8) -> Self {
-        Self { phase: AtomicU8::new(SIGNAL_ACTIVE), parent, depth }
+        Self {
+            phase: AtomicU8::new(SIGNAL_ACTIVE),
+            parent,
+            depth,
+        }
     }
     fn admits(&self) -> bool {
         // Immutable ancestry and monotonic phases: a successful scan
         // linearizes at the first load. No allocation on this path.
         let mut cursor = Some(self);
         while let Some(state) = cursor {
-            if state.phase.load(Ordering::SeqCst) != SIGNAL_ACTIVE { return false; }
+            if state.phase.load(Ordering::SeqCst) != SIGNAL_ACTIVE {
+                return false;
+            }
             cursor = state.parent.as_deref();
         }
         true
@@ -308,21 +345,38 @@ impl ScopeSignal {
 }
 /// A signal-only capability. No owner bytes, lease or reset API.
 #[derive(Clone)]
-pub struct CancellationHandle { state: Arc<ScopeSignal> }
+pub struct CancellationHandle {
+    state: Arc<ScopeSignal>,
+}
 impl CancellationHandle {
     /// Returns true only for the exact active-to-cancelled transition.
     pub fn cancel(&self) -> bool {
-        self.state.phase.compare_exchange(SIGNAL_ACTIVE, SIGNAL_CANCELLED,
-            Ordering::SeqCst, Ordering::SeqCst).is_ok()
+        self.state
+            .phase
+            .compare_exchange(
+                SIGNAL_ACTIVE,
+                SIGNAL_CANCELLED,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            )
+            .is_ok()
     }
     /// Admission is sealed by own or ancestor cancellation or exit.
-    pub fn is_cancelled(&self) -> bool { !self.state.admits() }
+    pub fn is_cancelled(&self) -> bool {
+        !self.state.admits()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ScopeError { Cancelled, DepthLimit, Storage(Error) }
+pub enum ScopeError {
+    Cancelled,
+    DepthLimit,
+    Storage(Error),
+}
 impl From<Error> for ScopeError {
-    fn from(error: Error) -> Self { Self::Storage(error) }
+    fn from(error: Error) -> Self {
+        Self::Storage(error)
+    }
 }
 
 /// Host-only cooperative scope. An admission that observes an uncancelled
@@ -336,27 +390,51 @@ pub struct OwnerScope<'a> {
 }
 impl OwnerScope<'_> {
     fn admit(&self) -> Result<(), ScopeError> {
-        if self.state.admits() { Ok(()) } else { Err(ScopeError::Cancelled) }
+        if self.state.admits() {
+            Ok(())
+        } else {
+            Err(ScopeError::Cancelled)
+        }
     }
     /// A child exclusively reborrows the owner. The parent cannot finish
     /// or access storage while the child remains borrowed. The depth cap is
     /// a host candidate policy, not a language-wide limit.
     pub fn open_child(&mut self) -> Result<(OwnerScope<'_>, CancellationHandle), ScopeError> {
         self.admit()?;
-        if self.state.depth >= MAX_SCOPE_DEPTH { return Err(ScopeError::DepthLimit); }
-        let state = Arc::new(ScopeSignal::new(Some(Arc::clone(&self.state)), self.state.depth + 1));
-        Ok((OwnerScope { owner: &mut *self.owner, state: Arc::clone(&state), thread_bound: PhantomData },
-            CancellationHandle { state }))
+        if self.state.depth >= MAX_SCOPE_DEPTH {
+            return Err(ScopeError::DepthLimit);
+        }
+        let state = Arc::new(ScopeSignal::new(
+            Some(Arc::clone(&self.state)),
+            self.state.depth + 1,
+        ));
+        Ok((
+            OwnerScope {
+                owner: &mut *self.owner,
+                state: Arc::clone(&state),
+                thread_bound: PhantomData,
+            },
+            CancellationHandle { state },
+        ))
     }
     pub fn row(&self, index: u64, generation: u64) -> Result<Row, ScopeError> {
         self.admit()?;
         Ok(self.owner.row(index, generation)?)
     }
-    pub fn append(&mut self, generation: u64, expected_row: u64, values: &[Value]) -> Result<Row, ScopeError> {
+    pub fn append(
+        &mut self,
+        generation: u64,
+        expected_row: u64,
+        values: &[Value],
+    ) -> Result<Row, ScopeError> {
         self.admit()?;
         Ok(self.owner.append(generation, expected_row, values)?)
     }
-    pub fn append_zeroed_row(&mut self, generation: u64, expected_row: u64) -> Result<Row, ScopeError> {
+    pub fn append_zeroed_row(
+        &mut self,
+        generation: u64,
+        expected_row: u64,
+    ) -> Result<Row, ScopeError> {
         self.admit()?;
         Ok(self.owner.append_zeroed_row(generation, expected_row)?)
     }
@@ -527,7 +605,11 @@ mod tests {
     #[test]
     fn zeroed_append_and_initialized_prefix_stress() {
         const CAP: u64 = 8193;
-        for mode in [LayoutMode::Aos, LayoutMode::Soa, LayoutMode::AoSoa { lanes: 4 }] {
+        for mode in [
+            LayoutMode::Aos,
+            LayoutMode::Soa,
+            LayoutMode::AoSoa { lanes: 4 },
+        ] {
             for width in [AddressWidth::Bits32, AddressWidth::Bits64] {
                 let mut owner = OwnerStorage::new(schema(), CAP, mode, width).unwrap();
                 assert_eq!(owner.capacity(), CAP);
@@ -549,15 +631,29 @@ mod tests {
                     assert_eq!(owner.read_lease(row, 1).unwrap().read(), Value::Bool(false));
                     assert_eq!(owner.read_lease(row, 2).unwrap().read(), Value::F64Bits(0));
                     assert!(matches!(owner.write_lease(row, 1), Err(Error::Immutable)));
-                    owner.write_lease(row, 0).unwrap().write(Value::I64(i as i64)).unwrap();
-                    owner.write_lease(row, 2).unwrap().write(Value::F64Bits(i | (1 << 63))).unwrap();
+                    owner
+                        .write_lease(row, 0)
+                        .unwrap()
+                        .write(Value::I64(i as i64))
+                        .unwrap();
+                    owner
+                        .write_lease(row, 2)
+                        .unwrap()
+                        .write(Value::F64Bits(i | (1 << 63)))
+                        .unwrap();
                     assert!(matches!(owner.row(i + 1, i + 2), Err(Error::Bounds)));
                 }
                 for i in 0..16384 {
                     let index = i % CAP;
                     let row = owner.row(index, CAP + 1).unwrap();
-                    assert_eq!(owner.read_lease(row, 0).unwrap().read(), Value::I64(index as i64));
-                    assert_eq!(owner.read_lease(row, 2).unwrap().read(), Value::F64Bits(index | (1 << 63)));
+                    assert_eq!(
+                        owner.read_lease(row, 0).unwrap().read(),
+                        Value::I64(index as i64)
+                    );
+                    assert_eq!(
+                        owner.read_lease(row, 2).unwrap().read(),
+                        Value::F64Bits(index | (1 << 63))
+                    );
                 }
                 let prior = owner.bytes.clone();
                 assert_eq!(owner.append_zeroed_row(CAP + 1, CAP), Err(Error::Capacity));
@@ -567,7 +663,10 @@ mod tests {
                 assert_eq!(owner.append_zeroed_row(u64::MAX, CAP), Err(Error::Capacity));
                 let mut exhausted = OwnerStorage::new(schema(), 1, mode, width).unwrap();
                 exhausted.generation = u64::MAX;
-                assert_eq!(exhausted.append_zeroed_row(u64::MAX, 0), Err(Error::Exhausted));
+                assert_eq!(
+                    exhausted.append_zeroed_row(u64::MAX, 0),
+                    Err(Error::Exhausted)
+                );
                 assert_eq!(exhausted.len(), 0);
                 assert!(exhausted.bytes.iter().all(|&b| b == 0));
             }
@@ -575,15 +674,22 @@ mod tests {
     }
     #[test]
     fn cancellation_preserves_borrowed_pins_and_fences_new_admission() {
-        for mode in [LayoutMode::Aos, LayoutMode::Soa, LayoutMode::AoSoa { lanes: 4 }] {
+        for mode in [
+            LayoutMode::Aos,
+            LayoutMode::Soa,
+            LayoutMode::AoSoa { lanes: 4 },
+        ] {
             for width in [AddressWidth::Bits32, AddressWidth::Bits64] {
                 for i in 0..32 {
                     let mut owner = OwnerStorage::new(schema(), 2, mode, width).unwrap();
                     let values = [Value::I64(i), Value::Bool(true), Value::F64Bits(3)];
                     let (mut scope, cancel) = owner.open_scope();
                     let row = scope.append(1, 0, &values).unwrap();
-                    assert_eq!(scope.row(0,2), Ok(row));
-                    assert!(matches!(scope.row(0,1), Err(ScopeError::Storage(Error::Stale))));
+                    assert_eq!(scope.row(0, 2), Ok(row));
+                    assert!(matches!(
+                        scope.row(0, 1),
+                        Err(ScopeError::Storage(Error::Stale))
+                    ));
                     {
                         let mut write = scope.write_lease(row, 0).unwrap();
                         let signal = cancel.clone();
@@ -592,26 +698,38 @@ mod tests {
                             assert!(task.join().unwrap());
                         });
                         assert_eq!(write.read(), Value::I64(i));
-                        write.write(Value::I64(i+1)).unwrap();
-                        assert_eq!(write.read(), Value::I64(i+1));
+                        write.write(Value::I64(i + 1)).unwrap();
+                        assert_eq!(write.read(), Value::I64(i + 1));
                     }
                     assert!(cancel.is_cancelled());
                     assert!(!cancel.cancel());
-                    assert!(matches!(scope.read_lease(row,0), Err(ScopeError::Cancelled)));
-                    assert!(matches!(scope.write_lease(row,0), Err(ScopeError::Cancelled)));
-                    assert_eq!(scope.row(0,2), Err(ScopeError::Cancelled));
-                    assert_eq!(scope.append(2,1,&values), Err(ScopeError::Cancelled));
-                    assert_eq!(scope.append_zeroed_row(2,1), Err(ScopeError::Cancelled));
+                    assert!(matches!(
+                        scope.read_lease(row, 0),
+                        Err(ScopeError::Cancelled)
+                    ));
+                    assert!(matches!(
+                        scope.write_lease(row, 0),
+                        Err(ScopeError::Cancelled)
+                    ));
+                    assert_eq!(scope.row(0, 2), Err(ScopeError::Cancelled));
+                    assert_eq!(scope.append(2, 1, &values), Err(ScopeError::Cancelled));
+                    assert_eq!(scope.append_zeroed_row(2, 1), Err(ScopeError::Cancelled));
                     scope.finish();
-                    assert_eq!((owner.len(),owner.generation()),(1,2));
+                    assert_eq!((owner.len(), owner.generation()), (1, 2));
                     let (mut replacement, next) = owner.open_scope();
                     assert!(!next.is_cancelled());
                     assert!(!cancel.cancel());
-                    let read = replacement.read_lease(row,0).unwrap();
-                    assert_eq!(read.read(),Value::I64(i+1));
-                    assert_eq!(replacement.read_lease(row,1).unwrap().read(),Value::Bool(true));
-                    let row2 = replacement.append_zeroed_row(2,1).unwrap();
-                    assert_eq!(replacement.read_lease(row2,0).unwrap().read(),Value::I64(0));
+                    let read = replacement.read_lease(row, 0).unwrap();
+                    assert_eq!(read.read(), Value::I64(i + 1));
+                    assert_eq!(
+                        replacement.read_lease(row, 1).unwrap().read(),
+                        Value::Bool(true)
+                    );
+                    let row2 = replacement.append_zeroed_row(2, 1).unwrap();
+                    assert_eq!(
+                        replacement.read_lease(row2, 0).unwrap().read(),
+                        Value::I64(0)
+                    );
                     replacement.finish();
                 }
             }
@@ -620,35 +738,57 @@ mod tests {
 
     #[test]
     fn inherited_scope_cancellation_preserves_existing_child_lease() {
-        for mode in [LayoutMode::Aos, LayoutMode::Soa, LayoutMode::AoSoa { lanes: 4 }] {
+        for mode in [
+            LayoutMode::Aos,
+            LayoutMode::Soa,
+            LayoutMode::AoSoa { lanes: 4 },
+        ] {
             for width in [AddressWidth::Bits32, AddressWidth::Bits64] {
                 for _ in 0..32 {
-                    let mut owner=OwnerStorage::new(schema(),2,mode,width).unwrap();
-                    let (mut parent, signal)=owner.open_scope();
-                    let row=parent.append(1,0,&[Value::I64(17),Value::Bool(true),Value::F64Bits(3)]).unwrap();
-                    let (mut child, child_signal)=parent.open_child().unwrap();
-                    let (mut grandchild, grandchild_signal)=child.open_child().unwrap();
+                    let mut owner = OwnerStorage::new(schema(), 2, mode, width).unwrap();
+                    let (mut parent, signal) = owner.open_scope();
+                    let row = parent
+                        .append(
+                            1,
+                            0,
+                            &[Value::I64(17), Value::Bool(true), Value::F64Bits(3)],
+                        )
+                        .unwrap();
+                    let (mut child, child_signal) = parent.open_child().unwrap();
+                    let (mut grandchild, grandchild_signal) = child.open_child().unwrap();
                     {
-                        let mut lease=grandchild.write_lease(row,0).unwrap();
-                        let cross=signal.clone();
+                        let mut lease = grandchild.write_lease(row, 0).unwrap();
+                        let cross = signal.clone();
                         assert!(std::thread::spawn(move || cross.cancel()).join().unwrap());
                         assert!(grandchild_signal.is_cancelled());
-                        assert_eq!(lease.read(),Value::I64(17));
+                        assert_eq!(lease.read(), Value::I64(17));
                         lease.write(Value::I64(29)).unwrap();
                     }
-                    assert!(matches!(grandchild.read_lease(row,0),Err(ScopeError::Cancelled)));
-                    assert!(matches!(grandchild.open_child(),Err(ScopeError::Cancelled)));
+                    assert!(matches!(
+                        grandchild.read_lease(row, 0),
+                        Err(ScopeError::Cancelled)
+                    ));
+                    assert!(matches!(
+                        grandchild.open_child(),
+                        Err(ScopeError::Cancelled)
+                    ));
                     grandchild.finish();
                     assert!(!grandchild_signal.cancel());
                     assert!(child_signal.is_cancelled());
-                    assert!(matches!(child.append_zeroed_row(2,1),Err(ScopeError::Cancelled)));
+                    assert!(matches!(
+                        child.append_zeroed_row(2, 1),
+                        Err(ScopeError::Cancelled)
+                    ));
                     child.finish();
                     assert!(!child_signal.cancel());
-                    assert!(matches!(parent.open_child(),Err(ScopeError::Cancelled)));
+                    assert!(matches!(parent.open_child(), Err(ScopeError::Cancelled)));
                     parent.finish();
-                    let (replacement,fresh)=owner.open_scope();
+                    let (replacement, fresh) = owner.open_scope();
                     assert!(!signal.cancel() && !fresh.is_cancelled());
-                    assert_eq!(replacement.read_lease(row,0).unwrap().read(),Value::I64(29));
+                    assert_eq!(
+                        replacement.read_lease(row, 0).unwrap().read(),
+                        Value::I64(29)
+                    );
                     replacement.finish();
                     assert!(!fresh.cancel()); // uncancelled exit is terminal too
                 }
@@ -659,21 +799,22 @@ mod tests {
     fn scope_depth_and_unwind_exit_are_terminal() {
         fn descend(scope: &mut OwnerScope<'_>, depth: u8) {
             if depth == MAX_SCOPE_DEPTH {
-                assert!(matches!(scope.open_child(),Err(ScopeError::DepthLimit)));
+                assert!(matches!(scope.open_child(), Err(ScopeError::DepthLimit)));
                 return;
             }
-            let (mut child,handle)=scope.open_child().unwrap();
-            descend(&mut child,depth+1);
+            let (mut child, handle) = scope.open_child().unwrap();
+            descend(&mut child, depth + 1);
             child.finish();
             assert!(!handle.cancel());
         }
-        let mut owner=OwnerStorage::new(schema(),2,LayoutMode::Aos,AddressWidth::Bits64).unwrap();
-        let (mut root,handle)=owner.open_scope();
-        descend(&mut root,1);
-        let mut escaped=None;
-        let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let (_child,signal)=root.open_child().unwrap();
-            escaped=Some(signal);
+        let mut owner =
+            OwnerStorage::new(schema(), 2, LayoutMode::Aos, AddressWidth::Bits64).unwrap();
+        let (mut root, handle) = owner.open_scope();
+        descend(&mut root, 1);
+        let mut escaped = None;
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let (_child, signal) = root.open_child().unwrap();
+            escaped = Some(signal);
             panic!("scope unwind control");
         }));
         assert!(result.is_err());
@@ -715,7 +856,11 @@ mod kani_write_lease {
         let prior = kani::any::<i64>();
         let next = kani::any::<i64>();
         let mut bytes = prior.to_le_bytes();
-        let mut lease = WriteLease { bytes: &mut bytes, kind: ScalarField::I64, thread_bound: PhantomData };
+        let mut lease = WriteLease {
+            bytes: &mut bytes,
+            kind: ScalarField::I64,
+            thread_bound: PhantomData,
+        };
         assert_eq!(lease.read(), Value::I64(prior));
         assert_eq!(lease.write(Value::Bool(kani::any())), Err(Error::Kind));
         assert_eq!(lease.read(), Value::I64(prior));
@@ -732,7 +877,11 @@ mod kani_write_lease {
         let prior = kani::any::<bool>();
         let next = kani::any::<bool>();
         let mut bytes = [u8::from(prior)];
-        let mut lease = WriteLease { bytes: &mut bytes, kind: ScalarField::Bool, thread_bound: PhantomData };
+        let mut lease = WriteLease {
+            bytes: &mut bytes,
+            kind: ScalarField::Bool,
+            thread_bound: PhantomData,
+        };
         assert_eq!(lease.read(), Value::Bool(prior));
         assert_eq!(lease.write(Value::I64(kani::any())), Err(Error::Kind));
         assert_eq!(lease.read(), Value::Bool(prior));
@@ -749,7 +898,11 @@ mod kani_write_lease {
         let prior = kani::any::<u64>();
         let next = kani::any::<u64>();
         let mut bytes = prior.to_le_bytes();
-        let mut lease = WriteLease { bytes: &mut bytes, kind: ScalarField::F64, thread_bound: PhantomData };
+        let mut lease = WriteLease {
+            bytes: &mut bytes,
+            kind: ScalarField::F64,
+            thread_bound: PhantomData,
+        };
         assert_eq!(lease.read(), Value::F64Bits(prior));
         assert_eq!(lease.write(Value::I64(kani::any())), Err(Error::Kind));
         assert_eq!(lease.read(), Value::F64Bits(prior));
@@ -787,12 +940,27 @@ mod kani_owner_admission {
             }
             Err(Error::Stale) => assert_ne!(generation, current),
             Err(Error::Bounds) => assert!(generation == current && row != length),
-            Err(Error::Capacity) => assert!(generation == current && row == length && length >= capacity),
-            Err(Error::Schema) => assert!(generation == current && row == length && length < capacity && values != fields),
-            Err(Error::Exhausted) => assert!(generation == current && row == length && length < capacity && values == fields && current == u64::MAX),
+            Err(Error::Capacity) => {
+                assert!(generation == current && row == length && length >= capacity)
+            }
+            Err(Error::Schema) => assert!(
+                generation == current && row == length && length < capacity && values != fields
+            ),
+            Err(Error::Exhausted) => assert!(
+                generation == current
+                    && row == length
+                    && length < capacity
+                    && values == fields
+                    && current == u64::MAX
+            ),
             _ => panic!("unexpected admission result"),
         }
-        if generation == current && row == length && length < capacity && values == fields && current < u64::MAX {
+        if generation == current
+            && row == length
+            && length < capacity
+            && values == fields
+            && current < u64::MAX
+        {
             assert_eq!(result, Ok(current + 1));
         }
         kani::cover!(result.is_ok());
@@ -804,13 +972,21 @@ mod kani_owner_admission {
         let identity: u64 = kani::any();
         let generation: u64 = kani::any();
         let length: u64 = kani::any();
-        let row = Row { owner: kani::any(), generation: kani::any(), index: kani::any() };
+        let row = Row {
+            owner: kani::any(),
+            generation: kani::any(),
+            index: kani::any(),
+        };
         let result = row_admission(identity, generation, length, row);
         match result {
-            Ok(()) => assert!(row.owner == identity && row.generation == generation && row.index < length),
+            Ok(()) => {
+                assert!(row.owner == identity && row.generation == generation && row.index < length)
+            }
             Err(Error::Foreign) => assert_ne!(row.owner, identity),
             Err(Error::Stale) => assert!(row.owner == identity && row.generation != generation),
-            Err(Error::Bounds) => assert!(row.owner == identity && row.generation == generation && row.index >= length),
+            Err(Error::Bounds) => assert!(
+                row.owner == identity && row.generation == generation && row.index >= length
+            ),
             _ => panic!("unexpected row admission result"),
         }
         if row.owner == identity && row.generation == generation && row.index < length {
@@ -827,16 +1003,41 @@ mod kani_append_bytes {
     // A concrete valid allocation bypasses allocator and identity issuance,
     // but append itself is the production method, not a reimplementation.
     fn fixture() -> OwnerStorage {
-        let schema = Schema { nominal: "Pair".into(), exported: false, fields: vec![
-            Field { name: "a".into(), kind: ScalarField::I64, mutable: true },
-            Field { name: "b".into(), kind: ScalarField::Bool, mutable: false },
-        ] };
-        let layout = plan_layout(&[ScalarField::I64, ScalarField::Bool], 2,
-            LayoutMode::Aos, AddressWidth::Bits64, 32).unwrap();
+        let schema = Schema {
+            nominal: "Pair".into(),
+            exported: false,
+            fields: vec![
+                Field {
+                    name: "a".into(),
+                    kind: ScalarField::I64,
+                    mutable: true,
+                },
+                Field {
+                    name: "b".into(),
+                    kind: ScalarField::Bool,
+                    mutable: false,
+                },
+            ],
+        };
+        let layout = plan_layout(
+            &[ScalarField::I64, ScalarField::Bool],
+            2,
+            LayoutMode::Aos,
+            AddressWidth::Bits64,
+            32,
+        )
+        .unwrap();
         let mut bytes = Box::new([0xa5; 32]);
         bytes[0..8].copy_from_slice(&17i64.to_le_bytes());
         bytes[8] = 1;
-        OwnerStorage { schema, layout, bytes, identity: 41, generation: 2, length: 1 }
+        OwnerStorage {
+            schema,
+            layout,
+            bytes,
+            identity: 41,
+            generation: 2,
+            length: 1,
+        }
     }
 
     #[kani::proof]
@@ -846,13 +1047,22 @@ mod kani_append_bytes {
         let a: i64 = kani::any();
         let b: bool = kani::any();
         let before: [u8; 32] = owner.bytes.as_ref().try_into().unwrap();
-        let row = owner.append(2, 1, &[Value::I64(a), Value::Bool(b)]).unwrap();
+        let row = owner
+            .append(2, 1, &[Value::I64(a), Value::Bool(b)])
+            .unwrap();
         let mut expected = before;
         expected[16..24].copy_from_slice(&a.to_le_bytes());
         expected[24] = u8::from(b);
         assert_eq!(owner.bytes.as_ref(), &expected);
-        assert_eq!((owner.len(), owner.generation()), (2,3));
-        assert_eq!(row, Row { owner: 41, generation: 3, index: 1 });
+        assert_eq!((owner.len(), owner.generation()), (2, 3));
+        assert_eq!(
+            row,
+            Row {
+                owner: 41,
+                generation: 3,
+                index: 1
+            }
+        );
         assert_eq!(owner.read_lease(row, 0).unwrap().read(), Value::I64(a));
         assert_eq!(owner.read_lease(row, 1).unwrap().read(), Value::Bool(b));
     }
@@ -864,12 +1074,18 @@ mod kani_append_bytes {
         let a: i64 = kani::any();
         let before: [u8; 32] = owner.bytes.as_ref().try_into().unwrap();
         // The first cell is valid. The second is invalid. No prefix write.
-        assert_eq!(owner.append(2,1,&[Value::I64(a),Value::I64(a)]),Err(Error::Kind));
+        assert_eq!(
+            owner.append(2, 1, &[Value::I64(a), Value::I64(a)]),
+            Err(Error::Kind)
+        );
         assert_eq!(owner.bytes.as_ref(), &before);
-        assert_eq!((owner.len(), owner.generation()), (1,2));
+        assert_eq!((owner.len(), owner.generation()), (1, 2));
         owner.generation = u64::MAX;
-        assert_eq!(owner.append(u64::MAX,1,&[Value::I64(a),Value::Bool(true)]),Err(Error::Exhausted));
+        assert_eq!(
+            owner.append(u64::MAX, 1, &[Value::I64(a), Value::Bool(true)]),
+            Err(Error::Exhausted)
+        );
         assert_eq!(owner.bytes.as_ref(), &before);
-        assert_eq!((owner.len(), owner.generation()), (1,u64::MAX));
+        assert_eq!((owner.len(), owner.generation()), (1, u64::MAX));
     }
 }

@@ -115,7 +115,7 @@ fn linked_division_preserves_checked_status_and_lazy_control_flow() {
     }
     let _cleanup = Cleanup(dir.clone());
     let path = dir.join("main.atto");
-    let helper = "pub fnc quotient(int a, int b): int { return a / b; }";
+    let helper = "pub fnc quotient(int a, int b): int { return Integer.div_trunc(a, b); }";
     let cases = [
         ("quotient(-7, 3)", "-2"),
         ("quotient(7, -3)", "-2"),
@@ -170,7 +170,7 @@ fn linked_division_preserves_checked_status_and_lazy_control_flow() {
         .unwrap();
     assert!(out.status.success(), "{out:?}");
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "42");
-    fs::write(&path, "pub fnc bad(bool a, int b): int { return a / b; } pub fnc main(): int { return bad(true, 1); }").unwrap();
+    fs::write(&path, "pub fnc bad(bool a, int b): int { return Integer.div_trunc(a, b); } pub fnc main(): int { return bad(true, 1); }").unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_orescranelift"))
         .arg("run")
         .arg(&path)

@@ -1,0 +1,10 @@
+checked failure
+grow/1 function 1:5 2
+grow/1/coverage/4 branch 1:24 1
+grow/1/g0 branch 1:29 1
+grow/1/site/0 region 1:24 2
+grow/1/site/1 region 1:35 1
+grow/1/site/2 region 1:69 1
+main/0 function 2:9 1
+main/0/site/0 region 2:23 1
+main/0/site/1 region 2:40 1

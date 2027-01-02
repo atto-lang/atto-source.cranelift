@@ -1,0 +1,9 @@
+// Pure admission before requesting graph storage from the supplied allocator.
+import module reactive from "atto.core/reactive";
+
+pub fnc reactive_can_grow(int live, int reserved, int added, int limit): bool {
+    if reactive.reactive_fits(live, limit, reserved) do
+        return reactive.reactive_fits(live + reserved, limit, added);
+    fi
+    return false;
+}

@@ -1,0 +1,31 @@
+// `init` runs once. A restart keeps the stored state and runs `on_start`.
+define actor Sink receives int as
+  receive(ActorMail<int> mail): void { stdio.println(mail.value); return; }
+end
+define actor Fan receives int as
+  state { val ActorTargets<int> targets; let int seen = 10; let int starts = 0; }
+  init(ActorTargets<int> list): void using state.write {
+    stdio.println("init");
+    self.handle_state(critical-write |s| -> { s.targets = list; });
+    return;
+  }
+  on_start(): void using state.read, state.write {
+    self.handle_state(critical-write |s| -> { s.starts = s.starts + 1; });
+    val report = self.targets.broadcast(1000 + self.handle_state(critical-read |s| -> s.starts * 100 + s.seen));
+    if (report.admitted_count eq 0) { panic! Error("nobody"); }
+    return;
+  }
+  receive(ActorMail<int> mail): void using state.read, state.write {
+    self.handle_state(critical-write |s| -> { s.seen = s.seen + mail.value; });
+    if (mail.value eq 2) { panic! Error("two"); }
+    return;
+  }
+end
+pub fnc main(): Result<int, TargetsError> {
+  val sink = spawn Sink();
+  val fan = spawn Fan(ActorTargets<int>.of(sink)?);
+  fan.send(1);
+  fan.send(2);
+  fan.send(3);
+  return Ok(0);
+}

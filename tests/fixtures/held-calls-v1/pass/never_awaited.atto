@@ -1,0 +1,14 @@
+// exit 3
+define class Item as
+  pub let int x;
+end
+susp fnc later(rebind Item item): int {
+  await process.sleep_async(5);
+  return item.x;
+}
+susp fnc plain(int x): int { return x; }
+susp fnc fails(rebind Item item): int { throw! Error("ran"); }
+pub susp fnc main(): int {
+  val p = fails(new Item(1));
+  return 3;
+}

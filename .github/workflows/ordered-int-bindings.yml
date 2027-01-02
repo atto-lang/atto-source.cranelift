@@ -9,6 +9,11 @@ on:
       - '.github/workflows/ordered-int-bindings.yml'
 permissions:
   contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: ordered-int-bindings-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref != 'refs/heads/main' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   native:
     runs-on: ubuntu-24.04
@@ -31,7 +36,7 @@ jobs:
           trap 'rm -f "$log"' EXIT
           cargo test --locked --lib ordered_int_bindings -- --nocapture --test-threads=1 | tee "$log"
           grep -F 'ORDERED_INT_BINDINGS_COMPUTE_PASS checks=9 native_executions=2 objects=5' "$log"
-          grep -F 'ORDERED_INT_BINDINGS_CHECKED_PASS native_executions=4 rejections=7' "$log"
+          grep -F 'ORDERED_INT_BINDINGS_CHECKED_PASS native_executions=6 rejections=7' "$log"
           cargo test --locked --lib
           cargo test --locked --bin orescranelift
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"

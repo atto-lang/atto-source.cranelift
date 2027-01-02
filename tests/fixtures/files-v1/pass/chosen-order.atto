@@ -1,0 +1,19 @@
+// With a chosen order, as in atto test --race, a file is read within the turn.
+// scheduled: yes
+import namespace fs from std.fs;
+define actor Asks as
+  susp receive(ActorMail<int> mail): void {
+    val read = trap! await fs.read_text("none-" + to_string(mail.value));
+    if read.is_ok() do stdio.println("WRONG"); fi
+  }
+end
+pub susp fnc main(): int {
+  val a = await spawn Asks();
+  val b = await spawn Asks();
+  for (let int i = 0; i < 5; set i <- i + 1) { a.send(i); b.send(i); }
+  stop! a;
+  stop! b;
+  await a.get_done();
+  await b.get_done();
+  return 42;
+}

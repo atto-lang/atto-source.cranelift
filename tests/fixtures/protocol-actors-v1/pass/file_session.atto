@@ -1,0 +1,61 @@
+// order: opened /tmp/notes | line 1 | line 2 | line 3 | closed after 3
+// flags: --threads 1
+// flags: --threads 8
+// scheduled: yes
+// A conversation with a fixed order: open, read any number of times, close.
+define protocol FileSession as
+  initial Unopened
+  state Unopened as
+    on OpenFile -> Opened replies OpenResult
+  end
+  state Opened as
+    on ReadFile -> Opened replies ReadResult
+    on CloseFile -> Closed replies CloseResult
+  end
+  terminal state Closed
+end
+
+define class OpenResult as pub val String path; end
+define class ReadResult as pub val String line; end
+define class CloseResult as pub val int reads; end
+define class OpenFile implements UnaryRequest<OpenResult> as pub val String path; end
+define class ReadFile implements UnaryRequest<ReadResult> as pub val int max; end
+define class CloseFile implements UnaryRequest<CloseResult> as pub val int code; end
+
+define actor FileServer implements FileSession as
+  state { let int reads = 0; }
+  receive(ActorMail<OpenFile | ReadFile | CloseFile> mail): void using state.read, state.write {
+    do match mail.value over
+      on is OpenFile as val open -> { mail.respond_with(new OpenResult(open.path)).unwrap(); }
+      on is ReadFile as val read -> {
+        val number = self.handle_state(critical-write |s| -> { s.reads = s.reads + 1; return s.reads; });
+        mail.respond_with(new ReadResult("line " + to_string(number))).unwrap();
+      }
+      on is CloseFile as val close -> {
+        val reads = self.handle_state(critical-read |s| -> s.reads);
+        mail.respond_with(new CloseResult(reads)).unwrap();
+      }
+    end
+  }
+end
+
+susp fnc talk(): Result<int, RequestError> {
+  val unopened = await spawn FileServer();
+  val opening = unopened.call(new OpenFile("/tmp/notes"));
+  val (opened_result, opened) = (await opening)?;
+  stdio.println("opened " + opened_result.path);
+  let current = take! opened;
+  for (let int i = 0; i < 3; set i <- i + 1) {
+    val (answer, next) = (await current.call(new ReadFile(80)))?;
+    stdio.println(answer.line);
+    set current <- take! next;
+  }
+  val (closed_result, closed) = (await current.call(new CloseFile(0)))?;
+  closed.complete_protocol();
+  stdio.println("closed after " + to_string(closed_result.reads));
+  return Ok(42);
+}
+pub susp fnc main(): int {
+  val result = await talk();
+  return result.unwrap();
+}

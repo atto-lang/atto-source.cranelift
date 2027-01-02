@@ -1,0 +1,34 @@
+define class Job as
+  pub val int id;
+  pub val String name;
+end
+define actor Boss as
+  state { let ActorRef<Printer> out; let int left = 3; }
+  init(ActorRef<Printer> printer): void using state.write {
+    self.handle_state(critical-write |s| -> { s.out = printer; });
+  }
+  receive(ActorMail<int | String> mail): void using state.read, state.write {
+    val p = self.handle_state(critical-read |s| -> s.out);
+    do match mail.value over
+      is int as n -> { p.send(new Job(n, "number")); }
+      is String as t -> { p.send(new Job(0, t)); }
+    end
+    val int left = self.handle_state(critical-write |s| -> { s.left -= 1; return s.left; });
+    if left eq 0 do
+      stdio.println("boss done");
+    fi
+  }
+end
+define serial actor Printer as
+  receive(ActorMail<Job> mail): void {
+    stdio.println(mail.value.name + ":" + to_string(mail.value.id) + "#" + to_string(mail.sequence));
+  }
+end
+define isolated actor Kid as
+  receive(ActorMail<bool> mail): void { stdio.println(mail.value); }
+end
+pub fnc main(): void {
+  val p = spawn Printer();
+  val b = spawn Boss(p);
+  b.send(1); b.send("two"); b.send(3);
+}

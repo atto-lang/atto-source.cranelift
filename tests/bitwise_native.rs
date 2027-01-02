@@ -29,21 +29,25 @@ fn execute(mode: &str, expr: &str) -> std::process::Output {
 #[test]
 fn native_bitwise_and_or_compile_and_execute() {
     for (expr, expected, clif_instruction) in [
-        ("Integer.bitAnd(x,y)", "3\n", "band"),
+        ("Integer.bit_and(x,y)", "3\n", "band"),
         ("x & y", "3\n", "band"),
         ("x | y", "7\n", "bor"),
-        ("Integer.bitOr(x | y,1)", "7\n", "bor"),
-        ("-1 & -9223372036854775808", "-9223372036854775808\n", "band"),
-        ("Integer.bitOr(x,y)", "7\n", "bor"),
-        ("Integer.bitAnd(x+1,y*2)", "0\n", "band"),
-        ("Integer.bitOr(x+1,y*2)", "14\n", "bor"),
+        ("Integer.bit_or(x | y,1)", "7\n", "bor"),
         (
-            "Integer.bitAnd(-1,-9223372036854775808)",
+            "-1 & -9223372036854775808",
+            "-9223372036854775808\n",
+            "band",
+        ),
+        ("Integer.bit_or(x,y)", "7\n", "bor"),
+        ("Integer.bit_and(x+1,y*2)", "0\n", "band"),
+        ("Integer.bit_or(x+1,y*2)", "14\n", "bor"),
+        (
+            "Integer.bit_and(-1,-9223372036854775808)",
             "-9223372036854775808\n",
             "band",
         ),
         (
-            "Integer.bitOr(-9223372036854775808,1)",
+            "Integer.bit_or(-9223372036854775808,1)",
             "-9223372036854775807\n",
             "bor",
         ),
@@ -76,15 +80,15 @@ fn native_bitwise_and_or_compile_and_execute() {
 #[test]
 fn operand_overflow_and_unsupported_surface_do_not_emit_guest_or_ir() {
     for expr in [
-        "Integer.bitAnd(9223372036854775807+1,y)",
-        "Integer.bitOr(x,9223372036854775807+1)",
-        "Integer.bitAnd(x-9223372036854775807-9,y)",
+        "Integer.bit_and(9223372036854775807+1,y)",
+        "Integer.bit_or(x,9223372036854775807+1)",
+        "Integer.bit_and(x-9223372036854775807-9,y)",
         "Integer.bitand(x,y)",
-        "Integer.bitOr(x)",
-        "Integer.bitAnd(x,y,1)",
+        "Integer.bit_or(x)",
+        "Integer.bit_and(x,y,1)",
         "x &",
         "x |",
-        "Integer.bitOr(x |,1)",
+        "Integer.bit_or(x |,1)",
     ] {
         for mode in ["run", "ir"] {
             let out = execute(mode, expr);

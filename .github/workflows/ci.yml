@@ -8,11 +8,16 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: ci-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   shared-source:
-    uses: atto-lang/atto-common-source/.github/workflows/shared-stdlib-admission.yml@f3a44e2ab4daa7e8f6672fc6da6d069c56bbf5cb
+    uses: atto-lang/atto-common-source/.github/workflows/shared-stdlib-admission.yml@967e030f37d881b569a9276b15203401e5cc9522
     with:
-      tool_revision: 'f3a44e2ab4daa7e8f6672fc6da6d069c56bbf5cb'
+      tool_revision: '967e030f37d881b569a9276b15203401e5cc9522'
       require_lock: true
       compare_base: true
   native-x86_64:
@@ -68,6 +73,8 @@ jobs:
           set -euo pipefail
           cargo metadata --locked --format-version 1 > /dev/null
           cargo test --locked --test lock_policy --verbose
+      - name: Compile and execute linked Integer.rem/mod native integration cases
+        run: cargo test --locked --test linked_native_integer_intrinsics -- --nocapture
       - name: Compile and execute locked native JIT tests
         run: cargo test --locked --all-targets --verbose
       - name: Enforce Clippy diagnostics

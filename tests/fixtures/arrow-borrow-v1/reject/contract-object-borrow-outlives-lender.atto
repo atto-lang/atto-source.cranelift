@@ -1,0 +1,7 @@
+// E_LIFETIME
+define class Parcel as
+    pub let int value = 42;
+end
+pub fnc main(): int {
+    let a = new Parcel(); if true do let b = new Parcel(); set a <- b; fi return a.value;
+}

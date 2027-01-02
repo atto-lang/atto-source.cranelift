@@ -46,7 +46,7 @@ fn check(contents: &str) -> std::process::Output {
 fn check_admits_stage_zero_scalar_without_ir_or_guest_output() {
     for src in [
         "fnc main():int{return 42;}",
-        "fnc main(a:int):int{return Integer.bitXor(a,2);}",
+        "fnc main(a:int):int{return Integer.bit_xor(a,2);}",
         "fnc main():int { return 9223372036854775807 - 9223372036854775765; }",
     ] {
         let output = check(src);

@@ -9,7 +9,7 @@ const modules = {
   mem: {
     path: "../stdlib/core/mem.atto",
     names: ["is_power_of_two_alignment", "align_up_checked", "layout_stride",
-      "array_bytes_checked", "span_fits"]
+      "positive_quotient", "array_bytes_checked", "span_fits"]
   },
   ptr: {
     path: "../stdlib/core/ptr.atto",
@@ -27,7 +27,7 @@ for (const [moduleName, module] of Object.entries(modules)) {
   const source = readFileSync(new URL(module.path, import.meta.url), "utf8");
   // Not an Atto grammar: only an auditable straight-line arithmetic subset.
   const stripped = source.replace(/\/\/[^\n]*/g, "");
-  const pattern = /^pub fnc ([a-z_][a-z0-9_]*)\(([^)]*)\): (bool|int) \{([\s\S]*?)^\}/gm;
+  const pattern = /^(?:pub )?fnc ([a-z_][a-z0-9_]*)\(([^)]*)\): (bool|int) \{([\s\S]*?)^\}/gm;
   const exports = [...stripped.matchAll(pattern)];
   assert.deepEqual(exports.map(x => x[1]), module.names, `unexpected ${moduleName} APIs`);
   assert.equal(stripped.replace(pattern, "").trim(), "", `unparsed ${moduleName} source`);
@@ -39,16 +39,18 @@ for (const [moduleName, module] of Object.entries(modules)) {
       assert.ok(match, `unknown ${name} formal: ${param}`);
       return match[1];
     });
-    let body = entry[4].replace(/if ([^\n;]+) then return ([^\n;]+); fi/g,
+    let body = entry[4].replace(/if ([^\n;]+) do return ([^\n;]+); fi/g,
       "if ($1) return $2;");
+    // BigInt division rounds toward zero, like Integer.div_trunc.
+    body = body.replace(/Integer\.div_trunc\(([^(),]+), ([a-z_]+)\)/g, "(($1) / $2)");
     body = body.replace(/val int ([a-z_][a-z0-9_]*) =/g, "const $1 =");
-    assert.doesNotMatch(body, /\b(?:fi|then|new|import|rt|await|throw|while|for|fnc|class)\b/,
+    assert.doesNotMatch(body, /\b(?:fi|then|do|new|import|rt|await|throw|while|for|fnc|class)\b/,
       `unsupported statement in ${name}`);
     const remainder = body
       .replace(/\b(?:if|return|const|true|false)\b/g, "")
       .replace(/[a-z_][a-z0-9_]*/g, "")
       .replace(/[0-9]+/g, "")
-      .replace(/[+*\/%<>=!&|;()\-\s]/g, "");
+      .replace(/[+*\/%<>=!&|;,()\-\s]/g, "");
     assert.equal(remainder, "", `unexpected character in ${name} source`);
     body = body.replace(/(?<![a-zA-Z0-9_])([0-9]+)(?![a-zA-Z0-9_])/g, "$1n");
     compiled.push(`function ${name}(${formals.join(",")}) { ${body} }`);
@@ -129,7 +131,7 @@ const vectors = [
 ];
 
 test("source-only verification scope remains explicit", () => {
-  assert.equal(Object.keys(functions).length, 14);
+  assert.equal(Object.keys(functions).length, 15);
 });
 for (const [index, [name, args, expected]] of vectors.entries()) {
   test(`Atto source subset ${index + 1}: ${name}`, () => {

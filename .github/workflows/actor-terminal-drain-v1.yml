@@ -8,6 +8,11 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: actor-terminal-drain-v1-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref != 'refs/heads/main' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   terminal-drain:
     runs-on: ubuntu-24.04
@@ -23,8 +28,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
-          test "$(git hash-object src/actor_terminal_drain.rs)" = ef14ec7fb16c1b459dd41e7cfa3be8b291f28eea
-          test "$(git hash-object src/lib.rs)" = 32bf72a087c083a01f3995ca8c3a908f6ecc89d0
+          test "$(git hash-object src/actor_terminal_drain.rs)" = c1bd81748f7eb48a9cafff4e91dbeb9995fe5ef3
+          test "$(git hash-object src/lib.rs)" = 035336d999af6a93e842bc8e749e2c6aff801532
           rustc --edition=2021 --test -D warnings -O src/actor_terminal_drain.rs -o "$RUNNER_TEMP/drain"
           "$RUNNER_TEMP/drain" --nocapture | tee "$RUNNER_TEMP/drain.txt"
           grep -Fxq 'PASS RUST_TERMINAL_DRAIN histories=279936 transitions=1959552 checks=7838208' "$RUNNER_TEMP/drain.txt"

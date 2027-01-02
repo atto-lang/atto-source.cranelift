@@ -1,0 +1,19 @@
+fnc look(Option<int> o): int {
+  match o over
+    on Some(v) -> { if v > 3 { return v; } return 1; }
+    on None -> { return 7; }
+  end
+}
+pub fnc main(): int {
+  val Option<int> a = Some(1);
+  val Option<int> b = Some(5);
+  val Option<int> c = None;
+  let int t = look(a) + look(b) + look(c);
+  val Option<int> d = Some(4);
+  match d over
+    on Some(v) -> { set t <- t + v; }
+    on None -> { set t <- 0; }
+  end
+  if t > 2 { return t; }
+  return 0;
+}

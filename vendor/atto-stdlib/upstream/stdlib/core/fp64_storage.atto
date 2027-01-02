@@ -1,0 +1,12 @@
+// Signed 64-bit byte budgets. Empty storage fits a zero budget, but
+// has no addressable element. Arithmetic only, never allocation authority.
+pub fnc fp64_storage_fits(int length, int budget): bool {
+  if length < 0 || budget < 0 do return false; fi
+  if length > 1152921504606846975 do return false; fi
+  return length * 8 <= budget;
+}
+
+pub fnc fp64_index_fits(int length, int budget, int index): bool {
+  if index < 0 || index >= length do return false; fi
+  return fp64_storage_fits(length, budget);
+}

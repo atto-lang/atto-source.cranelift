@@ -4,6 +4,11 @@ on:
     paths: ['formal/q31-chunk-admission.smt2','formal/q31-finish-order.smt2','tests/q31-chunk-merge-invalid.c','tests/q31-chunk-merge-reference.c','.github/workflows/q31-chunk-admission.yml']
 permissions:
   contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: q31-chunk-admission-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref != 'refs/heads/main' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   reference:
     runs-on: ubuntu-24.04
@@ -22,7 +27,7 @@ jobs:
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
           test "$(git hash-object formal/q31-chunk-admission.smt2)" = d73f550b62d78dc236f77ce2b51c811357e60f19
           test "$(git hash-object tests/q31-chunk-merge-invalid.c)" = 354f661def6c5e3f35bf0c28c7ee5bf5e16238c6
-          test "$(git hash-object tests/q31-chunk-merge-reference.c)" = 5b2707979d6d5259075ccbdfc605ad1bf27ba4cd
+          test "$(git hash-object tests/q31-chunk-merge-reference.c)" = 93b885e3930f74e2da00327a49f5fa080dbb1f60
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends z3
           observed="$(timeout 45s z3 -smt2 formal/q31-chunk-admission.smt2)"

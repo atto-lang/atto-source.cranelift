@@ -1,0 +1,35 @@
+// out: caught untyped
+// out: Error clause passed it by, count=7
+// out: parent clause
+// out: from a task count=9
+// out: trapped
+// out: Error clause takes an Error
+// exit: nonzero
+// err: Signal
+define class Fault implements Throwable as end
+define class Counted extends Fault as
+  pub val int count;
+end
+define class Signal implements Raisable, Panicable as end
+fnc f(int n): int {
+  if n == 0 do throw! new Fault(); fi
+  if n == 1 do throw! new Error("plain"); fi
+  throw! new Counted(n);
+}
+susp fnc later(int n): int { await process.sleep_async(1); return f(n); }
+pub susp fnc main(): int {
+  try { val int v = f(0); } catch (err) { stdio.println("caught untyped"); }
+  try { val int v = f(7); }
+  catch (Error e) { stdio.println("WRONG"); }
+  catch (Counted c) { stdio.println("Error clause passed it by, count=" + to_string(c.count)); }
+  try { val int v = f(7); } catch (Fault c) { stdio.println("parent clause"); }
+  val t = task<int> { return await later(9); };
+  try { val int v = await t.get_ready(); }
+  catch (Error e) { stdio.println("WRONG"); }
+  catch (Counted c) { stdio.println("from a task count=" + to_string(c.count)); }
+  val r = trap! f(0);
+  if r.is_err() { stdio.println("trapped"); }
+  try { val int v = f(1); } catch (Error e) { stdio.println("Error clause takes an Error"); }
+  try { raise! new Signal(); } catch (e) { stdio.println("WRONG"); }
+  return 0;
+}

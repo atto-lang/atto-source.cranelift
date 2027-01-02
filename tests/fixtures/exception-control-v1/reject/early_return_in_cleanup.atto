@@ -1,0 +1,4 @@
+// reject: E_CLEANUP_CONTROL
+fnc f(): Result<int, Error> { return Ok(1); }
+fnc g(): Result<int, Error> { defer { val int x = f()?; }; return Ok(2); }
+pub susp fnc main(): int { val r = g(); return 0; }

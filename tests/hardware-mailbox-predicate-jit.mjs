@@ -11,9 +11,9 @@ const corpus=JSON.parse(bytes), compiler=resolve(process.env.ATTO_CRANELIFT||'ta
 const named=process.argv[2]==='--named';
 assert.ok(process.argv.length===2||(named&&process.argv.length===3),'expected optional --named');
 const names={
- out_valid:'Integer.bitAnd(Integer.bitXor(1,rst),nonempty)',
- pop:'Integer.bitAnd(Integer.bitAnd(Integer.bitXor(1,rst),nonempty),ready)',
- put:'Integer.bitAnd(Integer.bitAnd(Integer.bitXor(1,rst),valid),Integer.bitOr(Integer.bitXor(1,full),Integer.bitAnd(nonempty,ready)))'
+ out_valid:'Integer.bit_and(Integer.bit_xor(1,rst),nonempty)',
+ pop:'Integer.bit_and(Integer.bit_and(Integer.bit_xor(1,rst),nonempty),ready)',
+ put:'Integer.bit_and(Integer.bit_and(Integer.bit_xor(1,rst),valid),Integer.bit_or(Integer.bit_xor(1,full),Integer.bit_and(nonempty,ready)))'
 };
 const dir=mkdtempSync(join(tmpdir(),'cranelift-mailbox-'));
 try{

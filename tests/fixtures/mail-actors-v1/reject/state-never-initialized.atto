@@ -1,0 +1,6 @@
+define actor Counter as
+  state { let int count; }
+  on_start(): void using state.write { return; }
+  receive(ActorMail<int> mail): void { return; }
+end
+pub fnc main(): int { return 0; }

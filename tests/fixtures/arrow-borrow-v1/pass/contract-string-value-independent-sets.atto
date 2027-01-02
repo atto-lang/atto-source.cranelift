@@ -1,0 +1,4 @@
+// 42
+pub fnc main(): int {
+    let string s = "a"; let string t = "b"; set s <- t; set s <- "c"; set t <- "d"; return s eq "c" && t eq "d" ? 42 : 1;
+}

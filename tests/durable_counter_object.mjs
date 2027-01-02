@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 const cli=resolve(process.env.ATTO_CRANELIFT_COMPILER||'target/debug/orescranelift');
 const dir=mkdtempSync(join(tmpdir(),'atto-cranelift-durable-'));
-const source='define durable actor Counter as state count: int = 0; receive(ActorMail<int> mail) -> void { self.count = self.count + mail.value; } end';
+const source='define durable actor Counter as state count: int = 0; receive(ActorMail<int> mail) -> void { self.handle_state(critical-write |s| -> { s.count = s.count + mail.value; }); } end';
 function run(bin,args,input){
   const r=spawnSync(bin,args,{cwd:dir,input,encoding:undefined,timeout:60000,maxBuffer:1<<20});
   assert.equal(r.error,undefined);return r;
@@ -14,24 +14,39 @@ function emit(text,ok=true){
   writeFileSync(join(dir,'counter.atto'),text);
   const r=run(cli,['emit-durable-counter-object','counter.atto']);
   assert.equal(r.status,ok?0:1,r.stderr);
-  if(!ok){assert.equal(r.stdout.length,0);assert.ok(r.stderr.toString().trim());}
+  if(!ok){assert.equal(r.stdout.length,0);assert.ok(r.stderr.toString().trim());return r.stderr.toString();}
   return r.stdout;
 }
 try{
   const object=emit(source);assert.deepEqual(object,emit(source));
   assert.deepEqual(object,emit(source.replaceAll('mail','event')));
   assert.notDeepEqual(object,emit(source.replaceAll('count','balance')));
+  const block=source.replace('state count: int = 0;', 'state { let int count = 0; }');
+  assert.deepEqual(object,emit(block));
+  assert.deepEqual(emit(source.replaceAll('count','balance')),emit(block.replaceAll('count','balance')));
+  assert.match(emit(block.replaceAll('s.count','self.count'),false),/E_SEALED/);
   for(const bad of [
+    block.replace('let int','int'),block.replace('let int','let bool'),
+    block.replace('count = 0','count: int = 0'),block.replace('0; }','0;'),
+    block.replace('0; }','0; let int balance = 0; }'),block.replace('0; }','1; }'),
     source.replace('durable actor','actor'),source.replace('durable actor','persistent actor'),
     source.replace('= 0;','= 1;'),source.replace('state count','pub state count'),
-    source.replace('self.count + mail.value','self.count - mail.value'),
+    source.replace('s.count + mail.value','s.count - mail.value'),
     source.replace('mail.value','9'),source.replace('ActorMail<int>','ActorMail<bool>'),
-    source.replace('self.count =','self.unknown ='),source.replace('receive(','pub receive('),
-    source.replace('self.count = self.count + mail.value;','self.count = self.count + mail.value; self.count = 0;'),
+    source.replace('s.count =','s.unknown ='),source.replace('receive(','pub receive('),
+    source.replace('+ mail.value;','+ mail.value; s.count = 0;'),
+    source.replace('critical-write','critical-read'),source.replaceAll('s.count','mail.count'),
+    source.replace('|s|','|mail|'),source.replace('|s|','|other|'),
     source+' pub fnc main()->int {return 0;}',source+'//\u0000',
     source.replaceAll('count','self'),source.replace('durable','"durable"'),
     source+' /* comment */',source.replace('= 0;','= 00;')
   ])emit(bad,false);
+  // Every actor reaches its state through handle_state, durable ones included.
+  const guarded='self.handle_state(critical-write |s| -> { s.count = s.count + mail.value; });';
+  assert.ok(source.includes(guarded));
+  for(const direct of ['self.count = self.count + mail.value;',guarded+' self.count = 0;',guarded.replace('= s.count','= self.count')])
+    assert.match(emit(source.replace(guarded,direct),false),/E_SEALED/);
+  assert.deepEqual(object,emit(source.replace('self.handle_state','handle_state').replaceAll('s.count','state_.count').replace('|s|','|state_|')));
   assert.deepEqual(object.subarray(0,4),Buffer.from([127,69,76,70]));
   writeFileSync(join(dir,'guest.o'),object);
   writeFileSync(join(dir,'driver.c'),`#include <stdint.h>

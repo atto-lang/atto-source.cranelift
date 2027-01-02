@@ -1,0 +1,55 @@
+// Shared AttoLang core source: stdlib/core/counter_math.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+//
+// core/counter_math: arithmetic for counters that are split over several cells.
+define module counter_math as
+  pub fnc valid_parallelism(int count): bool {
+    return count >= 1 && count <= 4096;
+  }
+
+  // Add modulo 2^64, even on targets that check every signed operation.
+  // On overflow, measure the excess past the boundary before wrapping it.
+  pub fnc wrapping_add(int total, int delta): int {
+    val int maximum = 9223372036854775807;
+    val int minimum = -9223372036854775807 - 1;
+    if delta > 0 do
+      if total > maximum - delta do
+        return minimum + (total - (maximum - delta) - 1);
+      fi
+    fi
+    if delta < 0 do
+      if total < minimum - delta do
+        return maximum + (total - (minimum - delta) + 1);
+      fi
+    fi
+    return total + delta;
+  }
+
+  // Two u32 limbs preserve the full range even on signed-only targets.
+  pub fnc valid_limb(int limb): bool {
+    return limb >= 0 && limb <= 4294967295;
+  }
+
+  // Both limbs must be valid. Rebase before multiplying to stay in i64.
+  pub fnc u64_bits(int high, int low): int {
+    if high >= 2147483648 do
+      return (high - 4294967296) * 4294967296 + low;
+    fi
+    return high * 4294967296 + low;
+  }
+
+  pub fnc u64_high(int bits): int {
+    if bits < 0 do
+      return 4294967295 - Integer.div_trunc(-1 - bits, 4294967296);
+    fi
+    return Integer.div_trunc(bits, 4294967296);
+  }
+
+  pub fnc u64_low(int bits): int {
+    if bits < 0 do
+      val int flipped = -1 - bits;
+      return 4294967295 - (flipped - Integer.div_trunc(flipped, 4294967296) * 4294967296);
+    fi
+    return bits - Integer.div_trunc(bits, 4294967296) * 4294967296;
+  }
+end

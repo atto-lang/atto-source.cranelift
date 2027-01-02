@@ -1,0 +1,78 @@
+// Enum messages with and without fields, enums in actor state, nested enums,
+// equality, whole-variant aliases and match expressions.
+define enum Zone { Hall, Garage }
+define enum AlarmMsg {
+  Raise { zone: Zone, level: int, note: String },
+  Clear { zone: Zone },
+  Move { from: Zone, to: Zone, urgent: bool },
+  Stop,
+}
+define enum Report { Seen { last: AlarmMsg, count: int }, Idle }
+// An actor reference inside an enum, in an init argument and in state.
+define enum Link { Nobody, Peer { to: ActorRef<Printer> } }
+define actor Printer as
+  receive(ActorMail<Report> mail): void {
+    do match mail.value over
+      on Seen { last, count } -> {
+        stdio.println(count);
+        stdio.println(match last over
+          on Raise { note, level } -> note + to_string(level),
+          on Clear -> "clear",
+          on Move { urgent } -> urgent ? "urgent" : "calm",
+          on Stop -> "stop",
+        end);
+      }
+      on Idle -> { stdio.println("idle"); }
+    end
+  }
+end
+define actor Alarm as
+  state {
+    val ActorRef<Printer> printer;
+    let AlarmMsg last = AlarmMsg.Stop;
+    let Link link = Link.Nobody;
+    let Zone zone = Zone.Garage;
+    let int count = 0;
+  }
+  init(ActorRef<Printer> printer, Link link, Zone zone): void using state.write {
+    self.handle_state(critical-write |s| -> { set s.printer <- printer; set s.link <- link; set s.zone <- zone; });
+  }
+  susp receive(ActorMail<AlarmMsg> mail): void using state.read, state.write {
+    val before = self.handle_state(critical-read |s| -> s.last);
+    val printer = self.handle_state(critical-read |s| -> s.printer);
+    do match mail.value over
+      on Raise { zone, level } as r -> {
+        await sleep(1ms);
+        self.handle_state(critical-write |s| -> { set s.last <- AlarmMsg.Raise { zone: zone, level: level + 1, note: r.note }; });
+      }
+      on Move as m -> {
+        self.handle_state(critical-write |s| -> { set s.zone <- m.to; set s.last <- mail.value; });
+      }
+      on _ -> { self.handle_state(critical-write |s| -> { set s.last <- mail.value; }); }
+    end
+    val same = self.handle_state(critical-read |s| -> s.last eq before);
+    val link = self.handle_state(critical-read |s| -> s.link);
+    if same and link neq Link.Nobody do
+      do match link over
+        on Nobody -> { stdio.println("nobody"); }
+        on Peer { to } -> { to.send(Report.Idle); }
+      end
+    fi
+    val count = self.handle_state(critical-write |s| -> { set s.count <- s.count + 1; return s.count; });
+    val last = self.handle_state(critical-read |s| -> s.last);
+    if last neq before do printer.send(Report.Seen { count: count, last: last }); fi
+    if self.handle_state(critical-read |s| -> s.zone) eq Zone.Hall do stdio.println("hall"); fi
+  }
+end
+pub susp fnc main(): int {
+  val printer = await spawn Printer();
+  val alarm = await spawn Alarm(printer, Link.Peer { to: printer }, Zone.Garage);
+  alarm.send(AlarmMsg.Raise { note: "fire ", zone: Zone.Hall, level: 6 });
+  await process.sleep_async(20);
+  alarm.send(AlarmMsg.Clear { zone: Zone.Garage });
+  await process.sleep_async(20);
+  alarm.send(AlarmMsg.Clear { zone: Zone.Garage });
+  await process.sleep_async(20);
+  alarm.send(AlarmMsg.Move { from: Zone.Garage, to: Zone.Hall, urgent: true });
+  return 0;
+}

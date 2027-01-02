@@ -1,0 +1,162 @@
+// std/log_buffer: log records and a bounded queue for them. Nothing here does I/O.
+// Severities and thresholds follow std/log: 10 TRACE, 20 DEBUG, 30 INFO, 40 WARN,
+// 50 ERROR, 60 FATAL; the threshold 70 lets nothing through.
+define module log_buffer as
+  fnc valid_severity(int severity): bool {
+    return severity >= 10 && severity <= 60 && Integer.rem(severity, 10) == 0;
+  }
+
+  fnc valid_threshold(int threshold): bool {
+    return threshold == 70 || valid_severity(threshold);
+  }
+
+  // One log record with at most two named fields. An empty key means "no field".
+  // timestamp_ns is supplied by the caller (Unix time in nanoseconds, 0 if unknown):
+  // this module never reads a clock. source_id says who logged, for example the
+  // number of an actor.
+  pub define class LogEntry as
+    pub val int severity;
+    pub val String target;
+    pub val String message;
+    pub val int timestamp_ns;
+    pub val int source_id;
+    pub val int trace_id;
+    pub val int span_id;
+    pub val String field1_key;
+    pub val String field1_value;
+    pub val String field2_key;
+    pub val String field2_value;
+
+    pub constructor(int severity, String target, String message,
+                    int timestamp_ns, int source_id, int trace_id, int span_id,
+                    String field1_key, String field1_value,
+                    String field2_key, String field2_value) {
+      self.severity = severity;
+      self.target = target;
+      self.message = message;
+      self.timestamp_ns = timestamp_ns;
+      self.source_id = source_id;
+      self.trace_id = trace_id;
+      self.span_id = span_id;
+      self.field1_key = field1_key;
+      self.field1_value = field1_value;
+      self.field2_key = field2_key;
+      self.field2_value = field2_value;
+    }
+  end
+
+  pub fnc entry(int severity, String target, String message,
+                int timestamp_ns, int source_id, int trace_id, int span_id) -> LogEntry {
+    return new LogEntry(severity, target, message, timestamp_ns, source_id,
+                        trace_id, span_id, "", "", "", "");
+  }
+
+  pub fnc entry_with_fields(int severity, String target, String message,
+                            int timestamp_ns, int source_id, int trace_id, int span_id,
+                            String field1_key, String field1_value,
+                            String field2_key, String field2_value) -> LogEntry {
+    return new LogEntry(severity, target, message, timestamp_ns, source_id,
+                        trace_id, span_id, field1_key, field1_value,
+                        field2_key, field2_value);
+  }
+
+  // A value needs a key, and the two keys must differ. The sink checks text size
+  // and removes secrets.
+  pub fnc valid_entry(LogEntry record) -> bool {
+    if !valid_severity(record.severity) do return false; fi
+    if record.timestamp_ns < 0 || record.source_id < 0 do return false; fi
+    if record.trace_id < 0 || record.span_id < 0 do return false; fi
+    if record.field1_key == "" && record.field1_value != "" do return false; fi
+    if record.field2_key == "" && record.field2_value != "" do return false; fi
+    return record.field1_key == "" || record.field1_key != record.field2_key;
+  }
+
+  // A bounded queue between code that logs and one consumer that writes. It never
+  // waits. The consumer calls peek, writes the record, and calls ack_one only after
+  // the write succeeded, so a failed write loses nothing.
+  //
+  // The array is a ring: it grows to `capacity` records, and then a new record
+  // replaces the oldest one that was acknowledged.
+  pub define class Buffer as
+    let mut Array<LogEntry> records = new Array<LogEntry>();
+    let int capacity;
+    let mut int threshold;
+    let mut int head = 0;
+    let mut int count = 0;
+    let mut int dropped = 0;
+    let mut bool closed = false;
+
+    pub constructor(int capacity, int threshold) {
+      if capacity < 1 || capacity > 4096 do
+        throw! new Error("Log.Buffer: capacity must be 1..4096");
+      fi
+      if !valid_threshold(threshold) do
+        throw! new Error("Log.Buffer: invalid threshold");
+      fi
+      self.capacity = capacity;
+      self.threshold = threshold;
+    }
+
+    // 0 filtered, 1 accepted, 2 full, 3 closed, 4 invalid. The record is consumed
+    // in every case; build a new one to try again.
+    pub offer(mut self)(rebind LogEntry record) -> int {
+      if self.closed do return 3; fi
+      if !valid_entry(record) do return 4; fi
+      if record.severity < self.threshold do return 0; fi
+      if self.count >= self.capacity do
+        if self.dropped < 2147483647 do
+          self.dropped = self.dropped + 1;
+        fi
+        return 2;
+      fi
+      val int tail = Integer.rem(self.head + self.count, self.capacity);
+      if tail == self.records.size do
+        self.records.add(take! record);
+      else
+        self.records.set(tail, take! record);
+      fi
+      self.count = self.count + 1;
+      return 1;
+    }
+
+    pub set_threshold(mut self)(int threshold) -> bool {
+      if self.closed || !valid_threshold(threshold) do return false; fi
+      self.threshold = threshold;
+      return true;
+    }
+
+    pub current_threshold() -> int { return self.threshold; }
+    pub has_next() -> bool { return self.count > 0; }
+    pub pending_count() -> int { return self.count; }
+
+    // A copy of the oldest record. It stays in the queue until ack_one.
+    pub peek() -> LogEntry {
+      if self.count == 0 do
+        throw! new Error("Log.Buffer: peek of empty queue");
+      fi
+      val LogEntry oldest = self.records.get(self.head);
+      return new LogEntry(oldest.severity, oldest.target, oldest.message,
+                          oldest.timestamp_ns, oldest.source_id, oldest.trace_id,
+                          oldest.span_id, oldest.field1_key, oldest.field1_value,
+                          oldest.field2_key, oldest.field2_value);
+    }
+
+    // Removes the record that peek returned. False when the queue is empty.
+    pub ack_one(mut self)() -> bool {
+      if self.count == 0 do return false; fi
+      self.head = Integer.rem(self.head + 1, self.capacity);
+      self.count = self.count - 1;
+      return true;
+    }
+
+    // Refuses new records; the consumer can still read what is left.
+    pub close(mut self)() -> void { self.closed = true; }
+    pub is_closed() -> bool { return self.closed; }
+    pub is_drained() -> bool { return self.count == 0; }
+    pub dropped_count() -> int { return self.dropped; }
+  end
+
+  pub fnc buffer(int capacity, int threshold) -> Buffer {
+    return new Buffer(capacity, threshold);
+  }
+end

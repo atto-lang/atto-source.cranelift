@@ -6,7 +6,8 @@ import fnc window from './replay_stream.atto';
 
 fnc check(bool condition, String name): void {
   if !condition; do
-    rt fail("REPLAY-FAIL|" + name);
+    stdio.stdout.println("REPLAY-FAIL|" + name);
+    throw! new Error("replay contract check failed");
   fi
   stdio.stdout.println("REPLAY-PASS|" + name);
 }

@@ -1,0 +1,51 @@
+// A reserved actor, a builder filled in a loop, a broadcast to every target,
+// match guards, integer arms, postfix `?` and a main that returns Ok(7).
+define enum Note { Tick { n: int }, Stop }
+define actor Sink receives Note as
+  state { val int id; let int total = 0; }
+  init(int id): void using state.write { self.handle_state(critical-write |s| -> { s.id = id; }); return; }
+  receive(ActorMail<Note> mail): void using state.read, state.write {
+    do match mail.value over
+      on Tick { n } -> { self.handle_state(critical-write |s| -> { s.total = s.total + n; }); }
+      on Stop -> { stdio.println(self.handle_state(critical-read |s| -> s.id * 1000 + s.total)); }
+    end
+    return;
+  }
+end
+define actor Fan receives int as
+  state { val ActorTargets<Note> targets; }
+  init(ActorTargets<Note> list): void using state.write { self.handle_state(critical-write |s| -> { s.targets = list; }); return; }
+  receive(ActorMail<int> mail): void using state.read {
+    val note = match mail.value over on 0 -> Note.Stop, on _ -> Note.Tick { n: mail.value } end;
+    val report = self.targets.broadcast(note);
+    if (report.admitted_count < report.count) { panic! Error("refused"); }
+    if (report.status_at(0) eq DeliveryStatus.Admitted) { stdio.println(report.count); }
+    return;
+  }
+end
+fnc pick(int n, bool big): int {
+  return match n over
+    on 1 when big -> 100,
+    on 1 -> 10,
+    on -2 -> 20,
+    on _ -> 0
+  end;
+}
+fnc sinks(int n): Result<ActorTargets<Note>, TargetsError> {
+  val list = ActorTargets<Note>.builder(n);
+  for (let i = 1; i < 4; i++) { list.add(spawn Sink(i)); }
+  return list.build();
+}
+pub fnc main(): Result<int, TargetsError> {
+  stdio.println(pick(1, true) + pick(1, false) + pick(-2, true) + pick(9, true));
+  val slot = ActorSlot<Fan>.reserve();
+  val fan = slot.actor_ref();
+  fan.send(5);
+  fan.send(0);
+  slot.spawn(sinks(3)?);
+  let x = 3;
+  set x <- x + 1;
+  x++;
+  stdio.println(x);
+  return Ok(7);
+}

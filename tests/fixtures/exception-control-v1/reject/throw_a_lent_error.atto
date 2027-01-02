@@ -1,0 +1,3 @@
+// reject: E_BORROW
+fnc f(Error e): int { throw! e; }
+pub fnc main(): int { return f(new Error("x")); }

@@ -1,0 +1,27 @@
+fnc pick(int n): int {
+    ifnot n > 3 { return 1; }
+    unless n == 9 do
+        return 2;
+    else
+        return 3;
+    fi
+}
+fnc other(int n): int {
+    do if n > 3 then
+        return 5;
+    elif n > 1 then
+        return 6;
+    else
+        return 7;
+    fi
+}
+fnc third(int n): int {
+    if n > 3 do
+        return 5;
+    else do
+        return 7;
+    fi
+}
+pub fnc main(): int {
+    return pick(1) + pick(5) + pick(9) + other(1) + other(2) + other(9) + third(1) + third(4);
+}

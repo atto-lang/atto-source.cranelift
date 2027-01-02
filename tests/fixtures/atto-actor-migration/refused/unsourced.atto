@@ -1,0 +1,16 @@
+// expect: E_UPGRADE_FIELD_UNSOURCED: upgrade from: field 'extra' is neither assigned nor carried
+define serial actor Counter as
+  state { let int sum = 0; let int extra = 3; }
+
+  upgrade from (int total) as |old, s| -> { s.sum = old.total; }
+
+  on_start(): void using state.write {
+    self.handle_state(critical-write |s| -> { s.extra = 1; });
+    return;
+  }
+
+  receive(ActorMail<int> mail): void {
+    self.handle_state(critical-write |s| -> { s.sum = s.sum + mail.value; });
+    return;
+  }
+end

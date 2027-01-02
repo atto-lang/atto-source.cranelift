@@ -1,0 +1,101 @@
+// Contracts that collections share. Core layer: no heap.
+//
+// A collection implements the small interfaces that fit it, so a function asks
+// only for what it uses. Names are those most alloc classes already have.
+import module ordering from "atto.core/ordering";
+
+define pub module collection as
+
+  define pub interface Sized as
+    len(): int;
+    is_empty(): bool;
+  end
+
+  // Never holds more than capacity() items.
+  define pub interface Bounded extends Sized as
+    capacity(): int;
+  end
+
+  define pub interface Clearable as
+    // Afterwards len() is 0. Capacity stays.
+    clear(mut self)(): void;
+  end
+
+  // Items by position. at answers None outside 0..len()-1.
+  define pub interface Indexed<T> extends Sized as
+    at(int index): Option<T>;
+  end
+
+  // Items taken from the front. None means empty, and an empty collection may
+  // fill again: this is not the end of a stream.
+  define pub interface Front<T> extends Sized as
+    front(): Option<T>;
+    pop_front(mut self)(): Option<T>;
+  end
+
+  define pub interface Back<T> extends Sized as
+    back(): Option<T>;
+    pop_back(mut self)(): Option<T>;
+  end
+
+  // The helpers below work on int items. The interfaces themselves are generic.
+
+  // The first position of value, or -1.
+  pub fnc index_of(Indexed<int> items, int value, ordering.Equality<int> rule): int {
+    val int size = items.len();
+    for (let int i = 0; i < size; set i <- i + 1) do
+      match items.at(i) over
+        on Some(found) -> { if rule.same(found, value) do return i; fi }
+        on None -> { return -1; }
+      end
+    done
+    return -1;
+  }
+
+  pub fnc is_sorted(Indexed<int> items, ordering.Order<int> rule): bool {
+    val int size = items.len();
+    for (let int i = 1; i < size; set i <- i + 1) do
+      match items.at(i - 1) over
+        on Some(before) -> {
+          match items.at(i) over
+            on Some(after) -> { if rule.order(before, after) > 0 do return false; fi }
+            on None -> { return false; }
+          end
+        }
+        on None -> { return false; }
+      end
+    done
+    return true;
+  }
+
+  // In sorted items: the first position whose item does not come before value,
+  // or len() when every item does.
+  pub fnc lower_bound(Indexed<int> items, int value, ordering.Order<int> rule): int {
+    let mut int low = 0;
+    let mut int high = items.len();
+    while low < high do
+      val int middle = low + Integer.div_trunc(high - low, 2);
+      match items.at(middle) over
+        on Some(found) -> {
+          if rule.order(found, value) < 0 do
+            set low <- middle + 1;
+          else
+            set high <- middle;
+          fi
+        }
+        on None -> { set high <- middle; }
+      end
+    done
+    return low;
+  }
+
+  // Takes up to limit items from the front and answers how many it took.
+  pub fnc discard_front(mut Front<int> items, int limit): int {
+    let mut int taken = 0;
+    while taken < limit && !items.is_empty() do
+      items.pop_front();
+      set taken <- taken + 1;
+    done
+    return taken;
+  }
+end

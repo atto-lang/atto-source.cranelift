@@ -1,0 +1,6 @@
+// expect: E_MOVED
+define actor Log as
+  receive(ActorMail<int> mail): void { return; }
+end
+fnc eat(rebind ActorRef<Log> log): void { log.send(1); return; }
+pub susp fnc main(): int { val log = await spawn Log(); eat(take! log); log.send(2); return 42; }

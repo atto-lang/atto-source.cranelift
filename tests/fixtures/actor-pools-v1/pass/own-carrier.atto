@@ -1,0 +1,49 @@
+// flags: --carriers 1
+// order: computing | shared | computed
+// order: computing | isolated 2 | computed
+// order: computing | task 7 | computed | isolated 1
+// threads: own:Busy=2
+// Run with one carrier in the shared pool. An isolated actor computes for a
+// while on its own carrier. Meanwhile main, its tasks, shared actors and other
+// isolated actors all go on. On the shared carrier none of them could.
+fnc spin(int n): int {
+  let int x = 1;
+  for (let int i = 0; i < n; set i <- i + 1) { set x <- Integer.rem(x * 31 + i, 1000003); }
+  return x;
+}
+define enum Work { Compute, Say { n: int } }
+define isolated actor Busy as
+  receive(ActorMail<Work> mail): void {
+    do match mail.value over
+      on Compute -> {
+        stdio.println("computing");
+        if spin(600000000) < 0 do stdio.println("never"); fi
+        stdio.println("computed");
+      }
+      on Say { n } -> { stdio.println("isolated " + to_string(n)); }
+    end
+  }
+end
+define actor Shared as
+  receive(ActorMail<Work> mail): void { stdio.println("shared"); }
+end
+pub susp fnc main(): int {
+  val busy = await spawn Busy();
+  val other = await spawn Busy();
+  val shared = await spawn Shared();
+  busy.send(Work.Compute);
+  busy.send(Work.Say { n: 1 });
+  await process.sleep_async(50);
+  val later = task<int> { await process.sleep_async(10); return 7; };
+  shared.send(Work.Compute);
+  other.send(Work.Say { n: 2 });
+  stop! shared;
+  stop! other;
+  await shared.get_done();
+  await other.get_done();
+  val seven = await later;
+  stdio.println("task " + to_string(seven));
+  stop! busy;
+  await busy.get_done();
+  return 42;
+}

@@ -14,7 +14,7 @@ const pos=[
  ['nested',wrap('if a > 0 { if a eq 1 { return 42; } } return 0;')],
  ['outer-fi',wrap('if a > 0 then if a eq 1 { return 42; } fi return 0;')],
  ['outer-else',wrap('if a < 0 then if a eq 1 { return 1; } else return 42; fi return 0;')],
- ['lazy',wrap('if a > 0 { return 1/a; } return 42;','0')],
+ ['lazy',wrap('if a > 0 { return Integer.div_trunc(1, a); } return 42;','0')],
  ['legacy',wrap('if a > 0 then return 42; fi return 0;')]
 ];
 const neg=[

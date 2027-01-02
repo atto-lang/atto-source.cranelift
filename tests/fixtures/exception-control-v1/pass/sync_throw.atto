@@ -1,0 +1,14 @@
+// out: caught bad 1
+// out: caught deep
+// out: rethrown deep
+// out: fell through 7
+// exit: 3
+fnc deep(int n): int { if n eq 0 do throw! new Error("deep"); fi return deep(n - 1); }
+fnc again(): int { try { return deep(3); } catch (err) { stdio.println("caught " + err.message); throw! err; } }
+fnc quiet(int n): int { let int out = n; try { set out <- deep(n); } catch (Error err) { set out <- 7; } return out; }
+pub susp fnc main(): int {
+  try { throw! new Error("bad"); } catch (err) { stdio.println("caught " + to_string(err.message) + " " + to_string(err.code + 1)); }
+  try { again(); } catch (err) { stdio.println("rethrown " + err.message); }
+  stdio.println("fell through " + to_string(quiet(1)));
+  return 3;
+}

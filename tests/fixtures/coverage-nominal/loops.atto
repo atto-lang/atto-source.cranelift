@@ -1,0 +1,19 @@
+fnc count(int n): int {
+  let int k = 0;
+  while k < n do
+    set k <- k + 1;
+  done
+  if k == 3 { return 100; }
+  return k;
+}
+pub fnc main(): int {
+  let int s = 0;
+  for (let int i = 0; i < 5; i++) do
+    if (i == 1) { continue; }
+    if i == 3 { break; }
+    set s <- s + i;
+  done
+  if s > 1 { set s <- s + 1; } else { set s <- 0; }
+  loop { set s <- s + 1; if s > 9 { break; } }
+  return s + count(3) + count(2);
+}

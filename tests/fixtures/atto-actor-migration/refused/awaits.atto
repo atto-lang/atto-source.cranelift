@@ -1,0 +1,12 @@
+// expect: E_UPGRADE_MIGRATE_IMPURE: a migration block may only use constants, arithmetic and the fields it is given, not calls or the new state
+// A block runs between two turns of a live actor, so it cannot wait.
+define serial actor Counter as
+  state { let int sum = 0; }
+
+  upgrade from (int total) as |old, s| -> { s.sum = await later(old.total); }
+
+  receive(ActorMail<int> mail): void {
+    self.handle_state(critical-write |s| -> { s.sum = s.sum + mail.value; });
+    return;
+  }
+end

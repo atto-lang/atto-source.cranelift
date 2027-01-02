@@ -9,8 +9,8 @@ const no_comments=source=>source.replace(/\/\/[^\n]*/g,'');
 
 test('static probe IDs align with Java/CorePerf registry and optional-JIT manifest',()=>{
   const records=[...ids.matchAll(/pub fnc ([a-z0-9_]+)\(\) -> int \{ return (\d+); \}/g)];
-  assert.deepEqual(records.map(x=>Number(x[2])),[23,24,25,26,27,28,29]);
-  assert.equal(new Set(records.map(x=>x[1])).size,7);
+  assert.deepEqual(records.map(x=>Number(x[2])),[26,27,28,29]); // the actor IDs 23 to 25 are in another file
+  assert.equal(new Set(records.map(x=>x[1])).size,4);
 });
 test('disabled clock path returns without monotonic clock access',()=>{
   const begin=perf.split('pub fnc begin_ns')[1].split('pub fnc duration_ns')[0];
@@ -19,12 +19,12 @@ test('disabled clock path returns without monotonic clock access',()=>{
   assert.ok(duration.indexOf('if started_ns <= 0')>=0 && duration.indexOf('if started_ns <= 0')<duration.indexOf('process.monotonic_ns()'));
   assert.match(duration,/finished_ns < started_ns/);
 });
-test('sample decision guards division and uses exact quotient multiplication',()=>{
+test('sample decision guards division and uses the exact remainder',()=>{
  const sample=no_comments(perf.split('pub fnc should_sample')[1]);
  assert.match(sample,/sample_key < 0 \|\| every_n < 1 \|\| every_n > 65536/);
- const divide=sample.indexOf('sample_key / every_n');
+ const divide=sample.indexOf('Integer.rem(sample_key, every_n)');
  assert.ok(divide>=0 && sample.indexOf('every_n < 1')<divide);
- assert.match(sample,/\(sample_key \/ every_n\) \* every_n == sample_key/);
+ assert.match(sample,/Integer\.rem\(sample_key, every_n\) == 0/);
  assert.doesNotMatch(sample,/%/);
 });
 test('buffer is actor-owned and finite, saturating drop count',()=>{

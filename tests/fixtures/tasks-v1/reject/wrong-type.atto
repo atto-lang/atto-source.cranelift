@@ -1,0 +1,6 @@
+// expect: type mismatch: expected Int, found Text
+pub susp fnc main(): int {
+  val a = task<int> { return "text"; };
+  val n = await a;
+  return n;
+}

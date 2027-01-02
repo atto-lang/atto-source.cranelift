@@ -1,0 +1,8 @@
+// exit: 42
+// A returned `match` moves the owner its selected arm names.
+define class P as pub val int v; end
+define enum Side { Left, Right }
+fnc f(Side s): P { val p = new P(40); val q = new P(2); return match s over on Side.Left -> p on Side.Right -> q end; }
+fnc g(bool b): Option<P> { val p = new P(1); return match b over on true -> Some(p) on false -> None end; }
+fnc h(int n): P { val p = new P(3); return match n over on 1 -> p on _ -> new P(9) end; }
+pub susp fnc main(): int { val a = f(Side.Left); val b = f(Side.Right); val c = g(true); val d = h(1); val e = h(9); if c.is_none() { return 1; } if d.v + e.v != 12 { return 2; } return a.v + b.v; }

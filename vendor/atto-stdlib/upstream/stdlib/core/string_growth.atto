@@ -1,0 +1,27 @@
+// Returns -1 on invalid state or budget exhaustion. All sizes count bytes.
+// No addition or doubling is evaluated before proving it fits.
+pub fnc builder_capacity(int used, int capacity, int additional, int limit, bool exact) -> int {
+  if used < 0 || capacity < used || limit < capacity || additional < 0 do return -1; fi
+  if additional > limit - used do return -1; fi
+  val int required = used + additional;
+  if required <= capacity do return capacity; fi
+  if exact do return required; fi
+  if capacity > limit - capacity do return limit; fi
+  if capacity + capacity > required do return capacity + capacity; fi
+  return required;
+}
+
+// Width including sign, without negating the minimum signed integer.
+pub fnc builder_decimal_width(int value) -> int {
+  let mut int n = value;
+  if value > 0 do set n <- 0 - value; fi
+  let mut int width = 1;
+  if value < 0 do set width <- 2; fi
+  let mut int power = -1;
+  while power >= -100000000000000000 do
+    set power <- power * 10;
+    if n > power do return width; fi
+    set width <- width + 1;
+  done
+  return width;
+}

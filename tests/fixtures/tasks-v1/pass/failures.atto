@@ -1,0 +1,25 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// order: threw | inside | 9
+// Who awaits a task hears how it failed, and other tasks are not touched.
+susp fnc fail(int kind): int {
+  await process.sleep_async(1);
+  if kind == 1 do throw! new Error("thrown"); fi
+  return kind;
+}
+pub susp fnc main(): int {
+  val beside = task<int> { await process.sleep_async(30); return 9; };
+  val a = task<int> { return await fail(1); };
+  val c = task<int> {
+    val inner = task<int> { return await fail(1); };
+    val seen = trap! await inner.get_ready();
+    if seen.is_err() do stdio.println("inside"); fi
+    return 3;
+  };
+  val first = trap! await a.get_ready();
+  if first.is_err() do stdio.println("threw"); fi
+  val third = await c;
+  val nine = await beside;
+  stdio.println(to_string(nine));
+  return 39 + third;
+}

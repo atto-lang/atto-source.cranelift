@@ -8,6 +8,11 @@ on:
       - '.github/workflows/cpu-execution-credit-host.yml'
 permissions:
   contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: cpu-execution-credit-host-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref != 'refs/heads/main' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   host:
     runs-on: ubuntu-24.04
@@ -27,7 +32,7 @@ jobs:
           test "$HEAD_REPO_ID" = "$REPO_ID"
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
-          test "$(git hash-object src/execution_credit_broker.rs)" = 6345a368b7880943482aca01b01412450a389f49
+          test "$(git hash-object src/execution_credit_broker.rs)" = 5faa10271bd21f59da00ee46b7baa44a132c764d
           for opt in 0 3; do
             rustc --edition=2021 -D warnings --test -C opt-level="$opt" src/execution_credit_broker.rs -o "$RUNNER_TEMP/broker-$opt"
             timeout 90 "$RUNNER_TEMP/broker-$opt"

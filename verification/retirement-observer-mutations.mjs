@@ -7,13 +7,19 @@ import {spawnSync} from 'node:child_process';
 const file='src/pool_retirement_registry_v1.rs';
 const test='tests/physical_retirement_observer_race_v1.rs';
 const original=readFileSync(file,'utf8');
-const gate='if !clean||s.work!=0||s.io_bytes!=0||!s.handlers.is_empty()||s.physical_failed||s.physical.iter().any(|x|x.phase!=PhysicalPhase::Free){return Ok(false)}';
+const free='            || s.physical.iter().any(|x| x.phase != PhysicalPhase::Free)\n';
+const gate=`        if !clean
+            || s.work != 0
+            || s.io_bytes != 0
+            || !s.handlers.is_empty()
+            || s.physical_failed
+${free}`;
 const terminal='retirement_observer_races_last_receipt_or_quarantine';
 const callback='blocked_callback_retains_debt_after_physical_settlement';
 const controls=[
- ['cancel-refund','slot.phase=PhysicalPhase::Cancelled;Ok(true)','let _=PhysicalPhase::Cancelled;slot.phase=PhysicalPhase::Free;Ok(true)',terminal],
- ['ignore-live-receipt',gate,gate.replace('||s.physical.iter().any(|x|x.phase!=PhysicalPhase::Free)',''),terminal],
- ['ignore-callback-debt',gate,'let _=clean; if s.physical_failed||s.physical.iter().any(|x|x.phase!=PhysicalPhase::Free){return Ok(false)}',callback]
+ ['cancel-refund','slot.phase = PhysicalPhase::Cancelled;\n        Ok(true)','let _ = PhysicalPhase::Cancelled;\n        slot.phase = PhysicalPhase::Free;\n        Ok(true)',terminal],
+ ['ignore-live-receipt',gate,gate.replace(free,''),terminal],
+ ['ignore-callback-debt',gate,'        let _ = clean;\n        if s.physical_failed\n'+free,callback]
 ];
 function run(cmd,args,cwd){
  const r=spawnSync(cmd,args,{cwd,encoding:'utf8',timeout:90000,maxBuffer:4*1024*1024});
@@ -32,7 +38,7 @@ try{
    const args=filter?['--exact',filter,'--test-threads=1','--nocapture']:['--test-threads=1','--nocapture'];
    const r=run('./suite',args,dest),out=r.stdout+r.stderr;
    if(name==='baseline'){
-    assert.equal(r.status,0,out);assert.match(out,/5 passed; 0 failed; 0 ignored/);
+    assert.equal(r.status,0,out);assert.match(out,/6 passed; 0 failed; 0 ignored/);
     assert.match(out,/CALLBACK_DEBT_RACE_PASS rounds=128/);assert.match(out,/LAST_RECEIPT_RACE_PASS rounds=256/);
    }else{
     assert.equal(r.status,101,out);assert.ok(out.includes(filter),out); assert.match(out,/failures:/); assert.match(out,/FAILED/);

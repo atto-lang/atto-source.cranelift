@@ -1,0 +1,22 @@
+define actor First as
+    fnc show(int x): int { return x + 1; }
+    receive(ActorMail<int> mail): void {
+        stdio.println(self.show(mail.value));
+    }
+end
+define actor Second as
+    fnc show(int x): int { return x + 2; }
+    receive(ActorMail<int> mail): void {
+        if mail.value > 9 {
+            return;
+        }
+        stdio.println(self.show(mail.value));
+    }
+end
+pub fnc main(): int {
+    val a = spawn First();
+    val b = spawn Second();
+    a.send(1);
+    b.send(2);
+    return 0;
+}

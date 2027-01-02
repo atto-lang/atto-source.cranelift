@@ -1,0 +1,8 @@
+// expect: a thread handle must be joined
+fnc id(int n): int {
+  return n;
+}
+pub susp fnc main(): int {
+  let h = thread.create(id, 1).run();
+  if id(1) == 1 do return 2; fi return await h.join();
+}

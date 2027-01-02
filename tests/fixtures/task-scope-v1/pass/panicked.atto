@@ -1,0 +1,18 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// exit: 1
+// order: cleanup
+// never: late
+// A task that panics stops the body as well, and then it is a panic.
+susp fnc panics(Channel<int> never): void {
+  task scope {
+    val c = task<int> { await process.sleep_async(200); panic! new Error("lost"); };
+    try { val x = readch never; } finally { stdio.println("cleanup"); }
+    stdio.println("late");
+  }
+}
+pub susp fnc main(): int {
+  val never = Channel<int>.bounded(1);
+  try { await panics(never); } catch (e) { stdio.println("late"); }
+  return 42;
+}

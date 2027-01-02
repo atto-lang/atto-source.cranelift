@@ -7,6 +7,11 @@ on:
     paths: ['formal/multi-dispatch-lease-identity.mjs', '.github/workflows/multi-dispatch-lease-identity.yml']
 permissions:
   contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: multi-dispatch-lease-identity-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   reference:
     runs-on: ubuntu-24.04

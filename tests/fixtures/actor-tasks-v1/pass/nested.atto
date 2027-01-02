@@ -1,0 +1,29 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// order: fib 55
+// A task of an actor can start tasks, and so can what it calls.
+susp fnc fib(int n): int {
+  if n < 2 do return n; fi
+  val left = task<int> { return await fib(n - 1); };
+  val a = await left;
+  val b = await fib(n - 2);
+  return a + b;
+}
+define actor Worker as
+  susp receive(ActorMail<int> mail): void {
+    val n = mail.value;
+    val outer = task<int> {
+      val inner = task<int> { return await fib(n); };
+      return await inner;
+    };
+    val found = await outer;
+    stdio.println("fib " + to_string(found));
+  }
+end
+pub susp fnc main(): int {
+  val w = await spawn Worker();
+  w.send(10);
+  stop! w;
+  await w.get_done();
+  return 42;
+}

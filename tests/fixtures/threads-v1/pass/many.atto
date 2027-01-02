@@ -1,0 +1,13 @@
+// A thousand threads, two at a time.
+fnc twice(int n): int { return n * 2; }
+pub susp fnc main(): int {
+  let int total = 0;
+  for (let int i = 0; i < 500; set i <- i + 1) {
+    let a = thread.create(twice, i).run();
+    let b = thread.create(twice, i) with { name = "b"; }.run();
+    set total <- total + await b.join();
+    set total <- total + await a.join();
+  }
+  if total != 499000 do return 1; fi
+  return 42;
+}

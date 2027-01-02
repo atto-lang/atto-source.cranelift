@@ -1,0 +1,30 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// order: 100 | actor Worker restarted after a failure | 100
+// never: 200
+// An actor may have a limited number of tasks at once.
+susp fnc hold(int n): int {
+  if n == 0 do
+    await process.sleep_async(5);
+    return 0;
+  fi
+  val deeper = task<int> { return await hold(n - 1); };
+  val count = await deeper;
+  return count + 1;
+}
+define actor Worker as
+  susp receive(ActorMail<int> mail): void {
+    val n = await hold(mail.value);
+    stdio.println(to_string(n));
+  }
+end
+pub susp fnc main(): int {
+  val w = await spawn Worker() under workers;
+  for (let int i = 0; i < 3; set i <- i + 1) {
+    w.send(i == 1 ? 200 : 100);
+    await process.sleep_async(50);
+  }
+  stop! w;
+  await w.get_done();
+  return 42;
+}

@@ -1,0 +1,17 @@
+// A pipeline stage follows the same rule in a loop.
+define class C as
+  pub let int x = 1;
+end
+define actor Sink as
+  receive(ActorMail<C> mail): void { return; }
+end
+define serial actor Decoder receives C emits String as
+  state { let ActorRef<Sink> sink; }
+  init(ActorRef<Sink> sink) using state.write { self.handle_state(critical-write |s| -> { set s.sink <- sink; }); }
+  susp receive(ActorMail<C> mail): void using state.read {
+    val sink = self.handle_state(critical-read |s| -> s.sink);
+    for (let int i = 0; i < 2; set i <- i + 1) { sink.send(take! mail.value); }
+    await emit("x");
+  }
+end
+pub susp fnc main(): int { return 0; }

@@ -7,6 +7,11 @@ on:
     paths: ['src/frontend.rs','src/ordered_scalar_helpers.rs','src/frontend/sequence_native.rs','src/sequence_native.rs','src/main.rs','verification/growing-array-host-backed*','.github/workflows/native-host-backed-array.yml']
 permissions:
   contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: native-host-backed-array-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   guest:
     runs-on: ubuntu-24.04

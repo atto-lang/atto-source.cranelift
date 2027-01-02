@@ -1,12 +1,27 @@
 name: Native checked addition reassociation differential
+# Runs nightly, and on a change to its own files. ci.yml and nominal-native-guests.yml test every change.
 on:
-  pull_request:
-    paths: ['src/**', 'Cargo.toml', 'Cargo.lock', 'tests/checked_i64_reassociation.rs', '.github/workflows/native-checked-reassociation.yml']
   push:
-    branches: [main]
-    paths: ['src/**', 'Cargo.toml', 'Cargo.lock', 'tests/checked_i64_reassociation.rs', '.github/workflows/native-checked-reassociation.yml']
+    branches:
+      - main
+    paths:
+      - tests/checked_i64_reassociation.rs
+      - .github/workflows/native-checked-reassociation.yml
+  pull_request:
+    paths:
+      - tests/checked_i64_reassociation.rs
+      - .github/workflows/native-checked-reassociation.yml
+  schedule:
+    - cron: 11 12 * * *
+  workflow_dispatch:
+
 permissions:
   contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: native-checked-reassociation-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   native:
     runs-on: ubuntu-24.04

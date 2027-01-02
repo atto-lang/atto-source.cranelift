@@ -1,0 +1,3 @@
+// out: c
+// exit: nonzero
+pub susp fnc main(): int { defer stdio.println("c"); await process.sleep_async(1); throw! new Error("the message"); }

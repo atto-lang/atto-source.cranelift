@@ -1,0 +1,14 @@
+// expect: E_THREAD
+// An actor reference cannot enter a thread, also not inside an enum.
+define actor Log as
+  receive(ActorMail<int> mail): void { return; }
+end
+define enum Link { Nobody, Peer { to: ActorRef<Log> } }
+fnc tell(Link link): int {
+  return 1;
+}
+pub susp fnc main(): int {
+  let log = await spawn Log();
+  let h = thread.create(tell, Link.Peer { to: log }).run();
+  return 42;
+}

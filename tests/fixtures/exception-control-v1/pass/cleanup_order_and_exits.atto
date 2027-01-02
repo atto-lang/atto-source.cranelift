@@ -1,0 +1,37 @@
+// out: body
+// out: second
+// out: first
+// out: value 1
+// out: loop 0
+// out: end 0
+// out: end 1
+// out: loop 2
+// out: end 2
+// out: end 3
+// out: after
+// out: finally
+// out: caught x
+// exit: 0
+fnc order(): int {
+  let int n = 1;
+  defer { set n <- 50; stdio.println("first"); };
+  defer stdio.println("second");
+  stdio.println("body");
+  return n;
+}
+fnc loops(): void {
+  for (let int i = 0; i < 9; set i++) {
+    defer (|int k| -> || -> { stdio.println("end " + to_string(k)); })(i);
+    if i eq 1 do continue; fi
+    if i eq 3 do break; fi
+    stdio.println("loop " + to_string(i));
+  }
+  stdio.println("after");
+}
+pub susp fnc main(): int {
+  val int n = order();
+  stdio.println("value " + to_string(n));
+  loops();
+  try { try { throw! new Error("x"); } finally { stdio.println("finally"); } } catch (err) { stdio.println("caught " + err.message); }
+  return 0;
+}

@@ -69,6 +69,17 @@ fn scalar(p: &mut Parser<'_>, min: u8, depth: usize) -> Result<Expr, String> {
                 p.next()?;
                 p.node(Expr::Literal(value))?
             }
+            Token::Word("Integer") if !p.parameters.iter().any(|n| n == "Integer") => {
+                p.next()?;
+                p.expect(Token::Punct(b'.'))?;
+                p.expect(Token::Word("div_trunc"))?;
+                p.expect(Token::Punct(b'('))?;
+                let a = Box::new(scalar(p, 0, depth + 1)?);
+                p.expect(Token::Punct(b','))?;
+                let b = Box::new(scalar(p, 0, depth + 1)?);
+                p.expect(Token::Punct(b')'))?;
+                p.node(Expr::Div(a, b))?
+            }
             Token::Word(name) => {
                 let index = p
                     .parameters
@@ -97,7 +108,7 @@ fn scalar(p: &mut Parser<'_>, min: u8, depth: usize) -> Result<Expr, String> {
             b'+' => Expr::Add(a, b),
             b'-' => Expr::Sub(a, b),
             b'*' => Expr::Mul(a, b),
-            b'/' => Expr::Div(a, b),
+            b'/' => return Err(crate::frontend::INT_DIVISION.into()),
             _ => unreachable!(),
         })?;
     }
@@ -474,7 +485,13 @@ mod status_projection_tests {
 
     #[test]
     fn initializer_and_selected_arm_faults_remain_terminal() {
-        let conditional = source("n eq 0 ? None : Some(42 / n)", "trap!", "is_ok", "42", "7");
+        let conditional = source(
+            "n eq 0 ? None : Some(Integer.div_trunc(42, n))",
+            "trap!",
+            "is_ok",
+            "42",
+            "7",
+        );
         let compiled =
             crate::backend::compile(&crate::frontend::parse(&conditional).unwrap()).unwrap();
         assert_eq!(compiled.run(&[0]), Ok(7));
@@ -486,14 +503,14 @@ mod status_projection_tests {
             compiled.run(&[i64::MAX]),
             Err("i64 arithmetic overflow".into())
         );
-        let lazy = source("None", "trap", "is_ok", "1 / 0", "42");
+        let lazy = source("None", "trap", "is_ok", "Integer.div_trunc(1, 0)", "42");
         assert_eq!(
             crate::backend::compile(&crate::frontend::parse(&lazy).unwrap())
                 .unwrap()
                 .run(&[0]),
             Ok(42)
         );
-        let selected_fault = source("None", "trap!", "is_err", "1 / 0", "42");
+        let selected_fault = source("None", "trap!", "is_err", "Integer.div_trunc(1, 0)", "42");
         assert!(
             crate::backend::compile(&crate::frontend::parse(&selected_fault).unwrap())
                 .unwrap()

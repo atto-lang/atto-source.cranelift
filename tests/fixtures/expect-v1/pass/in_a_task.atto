@@ -1,0 +1,11 @@
+// exit: 1
+// order: 4
+// says: item: none left
+fnc f(bool ok): Result<int, String> { if ok { return Ok(4); } return Err("none left"); }
+susp fnc g(bool ok): int { await process.sleep_async(1); return f(ok).expect("item"); }
+pub susp fnc main(): int {
+  val t = task<int> { return await g(true); };
+  val n = await t.get_ready();
+  stdio.println(to_string(n));
+  return await g(false);
+}

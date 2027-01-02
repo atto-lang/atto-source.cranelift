@@ -1,0 +1,12 @@
+// expect: E_LIFETIME: the value of an if arm cannot borrow a binding of that arm
+define class Box as
+    val int n;
+    constructor(int n) { self.n = n; }
+    pub get(): int { return self.n; }
+end
+
+fnc look(Box b): int { return b.get(); }
+
+pub fnc main(): int {
+    return look(if true then val Box b = new Box(42); b else new Box(1) fi);
+}

@@ -1,0 +1,26 @@
+// Renames total, computes average, carries count and drops scratch. The header
+// is not in declaration order on purpose. The way back exists.
+define serial actor Counter as
+  state { let int average = 0; let int sum = 0; let int count = 0; }
+
+  upgrade from (int scratch, int count, int total) as |old, s| -> {
+    s.sum = old.total;
+    s.average = if old.count eq 0 then 0 else Integer.div_trunc(old.total, old.count) fi;
+    drop! old.scratch;
+  }
+
+  downgrade to (int count, int scratch, int total) as |cur, s| -> {
+    s.total = cur.sum;
+    s.scratch = 5;
+    drop! cur.average;
+  }
+
+  receive(ActorMail<int> mail): void {
+    self.handle_state(critical-write |s| -> {
+      s.sum = s.sum + mail.value;
+      s.count = s.count + 1;
+    });
+    self.send(self.handle_state(critical-read |s| -> s.sum * 1000 + s.count * 10 + s.average));
+    return;
+  }
+end

@@ -1,15 +1,15 @@
 // Candidate Philox4x32-10 scalar policy. Deterministic simulation only.
 // Precondition: all input words are in 0..4294967295; lane is 0..3.
 // Every arithmetic intermediate fits signed i64; no unsigned primitive required.
-fnc philox_mod_word(int x) -> int { return x - (x / 4294967296) * 4294967296; }
-fnc philox_low16(int x) -> int { return x - (x / 65536) * 65536; }
+fnc philox_mod_word(int x) -> int { return x - Integer.div_trunc(x, 4294967296) * 4294967296; }
+fnc philox_low16(int x) -> int { return x - Integer.div_trunc(x, 65536) * 65536; }
 fnc philox_mul_mid(int x, int y) -> int {
-  return (x / 65536) * philox_low16(y) + philox_low16(x) * (y / 65536) + (philox_low16(x) * philox_low16(y)) / 65536;
+  return Integer.div_trunc(x, 65536) * philox_low16(y) + philox_low16(x) * Integer.div_trunc(y, 65536) + Integer.div_trunc(philox_low16(x) * philox_low16(y), 65536);
 }
-fnc philox_mul_high(int x, int y) -> int { return (x / 65536) * (y / 65536) + philox_mul_mid(x,y) / 65536; }
+fnc philox_mul_high(int x, int y) -> int { return Integer.div_trunc(x, 65536) * Integer.div_trunc(y, 65536) + Integer.div_trunc(philox_mul_mid(x,y), 65536); }
 fnc philox_mul_low(int x, int y) -> int { return philox_low16(philox_mul_mid(x,y)) * 65536 + philox_low16(philox_low16(x) * philox_low16(y)); }
-fnc philox_bit(int x, int p) -> int { val int q = x / p; return q - (q / 2) * 2; }
-fnc philox_parity3(int x, int y, int z) -> int { val int s = x + y + z; return s - (s / 2) * 2; }
+fnc philox_bit(int x, int p) -> int { val int q = Integer.div_trunc(x, p); return q - Integer.div_trunc(q, 2) * 2; }
+fnc philox_parity3(int x, int y, int z) -> int { val int s = x + y + z; return s - Integer.div_trunc(s, 2) * 2; }
 fnc philox_xor3(int x, int y, int z) -> int {
   val int b0 = philox_parity3(philox_bit(x,1),philox_bit(y,1),philox_bit(z,1)) * 1;
   val int b1 = philox_parity3(philox_bit(x,2),philox_bit(y,2),philox_bit(z,2)) * 2;

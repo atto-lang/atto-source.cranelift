@@ -1,0 +1,7 @@
+// E_BORROW
+define class Parcel as
+    pub let int value = 42;
+end
+pub fnc main(): int {
+    let b = new Parcel(); let a <- b; let c <- take! a; return c.value;
+}

@@ -1,0 +1,4 @@
+// reject: type mismatch
+define class Fault implements Throwable as end
+fnc f(): Result<int, Error> { return Err(new Fault()); }
+pub fnc main(): int { return 0; }

@@ -1,0 +1,11 @@
+define class Parcel as
+  pub let int v = 0;
+  pub constructor(int v) { self.v = v; }
+  pub fnc get(): int { return self.v; }
+  pub static fnc twice(int v): int { return v * 2; }
+end
+fnc never(): int { return 1; }
+pub fnc main(): int {
+  val b = new Parcel(3);
+  return b.get() + Parcel.twice(4);
+}

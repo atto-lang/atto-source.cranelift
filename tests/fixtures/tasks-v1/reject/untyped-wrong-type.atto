@@ -1,0 +1,5 @@
+// expect: type mismatch: expected Int, found Text
+pub susp fnc main(): int {
+  val Future<int> a = task { return "text"; };
+  return await a;
+}

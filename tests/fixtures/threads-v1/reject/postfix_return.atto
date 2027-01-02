@@ -1,0 +1,10 @@
+// expect: E_THREAD: a thread handle must be joined
+fnc work(int n): int { return n; }
+fnc risky(int n): Result<int, Error> { if n > 0 do return Ok(n); fi return Err(new Error("no")); }
+susp fnc start(): Result<int, Error> {
+  let handle = thread.create(work, 1).run();
+  let first = risky(0)?;
+  let second = await handle.join();
+  return Ok(first + second);
+}
+pub susp fnc main(): int { let result = await start(); return 0; }

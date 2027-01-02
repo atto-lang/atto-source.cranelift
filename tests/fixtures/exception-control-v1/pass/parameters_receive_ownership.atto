@@ -1,0 +1,54 @@
+// exit: 42
+// A `rebind` or `mut` parameter owns what the caller gives up with `take!`
+// if its body keeps the value, and holds a loan otherwise.
+define class P as pub let int v; end
+define class Box as pub val P held; end
+define class Shelf as
+  pub val int bonus;
+  pub fnc put(rebind P p): Box { return new Box(take! p); }
+  pub fnc peek(rebind P p): int { return p.v + self.bonus; }
+end
+define interface Sink as accept(rebind P p): int; end
+define class Counter implements Sink as
+  pub val int seen;
+  pub accept(rebind P p): int { return p.v + self.seen; }
+end
+fnc identity(rebind P p): P { return p; }
+fnc wrap(rebind P p): Option<P> { return Some(p); }
+fnc bump(rebind mut P p): P { set p.v <- p.v + 1; return p; }
+fnc add(mut P p, int n): void { set p.v <- p.v + n; }
+fnc add_and_keep(mut P p): P { set p.v <- p.v + 10; return p; }
+fnc read(rebind P p): int { return p.v; }
+fnc count(rebind int n): int { set n <- n + 1; return n; }
+fnc total(rebind Array<int> a): int { return a.get(0) + a.get(1); }
+fnc pass_on(rebind P p): P { return identity(take! p); }
+fnc drain(Sink s, rebind P p): int { return s.accept(take! p); }
+fnc rebind_is_a_name(int rebind): int { return rebind; }
+pub susp fnc main(): int {
+  val a = new P(1);
+  val b = identity(take! a);
+  if b.v != 1 { return 1; }
+  if read(b) + read(borrow! b) != 2 { return 2; }     // lent
+  val mut P c = new P(5);
+  add(borrow! c, 2);
+  if c.v != 7 { return 3; }
+  if read(take! c) != 7 { return 4; }                 // given up all the same
+  val mut P d = new P(1);
+  add(take! d, 1);
+  val e = bump(new P(3));
+  if e.v != 4 { return 5; }
+  val f = add_and_keep(take! e);
+  if f.v != 14 { return 6; }
+  val int n = 4;
+  if count(n) + n != 9 { return 7; }
+  val shelf = new Shelf(100);
+  if shelf.peek(f) != 114 { return 8; }
+  val box = shelf.put(take! f);
+  if box.held.v != 14 { return 9; }
+  val g = pass_on(new P(20));
+  val o = wrap(take! g);
+  if o.is_none() { return 10; }
+  if total(Array.of(3, 4)) != 7 { return 11; }
+  if drain(new Counter(2), new P(6)) != 8 { return 12; }
+  return rebind_is_a_name(42);
+}

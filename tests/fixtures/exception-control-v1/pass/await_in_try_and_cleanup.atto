@@ -1,0 +1,24 @@
+// out: before
+// out: caught late
+// out: waited
+// out: value 4
+// out: slow cleanup
+// out: end
+// exit: 9
+susp fnc g(int n): int { await process.sleep_async(1); if n < 0 do throw! new Error("late"); fi return n; }
+susp fnc f(int n): int {
+  susp defer { await process.sleep_async(1); stdio.println("slow cleanup"); };
+  try {
+    stdio.println("before");
+    val int x = await g(0 - 1);
+    return x;
+  } catch (err) {
+    stdio.println("caught " + err.message);
+    await process.sleep_async(1);
+    stdio.println("waited");
+    val int y = await g(n);
+    stdio.println("value " + to_string(y));
+    return 9;
+  }
+}
+pub susp fnc main(): int { val int r = await f(4); stdio.println("end"); return r; }

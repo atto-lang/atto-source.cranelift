@@ -1,0 +1,10 @@
+// The `finally` has moved the error before its own error arrives in the catch.
+// reject: E_MOVED
+susp fnc keep(mut Error e): void { stdio.println(e.message); }
+pub susp fnc main(): int {
+  val e = new Error("x");
+  try {
+    try { stdio.println("body"); } finally { await keep(take! e); throw! new Error("second"); }
+  } catch (err) { stdio.println(e.message); }
+  return 0;
+}

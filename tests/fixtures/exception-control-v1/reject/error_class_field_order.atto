@@ -1,0 +1,5 @@
+// reject: type mismatch
+define class Foo extends Error as
+  val int n;
+end
+pub fnc main(): int { throw! new Foo(1, "text"); }

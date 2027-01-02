@@ -8,11 +8,11 @@
 define module fmt as
   pub fnc decimal_digit_count(int value): int {
     let int remaining = value;
-    if remaining > 0; do remaining = -remaining; fi
+    if remaining > 0; do set remaining <- -remaining; fi
     let int count = 1;
     while remaining <= -10; do
-      remaining = remaining / 10;
-      count = count + 1;
+      set remaining <- Integer.div_trunc(remaining, 10);
+      set count <- count + 1;
     done
     return count;
   }
@@ -22,11 +22,11 @@ define module fmt as
       return Err(7);
     fi
     let int remaining = value;
-    if remaining > 0; do remaining = -remaining; fi
-    for (let int index = 0; index < position; index = index + 1) {
-      remaining = remaining / 10;
+    if remaining > 0; do set remaining <- -remaining; fi
+    for (let int index = 0; index < position; set index <- index + 1) {
+      set remaining <- Integer.div_trunc(remaining, 10);
     }
-    val int quotient = remaining / 10;
+    val int quotient = Integer.div_trunc(remaining, 10);
     // quotient*10 is in range even for i64::MIN. Avoid abs(i64::MIN).
     val int digit = quotient * 10 - remaining;
     return Ok(48 + digit);

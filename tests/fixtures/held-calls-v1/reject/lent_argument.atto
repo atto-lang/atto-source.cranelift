@@ -1,0 +1,15 @@
+// E_BORROW_SUSP_CALL_REQUIRES_IMMEDIATE_AWAIT
+define class Item as
+  pub let int x;
+end
+susp fnc later(rebind Item item): int {
+  await process.sleep_async(5);
+  return item.x;
+}
+susp fnc plain(int x): int { return x; }
+susp fnc look(Item item): int { return item.x; }
+pub susp fnc main(): int {
+  val Item a = new Item(42);
+  val p = look(a);
+  return await p;
+}

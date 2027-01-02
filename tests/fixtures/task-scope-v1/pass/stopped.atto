@@ -1,0 +1,18 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// exit: 143
+// stop: ready
+// order: ready | body | child
+// never: late
+// A process that is told to end cleans up the scopes that are open.
+pub susp fnc main(): int {
+  task scope {
+    val c = task<int> {
+      try { await process.sleep_async(600000); } finally { stdio.println("child"); }
+      return 1;
+    };
+    try { await process.sleep_async(300); stdio.println("ready"); await process.sleep_async(600000); stdio.println("late"); }
+    finally { await process.sleep_async(200); stdio.println("body"); }
+  }
+  return 42;
+}

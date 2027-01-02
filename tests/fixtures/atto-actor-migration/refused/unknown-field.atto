@@ -1,0 +1,11 @@
+// expect: unknown actor field 'nope'
+define serial actor Counter as
+  state { let int sum = 0; }
+
+  upgrade from (int total) as |old, s| -> { s.sum = old.nope; drop! old.total; }
+
+  receive(ActorMail<int> mail): void {
+    self.handle_state(critical-write |s| -> { s.sum = s.sum + mail.value; });
+    return;
+  }
+end

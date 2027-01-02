@@ -1,0 +1,39 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// stop: waiting
+// exit: 143
+// order: cleaning | waiting | child | cleanup one | cleanup two | told | body
+// never: late
+// An actor that is told to end cleans up: a receive whose body a failed task is
+// stopping finishes that cleanup first, and one that waits for its tasks ends
+// after them.
+define actor Worker as
+  susp receive(ActorMail<int> mail): void {
+    if mail.value == 1 do
+      try {
+        task scope {
+          val c = task<int> { await process.sleep_async(5); throw! new Error("boom"); };
+          try { await process.sleep_async(600000); }
+          finally { stdio.println("cleaning"); await process.sleep_async(500); stdio.println("cleanup one"); await process.sleep_async(1); stdio.println("cleanup two"); }
+        }
+        stdio.println("late");
+      } catch (e) { await process.sleep_async(600000); stdio.println("late"); } finally { stdio.println("told"); }
+      return;
+    fi
+    try {
+      task scope {
+        val c = task<int> { try { await process.sleep_async(600000); } finally { stdio.println("child"); } return 1; };
+      }
+      stdio.println("late");
+    } finally { await process.sleep_async(900); stdio.println("body"); }
+  }
+end
+pub susp fnc main(): int {
+  val w = await spawn Worker();
+  w.send(1);
+  w.send(2);
+  await process.sleep_async(200);
+  stdio.println("waiting");
+  await process.sleep_async(600000);
+  return 0;
+}

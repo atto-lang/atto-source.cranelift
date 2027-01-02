@@ -18,6 +18,11 @@ on:
       - '.github/workflows/alloc-collections-source-only.yml'
 permissions:
   contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: alloc-collections-source-only-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   source-contract-only-not-guest:
     runs-on: ubuntu-24.04

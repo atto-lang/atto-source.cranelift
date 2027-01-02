@@ -1,0 +1,62 @@
+// core/range: checks on ranges of signed 64-bit integers. [start, limit) excludes
+// limit; the _inclusive functions include it. A range whose limit lies below its
+// start is empty. Nothing here overflows, also at the smallest and largest int.
+define module range as
+  pub fnc is_empty(int start, int limit): bool { return start >= limit; }
+  pub fnc is_empty_inclusive(int start, int limit): bool { return start > limit; }
+
+  pub fnc contains(int start, int limit, int value): bool {
+    return start <= value && value < limit;
+  }
+  pub fnc contains_inclusive(int start, int limit, int value): bool {
+    return start <= value && value <= limit;
+  }
+
+  pub fnc overlaps(int left_start, int left_limit, int right_start, int right_limit): bool {
+    if is_empty(left_start, left_limit) || is_empty(right_start, right_limit) do return false; fi
+    return left_start < right_limit && right_start < left_limit;
+  }
+  pub fnc overlaps_inclusive(int left_start, int left_limit, int right_start, int right_limit): bool {
+    if is_empty_inclusive(left_start, left_limit) do return false; fi
+    if is_empty_inclusive(right_start, right_limit) do return false; fi
+    return left_start <= right_limit && right_start <= left_limit;
+  }
+
+  // The value in the range that is closest to value; None for an empty range.
+  pub fnc clamp_inclusive(int value, int start, int limit): Option<int> {
+    if start > limit do return None; fi
+    if value < start do return Some(start); fi
+    if value > limit do return Some(limit); fi
+    return Some(value);
+  }
+
+  // One step further; None when step is not positive or the result does not fit.
+  // The result may lie outside the range that the caller has in mind.
+  pub fnc next_forward(int current, int step): Option<int> {
+    if step < 1 do return None; fi
+    if current > 0 && current > 9223372036854775807 - step do return None; fi
+    return Some(current + step);
+  }
+  pub fnc next_backward(int current, int step): Option<int> {
+    if step < 1 do return None; fi
+    if current < 0 && current < -9223372036854775808 + step do return None; fi
+    return Some(current - step);
+  }
+
+  // Is the position after one more step still in the range?
+  pub fnc can_step_forward(int current, int limit, int step): bool {
+    if step < 1 || current >= limit do return false; fi
+    if current > 0 && current > 9223372036854775807 - step do return false; fi
+    return current + step < limit;
+  }
+  pub fnc can_step_forward_inclusive(int current, int limit, int step): bool {
+    if step < 1 || current >= limit do return false; fi
+    if current > 0 && current > 9223372036854775807 - step do return false; fi
+    return current + step <= limit;
+  }
+  pub fnc can_step_backward_inclusive(int current, int limit, int step): bool {
+    if step < 1 || current <= limit do return false; fi
+    if current < 0 && current < -9223372036854775808 + step do return false; fi
+    return current - step >= limit;
+  }
+end

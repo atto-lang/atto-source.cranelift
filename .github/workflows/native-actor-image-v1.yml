@@ -1,0 +1,26 @@
+name: Native actor image and interface files
+on:
+  pull_request:
+    paths:
+      - 'src/actor_scalar_profile_v1.rs'
+      - 'src/actor_scalar_profile_v1/**'
+      - 'tests/native_actor_image_v1.rs'
+      - 'tests/fixtures/native-actor-image/**'
+      - 'tests/fixtures/native-actor-interface/**'
+      - '.github/workflows/native-actor-image-v1.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-actor-image-v1-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - run: cargo test --locked --test native_actor_image_v1 --test actor_scalar_profile_v1 --test actor_arena_upgrade_v1

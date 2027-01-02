@@ -1,0 +1,2 @@
+// reject: E_BANG_KEYWORD_WHITESPACE
+pub fnc main(): int { raise!/* */ new Error("x"); }

@@ -1,22 +1,37 @@
 name: Cranelift canonical conditional return native objects
+# Runs nightly, and on a change to its own files. ci.yml and nominal-native-guests.yml test every change.
 on:
   pull_request:
     paths:
-      - 'src/**'
-      - 'tests/conditional_return_canonical.py'
-      - 'tests/conditional_return_native.rs'
-      - 'tests/fixtures/scoped-settlement-truth-table.atto'
-      - 'tests/conditional_selector_native.mjs'
-      - 'tests/conditional_linked_object.rs'
-      - 'tests/conditional_return_native.rs'
-      - 'tests/fixtures/scoped-settlement-truth-table.atto'
-      - 'tests/conditional_selector_parameterized.mjs'
-      - 'tests/formal/conditional-selector-residue-mask.*'
-      - 'tests/fixtures/conditional-return-selector-corpus*'
-      - 'tests/fixtures/conditional-return-boundaries-v1.json'
-      - '.github/workflows/conditional-return-canonical.yml'
+      - tests/pure_conditionals.py
+      - tests/fixtures/pure-conditionals-scalar-v1.json
+      - tests/conditional_return_canonical.py
+      - tests/conditional_return_native.rs
+      - tests/fixtures/scoped-settlement-truth-table.atto
+      - tests/conditional_selector_native.mjs
+      - tests/conditional_linked_object.rs
+      - tests/conditional_return_native.rs
+      - tests/fixtures/scoped-settlement-truth-table.atto
+      - tests/conditional_selector_parameterized.mjs
+      - tests/formal/conditional-selector-residue-mask.*
+      - tests/fixtures/conditional-return-selector-corpus*
+      - tests/fixtures/conditional-return-boundaries-v1.json
+      - .github/workflows/conditional-return-canonical.yml
+      - tests/fixtures/conditional-return-selector-corpus.mjs
+      - tests/fixtures/conditional-return-selector-corpus.test.mjs
+      - tests/formal/conditional-selector-residue-mask.expected
+      - tests/formal/conditional-selector-residue-mask.smt2
+  schedule:
+    - cron: 26 11 * * *
+  workflow_dispatch:
+
 permissions:
   contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: conditional-return-canonical-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref != 'refs/heads/main' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   native:
     runs-on: ubuntu-24.04
@@ -24,11 +39,11 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Build exact source and execute native objects
         env:
-          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
@@ -37,6 +52,7 @@ jobs:
           git rev-parse HEAD 'HEAD^{tree}'
           rustc --version
           cargo build --locked --bin orescranelift
+          python3 tests/pure_conditionals.py
           python3 tests/conditional_return_canonical.py target/debug/orescranelift
           test "$(git hash-object --no-filters tests/fixtures/scoped-settlement-truth-table.atto)" = b0cac57dfd9792659b47748e7d73803f661a2dfb
           cargo test --locked --test conditional_return_aot --test conditional_return_native --test conditional_linked_object

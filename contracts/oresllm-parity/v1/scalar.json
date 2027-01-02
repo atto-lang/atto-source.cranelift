@@ -137,7 +137,7 @@
     },
     {
       "id": "double-caret-banned",
-      "expression": "5 ^^ 3"
+      "expression": "5 ^ ^ 3"
     },
     {
       "id": "invalid-separator",

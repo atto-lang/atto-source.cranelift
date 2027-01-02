@@ -1,0 +1,7 @@
+// expect: E_MOVED
+define class Box as pub val int n; pub constructor(int n) { self.n = n; } end
+fnc eat(rebind Box b): Option<int> { return None; }
+pub susp fnc main(): int {
+  val kept = new Box(5);
+  try { return eat(take! kept).unwrap(); } catch (e) { return kept.n; }
+}

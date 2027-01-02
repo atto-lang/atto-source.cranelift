@@ -1,0 +1,5 @@
+// reject: E_MOVED
+// Cleanup runs after the value has left.
+define class P as pub val int v; end
+fnc f(): P { val p = new P(1); defer { if p.v eq 1 { stdio.println("one"); } }; return p; }
+pub susp fnc main(): int { val q = f(); return q.v; }

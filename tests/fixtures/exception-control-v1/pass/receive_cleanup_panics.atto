@@ -1,0 +1,33 @@
+// A panic ends the cleanup it is in. The rest of that receive and the other
+// receives still clean up, and what the receive did to the state is undone.
+// signal: TERM
+// out: waiting
+// out: two stops
+// out: 2 sees 8
+// out: 1 sees 7
+// err: cleanup after cancellation failed
+// exit: 143
+define actor A as
+  state { let int n = 7; }
+  susp receive(ActorMail<int> mail): void using state.read, state.write {
+    val int id = mail.value;
+    defer { val int n = self.handle_state(critical-read |s| -> { return s.n; }); stdio.println(to_string(id) + " sees " + to_string(n)); };
+    defer {
+      if id eq 2 do
+        stdio.println("two stops");
+        self.handle_state(critical-write |s| -> { set s.n <- 8; });
+        panic! new Error("two");
+      fi
+    };
+    await process.sleep_async(60000);
+  }
+end
+pub susp fnc main(): int {
+  val a = await spawn A();
+  a.send(1);
+  a.send(2);
+  await process.sleep_async(30);
+  stdio.println("waiting");
+  await process.sleep_async(60000);
+  return 0;
+}

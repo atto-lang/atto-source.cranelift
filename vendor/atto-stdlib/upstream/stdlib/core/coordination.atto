@@ -1,0 +1,21 @@
+// Rules for a group that agrees on one owner. They only decide. The caller checks
+// who voted, counts each member once for one term and position, and stores the
+// result atomically.
+define module coordination as
+  pub fnc majority(int members, int votes): bool {
+    return members > 0 && votes > 0 && votes <= members && votes > members - votes;
+  }
+
+  // Epochs start at 0, which means that nobody owns the resource. They never wrap
+  // and are never used again: at the ceiling there is no next epoch.
+  pub fnc next_epoch(int previous, int ceiling): Option<int> {
+    if previous < 0 || previous >= ceiling do return None; fi
+    return Some(previous + 1);
+  }
+
+  // Whether a write still comes from the current owner. The store must check the
+  // resource, the owner and its lease in the same atomic step.
+  pub fnc matches_guard(int epoch, int current_epoch, int revision, int current_revision): bool {
+    return epoch > 0 && epoch == current_epoch && revision >= 0 && revision == current_revision;
+  }
+end

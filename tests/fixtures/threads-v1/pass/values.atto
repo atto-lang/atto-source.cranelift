@@ -1,0 +1,38 @@
+// Strings, records, arrays, options and enums cross in both directions.
+define class Job as
+  pub val String name;
+  pub val Array<int> sizes;
+end
+define class Report as
+  pub val String text;
+  pub val Array<String> parts;
+  pub val int total;
+end
+fnc work(Job job): Report {
+  let int total = 0;
+  val mut parts = new Array<String>();
+  for (let int i = 0; i < job.sizes.size; set i <- i + 1) {
+    set total <- total + job.sizes.get(i);
+    parts.add(job.name + to_string(job.sizes.get(i)));
+  }
+  return new Report(job.name + ":" + to_string(total), take! parts, total);
+}
+fnc shout(String text): String { return text + "!"; }
+fnc half(int n): Option<int> {
+  if Integer.rem(n, 2) == 0 do return Some(Integer.div_trunc(n, 2)); fi
+  return None;
+}
+pub susp fnc main(): int {
+  let first = thread.create(work, new Job("j", Array.of(1, 2, 39))).run();
+  let second = thread.create(shout, "hé").run();
+  let third = thread.create(half, 84).run();
+  val report = await first.join();
+  val text = await second.join();
+  val halved = await third.join();
+  if report.text != "j:42" do return 1; fi
+  if report.parts.size != 3 do return 2; fi
+  if report.parts.get(2) != "j39" do return 3; fi
+  if text != "hé!" do return 4; fi
+  if halved.unwrap_or(0) != 42 do return 5; fi
+  return report.total;
+}

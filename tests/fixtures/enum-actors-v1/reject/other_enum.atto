@@ -1,0 +1,9 @@
+// expect: type mismatch
+define enum Other { Low } define enum Level { Low, High { by: int, note: String } }
+define actor Meter as
+  state { let Level level = Level.Low; }
+  receive(ActorMail<int> mail): void using state.read, state.write {
+    val next = Other.Low; self.handle_state(critical-write |s| -> { s.level = next; });
+  }
+end
+pub susp fnc main(): int { val m = await spawn Meter(); m.send(7); return 42; }

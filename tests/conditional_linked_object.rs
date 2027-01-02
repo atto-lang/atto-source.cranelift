@@ -17,7 +17,7 @@ fn conditional_linked_object_status_and_rejection() {
     let c = dir.join("driver.c");
     let exe = dir.join("guest");
     let compiler = env!("CARGO_BIN_EXE_orescranelift");
-    let prefix = "fnc attempt(int n): int { return 42/n; } ";
+    let prefix = "fnc attempt(int n): int { return Integer.div_trunc(42, n); } ";
     for (body, status, expected) in [
         ("return?=[42] attempt(1); return attempt(0);", 0, 42),
         ("^?=[7] attempt(1); return 9;", 0, 9),
@@ -144,7 +144,7 @@ fn conditional_linked_object_observes_no_heap_calls() {
             );
         }
     }
-    let prefix = "fnc attempt(int n): int { return 42/n; } ";
+    let prefix = "fnc attempt(int n): int { return Integer.div_trunc(42, n); } ";
     for (body, status, expected) in [
         ("return?=[42] attempt(1); return attempt(0);", 0, 42),
         ("^?=[7] attempt(1); return 9;", 0, 9),

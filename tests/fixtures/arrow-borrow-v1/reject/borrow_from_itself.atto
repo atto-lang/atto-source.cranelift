@@ -1,0 +1,17 @@
+// E_BORROW
+define class Box as
+  pub let int value;
+  constructor(int value) { self.value = value; }
+end
+define class Shelf as
+  pub let Box item;
+  constructor(rebind Box item) { self.item = take! item; }
+end
+define class Node as
+  pub let int value;
+  pub let Option<Node> next;
+  constructor(int value, rebind Option<Node> next) { self.value = value; self.next = take! next; }
+end
+pub fnc main(): int {
+  let n = new Node(1, Some(new Node(2, None))); set n <- n.next.unwrap(); return n.value;
+}

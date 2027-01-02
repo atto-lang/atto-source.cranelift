@@ -1,7 +1,7 @@
 // Adapter contract corpus. A subprocess result alone cannot attest compiler or guest execution.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, rmSync, mkdirSync, lstatSync, readFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync, mkdirSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, isAbsolute } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -81,7 +81,8 @@ function run(profile, adapter, synthetic = false) {
         now.mode===originalAdapter.mode && createHash('sha256').update(readFileSync(adapter)).digest('hex')===adapterDigest;
     } catch { return false; }
   }
-  const dir=mkdtempSync(join(tmpdir(),'atto-borrow-admission-'));
+  // The adapter compares its cwd with the source directory, so the root must be free of links (macOS /var).
+  const dir=mkdtempSync(join(realpathSync(tmpdir()),'atto-borrow-admission-'));
   const results=[];
   // Adapter contract: resolve tool paths independently; all case-local output must stay in cwd.
   const invoke=(phase,path,cwd)=>{

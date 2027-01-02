@@ -1,0 +1,54 @@
+// flags: --carriers 1
+// scheduled: yes
+// flags: --carriers 4
+// order: slow | both | returned 3 | broke | 6 | empty | nothing lost
+// A scope waits for its tasks, however its body ends. Nobody has to await them.
+susp fnc say(int ms, string text): void { await process.sleep_async(ms); stdio.println(text); }
+susp fnc both(): void {
+  task scope {
+    val a = task<void> { await say(40, "slow"); };
+    val b = task<void> { await say(1, "fast"); };
+  }
+  stdio.println("both");
+}
+susp fnc returns(): int {
+  val done = Channel<int>.bounded(1);
+  task scope {
+    val a = task<void> { await process.sleep_async(20); writech done, 3; };
+    return 3;
+  }
+}
+susp fnc breaks(): int {
+  val sums = Channel<int>.bounded(8);
+  for (let int i = 1; i < 9; set i <- i + 1) {
+    task scope {
+      if i == 2 do continue; fi
+      if i == 7 do break; fi
+      val n = i;
+      val a = task<void> { await process.sleep_async(1); writech sums, 1; };
+    }
+  }
+  let int sum = 1;
+  for (let int i = 0; i < 5; set i <- i + 1) { val n = readch sums; set sum <- sum + n; }
+  return sum;
+}
+pub susp fnc main(): int {
+  await both();
+  val three = await returns();
+  stdio.println("returned " + to_string(three));
+  val six = await breaks();
+  stdio.println("broke");
+  stdio.println(to_string(six));
+  task scope { }
+  stdio.println("empty");
+  let int sum = 0;
+  for (let int i = 0; i < 300; set i <- i + 1) {
+    task scope {
+      val a = task<int> { await process.sleep_async(0); return 1; };
+      val n = await a;
+      set sum <- sum + n;
+    }
+  }
+  if sum == 300 do stdio.println("nothing lost"); fi
+  return 42;
+}

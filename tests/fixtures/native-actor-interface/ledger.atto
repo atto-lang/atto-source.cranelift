@@ -1,0 +1,19 @@
+define serial actor Ledger as
+  state { let int total = 0; val int step = 10; let int seen = -7; }
+
+  upgrade from (int total, int count) as |old, s| -> { s.seen = old.count; }
+  upgrade from (int amount) as |old, s| -> { s.total = old.amount; }
+  downgrade to (int total, int count) as |cur, s| -> { s.count = cur.seen; drop! cur.step; }
+
+  on_start(): void using state.write {
+    self.handle_state(critical-write |s| -> { s.total = 100; });
+    return;
+  }
+
+  receive(ActorMail<int> mail): void using state.read, state.write {
+    self.handle_state(critical-write |s| -> { s.total = s.total + mail.value * s.step; });
+    self.send(self.handle_state(critical-read |s| -> s.total));
+    return;
+  }
+end
+pub routine main(): void { return; }

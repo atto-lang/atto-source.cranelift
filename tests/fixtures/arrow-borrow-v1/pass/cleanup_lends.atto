@@ -1,0 +1,10 @@
+// 1
+define class Box as
+  pub let int value;
+  constructor(int value) { self.value = value; }
+end
+pub fnc main(): int {
+  let b = new Box(1); let a = new Box(2);
+  try { set a <- new Box(3); } finally { set a <- b; }
+  return a.value;
+}

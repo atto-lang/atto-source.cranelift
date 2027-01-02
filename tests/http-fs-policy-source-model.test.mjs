@@ -15,10 +15,10 @@ function translate(text) {
     .replace(/\bpub fnc (\w+)\(([^)]*)\): (?:bool|int) \{/g,
       (_, name, params) => 'function ' + name + '(' +
         params.split(',').map(p => p.trim().split(/\s+/).at(-1)).filter(Boolean).join(',') + ') {')
-    .replace(/\bif (.*?) then return (.*?); fi/g, (_, cond, result) =>
+    .replace(/\bif (.*?) (?:do|then) return (.*?); fi/g, (_, cond, result) =>
       'if (' + cond + ') { return ' + result + '; }')
     .replace(/(?<![A-Za-z_])([0-9]+)(?![A-Za-z_])/g, '$1n');
-  if (/\b(pub|fnc|then|fi)\b/.test(js)) throw new Error('untranslated syntax');
+  if (/\b(pub|fnc|then|do|fi)\b/.test(js)) throw new Error('untranslated syntax');
   return js;
 }
 function model(text) {
@@ -60,7 +60,7 @@ test('FS size, range, replacement and append arithmetic across signed boundaries
   }
 });
 test('mutating the copy budget predicate is detected', () => {
-  const original = 'return source_bytes <= tenant_limit - tenant_used;';
+  const original = 'return source_bytes <= quota_limit - quota_used;';
   assert.ok(source.includes(original));
   assert.equal(model(source).fs_copy_fits_budget(4n,0n,3n,5n,6n), false);
   assert.equal(model(source.replace(original,'return true;')).fs_copy_fits_budget(4n,0n,3n,5n,6n), true);

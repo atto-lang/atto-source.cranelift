@@ -1,0 +1,9 @@
+// expect: expected else, found fi
+fnc pick(int x): int {
+    const int y = if x > 1 then 42 fi;
+    return y;
+}
+
+pub fnc main(): int {
+    return pick(5);
+}

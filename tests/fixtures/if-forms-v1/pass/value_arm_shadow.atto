@@ -1,0 +1,11 @@
+// An arm of a value if may bind names before its value.
+fnc pick(bool first): int {
+    val int n = 2;
+    val int got = if first then val int m = n + 20; m * 2 - 2; else val int m = n; m fi;
+    return got + n - 2;
+}
+
+pub susp fnc main(): int {
+    await process.sleep_async(1);
+    return pick(true) == 42 && pick(false) == 2 ? 42 : 1;
+}

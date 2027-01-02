@@ -1,0 +1,49 @@
+// out: from a task: Missing
+// out: kept by trap: Missing
+// out: raise skips the clause
+// out: actor caught Missing
+// out: actor passed Other on
+// exit: nonzero
+// err: Missing
+define class Missing extends Error as end
+define class Other extends Error as end
+susp fnc work(int n): int {
+  await process.sleep_async(1);
+  if n == 1 do throw! new Missing(); fi
+  if n == 2 do throw! new Other(); fi
+  return n;
+}
+define actor Worker as
+  state { let int n = 0; }
+  susp receive(ActorMail<int> mail): void using state.read, state.write {
+    try {
+      try { val int v = await work(mail.value); }
+      catch (Missing e) { await sleep(1ms); stdio.println("actor caught Missing"); }
+    } catch (e) { stdio.println("actor passed Other on"); }
+  }
+end
+pub susp fnc main(): int {
+  val a = task<int> { return await work(1); };
+  try { val int v = await a.get_ready(); }
+  catch (Other e) { stdio.println("WRONG"); }
+  catch (Missing e) { stdio.println("from a task: Missing"); }
+  val b = task<int> { return await work(1); };
+  val r = trap! await b.get_ready();
+  try {
+    do match r over
+      on Ok(v) -> { stdio.println("WRONG"); }
+      on Err(e) -> { throw! e; }
+    end
+  }
+  catch (Other d) { stdio.println("WRONG"); }
+  catch (Missing d) { stdio.println("kept by trap: Missing"); }
+  stdio.println("raise skips the clause");
+  val w = await spawn Worker();
+  w.send(1);
+  await process.sleep_async(20);
+  w.send(2);
+  await process.sleep_async(20);
+  try { raise! new Missing(); }
+  catch (Missing e) { stdio.println("WRONG"); }
+  return 0;
+}

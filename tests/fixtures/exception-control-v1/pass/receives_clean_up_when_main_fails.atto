@@ -1,0 +1,40 @@
+// A failing program cancels the receives that wait. Each runs its cleanup on
+// its own stack, newest first. Mail that no receive has taken is dropped.
+// out: two waits
+// out: 2 finally, held 2
+// out: 1 closes 1
+// out: 1 closes 0
+// out: 1 defer
+// err: no more
+// exit: nonzero
+susp fnc hold(int level): int {
+  if level eq 2 do await process.sleep_async(60000); stdio.println("WRONG hold"); return 0; fi
+  defer { stdio.println("1 closes " + to_string(level)); };
+  return await hold(level + 1);
+}
+define actor Worker as
+  state { let int held = 0; }
+  susp receive(ActorMail<int> mail): void using state.read, state.write {
+    val int id = mail.value;
+    self.handle_state(critical-write |s| -> { set s.held <- s.held + 1; });
+    defer { if id eq 1 do stdio.println("1 defer"); fi };
+    if id eq 1 do val int n = await hold(0); fi
+    try {
+      stdio.println("two waits");
+      await process.sleep_async(60000);
+      stdio.println("WRONG second");
+    } catch (Error e) {
+      stdio.println("WRONG caught");
+    } finally {
+      val int n = self.handle_state(critical-read |s| -> { return s.held; });
+      stdio.println(to_string(id) + " finally, held " + to_string(n));
+    }
+  }
+end
+pub susp fnc main(): int {
+  val w = await spawn Worker();
+  w.send(1);
+  w.send(2);
+  await process.sleep_async(30);
+  throw! new Error("no more");
+}

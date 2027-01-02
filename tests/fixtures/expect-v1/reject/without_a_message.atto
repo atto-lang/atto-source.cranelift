@@ -1,0 +1,3 @@
+// expect: expect requires one String message
+fnc f(): Option<int> { return Some(1); }
+pub susp fnc main(): int { return f().expect(); }

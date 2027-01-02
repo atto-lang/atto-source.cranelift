@@ -1,0 +1,21 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// stop: waiting
+// exit: 143
+// never: late
+// SIGTERM ends a program whose actors have tasks.
+define isolated actor Own as
+  susp receive(ActorMail<int> mail): void {
+    val a = task<int> { await process.sleep_async(600000); stdio.println("late"); return 1; };
+    val b = task<int> { stdio.println("waiting"); await process.sleep_async(600000); return 1; };
+    val x = await a;
+    val y = await b;
+  }
+end
+pub susp fnc main(): int {
+  val w = await spawn Own();
+  w.send(5);
+  stop! w;
+  await w.get_done();
+  return 42;
+}

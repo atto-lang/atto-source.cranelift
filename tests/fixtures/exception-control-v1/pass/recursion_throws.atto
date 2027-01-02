@@ -1,0 +1,34 @@
+// out: leave 1
+// out: leave 2
+// out: retry 3
+// out: leave 3
+// out: got 103
+// out: leave 1
+// out: caught bottom
+// out: down 2
+// out: down 1
+// out: up 1
+// out: up 2
+// exit: 0
+susp fnc dig(int n, int stop): int {
+  if n eq 0 do await process.sleep_async(1); throw! new Error("bottom"); fi
+  defer { stdio.println("leave " + to_string(n)); };
+  if n eq stop do
+    try { val int r = await dig(n - 1, stop); return r; }
+    catch (err) { stdio.println("retry " + to_string(n)); return n + 100; }
+  fi
+  val int r = await dig(n - 1, stop);
+  return r;
+}
+fnc walk(int n): void {
+  if n eq 0 do return; fi
+  stdio.println("down " + to_string(n));
+  walk(n - 1);
+  stdio.println("up " + to_string(n));
+}
+pub susp fnc main(): int {
+  val int a = await dig(3, 3); stdio.println("got " + to_string(a));
+  try { val int b = await dig(1, 9); } catch (err) { stdio.println("caught " + err.message); }
+  walk(2);
+  return 0;
+}

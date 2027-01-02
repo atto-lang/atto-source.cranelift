@@ -1,0 +1,31 @@
+// A cleanup may wait. The receives of other actors clean up meanwhile.
+// signal: TERM
+// out: waiting
+// out: quick closed
+// out: slow closing
+// out: slow closed
+// exit: 143
+define actor Slow as
+  susp receive(ActorMail<int> mail): void {
+    susp defer { await process.sleep_async(200); stdio.println("slow closing"); await process.sleep_async(1); stdio.println("slow closed"); };
+    await process.sleep_async(60000);
+    stdio.println("WRONG slow");
+  }
+end
+define actor Quick as
+  susp receive(ActorMail<int> mail): void {
+    defer stdio.println("quick closed");
+    await process.sleep_async(60000);
+    stdio.println("WRONG quick");
+  }
+end
+pub susp fnc main(): int {
+  val s = await spawn Slow();
+  val q = await spawn Quick();
+  s.send(1);
+  q.send(1);
+  await process.sleep_async(30);
+  stdio.println("waiting");
+  await process.sleep_async(60000);
+  return 0;
+}

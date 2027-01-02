@@ -1,0 +1,38 @@
+// Rebinding a move-only optional byte payload retires its old owner and a
+// taken result survives reinitialization of the independently owned slot.
+// Repeated actual channel turns force record scratch retirement while the
+// carry slot and its byte ownership survive correctly.
+fnc payload(int marker) -> Bytes {
+  let bytes = Bytes.from_list([marker]);
+  let int exponent = 0;
+  while exponent < 12 do
+    set bytes <- bytes.concat(bytes);
+    set exponent <- exponent + 1;
+  done
+  return take! bytes;
+}
+
+pub susp fnc main() -> int {
+  val queue = Channel<Bytes>.bounded(1);
+  let Option<Bytes> carry = None;
+  let int iteration = 0;
+  while iteration < 5000 do
+    writech queue, payload(17);
+    val old = readch queue;
+    set carry <- Some(take! old);
+    writech queue, payload(42);
+    val fresh = readch queue;
+    set carry <- Some(take! fresh);
+    val held = take! carry;
+    set carry <- None;
+    val actual = (take! held).unwrap();
+    if actual.size() != 4096 || actual.byte_at(0) != 42 || actual.byte_at(4095) != 42 do
+      return 1;
+    fi
+    actual.close();
+    set iteration <- iteration + 1;
+  done
+  queue.close();
+  if !carry.is_none() do return 2; fi
+  return 0;
+}

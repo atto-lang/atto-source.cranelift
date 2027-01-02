@@ -1,0 +1,47 @@
+// ASCII classification and case mapping on code units or Unicode scalars
+// (core layer). Values outside 0..127 belong to no class and map to themselves.
+define module ascii as
+  pub fnc is_ascii(int c): bool { return c >= 0 && c <= 127; }
+  pub fnc is_digit(int c): bool { return c >= 48 && c <= 57; }
+  pub fnc is_upper(int c): bool { return c >= 65 && c <= 90; }
+  pub fnc is_lower(int c): bool { return c >= 97 && c <= 122; }
+  pub fnc is_alpha(int c): bool { return is_upper(c) || is_lower(c); }
+  pub fnc is_alnum(int c): bool { return is_alpha(c) || is_digit(c); }
+  pub fnc is_control(int c): bool { return (c >= 0 && c <= 31) || c == 127; }
+  pub fnc is_graphic(int c): bool { return c >= 33 && c <= 126; }
+  pub fnc is_punctuation(int c): bool { return is_graphic(c) && is_alnum(c) == false; }
+
+  // Space, tab, line feed, form feed and carriage return. Vertical tab is not
+  // included, as in the WHATWG and Rust definitions.
+  pub fnc is_whitespace(int c): bool {
+    return c == 32 || c == 9 || c == 10 || c == 12 || c == 13;
+  }
+
+  pub fnc is_hex_digit(int c): bool {
+    return is_digit(c) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102);
+  }
+
+  pub fnc to_upper(int c): int {
+    if is_lower(c) do return c - 32; fi
+    return c;
+  }
+
+  pub fnc to_lower(int c): int {
+    if is_upper(c) do return c + 32; fi
+    return c;
+  }
+
+  pub fnc eq_ignore_case(int a, int b): bool {
+    return to_lower(a) == to_lower(b);
+  }
+
+  // Digit value in bases 2 to 36, or -1 if c is not a digit of that base.
+  pub fnc digit_value(int c, int radix): int {
+    if radix < 2 || radix > 36 do return -1; fi
+    let mut int value = -1;
+    if is_digit(c) do set value <- c - 48; fi
+    if is_alpha(c) do set value <- to_lower(c) - 87; fi
+    if value >= radix do return -1; fi
+    return value;
+  }
+end

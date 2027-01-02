@@ -47,7 +47,7 @@ fn source_ordered_seq_and_scoped_shorthand_generate_actual_native_jit_values() {
         "seq! (1, (> 2, 42))",
         "(> 1, seq! (2, 42))",
         "seq! (1, 2) + 40",
-        "seq! (1, Integer.bitAnd(7,3), 42)",
+        "seq! (1, Integer.bit_and(7,3), 42)",
         "seq! (1, Integer.rem(8,3), 42)",
         "seq! (1, 7 ashr 8, 42)",
         "seq! (1, -257 ashr 8, 42)",

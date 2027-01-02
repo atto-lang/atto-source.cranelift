@@ -1,0 +1,13 @@
+// E_MOVED
+define class Box as
+  pub let int value;
+  constructor(int value) { self.value = value; }
+end
+define class Shelf as
+  pub let Box item;
+  constructor(rebind Box item) { self.item = take! item; }
+end
+fnc pick(bool c): bool { return c; }
+pub fnc main(): int {
+  let string s = "a"; if (pick(true)) { let string t = take! s; } return s.length;
+}

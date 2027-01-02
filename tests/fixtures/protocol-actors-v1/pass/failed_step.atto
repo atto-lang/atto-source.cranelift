@@ -1,0 +1,57 @@
+// order: no next step
+// flags: --threads 1
+// flags: --threads 8
+// scheduled: yes
+// The provider fails after it has answered. The client gets the error and no
+// handle, and the provider is stopped.
+define protocol Counting as
+  initial Idle
+  state Idle as
+    on Start -> Running replies bool
+  end
+  state Running as
+    on Add -> Running replies int
+    on Finish -> Done replies String
+  end
+  terminal state Done
+end
+define class Start implements UnaryRequest<bool> as pub val int base; end
+define class Add implements UnaryRequest<int> as pub val int n; end
+define class Finish implements UnaryRequest<String> as pub val int code; end
+define actor Counter implements Counting as
+  state { let int sum = 0; }
+  receive(ActorMail<Start | Add | Finish> mail): void using state.read, state.write {
+    do match mail.value over
+      on is Start as val start -> {
+        val first = start.base;
+        self.handle_state(critical-write |s| -> { s.sum = first; });
+        mail.respond_with(true).unwrap();
+      }
+      on is Add as val add -> {
+        val more = add.n;
+        val sum = self.handle_state(critical-write |s| -> { s.sum = s.sum + more; return s.sum; });
+        mail.respond_with(sum).unwrap();
+        if add.n == 13 do panic! new Error("late"); fi
+      }
+      on is Finish as val finish -> {
+        val sum = self.handle_state(critical-read |s| -> s.sum);
+        mail.respond_with("sum " + to_string(sum)).unwrap();
+      }
+    end
+  }
+end
+
+susp fnc talk(): Result<int, RequestError> {
+  val idle = await spawn Counter();
+  val (started, r0) = (await idle.call(new Start(40)))?;
+  val (sum, r1) = (await r0.call(new Add(13)))?;
+  r1.abort_protocol();
+  return Ok(42);
+}
+pub susp fnc main(): int {
+  val result = await talk();
+  do match result over
+    on Ok(n) -> { return n + 1; }
+    on Err(e) -> { stdio.println("no next step"); return 42; }
+  end
+}

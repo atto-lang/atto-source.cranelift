@@ -1,0 +1,33 @@
+// An isolated actor waits in a pool of its own. Its receives clean up there.
+// signal: TERM
+// out: waiting
+// out: second closed
+// out: first closing
+// out: first closed
+// exit: 143
+define enum Work { First, Second }
+define isolated actor Own as
+  susp receive(ActorMail<Work> mail): void {
+    do match mail.value over
+      on First -> {
+        susp defer { stdio.println("first closing"); await process.sleep_async(200); stdio.println("first closed"); };
+        await process.sleep_async(60000);
+        stdio.println("WRONG first");
+      }
+      on Second -> {
+        defer stdio.println("second closed");
+        await process.sleep_async(60000);
+        stdio.println("WRONG second");
+      }
+    end
+  }
+end
+pub susp fnc main(): int {
+  val a = await spawn Own();
+  a.send(Work.First);
+  a.send(Work.Second);
+  await process.sleep_async(100);
+  stdio.println("waiting");
+  await process.sleep_async(60000);
+  return 0;
+}

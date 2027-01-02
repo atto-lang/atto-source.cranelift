@@ -1,0 +1,18 @@
+define enum L as
+  A
+  B
+end
+fnc f(L l, int n): int {
+  return match l over
+    on L.A -> n + 1,
+    on L.B -> 0 - n,
+  end
+}
+fnc h(Option<int> o): int {
+  return match o over
+    on Some(v) when v > 3 -> v,
+    on Some(v) -> v * 2,
+    on None -> 1,
+  end
+}
+pub fnc main(): int { val Option<int> a = Some(4); val Option<int> b = Some(1); val Option<int> c = None; return f(L.A, 1) + f(L.B, 1) + h(a) + h(b) + h(c); }

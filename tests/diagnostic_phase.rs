@@ -48,7 +48,7 @@ fn unsupported_operators_reject_before_native_execution() {
     let fixture = Fixture::new();
     for (id, source) in [
         ("percent", "7 % 3"),
-        ("nested_percent", "Integer.bitXor(7%3,1)"),
+        ("nested_percent", "Integer.bit_xor(7%3,1)"),
         ("caret", "7 ^ 3"),
         ("split_caret", "7 ^ ^ 3"),
     ] {

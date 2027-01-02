@@ -1,13 +1,29 @@
 name: Cranelift compiled aggregate reentry
+# Runs nightly, and on a change to its own files. ci.yml and nominal-native-guests.yml test every change.
 on:
-  pull_request:
-    paths: ['tests/named_aggregate_aot_allocations.rs','.github/workflows/cranelift-compiled-aggregate-reentry.yml','src/**','Cargo.toml','Cargo.lock','tests/support/hosted_elf_object.c']
   push:
-    branches: [main]
-    paths: ['tests/named_aggregate_aot_allocations.rs','.github/workflows/cranelift-compiled-aggregate-reentry.yml','src/**','Cargo.toml','Cargo.lock','tests/support/hosted_elf_object.c']
+    branches:
+      - main
+    paths:
+      - tests/named_aggregate_aot_allocations.rs
+      - .github/workflows/cranelift-compiled-aggregate-reentry.yml
+      - tests/support/hosted_elf_object.c
+  pull_request:
+    paths:
+      - tests/named_aggregate_aot_allocations.rs
+      - .github/workflows/cranelift-compiled-aggregate-reentry.yml
+      - tests/support/hosted_elf_object.c
+  schedule:
+    - cron: 35 11 * * *
   workflow_dispatch:
+
 permissions:
   contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: cranelift-compiled-aggregate-reentry-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   qualify:
     runs-on: ubuntu-24.04

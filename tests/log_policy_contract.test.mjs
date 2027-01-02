@@ -13,7 +13,7 @@ const severity_name=atto_pure(src,'severity_name');
 const sink_byte_budget_ok=atto_pure(src,'sink_byte_budget_ok');
 
 test('flat source namespace, no runtime module or host logger',()=>{
-  assert.match(src,/^namespace log;$/m);
+  assert.doesNotMatch(src,/^\s*(?:use\s+)?(?:folder\s+)?namespace\b/m);
   assert.doesNotMatch(src,/define module|define namespace|java\.|System\.|console\.|ffi\.|stdio\.|spawn|await/);
   for(const f of ['valid_severity','valid_threshold','enabled','severity_name','sink_byte_budget_ok']){
     assert.match(src,new RegExp('pub fnc '+f+'\\('));

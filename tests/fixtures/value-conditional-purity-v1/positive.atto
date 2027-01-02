@@ -1,0 +1,8 @@
+fnc chosen(int input) -> int { return input + 1; }
+fnc dead(int input) -> int { return Integer.div_trunc(input, input - input); }
+
+pub fnc main() -> int {
+  let int input = 0;
+  if true do set input <- 41; fi
+  return true ? chosen(input) : dead(0);
+}

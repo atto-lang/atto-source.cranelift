@@ -1,0 +1,35 @@
+// A store of columns is used in the body, in its cleanup and after a catch.
+// out: cleanup 3
+// out: caught 2
+// out: cleanup 3
+// out: done 103
+// out: 21 113
+// exit: 0
+define inverted class P as
+  pub let int x;
+  pub constructor(int x) { self.x = x; }
+  pub step(mut self)(int by): void { self.x = self.x + by; return; }
+end
+fnc total(InvertedArray<P> ps): int {
+  let int sum = 0;
+  for (let int i = 0; i < ps.size; i++) { set sum <- sum + ps[i].x; }
+  return sum;
+}
+fnc move_all(mut InvertedArray<P> ps, int by, int bad): int {
+  defer { ps[0].step(100); stdio.println("cleanup " + to_string(ps.size)); };
+  for (let int i = 0; i < ps.size; i++) {
+    if i eq bad do throw! new Error(to_string(i)); fi
+    ps[i].step(by);
+  }
+  return ps[2].x + 100;
+}
+pub susp fnc main(): int {
+  const mut ps = new InvertedArray<P>();
+  ps.push(new P(1)); ps.push(new P(2)); ps.push(new P(3));
+  try { val n = move_all(borrow! ps, 10, 2); } catch (e) { stdio.println("caught " + e.message); }
+  val int before = ps[1].x;
+  val int n = move_all(borrow! ps, 0, 9);
+  stdio.println("done " + to_string(n));
+  stdio.println(to_string(before + 9) + " " + to_string(total(ps) - 113));
+  return 0;
+}

@@ -1,0 +1,26 @@
+// The same with recursive reply values.
+define class Ask implements UnaryRequest<Array<int>> as pub val int value; end
+define unary actor Echo receives Ask sends Array<int> as
+  receive(ActorMail<Ask> mail): Array<int> { return Array.of(mail.value.value); }
+end
+susp fnc ask_late(ActorRef<Echo> child): int {
+  val pending = child.request(new Ask(1));
+  await process.sleep_async(60000);
+  val reply = await pending;
+  return 1;
+}
+pub susp fnc main(): int {
+  val child = await spawn Echo() under workers;
+  for (let int i = 0; i < 300; set i <- i + 1) {
+    val waiting = task<int> { val pending = child.request(new Ask(1)); await process.sleep_async(60000); val reply = await pending; return 1; };
+    await process.sleep_async(1);
+    waiting.cancel_task();
+    val result = trap! await waiting.get_ready();
+    if !result.is_err() do return 2; fi
+  }
+  val reply = await child.request(new Ask(7));
+  stdio.println("still serving");
+  stop! child;
+  await child.get_done();
+  return 0;
+}

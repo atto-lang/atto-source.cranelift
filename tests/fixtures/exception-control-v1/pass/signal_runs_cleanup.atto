@@ -1,0 +1,18 @@
+// signal: TERM
+// out: waiting
+// out: main cleanup
+// out: child cleanup
+// exit: 143
+susp fnc child(): int {
+  defer stdio.println("child cleanup");
+  await process.sleep_async(60000);
+  return 1;
+}
+pub susp fnc main(): int {
+  susp defer { await process.sleep_async(1); stdio.println("main cleanup"); };
+  val t = task<int> { return await child(); };
+  await process.sleep_async(20);
+  stdio.println("waiting");
+  await process.sleep_async(60000);
+  return 0;
+}

@@ -1,0 +1,106 @@
+// Hosted counters share one handle across tasks. The target supplies the
+// atomic cells, local writer selection and grow-only storage publication.
+import module counter_math from "atto.core/counter_math";
+define module sharded_counter as
+  // With no explicit width the runtime can follow its scheduler.
+  pub fnc automatic_int(): ShardedCounter<int> {
+    return new ShardedCounter<int>();
+  }
+
+  pub fnc automatic_u64(): ShardedCounter<u64> {
+    return new ShardedCounter<u64>();
+  }
+
+  pub fnc automatic_float(): ShardedCounter<float> {
+    return new ShardedCounter<float>();
+  }
+
+  // Compatibility for signed handles. For ShardedCounter<u64> use
+  // counter.add(delta) directly. Read signed handles once with value_int,
+  // then decode both limbs from that same sample using counter_math.
+  pub fnc add_u64(ShardedCounter<int> counter, int high, int low): bool {
+    if !counter_math.valid_limb(high) do return false; fi
+    if !counter_math.valid_limb(low) do return false; fi
+    counter.add(counter_math.u64_bits(high, low));
+    return true;
+  }
+
+  pub fnc new_int(int parallelism): ShardedCounter<int> {
+    if !counter_math.valid_parallelism(parallelism) do
+      throw! new Error("invalid counter parallelism");
+    fi
+    return new ShardedCounter<int>(parallelism);
+  }
+
+  pub fnc new_float(int parallelism): ShardedCounter<float> {
+    if !counter_math.valid_parallelism(parallelism) do
+      throw! new Error("invalid counter parallelism");
+    fi
+    return new ShardedCounter<float>(parallelism);
+  }
+
+  pub fnc new_u64(int parallelism): ShardedCounter<u64> {
+    if !counter_math.valid_parallelism(parallelism) do
+      throw! new Error("invalid counter parallelism");
+    fi
+    return new ShardedCounter<u64>(parallelism);
+  }
+
+  pub fnc add_int(ShardedCounter<int> counter, int delta): void {
+    counter.add(delta);
+    return;
+  }
+
+  pub fnc add_float(ShardedCounter<float> counter, float delta): void {
+    counter.add(delta);
+    return;
+  }
+
+  // Capture the retained extent once. Growth preserves all existing cells.
+  // A concurrent read may combine observations from different instants.
+  pub fnc value_int(ShardedCounter<int> counter): int {
+    val count = counter.retained_shards();
+    let total = 0;
+    for (let i = 0; i < count; set i <- i + 1) {
+      set total <- counter_math.wrapping_add(total, counter.load_shard(i));
+    }
+    return total;
+  }
+
+  // Wrap across shards as well as within each atomic cell.
+  pub fnc value_u64(ShardedCounter<u64> counter): u64 {
+    val count = counter.retained_shards();
+    let total = 0u64;
+    for (let i = 0; i < count; set i <- i + 1) {
+      set total <- total.wrapping_add(counter.load_shard(i));
+    }
+    return total;
+  }
+
+  pub fnc value_float(ShardedCounter<float> counter): float {
+    val count = counter.retained_shards();
+    let total = 0.0;
+    for (let i = 0; i < count; set i <- i + 1) {
+      set total <- total + counter.load_shard(i);
+    }
+    return total;
+  }
+
+  pub fnc resize_int(ShardedCounter<int> counter, int parallelism): bool {
+    if !counter_math.valid_parallelism(parallelism) do return false; fi
+    counter.set_parallelism(parallelism);
+    return true;
+  }
+
+  pub fnc resize_float(ShardedCounter<float> counter, int parallelism): bool {
+    if !counter_math.valid_parallelism(parallelism) do return false; fi
+    counter.set_parallelism(parallelism);
+    return true;
+  }
+
+  pub fnc resize_u64(ShardedCounter<u64> counter, int parallelism): bool {
+    if !counter_math.valid_parallelism(parallelism) do return false; fi
+    counter.set_parallelism(parallelism);
+    return true;
+  }
+end

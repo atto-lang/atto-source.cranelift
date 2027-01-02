@@ -12,6 +12,11 @@ on:
       - '.github/workflows/reactor-effect-fixed-point-reference.yml'
 permissions:
   contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: reactor-effect-fixed-point-reference-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   reference-model:
     runs-on: ubuntu-24.04

@@ -1,0 +1,28 @@
+// Shared AttoLang core source: stdlib/core/byte_budget.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+// Freestanding Atto byte-budget checks.
+// Pure policy: no heap, OS, host interop, or actor authority.
+pub fnc can_fit_bytes(int used_bytes, int extra_bytes, int max_bytes): bool {
+  if used_bytes < 0 do return false; fi
+  if extra_bytes < 0 do return false; fi
+  if max_bytes < 0 do return false; fi
+  if used_bytes > max_bytes do return false; fi
+  return extra_bytes <= max_bytes - used_bytes;
+}
+
+pub fnc bytes_left(int used_bytes, int max_bytes): int {
+  if used_bytes < 0 do return -1; fi
+  if max_bytes < 0 do return -1; fi
+  if used_bytes > max_bytes do return -1; fi
+  return max_bytes - used_bytes;
+}
+
+pub fnc can_replace_bytes(int used_bytes, int old_bytes, int new_bytes, int max_bytes): bool {
+  if used_bytes < 0 do return false; fi
+  if old_bytes < 0 do return false; fi
+  if new_bytes < 0 do return false; fi
+  if max_bytes < 0 do return false; fi
+  if old_bytes > used_bytes do return false; fi
+  if used_bytes > max_bytes do return false; fi
+  return new_bytes <= max_bytes - (used_bytes - old_bytes);
+}

@@ -33,9 +33,7 @@ assert.equal(contract.status,"CANDIDATE_SOURCE_MODEL_ONLY_NOT_COMPILED");
 assert.equal(contract.vectors.length,64);
 assert.equal(Object.keys(contract.api).length,6);
 function compileRestricted(src) {
-  let text=src.replace(/\/\/[^\n]*/g,"")
-    .replace(/^\s*define module borrow_ranges as\s*$/m,"")
-    .replace(/^\s*end\s*$/m,"");
+  let text=src.replace(/\/\/[^\n]*/g,"");
   const fn=/^\s*pub fnc ([a-z_][a-z0-9_]*)\(([\s\S]*?)\): bool \{([\s\S]*?)^\s*\}/gm;
   const matches=[...text.matchAll(fn)];
   assert.equal(text.replace(fn,"").trim(),"",
@@ -53,9 +51,9 @@ function compileRestricted(src) {
     assert.deepEqual([...args.map(x=>x.type),"bool"],contract.api[name],
       "typed public signature "+name);
     const body=rawBody.replace(
-      /if\s+([\s\S]*?)\s+then\s+return\s+([^;]+);\s*fi/g,
+      /if\s+([\s\S]*?)\s+do\s+return\s+([^;]+);\s*fi/g,
       (_,condition,value)=>"if ("+condition.trim()+") return "+value.trim()+";");
-    assert.doesNotMatch(body,/\b(?:then|fi|let|val|while|for|await|class|rt|ffi|asm|import|new)\b|[{}]/,
+    assert.doesNotMatch(body,/\b(?:then|do|fi|let|val|while|for|await|class|rt|ffi|asm|import|new)\b|[{}]/,
       "unexpected Atto construct in source-only model: "+name);
     const allowed=new Set(["if","return","true","false",...args.map(x=>x.name),
       ...Object.keys(contract.api)]);

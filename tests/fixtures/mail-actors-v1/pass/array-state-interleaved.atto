@@ -1,0 +1,30 @@
+// Receives that wait at the same time share the arrays. A paused receive sees
+// the array that another one put in place.
+define actor Log as
+  state { let Array<int> entries = new Array<int>(); }
+  susp receive(ActorMail<int> mail): void using state.read, state.write {
+    val int n = mail.value;
+    self.handle_state(critical-write |s| -> { s.entries.add(n); });
+    await process.sleep_async(n);
+    if n eq 150 do
+      self.handle_state(critical-write |s| -> {
+        const mut fresh = new Array<int>();
+        for (let int i = 0; i < s.entries.size; i++) { fresh.add(s.entries[i] + 1); }
+        set s.entries <- take! fresh;
+      });
+    fi
+    self.handle_state(critical-write |s| -> { s.entries.add(n * 10); });
+    val String text = self.handle_state(critical-read |s| -> {
+      let String all = "";
+      for (let int i = 0; i < s.entries.size; i++) { set all <- all + " " + to_string(s.entries[i]); }
+      return all;
+    });
+    stdio.println(to_string(n) + ":" + text);
+    return;
+  }
+end
+pub fnc main(): int {
+  val log = spawn Log();
+  log.send(300); log.send(150); log.send(20);
+  return 0;
+}

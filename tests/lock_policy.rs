@@ -182,7 +182,19 @@ fn parse_manifest(text: &str) -> Result<(String, String, BTreeMap<String, String
                 }
             }
             "dependencies" => {
-                if direct.insert(key.to_owned(), quoted(value)?).is_some() {
+                // The manifest reader needs only TOML parsing. Keep the exact
+                // registry pin and disabled defaults in the lock admission gate.
+                let pin = if key == "toml" {
+                    if value
+                        != r#"{ version = "=0.8.23", default-features = false, features = ["parse"] }"#
+                    {
+                        return Err("unapproved TOML dependency configuration".into());
+                    }
+                    "=0.8.23".to_owned()
+                } else {
+                    quoted(value)?
+                };
+                if direct.insert(key.to_owned(), pin).is_some() {
                     return Err("duplicate direct dependency".into());
                 }
             }
@@ -222,7 +234,11 @@ fn parse_manifest(text: &str) -> Result<(String, String, BTreeMap<String, String
         }
     }
     if saw_features
-        && features != BTreeMap::from([("sqlite-native-host-v1".to_owned(), "[]".to_owned())])
+        && features
+            != BTreeMap::from([
+                ("native-session-v1".to_owned(), "[]".to_owned()),
+                ("sqlite-native-host-v1".to_owned(), "[]".to_owned()),
+            ])
     {
         return Err("unapproved feature declaration".into());
     }
@@ -348,6 +364,20 @@ checksum = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 #[test]
 fn actual_locked_dependency_graph_matches_exact_policy() {
     assert!(validate(REAL_LOCK, REAL_MANIFEST).unwrap() > 10);
+}
+
+#[test]
+fn manifest_parser_dependency_requires_exact_parse_only_registry_configuration() {
+    for changed in [
+        REAL_MANIFEST.replace("default-features = false", "default-features = true"),
+        REAL_MANIFEST.replace("=0.8.23", "0.8"),
+        REAL_MANIFEST.replace("features = [\"parse\"]", "features = [\"display\"]"),
+    ] {
+        assert_eq!(
+            validate(REAL_LOCK, &changed).unwrap_err(),
+            "unapproved TOML dependency configuration"
+        );
+    }
 }
 
 #[test]
@@ -606,10 +636,24 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(feature, valu
 }
 
 #[test]
-fn sqlite_feature_is_exactly_opt_in_and_dependency_free() {
-    let canonical = format!("{FIXTURE_MANIFEST}\n[features]\nsqlite-native-host-v1 = []\n");
+fn native_features_are_exactly_opt_in_and_dependency_free() {
+    let canonical = format!(
+        "{FIXTURE_MANIFEST}\n[features]\nnative-session-v1 = []\nsqlite-native-host-v1 = []\n"
+    );
     assert_eq!(validate(FIXTURE_LOCK, &canonical), Ok(3));
     for bad in [
+        canonical.replace("native-session-v1 = []", ""),
+        canonical.replace("native-session-v1 = []", "unreviewed = []"),
+        canonical.replace(
+            "native-session-v1 = []",
+            "native-session-v1 = [\"dep:libc\"]",
+        ),
+        canonical.replace(
+            "native-session-v1 = []",
+            "native-session-v1 = [\"sqlite-native-host-v1\"]",
+        ),
+        format!("{canonical}native-session-v1 = []\n"),
+        format!("{canonical}default = [\"native-session-v1\"]\n"),
         canonical.replace(
             "sqlite-native-host-v1 = []",
             "default = [\"sqlite-native-host-v1\"]",

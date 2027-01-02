@@ -4,6 +4,11 @@ on:
     paths: ['src/physical_reservation_ledger_v1.rs','.github/workflows/physical-reservation-ledger-v1.yml']
 permissions:
   contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: physical-reservation-ledger-v1-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref != 'refs/heads/main' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   ledger:
     runs-on: ubuntu-latest
@@ -16,7 +21,7 @@ jobs:
       - run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
-          test "$(git hash-object src/physical_reservation_ledger_v1.rs)" = 628f4dde9c71301a5e7ab829eadadc229b799784
+          test "$(git hash-object src/physical_reservation_ledger_v1.rs)" = ef3172974f85914397624f715fffcc42bed7b62f
           rustc --edition=2021 --test -O -D warnings src/physical_reservation_ledger_v1.rs -o "$RUNNER_TEMP/ledger"
           "$RUNNER_TEMP/ledger" --nocapture
           rustc --edition=2021 --test -C overflow-checks=yes -D warnings src/physical_reservation_ledger_v1.rs -o "$RUNNER_TEMP/checked"

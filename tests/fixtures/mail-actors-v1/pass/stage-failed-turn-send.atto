@@ -1,0 +1,27 @@
+// A pipeline stage follows the same rule: a failed turn sends nothing.
+define actor Sink as
+  receive(ActorMail<String> mail): void { stdio.println("sink got " + mail.value); }
+end
+define serial actor Decoder receives String emits String as
+  state { let ActorRef<Sink> sink; }
+  init(ActorRef<Sink> sink) using state.write { self.handle_state(critical-write |s| -> { set s.sink <- sink; }); }
+  susp receive(ActorMail<String> mail): void using state.read {
+    val sink = self.handle_state(critical-read |s| -> s.sink);
+    sink.send(mail.value);
+    if mail.value eq "throw" do throw! new Error("handled graph failure"); fi
+    if mail.value eq "panic" do panic new Error("terminal actor failure"); fi
+    await emit(mail.value + "\n");
+  }
+end
+pub susp fnc main(): int {
+  val sink = await spawn Sink();
+  val decoder = spawn Decoder(sink) under workers;
+  val setup = stdio.in.stream() pipe decoder pipe stdio.out;
+  if setup.is_err() do return 1; fi
+  val graph = (take! setup).unwrap();
+  val completion = await graph.get_done();
+  stop! decoder;
+  await decoder.get_done();
+  if !completion.is_err() do return 3; fi
+  return 0;
+}

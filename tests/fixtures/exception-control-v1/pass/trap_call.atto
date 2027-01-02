@@ -1,0 +1,31 @@
+// out: ok 5
+// out: err no
+// out: err one layer
+// out: err integer overflow
+// exit: 0
+fnc f(int n): int { if n < 0 do throw! new Error("no"); fi return n; }
+fnc g(int n): Result<int, Error> { if n < 0 do return Err(new Error("one layer")); fi return Ok(n); }
+fnc big(int n): int { return n + 9223372036854775807; }
+pub susp fnc main(): int {
+  val a = trap! f(5);
+  do match a over
+    on Ok(v) -> { stdio.println("ok " + to_string(v)); }
+    on Err(e) -> { stdio.println("err " + e.message); }
+  end
+  val b = trap! f(0 - 1);
+  do match b over
+    on Ok(v) -> { stdio.println("ok " + to_string(v)); }
+    on Err(e) -> { stdio.println("err " + e.message); }
+  end
+  val c = trap! g(0 - 1);
+  do match c over
+    on Ok(v) -> { stdio.println("ok " + to_string(v)); }
+    on Err(e) -> { stdio.println("err " + e.message); }
+  end
+  val d = trap! big(1);
+  do match d over
+    on Ok(v) -> { stdio.println("ok " + to_string(v)); }
+    on Err(e) -> { stdio.println("err " + e.message); }
+  end
+  return 0;
+}

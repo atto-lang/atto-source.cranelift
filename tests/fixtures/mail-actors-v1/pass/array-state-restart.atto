@@ -1,0 +1,46 @@
+// A failed turn leaves the arrays as the last finished turn left them, also
+// after the restart. The initializer does not run again.
+define inverted class Particle as
+  pub let int x;
+  pub let int v;
+  pub val int id;
+  pub constructor(int x, int v, int id) { self.x = x; self.v = v; self.id = id; }
+  pub step(mut self)(int dt): void { self.x = self.x + self.v * dt; return; }
+end
+define actor World as
+  state {
+    let Array<int> seen = new Array<int>();
+    let InvertedArray<Particle> ps = new InvertedArray<Particle>();
+  }
+  receive(ActorMail<int> mail): void using state.read, state.write {
+    val int n = mail.value;
+    self.handle_state(critical-write |s| -> {
+      s.seen.add(n);
+      for (let int i = 0; i < 40; i++) { s.ps.push(new Particle(n, i, i)); }
+      s.ps[0].x = s.ps[0].x + n;
+    });
+    if n eq 3 do panic! new Error("three"); fi
+    if n eq 4 do
+      self.handle_state(critical-write |s| -> {
+        const mut fresh = new Array<int>();
+        fresh.add(99);
+        set s.seen <- take! fresh;
+        while s.ps.size > 0 do s.ps.erase_swap(0); done
+      });
+      panic! new Error("four");
+    fi
+    val int sum = self.handle_state(critical-read |s| -> {
+      let int total = 0;
+      for (let int i = 0; i < s.seen.size; i++) { set total <- total * 10 + s.seen[i]; }
+      return total;
+    });
+    val int rows = self.handle_state(critical-read |s| -> s.ps.size);
+    val int first = self.handle_state(critical-read |s| -> s.ps[0].x);
+    stdio.println(to_string(sum) + " " + to_string(rows) + " " + to_string(first));
+  }
+end
+pub fnc main(): int {
+  val w = spawn World();
+  w.send(1); w.send(3); w.send(2); w.send(4); w.send(5);
+  return 0;
+}

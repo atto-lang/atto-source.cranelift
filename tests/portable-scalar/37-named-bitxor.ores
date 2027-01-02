@@ -1,2 +1,2 @@
-// 37: named Integer bitXor, not an overloaded/removed caret operator.
-pub fnc main(): int { return Integer.bitXor(40, 2); }
+// 37: named Integer.bit_xor, not an overloaded/removed caret operator.
+pub fnc main(): int { return Integer.bit_xor(40, 2); }

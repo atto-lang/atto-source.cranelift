@@ -1,0 +1,2 @@
+// reject: E_CLEANUP_CONTROL
+pub fnc main(): int { defer { return 3; }; return 0; }

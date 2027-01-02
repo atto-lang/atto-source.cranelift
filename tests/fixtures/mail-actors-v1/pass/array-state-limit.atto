@@ -1,0 +1,15 @@
+// An array that reaches the size limit fails its turn. The actor goes on
+// with the elements it had.
+define actor World as
+  state { let Array<int> xs = new Array<int>(); }
+  receive(ActorMail<int> mail): void using state.read, state.write {
+    val int n = mail.value;
+    self.handle_state(critical-write |s| -> { for (let int i = 0; i < n; i++) { s.xs.add(i); } });
+    stdio.println(self.handle_state(critical-read |s| -> s.xs.size));
+  }
+end
+pub fnc main(): int {
+  val w = spawn World();
+  w.send(5); w.send(3000000); w.send(6); w.send(1);
+  return 0;
+}

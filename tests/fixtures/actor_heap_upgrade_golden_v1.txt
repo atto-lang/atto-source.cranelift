@@ -1,0 +1,30 @@
+adopt.before_first_turn 0
+adopt.in_turn 1
+migrate.in_turn 1
+adopt.same_shape 0
+adopt.field_count_mismatch 4
+adopt.wrong_incarnation 3
+migrate.wrong_actor 3
+migrate.fields_exceed_capacity 4
+adopt.loan_outstanding 1
+migrate.loan_outstanding 1
+adopt.live_temporary 0
+migrate.live_temporary 4
+migrate.declined 5
+migrate.no_memory.1 6
+migrate.no_memory.2 6
+migrate.no_memory.3 6
+migrate.over_budget 6
+v1.fields 10 20 30
+migrate.ok 0
+v2.fields 10 20 60 100
+adopt.v2_same_shape 0
+fence.old_slot_aborts 1
+fence.old_incarnation_aborts 1
+fence.old_turn_aborts 1
+migrate.before_first_turn 0
+migrate.same_incarnation 0
+same_incarnation.fields 3 4 7
+fence.same_incarnation_old_slot_aborts 1
+adopt.retired 2
+migrate.retired 2

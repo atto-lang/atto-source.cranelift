@@ -1,0 +1,59 @@
+// flags: --carriers 1
+// scheduled: yes
+// flags: --carriers 4
+// order: inner child | outer boom | inner boom | go | both boom | still | helper child | helper boom
+// never: late
+// A failure stops the body of its own scope, with every scope open inside.
+// Cancelling a task is not a failure.
+susp fnc fails(int ms): int { await process.sleep_async(ms); throw! new Error("boom"); }
+susp fnc outer(Channel<int> never): void {
+  task scope {
+    val c = task<int> { return await fails(200); };
+    task scope {
+      val k = task<int> { try { await process.sleep_async(600000); } finally { stdio.println("inner child"); } return 1; };
+      val x = readch never;
+    }
+    stdio.println("late");
+  }
+}
+susp fnc inner(Channel<int> never): void {
+  task scope {
+    val beside = task<void> { await process.sleep_async(60); stdio.println("go"); };
+    try { task scope { val c = task<int> { return await fails(5); }; val x = readch never; } }
+    catch (e) { stdio.println("inner " + e.message); }
+  }
+}
+susp fnc both(Channel<int> never): void {
+  task scope {
+    val c = task<int> { return await fails(5); };
+    task scope { val d = task<int> { return await fails(5); }; val x = readch never; }
+    val y = readch never;
+    stdio.println("late");
+  }
+}
+susp fnc cancels(): void {
+  task scope {
+    val c = task<int> { await process.sleep_async(600000); return 1; };
+    await process.sleep_async(5);
+    c.cancel_task();
+    await process.sleep_async(20);
+    stdio.println("still");
+  }
+}
+susp fnc helper(Channel<int> never): int {
+  val k = task<int> { try { await process.sleep_async(600000); } finally { stdio.println("helper child"); } return 1; };
+  val x = readch never;
+  return x;
+}
+susp fnc through(Channel<int> never): void {
+  task scope { val c = task<int> { return await fails(200); }; val n = await helper(never); stdio.println("late"); }
+}
+pub susp fnc main(): int {
+  val never = Channel<int>.bounded(1);
+  try { await outer(never); } catch (e) { stdio.println("outer " + e.message); }
+  await inner(never);
+  try { await both(never); } catch (e) { stdio.println("both " + e.message); }
+  await cancels();
+  try { await through(never); } catch (e) { stdio.println("helper " + e.message); }
+  return 42;
+}

@@ -1,0 +1,6 @@
+// out: catch a
+// out: finally
+// out: outer b
+// exit: 0
+fnc f(): int { try { throw! new Error("a"); } catch (e) { stdio.println("catch " + e.message); throw! new Error("b"); } finally { stdio.println("finally"); } }
+pub susp fnc main(): int { try { val int x = f(); } catch (e) { stdio.println("outer " + e.message); } return 0; }

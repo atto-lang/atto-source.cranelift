@@ -1,0 +1,4 @@
+// 42
+pub fnc main(): int {
+    let a = 0; let b = 21; set a <- b; set b <- 0; return a + 21;
+}

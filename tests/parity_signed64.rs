@@ -75,7 +75,7 @@ fn ten_shared_signed_i64_candidates_execute_actual_cranelift_jit() {
         ),
         (
             "46-named-bitxor",
-            "// 46: named-bitxor\n// Candidate scalar exactness fixture; no compiler-backed execution claimed.\npub fnc main(): int { return Integer.bitXor(40, 2); }\n",
+            "// 46: named-bitxor\n// Candidate scalar exactness fixture; no compiler-backed execution claimed.\npub fnc main(): int { return Integer.bit_xor(40, 2); }\n",
         ),
         (
             "47-mantissa-precision-product",

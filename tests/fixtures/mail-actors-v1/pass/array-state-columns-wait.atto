@@ -1,0 +1,52 @@
+// A receive keeps its own column store across waits while other receives
+// change and replace the one in the state. Loops sit in the hook, in an actor
+// method and in a function.
+define inverted class Item as
+  pub let int n;
+  pub let int hits;
+  pub constructor(int n) { self.n = n; self.hits = 0; }
+  pub hit(mut self)(int by): void { self.hits = self.hits + by; return; }
+end
+fnc total(InvertedArray<Item> items): int {
+  let int sum = 0;
+  for (let int i = 0; i < items.size; i++) { set sum <- sum + items[i].n * items[i].hits; }
+  return sum;
+}
+define actor Shelf as
+  state { let InvertedArray<Item> items = new InvertedArray<Item>(); }
+  hit_all(int by): int using state.write {
+    return self.handle_state(critical-write |s| -> {
+      for (let int i = 0; i < s.items.size; i++) { s.items[i].hit(by); }
+      return total(s.items);
+    });
+  }
+  susp receive(ActorMail<int> mail): void using state.read, state.write {
+    val int wait = mail.value;
+    const mut own = new InvertedArray<Item>();
+    own.push(new Item(wait));
+    self.handle_state(critical-write |s| -> { s.items.push(new Item(1)); });
+    for (let int turn = 0; turn < 2; turn++) {
+      await process.sleep_async(wait);
+      for (borrow! mut item of own) { item.hit(1); }
+      own.push(new Item(1000));
+    }
+    val int hit = self.hit_all(1);
+    val int mine = total(own);
+    self.handle_state(critical-write |s| -> {
+      set s.items <- take! own;
+      for (borrow! mut item of s.items) { item.hit(10); }
+    });
+    val int state = self.handle_state(critical-read |s| -> {
+      let int sum = 0;
+      for (const item of s.items) { set sum <- sum + item.n * item.hits; }
+      return sum;
+    });
+    stdio.println(to_string(wait) + ": " + to_string(hit) + " " + to_string(mine) + " " + to_string(state));
+    return;
+  }
+end
+pub fnc main(): int {
+  val shelf = spawn Shelf();
+  shelf.send(200); shelf.send(100); shelf.send(20);
+  return 0;
+}

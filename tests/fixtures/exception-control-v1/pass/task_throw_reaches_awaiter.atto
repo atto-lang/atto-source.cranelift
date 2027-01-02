@@ -1,0 +1,14 @@
+// out: child cleanup
+// out: trapped boom
+// out: child cleanup
+// out: caught boom
+// exit: 0
+susp fnc g(): int { defer stdio.println("child cleanup"); await process.sleep_async(1); throw! new Error("boom"); }
+pub susp fnc main(): int {
+  val t = task<int> { return await g(); };
+  val r = trap! await t.get_ready();
+  do match r over on Ok(v) -> { stdio.println("WRONG"); }, on Err(e) -> { stdio.println("trapped " + e.message); } end
+  val u = task<int> { return await g(); };
+  try { val int x = await u.get_ready(); } catch (err) { stdio.println("caught " + err.message); }
+  return 0;
+}

@@ -1,0 +1,17 @@
+define actor Greeter as
+    on_start(): void {
+        stdio.println(1);
+    }
+    receive(ActorMail<int> mail): void {
+        stdio.println(mail.value);
+    }
+    tear_down(): void { stdio.println(3); }
+end
+fnc start(int n): int {
+    val g = spawn Greeter();
+    g.send(n);
+    return n;
+}
+pub fnc main(): int {
+    return start(4) - 4;
+}

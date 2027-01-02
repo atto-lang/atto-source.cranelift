@@ -1,0 +1,56 @@
+// flags: --carriers 1
+// scheduled: yes
+// flags: --carriers 4
+// order: actor Worker restarted after a failure | actor Worker restarted after a failure | actor Worker restarted after a failure | kept 6
+// never: survived
+// never: late
+// never: cleanup
+// A panic in a task, an error that the receive does not trap and one of a task
+// that nobody awaited all fail the receive. The actor restarts with its state,
+// and its other tasks end with the receive that failed.
+define enum Job { Add, Panic, Throw, Forget }
+define actor Worker as
+  state { let int kept = 0; }
+  susp receive(ActorMail<Job> mail): void using state.write {
+    do match mail.value over
+      on Add -> { self.handle_state(critical-write |s| -> { set s.kept <- s.kept + 2; }); }
+      on Panic -> {
+        val other = task<int> {
+          try { await process.sleep_async(600000); stdio.println("late"); } finally { stdio.println("cleanup"); }
+          return 1;
+        };
+        val a = task<int> { await process.sleep_async(1); panic! new Error("asked"); };
+        val n = trap! await a.get_ready();
+        stdio.println("survived");
+        val m = await other;
+      }
+      on Throw -> {
+        val a = task<int> { await process.sleep_async(1); throw! new Error("asked"); };
+        val n = await a;
+        stdio.println("survived");
+      }
+      on Forget -> {
+        val a = task<int> { await process.sleep_async(1); throw! new Error("asked"); };
+        await process.sleep_async(200);
+      }
+    end
+  }
+  tear_down(): void using state.read {
+    val kept = self.handle_state(critical-read |s| -> s.kept);
+    stdio.println("kept " + to_string(kept));
+  }
+end
+pub susp fnc main(): int {
+  val w = await spawn Worker() under workers;
+  w.send(Job.Add);
+  w.send(Job.Panic);
+  await process.sleep_async(300);
+  w.send(Job.Throw);
+  w.send(Job.Add);
+  await process.sleep_async(300);
+  w.send(Job.Forget);
+  w.send(Job.Add);
+  stop! w;
+  await w.get_done();
+  return 42;
+}

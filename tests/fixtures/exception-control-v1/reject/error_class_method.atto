@@ -1,0 +1,5 @@
+// reject: E_ERROR_CLASS
+define class Foo extends Error as
+  pub fnc n(): int { return 1; }
+end
+pub fnc main(): int { return 0; }

@@ -1,0 +1,30 @@
+define actor Counter as
+  state { let int count; let String last = "none"; }
+  on_start(): void using state.write {
+    self.handle_state(critical-write |s| -> { s.count = 100; });
+    stdio.println("on_start");
+  }
+  receive(ActorMail<int> mail): void using state.read, state.write {
+    val int n = mail.value;
+    self.handle_state(critical-write |s| -> { s.count += n; s.last = "saw " + to_string(n); });
+    if n eq 3 do panic! new Error("three"); fi
+    stdio.println(self.handle_state(critical-read |s| -> s.count));
+    stdio.println(self.handle_state(critical-read |s| -> s.last));
+  }
+  tear_down(): void { stdio.println("tear_down"); }
+end
+pub susp fnc main(): int {
+  val c = await spawn Counter();
+  c.send(1); c.send(3); c.send(5);
+  stop! c;
+  do match c.send(9) over
+    on Ok(ack) -> { stdio.println("bad"); }
+    on Err(err) -> { stdio.println(err.message); }
+  end
+  await c.get_done();
+  do match c.send(9) over
+    on Ok(ack) -> { stdio.println("bad"); }
+    on Err(err) -> { stdio.println(err.message); }
+  end
+  return 0;
+}

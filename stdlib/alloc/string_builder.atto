@@ -1,0 +1,202 @@
+// Growing text, held as UTF-8 bytes. All lengths and offsets count bytes.
+// The committed bytes are always whole, valid characters. A call that fails
+// leaves them as they were; it may leave extra capacity behind.
+// Failures throw an Error whose message starts with the error name of
+// atto-spec language/byte-buffer-v1.md.
+import module io from "atto.core/io";
+import module string_growth from "atto.core/string_growth";
+import module unicode from "atto.core/unicode";
+import module byte_region from "atto.alloc/byte_region";
+
+define pub module string_builder as
+  define pub class StringBuilder implements io.ByteSource as
+    let mut byte_region.ByteRegion storage;
+    let mut int used = 0;
+    let mut int limit = 0;
+
+    // Never holds more than `maximum` bytes.
+    pub constructor(int initial_capacity, int maximum) {
+      if initial_capacity < 0 || initial_capacity > maximum do
+        throw! new Error("BufferAllocationError: invalid builder limit");
+      fi
+      self.limit = maximum;
+      self.storage = byte_region.allocate_zeroed(initial_capacity);
+    }
+
+    pub byte_len(): int { return self.used; }
+    pub capacity(): int { return self.storage.length(); }
+    pub remaining(): int { return self.limit - self.used; }
+
+    // -1 outside the text, even where cleared or unfinished bytes remain.
+    pub byte_at(int offset): int {
+      if !io.range_valid(self.used, offset, 1) do return -1; fi
+      return self.storage.byte_at(offset);
+    }
+
+    pub read_u8(int offset): int {
+      if !io.range_valid(self.used, offset, 1) do
+        throw! new Error("BufferBoundsError: outside builder text");
+      fi
+      return self.storage.byte_at(offset);
+    }
+
+    // An independent copy of the text.
+    pub to_string(): String {
+      let mut Array<int> points = new Array<int>();
+      let mut int at = 0;
+      while at < self.used do
+        val int width = unicode.utf8_cursor_width(self.used, at, self.byte_at(at));
+        if width < 1 do throw! new Error("BufferValueError: malformed UTF-8"); fi
+        points.add(unicode.utf8_scalar_decode(width, self.byte_at(at),
+          self.lane(at, 1, width), self.lane(at, 2, width), self.lane(at, 3, width)));
+        set at <- at + width;
+      done
+      match String.from_codepoints(borrow! points) over
+        on Ok(text) -> { return text; }
+        on Err(reason) -> { throw! new Error("BufferValueError: malformed UTF-8"); }
+      end
+    }
+
+    // The byte `index` places into a character, or -1 when it is shorter.
+    lane(int at, int index, int width): int {
+      if index >= width do return -1; fi
+      return self.byte_at(at + index);
+    }
+
+    // Copies the text into a packet or an output buffer. Returns its length.
+    pub write_to(mut io.ByteTarget dest, int offset): int {
+      if !io.range_valid(dest.byte_len(), offset, self.used) do
+        throw! new Error("BufferBoundsError: short UTF-8 destination");
+      fi
+      for (let int i = 0; i < self.used; set i <- i + 1) do
+        if !dest.set_byte(offset + i, self.storage.byte_at(i)) do
+          throw! new Error("BufferValueError: destination refused a byte");
+        fi
+      done
+      return self.used;
+    }
+
+    // Keeps the capacity. The old bytes stay in memory but cannot be read.
+    pub clear(mut self)(): void { self.used = 0; }
+
+    resize(mut self)(int target): void {
+      if target < self.used || target > self.limit do
+        throw! new Error("BufferAllocationError: invalid builder size");
+      fi
+      if target != self.capacity() do self.storage.resize(target); fi
+    }
+
+    // Room for `additional` more bytes. Capacity doubles when that is enough.
+    pub reserve(mut self)(int additional): void {
+      val int target = string_growth.builder_capacity(self.used, self.capacity(), additional, self.limit, false);
+      self.resize(target);
+    }
+
+    pub reserve_exact(mut self)(int additional): void {
+      val int target = string_growth.builder_capacity(self.used, self.capacity(), additional, self.limit, true);
+      self.resize(target);
+    }
+
+    pub shrink_to_fit(mut self)(): void {
+      val int target = self.used;
+      self.resize(target);
+    }
+
+    // Writes past the committed text and returns where the character ends.
+    put_scalar(mut self)(int offset, int scalar): int {
+      val int width = unicode.utf8_scalar_width(scalar);
+      for (let int i = 0; i < width; set i <- i + 1) do
+        self.storage.write_byte(offset + i, unicode.utf8_scalar_octet(scalar, i));
+      done
+      return offset + width;
+    }
+
+    pub append_scalar(mut self)(int scalar): void {
+      val int width = unicode.utf8_scalar_width(scalar);
+      if width < 1 do throw! new Error("BufferValueError: invalid Unicode scalar"); fi
+      self.reserve(width);
+      val int start = self.used;
+      val int finish = self.put_scalar(start, scalar);
+      self.used = finish;
+    }
+
+    // Decimal digits. The value stays negative throughout, so that the
+    // smallest int never has to be negated.
+    pub append_int(mut self)(int value): void {
+      val int width = string_growth.builder_decimal_width(value);
+      self.reserve(width);
+      let mut int rest = value;
+      if value > 0 do set rest <- 0 - value; fi
+      val int start = self.used;
+      let mut int cursor = start + width;
+      while cursor > start do
+        val int tens = Integer.div_trunc(rest, 10);
+        set cursor <- cursor - 1;
+        self.storage.write_byte(cursor, 48 + tens * 10 - rest);
+        set rest <- tens;
+      done
+      if value < 0 do self.storage.write_byte(start, 45); fi
+      self.used = start + width;
+    }
+
+    pub append(mut self)(String text): void {
+      val points = text.codepoints();
+      let mut int size = 0;
+      for (let int i = 0; i < points.size; set i <- i + 1) do
+        set size <- size + unicode.utf8_scalar_width(points.get(i));
+      done
+      self.reserve(size);
+      let mut int cursor = self.used;
+      for (let int i = 0; i < points.size; set i <- i + 1) do
+        set cursor <- self.put_scalar(cursor, points.get(i));
+      done
+      self.used = cursor;
+    }
+
+    // Appends `count` bytes of a source, which must be whole characters.
+    pub append_utf8(mut self)(io.ByteSource source, int offset, int count): void {
+      if !io.range_valid(source.byte_len(), offset, count) do
+        throw! new Error("BufferBoundsError: invalid UTF-8 source range");
+      fi
+      self.reserve(count);
+      val int start = self.used;
+      self.stage(source, offset, start, count);
+      self.used = start + count;
+    }
+
+    pub append_source(mut self)(io.ByteSource source): void {
+      self.append_utf8(source, 0, source.byte_len());
+    }
+
+    // Both or neither. Each source must be whole characters by itself.
+    pub append_pair(mut self)(io.ByteSource left, io.ByteSource right): void {
+      val int a = left.byte_len();
+      val int b = right.byte_len();
+      if a < 0 || b < 0 do throw! new Error("BufferValueError: negative source length"); fi
+      if a > self.remaining() || b > self.remaining() - a do
+        throw! new Error("BufferAllocationError: builder limit exceeded");
+      fi
+      self.reserve(a + b);
+      val int start = self.used;
+      self.stage(left, 0, start, a);
+      self.stage(right, 0, start + a, b);
+      self.used = start + a + b;
+    }
+
+    // Checks the same bytes that it writes, past the committed text.
+    stage(mut self)(io.ByteSource source, int offset, int start, int count): void {
+      let mut int state = 0;
+      for (let int i = 0; i < count; set i <- i + 1) do
+        val int octet = source.byte_at(offset + i);
+        set state <- unicode.utf8_step(state, octet);
+        if octet < 0 || state < 0 do throw! new Error("BufferValueError: malformed UTF-8"); fi
+        self.storage.write_byte(start + i, octet);
+      done
+      if state != 0 do throw! new Error("BufferValueError: incomplete UTF-8"); fi
+    }
+  end
+
+  pub fnc builder(int initial_capacity): StringBuilder {
+    return new StringBuilder(initial_capacity, 9223372036854775807);
+  }
+end

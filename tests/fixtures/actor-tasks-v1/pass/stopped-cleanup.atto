@@ -1,0 +1,32 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// stop: waiting
+// exit: 143
+// order: waiting | inner closed | outer closing | receive closed | outer closed
+// never: WRONG
+// The tasks of a receive clean up too, newest first, and the receive ends after them.
+define actor A as
+  susp receive(ActorMail<int> mail): void {
+    defer stdio.println("receive closed");
+    val outer = task<int> {
+      susp defer { stdio.println("outer closing"); await process.sleep_async(200); stdio.println("outer closed"); };
+      val inner = task<int> {
+        defer stdio.println("inner closed");
+        await process.sleep_async(60000);
+        return 1;
+      };
+      return await inner;
+    };
+    val plain = task<int> { await process.sleep_async(60000); return 2; };
+    val n = await outer;
+    stdio.println("WRONG");
+  }
+end
+pub susp fnc main(): int {
+  val a = await spawn A();
+  a.send(1);
+  await process.sleep_async(100);
+  stdio.println("waiting");
+  await process.sleep_async(60000);
+  return 0;
+}

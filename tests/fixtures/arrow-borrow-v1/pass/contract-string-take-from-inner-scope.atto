@@ -1,0 +1,4 @@
+// 42
+pub fnc main(): int {
+    let string s = "a"; if true do let string t = "b"; set s <- take! t; fi return s eq "b" ? 42 : 1;
+}

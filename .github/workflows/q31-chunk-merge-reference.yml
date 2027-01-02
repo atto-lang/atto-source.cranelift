@@ -4,6 +4,11 @@ on:
     paths: ['formal/q31-chunk-merge.smt2','tests/q31-chunk-merge-reference.c','.github/workflows/q31-chunk-merge-reference.yml']
 permissions:
   contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: q31-chunk-merge-reference-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref != 'refs/heads/main' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   reference:
     runs-on: ubuntu-24.04

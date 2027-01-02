@@ -1,0 +1,135 @@
+// Contracts for moving bytes and items. Core layer: no heap, no operating system.
+// Names follow atto-spec language/standard-abstractions-v1.md and
+// language/read-write-capability-dispatch-v1.md.
+//
+// Failures are codes from the shared error catalog (core/error). One rule holds
+// for every operation here: Err means that nothing moved, so a retry never
+// repeats or loses a byte. An operation that moved something reports how much,
+// and the next call reports the failure.
+//
+// These calls never wait. A source or sink that is not ready answers
+// Err(would_block()). Implementing an interface grants no permission: a class
+// that reads a file still needs the capability to open it.
+define pub module io as
+
+  // Bytes already in memory. Offsets count bytes and values are 0..255.
+  define pub interface ByteSource as
+    byte_len(): int;
+    // -1 when offset is outside the bytes.
+    byte_at(int offset): int;
+  end
+
+  define pub interface ByteTarget as
+    byte_len(): int;
+    // False, and no change, when offset or value is out of range.
+    set_byte(mut self)(int offset, int value): bool;
+  end
+
+  // Storage that can be filled and then read back, such as a copy buffer.
+  define pub interface ByteBlock extends ByteSource, ByteTarget as
+  end
+
+  // Reads up to `count` bytes into dest, starting at `offset`.
+  //   Ok(Some(n))  n bytes were stored. n is 0 only when count is 0.
+  //   Ok(None)     end of input.
+  //   Err(code)    nothing was read.
+  // Only the first n bytes are written. `dest` is not kept after the call.
+  define pub interface Reader as
+    read(mut self)(mut ByteTarget dest, int offset, int count): Result<Option<int>, int>;
+  end
+
+  // Offers `count` bytes of source, starting at `offset`.
+  //   Ok(n)      the first n bytes were accepted. n may be less than count.
+  //   Err(code)  nothing was accepted.
+  // Accepted does not mean flushed or durable.
+  define pub interface Writer as
+    write(mut self)(ByteSource source, int offset, int count): Result<int, int>;
+  end
+
+  // Pushes accepted bytes on. Ok(n) says how many moved.
+  define pub interface Flusher as
+    flush(mut self)(): Result<int, int>;
+  end
+
+  // Closing twice is allowed. Only the first call returns true.
+  define pub interface Closer as
+    close(mut self)(): bool;
+  end
+
+  // One item at a time. Ok(None) is the end; Err(would_block()) is not.
+  define pub interface Readable<T> as
+    try_read(mut self)(): Result<Option<T>, int>;
+  end
+
+  // Ok(true) means accepted. For values that can be copied: a refused value is
+  // not handed back.
+  define pub interface Writable<T> as
+    try_write(mut self)(T value): Result<bool, int>;
+  end
+
+  pub fnc invalid_argument(): int { return 1001; }
+  pub fnc closed(): int { return 2004; }
+  pub fnc io_failure(): int { return 3000; }
+  pub fnc end_of_input(): int { return 3007; }
+  pub fnc would_block(): int { return 5003; }
+
+  // True when offset..offset+count lies inside `length` bytes. Never overflows.
+  pub fnc range_valid(int length, int offset, int count): bool {
+    if length < 0 || offset < 0 || count < 0 do return false; fi
+    return offset <= length && count <= length - offset;
+  }
+
+  // Writes until everything is accepted or the writer stops. Ok(n) with n below
+  // count means that it stopped; continue at offset + n.
+  pub fnc write_available(mut Writer out, ByteSource source, int offset, int count): Result<int, int> {
+    if !range_valid(source.byte_len(), offset, count) do return Err(invalid_argument()); fi
+    let mut int sent = 0;
+    while sent < count do
+      match out.write(source, offset + sent, count - sent) over
+        on Ok(n) -> {
+          // A writer that accepts nothing, or claims too much, would loop forever.
+          if n < 1 || n > count - sent do
+            if sent == 0 do return Err(io_failure()); fi
+            return Ok(sent);
+          fi
+          set sent <- sent + n;
+        }
+        on Err(code) -> {
+          if sent == 0 do return Err(code); fi
+          return Ok(sent);
+        }
+      end
+    done
+    return Ok(sent);
+  }
+
+  // Reads until dest has `count` bytes, the input ends, or the reader stops.
+  pub fnc read_available(mut Reader input, mut ByteTarget dest, int offset, int count): Result<Option<int>, int> {
+    if !range_valid(dest.byte_len(), offset, count) do return Err(invalid_argument()); fi
+    let mut int filled = 0;
+    while filled < count do
+      match input.read(borrow! dest, offset + filled, count - filled) over
+        on Ok(got) -> {
+          match got over
+            on Some(n) -> {
+              if n < 1 || n > count - filled do
+                if filled == 0 do return Err(io_failure()); fi
+                return Ok(Some(filled));
+              fi
+              set filled <- filled + n;
+            }
+            on None -> {
+              if filled == 0 do return Ok(None); fi
+              return Ok(Some(filled));
+            }
+          end
+        }
+        on Err(code) -> {
+          if filled == 0 do return Err(code); fi
+          return Ok(Some(filled));
+        }
+      end
+    done
+    return Ok(Some(filled));
+  }
+end

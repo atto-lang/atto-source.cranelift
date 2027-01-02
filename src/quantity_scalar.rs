@@ -279,6 +279,7 @@ struct Quantities<'a> {
     strict: bool,
     plain_helpers: bool,
     guarded: bool,
+    return_proof: (Vec<Contract>, Vec<Refinement>),
     locals: Vec<Expr>,
     helpers: Vec<(String, Helper)>,
     arrays: Vec<(String, Vec<String>)>,
@@ -752,7 +753,7 @@ impl<'a> Quantities<'a> {
             self.p.next()?;
             self.p.expect(Token::Punct(b'.'))?;
             let operation = self.p.name()?;
-            if !matches!(operation.as_str(), "rem" | "mod") {
+            if !matches!(operation.as_str(), "rem" | "mod" | "div_trunc") {
                 return Err(format!(
                     "unsupported Integer operation in plain helper: {operation}"
                 ));
@@ -764,30 +765,41 @@ impl<'a> Quantities<'a> {
             self.p.expect(Token::Punct(b')'))?;
             Self::scalar(&lhs)?;
             Self::scalar(&rhs)?;
+            let width = if operation == "div_trunc" {
+                Self::one_integer_type(&lhs, &rhs)?
+            } else {
+                Width::I64
+            };
             if self.strict && rhs.range.has(0) {
                 return Err("E_VERIFY_UNPROVEN: named integer divisor may be zero".into());
             }
-            let range = if operation == "mod" {
-                Range {
+            if self.strict && operation == "div_trunc" && !lhs.range.proves(rhs.range, b'/') {
+                return Err("E_VERIFY_UNPROVEN: named integer division may overflow".into());
+            }
+            let range = match operation.as_str() {
+                "mod" => Range {
                     lo: 0,
                     hi: i64::MAX,
                     holes: 0,
-                }
-            } else {
-                Range::FULL
+                },
+                "div_trunc" => lhs.range.binary(rhs.range, b'/'),
+                _ => Range::FULL,
             };
-            let expr = self.p.node(if operation == "rem" {
-                Expr::NamedRem(Box::new(lhs.expr), Box::new(rhs.expr))
-            } else {
-                Expr::NamedMod(Box::new(lhs.expr), Box::new(rhs.expr))
+            let left = Box::new(lhs.expr);
+            let right = Box::new(rhs.expr);
+            let expr = self.p.node(match operation.as_str() {
+                "rem" => Expr::NamedRem(left, right),
+                "mod" => Expr::NamedMod(left, right),
+                _ => Expr::Div(left, right),
             })?;
+            let (expr, range) = self.checked_width(expr, range, width)?;
             return self.postfix(
                 Typed {
                     expr,
                     dim: SCALAR,
                     scale: Scale::ONE,
                     range,
-                    width: Width::I64,
+                    width,
                 },
                 false,
                 false,
@@ -888,6 +900,27 @@ impl<'a> Quantities<'a> {
             "E_UNIT_PROFILE: expected quantity expression, binding or earlier private helper"
                 .into(),
         )
+    }
+    /// `Integer.div_trunc` takes two values of one integer type and gives that
+    /// type (atto-spec #1289). A literal takes the type of the other operand.
+    fn one_integer_type(lhs: &Typed, rhs: &Typed) -> Result<Width, String> {
+        let narrow = |literal: &Typed| {
+            if literal.range.contained(I32_LO, I32_HI) {
+                Ok(Width::I32)
+            } else {
+                Err("E_I32_RANGE: literal operand out of range".to_owned())
+            }
+        };
+        match (lhs.width, rhs.width) {
+            (Width::I32, Width::I32) => Ok(Width::I32),
+            (Width::I32, Width::Literal) => narrow(rhs),
+            (Width::Literal, Width::I32) => narrow(lhs),
+            (Width::I32, Width::I64) | (Width::I64, Width::I32) => Err(
+                "E_TYPE: Integer.div_trunc requires two values of one integer type, found i32 and int"
+                    .into(),
+            ),
+            _ => Ok(Width::I64),
+        }
     }
     fn checked_width(
         &mut self,
@@ -1108,12 +1141,29 @@ impl<'a> Quantities<'a> {
         }
         Ok(())
     }
+    /// Takes the `set` of `set name <- value;` and leaves the name as current.
+    fn arrow_write(&mut self) -> Result<bool, String> {
+        if self.p.current != Token::Word("set") {
+            return Ok(false);
+        }
+        let start = self.cursor();
+        self.p.next()?;
+        let place = self.cursor();
+        let named = matches!(self.p.current, Token::Word(_));
+        self.p.next()?;
+        let arrowed = named && self.p.current == Token::Word("<-");
+        self.seek(if arrowed { place } else { start });
+        Ok(arrowed)
+    }
     fn bindings(&mut self, mutable_types: &mut MutableTypes) -> Result<(), String> {
         loop {
             let immutable = self.p.take(Token::Word("val"))?;
             let mutable = !immutable && self.strict && self.p.take(Token::Word("let"))?;
             if !immutable && !mutable {
-                let assignment = if let Token::Word(n) = self.p.current {
+                let arrowed = self.strict && self.arrow_write()?;
+                let assignment = if arrowed {
+                    Some(self.p.name()?)
+                } else if let Token::Word(n) = self.p.current {
                     let tail = self
                         .p
                         .input
@@ -1147,8 +1197,12 @@ impl<'a> Quantities<'a> {
                     .iter()
                     .position(|(n, _)| n == &name)
                     .ok_or("E_VERIFY_UNSUPPORTED: assignment outside scope")?;
-                self.p.next()?;
-                self.p.expect(Token::Punct(b'='))?;
+                if arrowed {
+                    self.p.expect(Token::Word("<-"))?;
+                } else {
+                    self.p.next()?;
+                    self.p.expect(Token::Punct(b'='))?;
+                }
                 let value = self.expr(0, 0)?;
                 self.p.expect(Token::Punct(b';'))?;
                 Self::boundary(want, &value, "E_REFINEMENT_BINDING")?;
@@ -1624,13 +1678,28 @@ impl<'a> Quantities<'a> {
         }
         let mut yes = incoming.to_vec();
         let mut no = incoming.to_vec();
-        if let Expr::Local(slot) = &left.expr
-            && right.range.lo == right.range.hi
-            && let Some(i) = incoming.iter().position(|(_, b)| b.slot == *slot)
-        {
+        // Project only direct locals, using the original peer range.
+        for (expr, peer, cmp) in [
+            (&left.expr, right.range, op),
+            (&right.expr, left.range, [0, 1, 4, 5, 2, 3][op as usize]),
+        ] {
+            let Expr::Local(slot) = expr else { continue };
+            let Some(i) = incoming.iter().position(|(_, b)| b.slot == *slot) else {
+                continue;
+            };
             let r = incoming[i].1.range;
-            let n = right.range.lo;
             let edge = |cmp| {
+                if cmp == 0 {
+                    return r.restrict(5, peer.lo).restrict(3, peer.hi);
+                }
+                if cmp == 1 && peer.lo != peer.hi {
+                    return r;
+                }
+                let n = if matches!(cmp, 2 | 3) {
+                    peer.hi
+                } else {
+                    peer.lo
+                };
                 if cmp == 1 && Range::bit(n) != 0 && r.lo == n && r.hi == n {
                     let (lo, hi) = if incoming[i].1.width == Width::I32 {
                         (I32_LO, I32_HI)
@@ -1645,8 +1714,8 @@ impl<'a> Quantities<'a> {
                 }
                 r.restrict(cmp, n)
             };
-            yes[i].1.range = edge(op);
-            no[i].1.range = edge([1, 0, 5, 4, 3, 2][op as usize]);
+            yes[i].1.range = edge(cmp);
+            no[i].1.range = edge([1, 0, 5, 4, 3, 2][cmp as usize]);
         }
         Ok((
             self.p
@@ -1796,7 +1865,8 @@ impl<'a> Quantities<'a> {
                     // from the invariant header pre-scan.
                     let cursor = self.cursor();
                     self.p.next()?;
-                    let assignment = self.p.current == Token::Punct(b'=');
+                    let assignment =
+                        matches!(self.p.current, Token::Punct(b'=') | Token::Word("<-"));
                     self.seek(cursor);
                     if assignment && mutable.iter().any(|(key, _)| key == n) {
                         writes.insert(n.to_owned());
@@ -1925,8 +1995,13 @@ impl<'a> Quantities<'a> {
                 len += 1;
                 continue;
             }
+            let arrowed = self.arrow_write()?;
             let name = self.p.name()?;
-            self.p.expect(Token::Punct(b'='))?;
+            self.p.expect(if arrowed {
+                Token::Word("<-")
+            } else {
+                Token::Punct(b'=')
+            })?;
             let want = decls
                 .iter()
                 .find(|(n, _)| n == &name)
@@ -2095,6 +2170,21 @@ impl<'a> Quantities<'a> {
         }
         self.p.expect(Token::Word("return"))?;
         let value = self.expr(0, 0)?;
+        let (checks, signature) = &self.return_proof;
+        if !checks.is_empty() {
+            // Parameters occupy the immutable prefix of every branch frame.
+            // Never propagate a branch constraint back into the signature.
+            let mut params = signature.clone();
+            for (i, param) in params.iter_mut().enumerate() {
+                let binding = self.bindings.get(i).ok_or("missing parameter")?.1;
+                if binding.slot != i {
+                    return Err("E_VERIFY_UNSUPPORTED: parameter remapping".into());
+                }
+                param.lo = binding.range.lo;
+                param.hi = binding.range.hi;
+            }
+            self.prove_contracts(checks, &value, &params)?;
+        }
         self.p.expect(Token::Punct(b';'))?;
         Ok(value)
     }
@@ -2166,6 +2256,12 @@ impl<'a> Quantities<'a> {
             {
                 return Err("E_I32_RANGE: literal operand out of range".into());
             }
+            // Quantities with units keep their own division; plain integers of
+            // any width do not (atto-spec decisions/2026-12-31-sized-integer-division.md).
+            let plain = |t: &Typed| t.dim == SCALAR && t.scale == Scale::ONE;
+            if op == b'/' && plain(&lhs) && plain(&rhs) {
+                return Err(crate::frontend::INT_DIVISION.into());
+            }
             let range = lhs.range.binary(rhs.range, op);
             let left = Box::new(lhs.expr);
             let right = Box::new(rhs.expr);
@@ -2211,6 +2307,7 @@ fn parse_mode_inner(p: Parser<'_>, strict: bool, plain_helpers: bool) -> Result<
         strict,
         plain_helpers,
         guarded: false,
+        return_proof: (Vec::new(), Vec::new()),
         locals: Vec::new(),
         helpers: Vec::new(),
         arrays: Vec::new(),
@@ -2301,12 +2398,12 @@ fn parse_mode_inner(p: Parser<'_>, strict: bool, plain_helpers: bool) -> Result<
         if !strict && q.p.current == Token::Word("let") {
             return Err("E_REFINEMENT_BODY: mutable binding not admitted".into());
         }
+        q.return_proof = (contracts, params.clone());
         let value = q.sequence(Vec::new(), 0, None)?;
         if main {
             Quantities::scalar(&value)?;
         }
         Quantities::boundary(result, &value, "E_REFINEMENT_RETURN")?;
-        q.prove_contracts(&contracts, &value, &params)?;
         q.p.expect(if end_delimited {
             Token::Word("end")
         } else {

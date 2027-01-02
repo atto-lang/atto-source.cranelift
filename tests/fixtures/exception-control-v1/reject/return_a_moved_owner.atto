@@ -1,0 +1,5 @@
+// reject: E_MOVED
+// It was given away before.
+define class P as pub val int v; end
+fnc f(): P { val p = new P(1); val q = take! p; return p; }
+pub susp fnc main(): int { val q = f(); return q.v; }

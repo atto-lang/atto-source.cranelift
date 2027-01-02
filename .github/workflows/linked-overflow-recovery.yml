@@ -1,16 +1,24 @@
 name: Linked typed overflow recovery (exact-head native guests)
+# Runs nightly, and on a change to its own files. ci.yml and nominal-native-guests.yml test every change.
 on:
   pull_request:
     paths:
-      - 'src/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'tests/fixtures/overflow_recovery_*.c'
-      - 'formal/linked_overflow_recovery.smt2'
-      - '.github/workflows/linked-overflow-recovery.yml'
+      - tests/fixtures/overflow_recovery_*.c
+      - formal/linked_overflow_recovery.smt2
+      - .github/workflows/linked-overflow-recovery.yml
+      - tests/fixtures/overflow_recovery_control.c
+      - tests/fixtures/overflow_recovery_host.c
+  schedule:
+    - cron: 8 12 * * *
   workflow_dispatch:
+
 permissions:
   contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: linked-overflow-recovery-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref != 'refs/heads/main' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   native:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
@@ -68,10 +76,10 @@ jobs:
           trap 'rm -rf -- "$work"' EXIT
           cd "$work"
           handler='}catch(err){if err is type ArithmeticOverflowError{return 73;}else{throw err;}}finally{} }'
-          printf 'pub fnc main(a:int,b:int,d:int):int{try{return (a*b)/d;%s\n' "$handler" > direct.atto
-          printf '%s\n' 'fnc mul(int a,int b):int{return a*b;}' 'fnc div(int a,int b):int{return a/b;}' > named.atto
+          printf 'pub fnc main(a:int,b:int,d:int):int{try{return Integer.div_trunc(a*b,d);%s\n' "$handler" > direct.atto
+          printf '%s\n' 'fnc mul(int a,int b):int{return a*b;}' 'fnc div(int a,int b):int{return Integer.div_trunc(a,b);}' > named.atto
           printf 'pub fnc main(a:int,b:int,d:int):int{try{return div(mul(a,b),d);%s\n' "$handler" >> named.atto
-          printf 'fnc handle_overflow(int a,int b,int d):int{try{return (a*b)/d;%s\n' "$handler" > helper.atto
+          printf 'fnc handle_overflow(int a,int b,int d):int{try{return Integer.div_trunc(a*b,d);%s\n' "$handler" > helper.atto
           printf '%s\n' 'pub fnc main(a:int,b:int,d:int):int{return handle_overflow(a,b,d);}' >> helper.atto
           for variant in direct named helper; do
             timeout 30 "$compiler" emit-object "$variant.atto" > "$variant.o" 2> compiler.stderr
@@ -101,8 +109,8 @@ jobs:
           printf 'pub fnc main(a:int,b:int,c:int,d:int,e:int):int{try{return a+b;%s\n' "$handler" > bad-arity.atto
           printf 'pub fnc main(a:bool):int{try{return 1+2;%s\n' "$handler" > bad-abi-type.atto
           printf 'pub fnc main(err:int):int{try{return err+2;%s\n' "$handler" > bad-shadow.atto
-          printf '%s\n' 'pub fnc main():int{try{return 1/0;}catch(e){if e is type ArithmeticOverflowError{return 73;}else{return 99;}fi}finally{}}' > bad-unmatched-return.atto
-          printf '%s\n' 'pub fnc main():int{try{return 1/0;}catch(e){if e is type ArithmeticOverflowError{return 73;}else{throw other;}}finally{}}' > bad-rethrow-binding.atto
+          printf '%s\n' 'pub fnc main():int{try{return Integer.div_trunc(1,0);}catch(e){if e is type ArithmeticOverflowError{return 73;}else{return 99;}fi}finally{}}' > bad-unmatched-return.atto
+          printf '%s\n' 'pub fnc main():int{try{return Integer.div_trunc(1,0);}catch(e){if e is type ArithmeticOverflowError{return 73;}else{throw other;}}finally{}}' > bad-rethrow-binding.atto
           for file in bad-*.atto; do
             status=0
             timeout 30 "$compiler" emit-object "$file" > invalid.o 2> invalid.stderr || status=$?
@@ -117,13 +125,13 @@ jobs:
           grep -Fx 'orescranelift: E_LINK_MAIN_ARITY' invalid.stderr
           export GIT_TERMINAL_PROMPT=0
           git init -q "$work/corpus"
-          git -C "$work/corpus" -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-platform-conformance.git 9b092f4281961405e9e1a872f73b35101ca471c8
+          git -C "$work/corpus" -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-platform-conformance.git b4c05c08ef246a6ff7e3d2407cc84a997a09add0
           git -C "$work/corpus" checkout -q --detach FETCH_HEAD
-          test "$(git -C "$work/corpus" rev-parse HEAD)" = 9b092f4281961405e9e1a872f73b35101ca471c8
-          test "$(git -C "$work/corpus" rev-parse HEAD^{tree})" = 8aa11452d3605f98fa9153cb20237f71034b8357
+          test "$(git -C "$work/corpus" rev-parse HEAD)" = b4c05c08ef246a6ff7e3d2407cc84a997a09add0
+          test "$(git -C "$work/corpus" rev-parse HEAD^{tree})" = 904adc09285faba086f7307c257f9c8768737a67
           git -C "$work/corpus" fsck --full
           fixture="$work/corpus/fixtures/nested-typed-recovery"
-          test "$(git hash-object "$fixture/v3/nested.atto")" = b92d2d68301b6a492fbde9bcd9d902f2b43dc493
+          test "$(git hash-object "$fixture/v3/nested.atto")" = ee67b17113c300bbf88a9e9951ebc2d1b050357b
           test "$(git hash-object "$fixture/v1/host.c")" = 5feac8982e1450f61594803081649d0b270c6fc6
           timeout 30 "$compiler" emit-object "$fixture/v3/nested.atto" > nested.o
           test -s nested.o

@@ -1,0 +1,56 @@
+// A general actor hands long work to threads, and goes on with other messages.
+define enum Job { Sum { upto: int }, Broken, Note }
+define class Done as
+  pub val int value;
+  pub val String text;
+end
+fnc sum(int upto): Done {
+  let int total = 0;
+  for (let int i = 1; i <= upto; set i <- i + 1) { set total <- total + Integer.rem(i, 7); }
+  return new Done(total, "sum");
+}
+fnc broken(int n): int {
+  if n > 0 do throw! new Error("no"); fi
+  return n;
+}
+define actor Worker as
+  state { let int notes = 0; let int sums = 0; let int failures = 0; }
+  susp receive(ActorMail<Job> mail): void using state.read, state.write {
+    do match mail.value over
+      on Sum { upto } -> {
+        let handle = thread.create(sum, upto) with { name = "sum"; }.run();
+        val done = await handle.join();
+        if done.text == "sum" do self.handle_state(critical-write |s| -> { set s.sums <- s.sums + 1; }); fi
+        val notes = self.handle_state(critical-read |s| -> s.notes);
+        if notes == 2 do stdio.println("the notes came first"); fi
+      }
+      on Broken -> {
+        match trap! await thread.create(broken, 1).run().join() over
+          on Ok(value) -> { stdio.println("wrong"); }
+          on Err(failure) -> {
+            if failure.message == "the thread's function threw" do
+              self.handle_state(critical-write |s| -> { set s.failures <- s.failures + 1; });
+            fi
+          }
+        end
+      }
+      on Note -> { self.handle_state(critical-write |s| -> { set s.notes <- s.notes + 1; }); }
+    end
+  }
+  tear_down(): void using state.read {
+    val sums = self.handle_state(critical-read |s| -> s.sums);
+    val failures = self.handle_state(critical-read |s| -> s.failures);
+    stdio.println("sums " + to_string(sums) + " failures " + to_string(failures));
+  }
+end
+pub susp fnc main(): int {
+  val worker = await spawn Worker();
+  worker.send(Job.Sum { upto: 60000000 });
+  worker.send(Job.Broken);
+  worker.send(Job.Note);
+  worker.send(Job.Sum { upto: 1000 });
+  worker.send(Job.Note);
+  stop! worker;
+  await worker.get_done();
+  return 42;
+}

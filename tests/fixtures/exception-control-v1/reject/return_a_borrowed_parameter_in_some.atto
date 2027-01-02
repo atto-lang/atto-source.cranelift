@@ -1,0 +1,5 @@
+// reject: E_BORROW
+// Wrapping it in Some does not make it owned.
+define class P as pub val int v; end
+fnc f(P p): Option<P> { return Some(p); }
+pub susp fnc main(): int { val p = new P(1); val q = f(p); return p.v; }

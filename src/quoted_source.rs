@@ -1,6 +1,5 @@
-//! Lexical-only single/double-quoted and interpolated backtick scanner.
-//! Cranelift stage-0 has no String IR or native String ABI. This scanner
-//! preserves correct source boundaries without granting execution support.
+//! Source scanning for ordinary strings and interpolated backticks.
+//! The linked hosted profile also decodes ordinary UTF-8 literals.
 
 fn err(message: &str, offset: usize) -> String {
     format!("{message} at byte {offset}")
@@ -220,4 +219,53 @@ pub(crate) fn scan_quoted(source: &str, start: usize) -> Result<usize, String> {
         interpolations: 0,
     };
     scanner.quoted(start, 0)
+}
+
+#[allow(dead_code)] // The standalone host library has no linked text parser.
+pub(crate) fn decode_ordinary(token: &str) -> Result<String, String> {
+    if !token.starts_with(['"', '\'']) || scan_quoted(token, 0)? != token.len() {
+        return Err("E_LINK_TEXT_LITERAL".into());
+    }
+    let scanner = Scanner {
+        bytes: token.as_bytes(),
+        interpolations: 0,
+    };
+    let end = token.len() - 1;
+    let mut value = String::new();
+    let mut at = 1;
+    while at < end {
+        if scanner.bytes[at] != b'\\' {
+            let ch = token[at..end].chars().next().ok_or("E_LINK_TEXT_LITERAL")?;
+            value.push(ch);
+            at += ch.len_utf8();
+            continue;
+        }
+        let escape = at;
+        at += 1;
+        let newline = scanner.newline(at);
+        if newline != 0 {
+            at += newline;
+        } else if scanner.bytes[at] == b'u' {
+            at += 1;
+            let high = scanner.unicode_unit(&mut at, escape)?;
+            let scalar = if (0xd800..=0xdbff).contains(&high) {
+                at += 2; // scan_quoted verified the following low-surrogate escape.
+                let low = scanner.unicode_unit(&mut at, escape)?;
+                0x10000 + (high - 0xd800) * 1024 + (low - 0xdc00)
+            } else {
+                high
+            };
+            value.push(char::from_u32(scalar).ok_or("E_LINK_TEXT_LITERAL")?);
+        } else {
+            let ch = token[at..end].chars().next().ok_or("E_LINK_TEXT_LITERAL")?;
+            at += ch.len_utf8();
+            value.push(match ch {
+                'n' => '\n',
+                'r' => '\r',
+                't' => '\t',
+                other => other,
+            });
+        }
+    }
+    Ok(value)
 }

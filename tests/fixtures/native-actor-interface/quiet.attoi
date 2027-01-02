@@ -1,0 +1,8 @@
+{"format":"atto-actor-interface-int-v1","actor":"Quiet","receives":["int"],"replies":[],"may_panic":true,
+"state":[
+{"name":"last","type":"int","mutable":true,"upgrade_value":0}
+],
+"upgrades_from":[],"downgrades_to":[],
+"not_covered":["package_identity","message_names","supervision"],
+"messages_sha256":"14b44af4535e056aebda45f560d6be636e6e95514da023ce4485f9b679d33259",
+"state_sha256":"1ac176eaeb492ee53166fca258463f607ff378b2cc2afd5bd1361a7237e204e6"}

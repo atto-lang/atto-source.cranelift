@@ -1,0 +1,5 @@
+// reject: E_MOVED
+// `take!` gives the value up, also when the body only reads it.
+define class P as pub let int v; end
+fnc read(rebind P p): int { return p.v; }
+pub susp fnc main(): int { val a = new P(1); return read(take! a) + a.v; }

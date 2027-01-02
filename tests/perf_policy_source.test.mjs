@@ -5,7 +5,7 @@ const source=readFileSync(new URL('../core/perf_policy.atto',import.meta.url),'u
 const code=source.replace(/\/\/[^\n]*/g,'');
 const body=(start,end)=>code.split('pub fnc '+start)[1]?.split('pub fnc '+end)[0]??'';
 test('five public pure Atto core policies are independently compiled candidates',()=>{
- assert.match(code,/define module core as/);
+ assert.match(code,/define module perf_policy as/);
  for(const name of ['perf_valid_probe','perf_should_sample','perf_duration_ns','perf_can_record','perf_next_dropped'])
   assert.match(code,new RegExp('pub fnc '+name+'\\('));
 });
@@ -15,8 +15,8 @@ test('no runtime capability, allocation or clock effect is present',()=>{
 test('sampling rejects zero divisors then performs overflow-safe integer math',()=>{
  const sample=body('perf_should_sample','perf_duration_ns');
  assert.match(sample,/every_n < 1 \|\| every_n > 65536/);
- assert.ok(sample.indexOf('every_n < 1')<sample.indexOf('sample_key / every_n'));
- assert.match(sample,/\(sample_key \/ every_n\) \* every_n == sample_key/);
+ assert.ok(sample.indexOf('every_n < 1')<sample.indexOf('Integer.rem'));
+ assert.match(sample,/Integer\.rem\(sample_key, every_n > 0 \? every_n : 1\) == 0/);
  assert.doesNotMatch(sample,/%/);
 });
 test('full/disabled buffers never record and count saturates',()=>{

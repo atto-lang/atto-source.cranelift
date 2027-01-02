@@ -1,0 +1,15 @@
+// 30
+define class Box as
+  pub let int value;
+  constructor(int value) { self.value = value; }
+end
+define class Shelf as
+  pub let Box item;
+  constructor(rebind Box item) { self.item = take! item; }
+end
+pub fnc main(): int {
+  let Array<Box> xs = [new Box(10), new Box(30), new Box(20)];
+  let best <- xs[0];
+  for (const x of xs) { if (x.value > best.value) { set best <- x; } }
+  return best.value;
+}

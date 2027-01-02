@@ -1,0 +1,6 @@
+// out: f 0
+// out: f 1
+// out: n 1
+// exit: 0
+fnc run(): int { let int i = 0; loop { try { if i eq 1 do break; fi } finally { stdio.println("f " + to_string(i)); } set i <- i + 1; } return i; }
+pub susp fnc main(): int { val int n = run(); stdio.println("n " + to_string(n)); return 0; }

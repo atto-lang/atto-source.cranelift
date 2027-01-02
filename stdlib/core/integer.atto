@@ -1,0 +1,92 @@
+// Integer division, factors and roots (core layer). Results that do not exist
+// or do not fit are None or -1 as stated; nothing here traps or overflows.
+define module integer as
+  // Truncated quotient, or -1 unless divisor > 0.
+  fnc quotient_positive(int value, int divisor): int {
+    if divisor <= 0 do return -1; fi
+    return Integer.div_trunc(value, divisor);
+  }
+
+  // Quotient rounded toward negative infinity. None unless divisor > 0.
+  pub fnc floor_div(int value, int divisor): Option<int> {
+    if divisor <= 0 do return None; fi
+    val int quotient = Integer.div_trunc(value, divisor);
+    if value < 0 && quotient * divisor != value do return Some(quotient - 1); fi
+    return Some(quotient);
+  }
+
+  // Quotient rounded toward positive infinity. None unless divisor > 0.
+  pub fnc ceil_div(int value, int divisor): Option<int> {
+    if divisor <= 0 do return None; fi
+    val int quotient = Integer.div_trunc(value, divisor);
+    if value > 0 && quotient * divisor != value do return Some(quotient + 1); fi
+    return Some(quotient);
+  }
+
+  // Remainder in 0 .. divisor - 1, or -1 unless divisor > 0.
+  pub fnc floor_mod(int value, int divisor): int {
+    if divisor <= 0 do return -1; fi
+    val int rest = value - Integer.div_trunc(value, divisor) * divisor;
+    if rest < 0 do return rest + divisor; fi
+    return rest;
+  }
+
+  // Greatest common divisor of two nonnegative values; gcd(0, 0) is 0.
+  // -1 if either value is negative.
+  pub fnc gcd(int a, int b): int {
+    if a < 0 || b < 0 do return -1; fi
+    let mut int x = a;
+    let mut int y = b;
+    while y > 0 do
+      val int rest = floor_mod(x, y);
+      set x <- y;
+      set y <- rest;
+    done
+    return x;
+  }
+
+  // Least common multiple of two nonnegative values. None if either is
+  // negative or the result does not fit.
+  pub fnc lcm(int a, int b): Option<int> {
+    if a < 0 || b < 0 do return None; fi
+    if a == 0 || b == 0 do return Some(0); fi
+    val int common = gcd(a, b);
+    if common <= 0 do return None; fi
+    val int part = quotient_positive(a, common);
+    if b > quotient_positive(9223372036854775807, part) do return None; fi
+    return Some(part * b);
+  }
+
+  // Largest r with r * r <= value, or -1 for a negative value.
+  pub fnc isqrt(int value): int {
+    if value < 0 do return -1; fi
+    let mut int rest = value;
+    let mut int root = 0;
+    let mut int bit = 4611686018427387904;
+    while bit > 0 do
+      if rest >= root + bit do
+        set rest <- rest - root - bit;
+        set root <- Integer.div_trunc(root, 2) + bit;
+      else
+        set root <- Integer.div_trunc(root, 2);
+      fi
+      set bit <- Integer.div_trunc(bit, 4);
+    done
+    return root;
+  }
+
+  // The midpoint rounded toward negative infinity, without overflow.
+  pub fnc midpoint(int a, int b): int {
+    let mut int low = a;
+    let mut int high = b;
+    if a > b do
+      set low <- b;
+      set high <- a;
+    fi
+    if low >= 0 || high < 0 do return low + Integer.div_trunc(high - low, 2); fi
+    val int sum = low + high;
+    val int half = Integer.div_trunc(sum, 2);
+    if sum < 0 && half * 2 != sum do return half - 1; fi
+    return half;
+  }
+end

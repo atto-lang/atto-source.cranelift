@@ -1,0 +1,6 @@
+// E_AWAIT: type mismatch
+susp fnc plain(int x): int { return x; }
+pub susp fnc main(): int {
+  val int n = plain(42);
+  return n;
+}

@@ -1,0 +1,5 @@
+// reject: E_BORROW
+// A borrowed parameter still belongs to the caller.
+define class P as pub val int v; end
+fnc f(P p): P { return p; }
+pub susp fnc main(): int { val p = new P(1); val q = f(p); return q.v; }

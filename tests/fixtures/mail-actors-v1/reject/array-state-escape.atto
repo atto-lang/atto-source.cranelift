@@ -1,0 +1,8 @@
+define actor Bad as
+  state { let Array<int> xs = new Array<int>(); }
+  receive(ActorMail<int> mail): void using state.read, state.write {
+    val xs = self.handle_state(critical-read |s| -> s.xs);
+    stdio.println(xs.size);
+  }
+end
+pub fnc main(): int { val b = spawn Bad(); b.send(1); return 0; }

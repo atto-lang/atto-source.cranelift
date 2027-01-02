@@ -1,0 +1,14 @@
+// 45
+define class Box as
+  pub let int value;
+  constructor(int value) { self.value = value; }
+end
+define class Shelf as
+  pub let Box item;
+  constructor(rebind Box item) { self.item = take! item; }
+end
+pub fnc main(): int {
+  let Box last = new Box(0); let int sum = 0;
+  for (let i = 0; i < 10; set i++) { let cur = new Box(i); set last <- take! cur; set sum <- sum + last.value; }
+  return sum;
+}

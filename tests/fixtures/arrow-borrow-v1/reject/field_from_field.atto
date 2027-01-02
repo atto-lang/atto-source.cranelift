@@ -1,0 +1,12 @@
+// E_FIELD_TRANSFER
+define class Box as
+  pub let int value;
+  constructor(int value) { self.value = value; }
+end
+define class Shelf as
+  pub let Box item;
+  constructor(rebind Box item) { self.item = take! item; }
+end
+pub fnc main(): int {
+  let mut s = new Shelf(new Box(1)); let t = new Shelf(new Box(2)); set s.item <- t.item; return s.item.value;
+}

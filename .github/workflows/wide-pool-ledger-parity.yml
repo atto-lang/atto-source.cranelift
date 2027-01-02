@@ -8,6 +8,11 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: wide-pool-ledger-parity-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   test:
     runs-on: ubuntu-24.04
@@ -23,7 +28,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
-          test "$(git hash-object src/multi_pool_reservation_ledger_v1.rs)" = a49463e0de0453c58026a7f1129699e468a12c76
-          test "$(git hash-object tests/wide_pool_ledger_parity.rs)" = ef6603e48b77b4a09079971f201d7cc5f3b97d8e
+          test "$(git hash-object src/multi_pool_reservation_ledger_v1.rs)" = a57a14ed2c62367a42e0859fe8b2b26d534680a8
+          test "$(git hash-object tests/wide_pool_ledger_parity.rs)" = 5616527e9415cab7b7c2528cb4d128ed25217599
           rustc --edition=2021 --test tests/wide_pool_ledger_parity.rs -o "$RUNNER_TEMP/wide-ledger-test" && "$RUNNER_TEMP/wide-ledger-test" --nocapture
           git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'

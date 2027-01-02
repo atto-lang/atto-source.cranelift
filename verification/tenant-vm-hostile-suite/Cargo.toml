@@ -1,0 +1,36 @@
+[package]
+name = "tenant-vm-hostile-suite"
+version = "0.1.0"
+edition = "2024"
+publish = false
+default-run = "tenant-vm-hostile-suite"
+
+# Its own workspace: this links libtenantvm, which the compiler does not need.
+[workspace]
+
+[dependencies]
+atto-tenancy = { path = "../../native/tenancy" }
+
+[[bin]]
+name = "tenant-vm-hostile-suite"
+path = "src/main.rs"
+
+[[bin]]
+name = "atto-suite"
+path = "src/atto_suite.rs"
+
+[[bin]]
+name = "files-suite"
+path = "src/files_suite.rs"
+
+[[bin]]
+name = "http-suite"
+path = "src/http_suite.rs"
+
+[[bin]]
+name = "upgrade-suite"
+path = "src/upgrade_suite.rs"
+
+[[bin]]
+name = "deploy-suite"
+path = "src/deploy_suite.rs"

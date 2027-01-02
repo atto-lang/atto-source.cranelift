@@ -32,7 +32,7 @@ fn quantity_source_emits_and_links_native_objects() {
             0,
             9223372036854775800_i64,
         ),
-        ("42/1", 0, 42),
+        ("Integer.div_trunc(42, 1)", 0, 42),
         ("84.<Second>/2.<Second>", 0, 42),
         ("84<Second>/2<Tick>", 0, 42),
         ("84::<Second>/2::<Second>", 0, 42),

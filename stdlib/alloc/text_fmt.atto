@@ -12,8 +12,8 @@ define module text_fmt as
 
   pub fnc format_int(int value): String {
     if value == 0; do return "0"; fi
-    val digits = arr["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
-    val powers = arr[
+    val Array<String> digits = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+    val Array<int> powers = [
       -1000000000000000000, -100000000000000000,
       -10000000000000000, -1000000000000000,
       -100000000000000, -10000000000000, -1000000000000,
@@ -27,24 +27,24 @@ define module text_fmt as
       let int digit = 0;
       if remaining <= power; do
         if remaining <= power * 8; do
-          remaining = remaining - power * 8;
-          digit = digit + 8;
+          set remaining <- remaining - power * 8;
+          set digit <- digit + 8;
         fi
         if remaining <= power * 4; do
-          remaining = remaining - power * 4;
-          digit = digit + 4;
+          set remaining <- remaining - power * 4;
+          set digit <- digit + 4;
         fi
         if remaining <= power * 2; do
-          remaining = remaining - power * 2;
-          digit = digit + 2;
+          set remaining <- remaining - power * 2;
+          set digit <- digit + 2;
         fi
         if remaining <= power; do
-          remaining = remaining - power;
-          digit = digit + 1;
+          set remaining <- remaining - power;
+          set digit <- digit + 1;
         fi
       fi
       if digit > 0 || result != ""; do
-        result = result + digits.get(digit);
+        set result <- result + digits.get(digit);
       fi
     }
     if value < 0; do return "-" + result; fi
@@ -55,9 +55,9 @@ define module text_fmt as
     if value < 0 || value > 255; do
       return Err("hex byte out of range");
     fi
-    val digits = arr["0", "1", "2", "3", "4", "5", "6", "7",
+    val Array<String> digits = ["0", "1", "2", "3", "4", "5", "6", "7",
                      "8", "9", "a", "b", "c", "d", "e", "f"];
-    val int high = value / 16;
+    val int high = Integer.div_trunc(value, 16);
     val int low = value - high * 16;
     return Ok(digits.get(high) + digits.get(low));
   }

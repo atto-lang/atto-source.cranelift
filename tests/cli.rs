@@ -148,7 +148,12 @@ fn native_execution_and_negative_controls() {
         true,
         "-9223372036854775808\n",
     );
-    fixture("fnc main():int{return 1/0;}", &[], false, "");
+    fixture(
+        "fnc main():int{return Integer.div_trunc(1, 0);}",
+        &[],
+        false,
+        "",
+    );
     fixture("fnc main():int{return 4;} // café", &[], true, "4\n");
     fixture("fnc main():int{return 1;} unsafe", &[], false, "");
 }
@@ -183,7 +188,12 @@ fn rate_limit_weighted_counter_scalar_native_execution() {
         false,
         "",
     );
-    fixture("fnc main():int{return 100/60;}", &[], true, "1\n");
+    fixture(
+        "fnc main():int{return Integer.div_trunc(100, 60);}",
+        &[],
+        true,
+        "1\n",
+    );
     fixture("fnc main():int{return 100>60;}", &[], false, "");
     fixture(
         "define module backpressure as pub fnc limit():int{return 42;} end",
@@ -198,39 +208,39 @@ fn native_integer_bitxor_source_execution() {
     // Real Oreslang-shaped source -> frontend -> CLIF native JIT -> result.
     // Signed64 edge vectors correspond to Java strict named arithmetic v1.
     fixture(
-        "fnc main():int{return Integer.bitXor(0,0);}",
+        "fnc main():int{return Integer.bit_xor(0,0);}",
         &[],
         true,
         "0\n",
     );
     fixture(
-        "fnc main():int{return Integer.bitXor(5,3);}",
+        "fnc main():int{return Integer.bit_xor(5,3);}",
         &[],
         true,
         "6\n",
     );
     fixture(
-        "fnc main():int{return Integer.bitXor(-1,0);}",
+        "fnc main():int{return Integer.bit_xor(-1,0);}",
         &[],
         true,
         "-1\n",
     );
     fixture(
-        "fnc main():int{return Integer.bitXor(-9223372036854775808,9223372036854775807);}",
+        "fnc main():int{return Integer.bit_xor(-9223372036854775808,9223372036854775807);}",
         &[],
         true,
         "-1\n",
     );
     fixture(
-        "fnc main(x:int,y:int):int{return Integer.bitXor(x+1,y*2);}",
+        "fnc main(x:int,y:int):int{return Integer.bit_xor(x+1,y*2);}",
         &["4", "3"],
         true,
         "3\n",
     );
     // Arity, unsupported builtins, and the removed XOR operator fail closed.
-    fixture("fnc main():int{return Integer.bitXor(1);}", &[], false, "");
+    fixture("fnc main():int{return Integer.bit_xor(1);}", &[], false, "");
     fixture(
-        "fnc main():int{return Integer.bitXor(1,2,3);}",
+        "fnc main():int{return Integer.bit_xor(1,2,3);}",
         &[],
         false,
         "",
@@ -238,16 +248,16 @@ fn native_integer_bitxor_source_execution() {
     fixture("fnc main():int{return Integer.rem(9,4);}", &[], true, "1\n");
     fixture("fnc main():int{return 5 ^ 3;}", &[], false, "");
     fixture(
-        "fnc main():int{return Integer.bitXor(7-3,Integer.bitXor(4,2));}",
+        "fnc main():int{return Integer.bit_xor(7-3,Integer.bit_xor(4,2));}",
         &[],
         true,
         "2\n",
     );
     for expression in [
-        "Integer.bitXor(9223372036854775807+1,0)",
-        "Integer.bitXor(0,9223372036854775807+1)",
-        "Integer.bitXor((9223372036854775807+1)%-1,0)",
-        "7%Integer.bitXor(1,2)",
+        "Integer.bit_xor(9223372036854775807+1,0)",
+        "Integer.bit_xor(0,9223372036854775807+1)",
+        "Integer.bit_xor((9223372036854775807+1)%-1,0)",
+        "7%Integer.bit_xor(1,2)",
     ] {
         fixture(
             &format!("fnc main():int{{return {expression};}}"),
@@ -273,7 +283,7 @@ fn removed_remainder_operator_is_rejected_before_guest_execution() {
         "fnc main(x:int):int{return x%(1+1);}",
         "fnc main(x:int):int{return x%-x;}",
         "fnc main(x:int):int{return x%-9223372036854775809;}",
-        "fnc main():int{return Integer.bitXor(7%3,1);}",
+        "fnc main():int{return Integer.bit_xor(7%3,1);}",
     ] {
         fixture(source, &[], false, "");
     }
@@ -304,7 +314,7 @@ fn forge_scalar_v1_intersection() {
     }
     for source in [
         "pub fnc main(): int { return undeclared_value; }",
-        "define actor Worker as { pub fnc on_message(int n): int { return n; } } pub fnc main(): int { const worker = spawn Worker(); stop worker; return 43; }",
+        "define actor Worker as { pub fnc on_message(int n): int { return n; } } pub fnc main(): int { const worker = spawn Worker(); stop! worker; return 43; }",
         "pub async fnc main(): int { return 42; }",
         "pub fnc main(): int { return match 2 over on 2 { 42; } end; }",
     ] {
@@ -439,7 +449,7 @@ fn rt_mut_share_is_never_lowered_to_scalar_clif() {
         "rt mut share 42",
         "(rt mut share 42)",
         "1 + (rt mut share 42)",
-        "Integer.bitXor(rt mut share 1, 2)",
+        "Integer.bit_xor(rt mut share 1, 2)",
         "rt mut share (rt mut share 1)",
         "rt mut share (1 + 2)",
         // Shared six-vector checked-denial intersection with LLVM->Wasm.
@@ -701,9 +711,9 @@ fn reserved_actor_control_and_ownership_parameters_never_execute() {
     // This stage-0 JIT cannot implement actor supervision or ownership guards.
     // Reserved operation words must never be accepted as scalar aliases.
     for keyword in [
-        "rt", "panic", "raise", "throw", "recover", "defer", "spawn", "stop", "select", "match",
-        "switch", "suspend", "share", "borrow", "take", "copy", "gpu", "cpu", "isoactor", "let",
-        "val", "const", "final",
+        "rt", "panic", "raise", "throw", "recover", "defer", "spawn", "select", "match", "switch",
+        "suspend", "share", "borrow", "take", "copy", "gpu", "cpu", "isoactor", "let", "val",
+        "const", "final",
     ] {
         let source = format!("fnc main({keyword}:int):int{{return {keyword};}}");
         fixture(&source, &["42"], false, "");
@@ -712,7 +722,13 @@ fn reserved_actor_control_and_ownership_parameters_never_execute() {
 
 #[test]
 fn snake_case_parameter_names_containing_reserved_words_still_execute() {
-    for name in ["rt_count", "panic_count", "spawn_count", "gpu_cycles"] {
+    for name in [
+        "rt_count",
+        "panic_count",
+        "spawn_count",
+        "gpu_cycles",
+        "stop",
+    ] {
         let source = format!("fnc main({name}:int):int{{return {name};}}");
         fixture(&source, &["42"], true, "42\n");
     }
@@ -784,7 +800,7 @@ fn native_i64_checked_runtime_overflow_matrix() {
         ),
         ("fnc main(x:int):int{return x*x;}", &["3037000500"][..]),
         (
-            "fnc main(x:int):int{return Integer.bitXor(x+1,0);}",
+            "fnc main(x:int):int{return Integer.bit_xor(x+1,0);}",
             &["9223372036854775807"][..],
         ),
     ] {
@@ -820,7 +836,7 @@ fn canonical_infix_xor_matches_named_native_operation() {
     for expression in [
         "(9223372036854775807 + 1) ^^ 0",
         "0 ^^ (9223372036854775807 + 1)",
-        "(9223372036854775807 + 1) ^^ (1 / 0)",
+        "(9223372036854775807 + 1) ^^ Integer.div_trunc(1, 0)",
     ] {
         fixture_diagnostic(
             &format!("fnc main():int{{return {expression};}}"),
@@ -845,7 +861,7 @@ fn syntax_rejections_produce_no_guest_stdout() {
         "fnc main():int{return 4.0;}",
         "fnc main():float{return 4;}",
         "fnc main():int{return Integer.pow(3);}",
-        "fnc main():int{return Integer.bitXor(3);}",
+        "fnc main():int{return Integer.bit_xor(3);}",
         "fnc main():int{return 4;} fnc another():int{return 6;}",
         "fnc main():int{return 4;} // comment\nunsafe",
     ] {
@@ -882,12 +898,12 @@ fn canonical_scalar_caret_return_and_infix_xor() {
         "6\n",
     );
     fixture_diagnostic(
-        "fnc main(x:int):int{^ (x+1) ^^ (1/0);}",
+        "fnc main(x:int):int{^ (x+1) ^^ Integer.div_trunc(1, 0);}",
         &["9223372036854775807"],
         "i64 arithmetic overflow",
     );
     fixture_diagnostic(
-        "fnc main(x:int):int{^ (1/0) ^^ (x+1);}",
+        "fnc main(x:int):int{^ Integer.div_trunc(1, 0) ^^ (x+1);}",
         &["9223372036854775807"],
         "integer divisor zero",
     );
@@ -997,16 +1013,16 @@ fn checked_scalar_arithmetic_rejects_all_overflow_signs() {
 #[test]
 fn native_xor_intrinsic_handles_repeated_and_extreme_values() {
     for (expression, expected) in [
-        ("Integer.bitXor(0,0)", "0\n"),
-        ("Integer.bitXor(-1,-1)", "0\n"),
-        ("Integer.bitXor(7,7)", "0\n"),
-        ("Integer.bitXor(7,0)", "7\n"),
-        ("Integer.bitXor(0,7)", "7\n"),
+        ("Integer.bit_xor(0,0)", "0\n"),
+        ("Integer.bit_xor(-1,-1)", "0\n"),
+        ("Integer.bit_xor(7,7)", "0\n"),
+        ("Integer.bit_xor(7,0)", "7\n"),
+        ("Integer.bit_xor(0,7)", "7\n"),
         (
-            "Integer.bitXor(9223372036854775807,-1)",
+            "Integer.bit_xor(9223372036854775807,-1)",
             "-9223372036854775808\n",
         ),
-        ("Integer.bitXor(5,Integer.bitXor(3,6))", "0\n"),
+        ("Integer.bit_xor(5,Integer.bit_xor(3,6))", "0\n"),
     ] {
         fixture(
             &format!("fnc main():int{{return {expression};}}"),
@@ -1135,7 +1151,7 @@ fn actor_finalization_words_inside_comments_do_not_change_scalar_result() {
         "42\n",
     );
     fixture(
-        "fnc main():int{return Integer.bitXor(5,3);} // ETS give_away\n",
+        "fnc main():int{return Integer.bit_xor(5,3);} // ETS give_away\n",
         &[],
         true,
         "6\n",
@@ -1690,7 +1706,7 @@ fn actor_supervisor_authority_fails_before_ir_or_execution() {
         "define supervisor S1 with RestartPolicy as end",
         "define proxy actor Remote as end",
         "fnc main():int{return spawn Worker();}",
-        "fnc main():int{return stop;}",
+        "fnc main():int{return stop! worker;}",
         "fnc main(ActorRef:int):int{return 42;}",
         "fnc main(ActorId:int):int{return 42;}",
         "fnc main(Supervisor:int):int{return 42;}",
@@ -2378,12 +2394,12 @@ fn java_strict_signed64_all_26_runtime_vectors() {
             "",
             "negative integer exponent",
         ),
-        ("xor_zero", "bitXor", "0", "0", "0", ""),
-        ("xor_small", "bitXor", "5", "3", "6", ""),
-        ("xor_negative", "bitXor", "-1", "0", "-1", ""),
+        ("xor_zero", "bit_xor", "0", "0", "0", ""),
+        ("xor_small", "bit_xor", "5", "3", "6", ""),
+        ("xor_negative", "bit_xor", "-1", "0", "-1", ""),
         (
             "xor_min_max",
-            "bitXor",
+            "bit_xor",
             "-9223372036854775808",
             "9223372036854775807",
             "-1",
@@ -2529,27 +2545,42 @@ fn checked_division_jit_cli_values_and_traps() {
         ("-7", "-2", "3\n"),
     ] {
         fixture(
-            "fnc main(a:int,b:int):int{return a/b;}",
+            "fnc main(a:int,b:int):int{return Integer.div_trunc(a, b);}",
             &[a, b],
             true,
             want,
         );
     }
     fixture(
-        "fnc main(a:int,b:int):int{return a/b;}",
+        "fnc main(a:int,b:int):int{return Integer.div_trunc(a, b);}",
         &["1", "0"],
         false,
         "",
     );
     fixture(
-        "fnc main(a:int,b:int):int{return a/b;}",
+        "fnc main(a:int,b:int):int{return Integer.div_trunc(a, b);}",
         &["-9223372036854775808", "-1"],
         false,
         "",
     );
-    fixture("fnc main():int{return 2+84/2*3;}", &[], true, "128\n");
-    fixture("fnc main():int{return 84/2/2;}", &[], true, "21\n");
-    fixture("fnc main():int{return seq(1/0,42);}", &[], false, "");
+    fixture(
+        "fnc main():int{return 2+Integer.div_trunc(84, 2)*3;}",
+        &[],
+        true,
+        "128\n",
+    );
+    fixture(
+        "fnc main():int{return Integer.div_trunc(Integer.div_trunc(84, 2), 2);}",
+        &[],
+        true,
+        "21\n",
+    );
+    fixture(
+        "fnc main():int{return seq(Integer.div_trunc(1, 0),42);}",
+        &[],
+        false,
+        "",
+    );
 }
 
 // Static effect safety regression, not a claim of marked-callable support.

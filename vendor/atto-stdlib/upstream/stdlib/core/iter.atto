@@ -1,0 +1,101 @@
+// Walking a range of an array that the caller owns, with a function for each value.
+// Nothing is allocated, copied or kept, and the function is called in array order. A
+// wrong range calls nothing and gives None or false.
+import module slice from "atto.core/slice";
+
+define module iter as
+  // Positions for a loop that the caller writes. `visited` counts the values already
+  // seen; None means that there are no more, or that the range is wrong.
+  pub fnc next_index(int offset, int count, int visited, int total): Option<int> {
+    if !slice.valid_range(offset, count, total) do return None; fi
+    if !slice.valid_index(visited, count) do return None; fi
+    return Some(offset + visited);
+  }
+
+  // The same from the last value to the first.
+  pub fnc next_back_index(int offset, int count, int visited, int total): Option<int> {
+    if !slice.valid_range(offset, count, total) do return None; fi
+    if !slice.valid_index(visited, count) do return None; fi
+    return Some(offset + (count - 1 - visited));
+  }
+
+  // A cursor may stand after the last value, where it equals the count.
+  pub fnc advance_cursor(int count, int cursor, int steps): Option<int> {
+    if count < 0 || cursor < 0 || steps < 0 || cursor > count do return None; fi
+    if steps > count - cursor do return None; fi
+    return Some(cursor + steps);
+  }
+
+  // An empty range gives `seed`.
+  pub fnc fold_int(Array<int> values, int offset, int count, int seed,
+                   (fnc(int, int) => int) combine): Option<int> {
+    if !slice.valid_range(offset, count, values.size) do return None; fi
+    let int total = seed;
+    for (let int i = 0; i < count; set i <- i + 1) do
+      set total <- combine(total, values.get(offset + i));
+    done
+    return Some(total);
+  }
+
+  // The first value that the function accepts, counted from the start of the range.
+  pub fnc find_if_int(Array<int> values, int offset, int count,
+                      (fnc(int) => bool) accepts): Option<int> {
+    if !slice.valid_range(offset, count, values.size) do return None; fi
+    for (let int i = 0; i < count; set i <- i + 1) do
+      if accepts(values.get(offset + i)) do return Some(i); fi
+    done
+    return None;
+  }
+
+  // The last one, also counted from the start of the range.
+  pub fnc find_last_if_int(Array<int> values, int offset, int count,
+                           (fnc(int) => bool) accepts): Option<int> {
+    if !slice.valid_range(offset, count, values.size) do return None; fi
+    let int i = count;
+    while i > 0 do
+      set i <- i - 1;
+      if accepts(values.get(offset + i)) do return Some(i); fi
+    done
+    return None;
+  }
+
+  // Stops at the first value that decides the answer. An empty range has no value that
+  // is accepted, and none that is refused.
+  pub fnc any_int(Array<int> values, int offset, int count,
+                  (fnc(int) => bool) accepts): Option<bool> {
+    if !slice.valid_range(offset, count, values.size) do return None; fi
+    for (let int i = 0; i < count; set i <- i + 1) do
+      if accepts(values.get(offset + i)) do return Some(true); fi
+    done
+    return Some(false);
+  }
+
+  pub fnc all_int(Array<int> values, int offset, int count,
+                  (fnc(int) => bool) accepts): Option<bool> {
+    if !slice.valid_range(offset, count, values.size) do return None; fi
+    for (let int i = 0; i < count; set i <- i + 1) do
+      if !accepts(values.get(offset + i)) do return Some(false); fi
+    done
+    return Some(true);
+  }
+
+  pub fnc count_if_int(Array<int> values, int offset, int count,
+                       (fnc(int) => bool) accepts): Option<int> {
+    if !slice.valid_range(offset, count, values.size) do return None; fi
+    let int found = 0;
+    for (let int i = 0; i < count; set i <- i + 1) do
+      if accepts(values.get(offset + i)) do set found <- found + 1; fi
+    done
+    return Some(found);
+  }
+
+  // Replaces each value by what the function makes of it.
+  pub fnc map_int(mut Array<int> values, int offset, int count,
+                  (fnc(int) => int) change): bool {
+    if !slice.valid_range(offset, count, values.size) do return false; fi
+    for (let int i = 0; i < count; set i <- i + 1) do
+      values.set(offset + i, change(values.get(offset + i)));
+    done
+    return true;
+  }
+end

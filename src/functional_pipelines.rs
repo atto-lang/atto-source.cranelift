@@ -5,13 +5,23 @@
 //! and exact-once semantics for the admitted subset.
 
 use crate::frontend::{Expr, Program, validate_ast_depth};
-use std::collections::HashMap;
+
+/// The instrumented scalar graph and its sites (atto.tool-hooks.v1).
+pub(crate) fn parse_coverage_native(source: &str) -> Result<(Vec<Fn>, Vec<CoverSite>), String> {
+    validate_source_envelope(source)?;
+    Parser::new(source, LINKED_MAX_ARITY)?.parse_with_coverage()
+}
 
 /// Distinguish real tuple/named source syntax from synthetic binding IR.
 /// This wrapper belongs to the executable frontend, not the AOT library.
 pub(crate) fn parse_cli_linked_native(source: &str) -> Result<(Vec<Fn>, bool), String> {
     validate_source_envelope(source)?;
     Parser::new(source, LINKED_MAX_ARITY)?.parse_with_source_route()
+}
+
+pub(crate) fn parse_cli_hosted_text(source: &str) -> Result<Vec<Fn>, String> {
+    validate_source_envelope(source)?;
+    Parser::with_scope(source, LINKED_MAX_ARITY, LinkScope::File)?.parse()
 }
 
 // Select the complete, tokenized terminal overflow profile. No fallback after
@@ -60,8 +70,8 @@ impl Raw {
     fn requires_tuple_lowering(&self) -> bool {
         match self {
             Self::Tuple(_) | Self::TuplePattern(_, _, _) | Self::NamedActual(_, _) => true,
-            Self::Literal(_) | Self::Bool(_) | Self::Name(_) => false,
-            Self::Not(v) => v.requires_tuple_lowering(),
+            Self::Literal(_) | Self::Bool(_) | Self::Name(_) | Self::Text(_) => false,
+            Self::Not(v) | Self::Typed(_, v) | Self::Cover(_, v) => v.requires_tuple_lowering(),
             Self::Add(a, b)
             | Self::Sub(a, b)
             | Self::Mul(a, b)
@@ -77,7 +87,7 @@ impl Raw {
             | Self::And(a, b)
             | Self::Or(a, b)
             | Self::Xor(a, b) => a.requires_tuple_lowering() || b.requires_tuple_lowering(),
-            Self::If(c, y, n) => {
+            Self::If(c, y, n) | Self::ReplaceLiteral(c, y, n) => {
                 c.requires_tuple_lowering()
                     || y.requires_tuple_lowering()
                     || n.requires_tuple_lowering()
@@ -98,8 +108,8 @@ impl Raw {
         match self {
             Self::Tuple(_) | Self::TuplePattern(_, _, _) => true,
             Self::NamedActual(_, v) => v.contains_tuple_for_aot(),
-            Self::Literal(_) | Self::Bool(_) | Self::Name(_) => false,
-            Self::Not(v) => v.contains_tuple_for_aot(),
+            Self::Literal(_) | Self::Bool(_) | Self::Name(_) | Self::Text(_) => false,
+            Self::Not(v) | Self::Typed(_, v) | Self::Cover(_, v) => v.contains_tuple_for_aot(),
             Self::Add(a, b)
             | Self::Sub(a, b)
             | Self::Mul(a, b)
@@ -115,7 +125,7 @@ impl Raw {
             | Self::And(a, b)
             | Self::Or(a, b)
             | Self::Xor(a, b) => a.contains_tuple_for_aot() || b.contains_tuple_for_aot(),
-            Self::If(c, y, n) => {
+            Self::If(c, y, n) | Self::ReplaceLiteral(c, y, n) => {
                 c.contains_tuple_for_aot()
                     || y.contains_tuple_for_aot()
                     || n.contains_tuple_for_aot()
@@ -137,7 +147,9 @@ fn has_named_boolean_call(expr: &Raw) -> bool {
         Raw::Call(name, args) => {
             matches!(name.as_str(), "And" | "Or" | "Xor") || args.iter().any(has_named_boolean_call)
         }
-        Raw::Not(v) | Raw::NamedActual(_, v) => has_named_boolean_call(v),
+        Raw::Not(v) | Raw::NamedActual(_, v) | Raw::Typed(_, v) | Raw::Cover(_, v) => {
+            has_named_boolean_call(v)
+        }
         Raw::Add(a, b)
         | Raw::Sub(a, b)
         | Raw::Mul(a, b)
@@ -153,14 +165,14 @@ fn has_named_boolean_call(expr: &Raw) -> bool {
         | Raw::And(a, b)
         | Raw::Or(a, b)
         | Raw::Xor(a, b) => has_named_boolean_call(a) || has_named_boolean_call(b),
-        Raw::If(c, y, n) => {
+        Raw::If(c, y, n) | Raw::ReplaceLiteral(c, y, n) => {
             has_named_boolean_call(c) || has_named_boolean_call(y) || has_named_boolean_call(n)
         }
         Raw::Tuple(values) => values.iter().any(has_named_boolean_call),
         Raw::TuplePattern(values, _, body) => {
             values.iter().any(has_named_boolean_call) || has_named_boolean_call(body)
         }
-        Raw::Literal(_) | Raw::Bool(_) | Raw::Name(_) => false,
+        Raw::Literal(_) | Raw::Bool(_) | Raw::Name(_) | Raw::Text(_) => false,
     }
 }
 
@@ -173,10 +185,14 @@ pub(crate) fn requires_named_boolean_lowering(functions: &[Fn]) -> bool {
 fn has_named_integer_intrinsic(expr: &Raw) -> bool {
     match expr {
         Raw::Call(name, args) => {
-            matches!(name.as_str(), "Integer.rem" | "Integer.mod" | "Integer.bitXor")
-                || args.iter().any(has_named_integer_intrinsic)
+            matches!(
+                name.as_str(),
+                "Integer.rem" | "Integer.mod" | "Integer.bit_xor"
+            ) || args.iter().any(has_named_integer_intrinsic)
         }
-        Raw::Not(v) | Raw::NamedActual(_, v) => has_named_integer_intrinsic(v),
+        Raw::Not(v) | Raw::NamedActual(_, v) | Raw::Typed(_, v) | Raw::Cover(_, v) => {
+            has_named_integer_intrinsic(v)
+        }
         Raw::Add(a, b)
         | Raw::Sub(a, b)
         | Raw::Mul(a, b)
@@ -192,7 +208,7 @@ fn has_named_integer_intrinsic(expr: &Raw) -> bool {
         | Raw::And(a, b)
         | Raw::Or(a, b)
         | Raw::Xor(a, b) => has_named_integer_intrinsic(a) || has_named_integer_intrinsic(b),
-        Raw::If(c, y, n) => {
+        Raw::If(c, y, n) | Raw::ReplaceLiteral(c, y, n) => {
             has_named_integer_intrinsic(c)
                 || has_named_integer_intrinsic(y)
                 || has_named_integer_intrinsic(n)
@@ -201,7 +217,7 @@ fn has_named_integer_intrinsic(expr: &Raw) -> bool {
         Raw::TuplePattern(values, _, body) => {
             values.iter().any(has_named_integer_intrinsic) || has_named_integer_intrinsic(body)
         }
-        Raw::Literal(_) | Raw::Bool(_) | Raw::Name(_) => false,
+        Raw::Literal(_) | Raw::Bool(_) | Raw::Name(_) | Raw::Text(_) => false,
     }
 }
 
@@ -244,7 +260,12 @@ impl Lower<'_> {
             Raw::Tuple(_) | Raw::TuplePattern(_, _, _) => {
                 return Err("E_PIPE_TUPLE_REQUIRES_LINKED_NATIVE".into());
             }
+            // Never lower a probe to nothing on a path without counters.
+            Raw::Cover(_, _) => return Err("E_COVERAGE_UNSUPPORTED".into()),
             Raw::Literal(v) => Expr::Literal(*v),
+            Raw::Text(_) | Raw::Typed(_, _) | Raw::ReplaceLiteral(..) => {
+                return Err("E_LINK_TEXT_HOST_REQUIRED".into());
+            }
             Raw::Bool(_)
             | Raw::Not(_)
             | Raw::Eq(_, _)
@@ -282,7 +303,7 @@ impl Lower<'_> {
                 Box::new(self.lowered(b, env, used, order, depth + 1)?),
             ),
             Raw::Div(_, _) => return Err("E_PIPE_DIV_REQUIRES_LINKED_NATIVE".into()),
-            Raw::Call(name, args) if name == "Integer.bitXor" => {
+            Raw::Call(name, args) if name == "Integer.bit_xor" => {
                 if args.len() != 2 {
                     return Err("E_INTEGER_INTRINSIC_ARITY".into());
                 }
@@ -397,12 +418,7 @@ pub(crate) fn parse_generic_identity(source: &str) -> Result<Option<Program>, St
     {
         return Ok(None);
     }
-    let mut p = Parser {
-        tokens,
-        at: 0,
-        max_arity: 1,
-        source_tuple_or_named: false,
-    };
+    let mut p = Parser::from_tokens(tokens, 1);
     let mut functions = Vec::new();
     let mut formals = HashMap::<String, (String, String)>::new();
     loop {
@@ -458,12 +474,7 @@ pub(crate) fn parse_generic_identity(source: &str) -> Result<Option<Program>, St
             p.need("}")?;
             p.need("<eof>")?;
             normalized.push("<eof>".into());
-            let mut expression = Parser {
-                tokens: normalized,
-                at: 0,
-                max_arity: 1,
-                source_tuple_or_named: false,
-            };
+            let mut expression = Parser::from_tokens(normalized, 1);
             let result = expression.expr(0, 0, None)?;
             if expression.peek() != "<eof>" {
                 return Err("E_GENERIC_UNSUPPORTED: trailing expression tokens".into());
@@ -571,12 +582,7 @@ pub(crate) fn parse_named_recursive(source: &str) -> Result<Option<Vec<Fn>>, Str
     if !tokens.windows(2).any(|w| w[0] == "|>" && w[1] == "fnc") {
         return Ok(None);
     }
-    let mut p = Parser {
-        tokens,
-        at: 0,
-        max_arity: 1,
-        source_tuple_or_named: false,
-    };
+    let mut p = Parser::from_tokens(tokens, 1);
     p.need("pub")?;
     p.need("fnc")?;
     p.need("main")?;
@@ -762,6 +768,100 @@ fn compile_functions(functions: Vec<Fn>) -> Result<Program, String> {
         result,
         trace_steps: Vec::new(),
     })
+}
+
+fn lex(text: &str) -> Result<Vec<String>, String> {
+    lex_scalar(text, false)
+}
+
+/// Leading file-local module declarations reuse the linked scalar parser and
+/// native function graph. No source rewriting, file lookup or fallback.
+pub(crate) fn parse_cli_file_modules(source: &str) -> Result<Option<Vec<Fn>>, String> {
+    validate_source_envelope(source)?;
+    let tokens = match lex_scalar(source, true) {
+        Ok(tokens) => tokens,
+        Err(_) => return Ok(None),
+    };
+    let tokens = crate::module_names::normalize(tokens, [])?;
+    let is_module = |at: usize| {
+        tokens.get(at).is_some_and(|t| t == "define")
+            && (tokens.get(at + 1).is_some_and(|t| t == "module")
+                || (tokens.get(at + 1).is_some_and(|t| t == "pub")
+                    && tokens.get(at + 2).is_some_and(|t| t == "module")))
+    };
+    if !is_module(0) {
+        return Ok(None);
+    }
+    let mut at = 0;
+    let mut aliases = HashSet::new();
+    let mut exports = HashMap::new();
+    let mut imported = Vec::new();
+    let empty = ImportScope::default();
+    while is_module(at) {
+        let mut header = Parser::from_tokens(tokens[at..].to_vec(), LINKED_MAX_ARITY);
+        header.need("define")?;
+        header.eat("pub");
+        header.need("module")?;
+        let name = header.name()?;
+        if matches!(name.as_str(), "main" | "Integer" | "String" | "end" | "as")
+            || !aliases.insert(name.clone())
+            || aliases.len() > 8
+        {
+            return Err("E_LINK_MODULE_NAME_OR_LIMIT".into());
+        }
+        header.need("as")?;
+        at += header.at;
+        let end = tokens[at..]
+            .iter()
+            .position(|t| t == "end")
+            .map(|i| at + i)
+            .ok_or("E_LINK_MODULE_END")?;
+        let mut body = tokens[at..end].to_vec();
+        body.push("<eof>".into());
+        let prefix = format!("$file_module_{}", aliases.len() - 1);
+        let mut parser = Parser::from_tokens(body, LINKED_MAX_ARITY);
+        parser.link_scope = LinkScope::Module {
+            prefix: &prefix,
+            aliases: &empty.aliases,
+            exports: &empty.exports,
+            direct: &empty.direct,
+        };
+        let functions = parser.parse()?;
+        if functions.is_empty() || requires_overflow_recovery(&functions) {
+            return Err("E_LINK_FILE_MODULE_PROFILE".into());
+        }
+        let mut members = HashSet::new();
+        for mut function in functions {
+            if matches!(function.name.as_str(), "main" | "end" | "as")
+                || !members.insert(function.name.clone())
+            {
+                return Err("E_LINK_MODULE_DUP_OR_RESERVED_MEMBER".into());
+            }
+            let symbol = format!("{prefix}.{}", function.name);
+            if function.public {
+                exports.insert(format!("{name}.{}", function.name), symbol.clone());
+            }
+            function.name = symbol;
+            function.public = false;
+            imported.push(function);
+        }
+        at = end + 1;
+    }
+    let mut parser = Parser::from_tokens(tokens[at..].to_vec(), LINKED_MAX_ARITY);
+    parser.link_scope = LinkScope::Entry {
+        aliases: &aliases,
+        exports: &exports,
+        direct: &empty.direct,
+    };
+    let mut root = parser.parse()?;
+    if root.iter().filter(|f| f.name == "main" && f.public).count() != 1
+        || requires_overflow_recovery(&root)
+        || root.len() + imported.len() > LINKED_MAX_FUNCTIONS
+    {
+        return Err("E_LINK_FILE_MODULE_PROFILE".into());
+    }
+    root.extend(imported);
+    Ok(Some(root))
 }
 
 include!("functional_pipelines_index.rs");

@@ -1,0 +1,16 @@
+// The program is told to stop while it writes. The file is whole even so.
+// flags: --allow-read=. --allow-write=.
+// exit: 143
+// stop: started
+// after: [[ "$(wc -c < big.txt)" -eq 1048576 && "$(ls -A)" == big.txt ]]
+import namespace fs from std.fs;
+pub susp fnc main(): int {
+  let String text = "0123456789abcdef";
+  for (let int i = 0; i < 16; set i <- i + 1) { set text <- text + text; }
+  await fs.write_text("big.txt", text);
+  stdio.println("started");
+  for (let int i = 0; i < 1000000; set i <- i + 1) {
+    await fs.write_text("big.txt", text);
+  }
+  return 1;
+}

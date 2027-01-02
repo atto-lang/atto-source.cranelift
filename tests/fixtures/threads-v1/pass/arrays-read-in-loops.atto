@@ -1,0 +1,50 @@
+// A thread's function takes exactly one argument, also when it reads an array,
+// a column or an array in an object over and over.
+define class Point as
+  pub val int x;
+  pub val int y;
+end
+define class Job as
+  pub val Array<int> sizes;
+  pub val int scale;
+end
+fnc sum(Array<int> values): int {
+  let int total = 0;
+  for (let int i = 0; i < values.size; set i <- i + 1) {
+    set total <- total + values.get(i);
+  }
+  return total;
+}
+fnc scaled(Job job): int {
+  let int total = 0;
+  for (let int i = 0; i < job.sizes.size; set i <- i + 1) {
+    set total <- total + job.sizes.get(i) * job.scale;
+  }
+  return total;
+}
+fnc columns(int count): int {
+  val mut points = new InvertedArray<Point>();
+  for (let int i = 0; i < count; set i <- i + 1) {
+    points.add(new Point(i, 1));
+  }
+  let int total = 0;
+  for (let int i = 0; i < points.size; set i <- i + 1) {
+    set total <- total + points.get(i).x + points.get(i).y;
+  }
+  return total;
+}
+pub susp fnc main(): int {
+  let first = thread.create(sum, Array.of(1, 2, 3)).run();
+  let second = thread.create(scaled, new Job(Array.of(4, 5), 2)).run();
+  let third = thread.create(columns, 5).run();
+  val a = await first.join();
+  val b = await second.join();
+  val c = await third.join();
+  // The same function called in the ordinary way.
+  val d = sum(Array.of(1, 2));
+  if a != 6 do return 1; fi
+  if b != 18 do return 2; fi
+  if c != 15 do return 3; fi
+  if d != 3 do return 4; fi
+  return 42;
+}

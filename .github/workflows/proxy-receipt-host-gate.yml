@@ -6,6 +6,11 @@ on:
     paths: [ 'src/proxy_receipt_gate_v1.rs', 'tests/proxy_receipt_gate_v1.rs', 'src/proxy_mailbox_ticket_v1.rs', 'tests/proxy_mailbox_ticket_v1.rs', '.github/workflows/proxy-receipt-host-gate.yml' ]
 permissions:
   contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: proxy-receipt-host-gate-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   host-only:
     runs-on: ubuntu-24.04

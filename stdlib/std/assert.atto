@@ -1,21 +1,22 @@
-// cranelift compiler-owned hosted std.assert v1 source CANDIDATE.
-// No backend guest pass is claimed until linking/effects/AOT checks execute.
-// This is not the legacy Assert module; failed checks throw guest Error.
-define pub module assert as
+// Shared AttoLang std source: stdlib/std/assert.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+// Assertions for tests: atto-spec language/standard-assert-module-v1.md.
+// A failed check throws an AssertionError.
+define module assert as
 
+  // Error already has the message.
   define pub class AssertionError extends Error as
-    pub val String message;
   end
 
   pub fnc true(bool condition): void {
-    if !condition then
+    if !condition; do
       throw! new AssertionError("assert.true: expected true");
     fi
     return;
   }
 
   pub fnc false(bool condition): void {
-    if condition then
+    if condition; do
       throw! new AssertionError("assert.false: expected false");
     fi
     return;
@@ -24,14 +25,14 @@ define pub module assert as
   // Expected argument first, evaluated once, then actual exactly once.
   // Eq must be checked statically: never coerce numbers or compare addresses.
   pub fnc equal<T: Eq>(T expected, T actual): void {
-    if !(expected eq actual) then
+    if !(expected eq actual); do
       throw! new AssertionError("assert.equal: values differ");
     fi
     return;
   }
 
   pub fnc not_equal<T: Eq>(T expected, T actual): void {
-    if expected eq actual then
+    if expected eq actual; do
       throw! new AssertionError("assert.not_equal: values are equal");
     fi
     return;

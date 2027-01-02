@@ -1,0 +1,21 @@
+// out: leaf
+// out: cleanup 0
+// out: cleanup 1
+// out: cleanup 2
+// out: cleanup 3
+// out: cancelled true
+// exit: 0
+susp fnc descend(int n): int {
+  defer stdio.println("cleanup " + to_string(n));
+  if n == 0 do stdio.println("leaf"); await process.sleep_async(60000); return 0; fi
+  val int below = await descend(n - 1);
+  return below + 1;
+}
+pub susp fnc main(): int {
+  val t = task<int> { return await descend(3); };
+  await process.sleep_async(20);
+  t.cancel_task();
+  val r = trap! await t.get_ready();
+  stdio.println("cancelled " + to_string(r.is_err()));
+  return 0;
+}

@@ -1,0 +1,11 @@
+// expect: E_CAPTURE
+fnc id(int n): int {
+  return n;
+}
+pub susp fnc main(): int {
+  let h = thread.create(id, 1).run();
+  val f = |int n| -> {
+  let x = h;
+  return n; };
+  return f(1);
+}

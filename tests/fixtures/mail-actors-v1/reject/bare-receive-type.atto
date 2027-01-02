@@ -1,0 +1,4 @@
+define actor Bare as
+  receive(int message): void { return; }
+end
+pub fnc main(): int { return 0; }

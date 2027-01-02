@@ -5,12 +5,12 @@
 // Device, Buffer, Kernel and Fence are opaque runtime authorities, not source
 // constructors. Backend adapters must prove lifetime, permissions and AOT ABI.
 pub fnc compute_alignment_valid(int alignment): bool {
-  if alignment <= 0 || alignment > 1048576 then return false; fi
+  if alignment <= 0 || alignment > 1048576 do return false; fi
   let n: int = alignment;
-  for (let int i = 0; i < 21; i = i + 1) {
-    if n == 1 then return true; fi
-    if (n - (n / 2) * 2) != 0 then return false; fi
-    n = n / 2;
+  for (let int i = 0; i < 21; set i <- i + 1) {
+    if n == 1 do return true; fi
+    if Integer.rem(n, 2) != 0 do return false; fi
+    set n <- Integer.div_trunc(n, 2);
   }
   return false;
 }
@@ -20,12 +20,12 @@ pub fnc compute_alignment_valid(int alignment): bool {
 pub fnc compute_exact_buffer_layout(
   int element_bytes, int element_count, int alignment, int byte_length
 ): bool {
-  if element_bytes <= 0 || element_count < 0 || byte_length < 0 then
+  if element_bytes <= 0 || element_count < 0 || byte_length < 0 do
     return false;
   fi
-  if !compute_alignment_valid(alignment) then return false; fi
-  if element_count == 0 then return byte_length == 0; fi
-  if element_bytes > 9223372036854775807 / element_count then
+  if !compute_alignment_valid(alignment) do return false; fi
+  if element_count == 0 do return byte_length == 0; fi
+  if element_bytes > Integer.div_trunc(9223372036854775807, element_count) do
     return false;
   fi
   return byte_length == element_bytes * element_count;
@@ -33,29 +33,29 @@ pub fnc compute_exact_buffer_layout(
 
 // Byte range within an owned buffer. No addition of untrusted operands.
 pub fnc compute_buffer_range_fits(int offset, int count, int total): bool {
-  if offset < 0 || count < 0 || total < 0 then return false; fi
-  if offset > total then return false; fi
+  if offset < 0 || count < 0 || total < 0 do return false; fi
+  if offset > total do return false; fi
   return count <= total - offset;
 }
 
 pub fnc compute_workgroup_valid(
   int local_x, int local_y, int local_z, int max_invocations
 ): bool {
-  if local_x <= 0 || local_y <= 0 || local_z <= 0 then return false; fi
-  if max_invocations <= 0 then return false; fi
-  if local_x > max_invocations then return false; fi
+  if local_x <= 0 || local_y <= 0 || local_z <= 0 do return false; fi
+  if max_invocations <= 0 do return false; fi
+  if local_x > max_invocations do return false; fi
   let xy: int = local_x;
-  if local_y > max_invocations / xy then return false; fi
-  xy = xy * local_y;
-  if local_z > max_invocations / xy then return false; fi
+  if local_y > Integer.div_trunc(max_invocations, xy) do return false; fi
+  set xy <- xy * local_y;
+  if local_z > Integer.div_trunc(max_invocations, xy) do return false; fi
   return true;
 }
 
 // Compute ceil(global_size/local_size) without global_size+local_size-1.
 pub fnc compute_groups_for_axis(int global_size, int local_size): int {
-  if global_size <= 0 || local_size <= 0 then return -1; fi
-  let groups: int = global_size / local_size;
-  if (global_size - (global_size / local_size) * local_size) != 0 then groups = groups + 1; fi
+  if global_size <= 0 || local_size <= 0 do return -1; fi
+  let groups: int = Integer.div_trunc(global_size, local_size);
+  if Integer.rem(global_size, local_size) != 0 do set groups <- groups + 1; fi
   return groups;
 }
 
@@ -63,7 +63,7 @@ pub fnc compute_dispatch_valid(
   int global_x, int global_y, int global_z,
   int local_x, int local_y, int local_z, int max_invocations
 ): bool {
-  if global_x <= 0 || global_y <= 0 || global_z <= 0 then return false; fi
+  if global_x <= 0 || global_y <= 0 || global_z <= 0 do return false; fi
   // Local workgroups may extend past the logical global size. Padded lanes
   // MUST be bounds-guarded by the kernel/runtime before any buffer access.
   // This pure helper does not authorize a device or validate device group limits.
@@ -71,7 +71,7 @@ pub fnc compute_dispatch_valid(
 }
 
 pub fnc compute_simd_lanes_supported(int lanes, int maximum): bool {
-  if lanes <= 0 || maximum <= 0 || lanes > maximum then return false; fi
+  if lanes <= 0 || maximum <= 0 || lanes > maximum do return false; fi
   return lanes == 1 || lanes == 2 || lanes == 4 || lanes == 8 ||
          lanes == 16 || lanes == 32 || lanes == 64;
 }
@@ -81,12 +81,12 @@ pub fnc compute_capabilities_satisfy(
   bool device_fp32, bool require_fp32,
   bool device_unified_memory, bool require_unified_memory
 ): bool {
-  if device_address_bits != 32 && device_address_bits != 64 then
+  if device_address_bits != 32 && device_address_bits != 64 do
     return false;
   fi
-  if required_address_bits != device_address_bits then return false; fi
-  if require_fp32 && !device_fp32 then return false; fi
-  if require_unified_memory && !device_unified_memory then return false; fi
+  if required_address_bits != device_address_bits do return false; fi
+  if require_fp32 && !device_fp32 do return false; fi
+  if require_unified_memory && !device_unified_memory do return false; fi
   return true;
 }
 

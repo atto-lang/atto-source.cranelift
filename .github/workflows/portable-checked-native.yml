@@ -1,16 +1,22 @@
 name: Portable checked scalar native qualification
+# Runs nightly, and on a change to its own files. ci.yml and nominal-native-guests.yml test every change.
 on:
   pull_request:
     paths:
-      - 'src/namespace_provider.rs'
-      - 'src/**'
-      - 'verification/foreign-source/portable-checked-scalar-v1.tsv'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - '.github/workflows/portable-checked-native.yml'
+      - src/namespace_provider.rs
+      - verification/foreign-source/portable-checked-scalar-v1.tsv
+      - .github/workflows/portable-checked-native.yml
+  schedule:
+    - cron: 32 12 * * *
   workflow_dispatch:
+
 permissions:
   contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: portable-checked-native-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref != 'refs/heads/main' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   native:
     runs-on: ubuntu-24.04

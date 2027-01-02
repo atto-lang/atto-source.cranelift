@@ -1,12 +1,33 @@
 name: Checked multiplication strength reduction
+# Runs nightly, and on a change to its own files. ci.yml and nominal-native-guests.yml test every change.
 on:
-  pull_request:
-    paths: ['formal/ResearchCheckedMulStrengthReductionV1.*', 'tests/research_checked_mul8_native.rs', 'src/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/checked-mul8-proof.yml']
   push:
-    branches: [main]
-    paths: ['formal/ResearchCheckedMulStrengthReductionV1.*', 'tests/research_checked_mul8_native.rs', 'src/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/checked-mul8-proof.yml']
+    branches:
+      - main
+    paths:
+      - formal/ResearchCheckedMulStrengthReductionV1.*
+      - tests/research_checked_mul8_native.rs
+      - .github/workflows/checked-mul8-proof.yml
+      - formal/ResearchCheckedMulStrengthReductionV1.mjs
+      - formal/ResearchCheckedMulStrengthReductionV1.smt2
+  pull_request:
+    paths:
+      - formal/ResearchCheckedMulStrengthReductionV1.*
+      - tests/research_checked_mul8_native.rs
+      - .github/workflows/checked-mul8-proof.yml
+      - formal/ResearchCheckedMulStrengthReductionV1.mjs
+      - formal/ResearchCheckedMulStrengthReductionV1.smt2
+  schedule:
+    - cron: 20 11 * * *
+  workflow_dispatch:
+
 permissions:
   contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: checked-mul8-proof-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   verify:
     runs-on: ubuntu-24.04

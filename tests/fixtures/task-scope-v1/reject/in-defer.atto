@@ -1,0 +1,2 @@
+// expect: E_DEFER_SUSPENDS
+pub susp fnc main(): int { defer { task scope { } }; return 42; }

@@ -1,0 +1,26 @@
+// Freestanding scalar ordering for core/cmp.
+define module cmp as
+  pub fnc compare(int a, int b): int {
+    if a < b; do return 0 - 1; fi
+    if a > b; do return 1; fi
+    return 0;
+  }
+
+  pub fnc between(int value, int lower, int upper): bool {
+    return value >= lower && value <= upper;
+  }
+
+  pub fnc min3(int a, int b, int c): int {
+    let int m = a;
+    if b < m; do set m <- b; fi
+    if c < m; do set m <- c; fi
+    return m;
+  }
+
+  pub fnc max3(int a, int b, int c): int {
+    let int m = a;
+    if b > m; do set m <- b; fi
+    if c > m; do set m <- c; fi
+    return m;
+  }
+end

@@ -1,0 +1,11 @@
+// The scheduler takes a second without work for a deadlock. This thread
+// computes for longer, and the program only waits for it.
+fnc spin(int n): int {
+  let int x = 1;
+  for (let int i = 0; i < n; set i <- i + 1) { set x <- Integer.rem(x * 31 + i, 1000003); }
+  return 42;
+}
+pub susp fnc main(): int {
+  let handle = thread.create(spin, 1000000000).run();
+  return await handle.join();
+}

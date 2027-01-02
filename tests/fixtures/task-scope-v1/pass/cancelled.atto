@@ -1,0 +1,43 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// order: child | body | gone | child | body | 300
+// never: late
+// Cancelling a task that has a scope open cancels the tasks of the scope too,
+// also while the scope already waits for them.
+susp fnc child(): int {
+  try { await process.sleep_async(600000); stdio.println("late"); } finally { stdio.println("child"); }
+  return 1;
+}
+susp fnc waits(bool ends): void {
+  try {
+    task scope {
+      val c = task<int> { return await child(); };
+      if ends do return; fi
+      await process.sleep_async(600000);
+      stdio.println("late");
+    }
+  } finally { await process.sleep_async(100); stdio.println("body"); }
+}
+pub susp fnc main(): int {
+  val a = task<void> { await waits(false); stdio.println("late"); };
+  await process.sleep_async(200);
+  a.cancel_task();
+  val gone = trap! await a.get_ready();
+  if gone.is_err() do stdio.println("gone"); fi
+  val b = task<void> { await waits(true); stdio.println("late"); };
+  await process.sleep_async(200);
+  b.cancel_task();
+  val also = trap! await b.get_ready();
+  let int rounds = 0;
+  for (let int i = 0; i < 300; set i <- i + 1) {
+    val t = task<void> {
+      task scope { val k = task<int> { await process.sleep_async(600000); return 1; }; await process.sleep_async(600000); }
+    };
+    if Integer.rem(i, 3) == 0 do await process.sleep_async(0); fi
+    t.cancel_task();
+    val r = trap! await t.get_ready();
+    if r.is_err() do set rounds <- rounds + 1; fi
+  }
+  stdio.println(to_string(rounds));
+  return 42;
+}

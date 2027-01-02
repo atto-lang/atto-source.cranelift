@@ -1,0 +1,4 @@
+// reject: E_CLASS_EXTENDS
+define class A extends B as end
+define class B extends A as end
+pub fnc main(): int { return 0; }

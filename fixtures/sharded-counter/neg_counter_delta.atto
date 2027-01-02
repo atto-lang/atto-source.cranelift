@@ -1,0 +1,8 @@
+// expect-reject
+// expect-error-java: argument
+import module sharded_counter from "atto.std/sharded_counter";
+pub fnc main(): void {
+  val counts = sharded_counter.new_int(2);
+  sharded_counter.add_int(counts, 1.5);
+  return;
+}

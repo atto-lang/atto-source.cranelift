@@ -20,10 +20,10 @@ function toModel(text) {
       (_, name, parameters) => "function " + name + "(" +
         parameters.split(",").map(p => p.trim().split(/\s+/).at(-1)).filter(Boolean).join(",") + ") {")
     .replace(/\blet (\w+): int =/g, "let $1 =")
-    .replace(/\bif (.*?) then return (.*?); fi/g, (_, condition, result) =>
+    .replace(/\bif (.*?) (?:do|then) return (.*?); fi/g, (_, condition, result) =>
       "if (" + condition + ") { return " + result + "; }")
     .replace(/(?<![A-Za-z_])([0-9]+)(?![A-Za-z_])/g, "$1n");
-  if (/\b(?:pub|fnc|then|fi)\b/.test(model))
+  if (/\b(?:pub|fnc|then|do|fi)\b/.test(model))
     throw new Error("Unsupported .atto syntax in pure UDP source model");
   // This is a hermetic V8 model, NOT a lowering step from an Atto compiler.
   return model;

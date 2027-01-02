@@ -1,0 +1,11 @@
+// expect: E_UPGRADE_FIELD_UNDISPOSED: downgrade to: field 'sum' is neither read nor carried
+define serial actor Counter as
+  state { let int sum = 0; }
+
+  downgrade to (int total) as |cur, s| -> { s.total = 0; }
+
+  receive(ActorMail<int> mail): void {
+    self.handle_state(critical-write |s| -> { s.sum = s.sum + mail.value; });
+    return;
+  }
+end

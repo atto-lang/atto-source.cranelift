@@ -1,0 +1,19 @@
+// Tasks own threads too. Several wait at once without holding the workers.
+fnc spin(int n): int {
+  let int x = 1;
+  for (let int i = 0; i < n; set i <- i + 1) { set x <- Integer.rem(x * 31 + i, 1000003); }
+  return Integer.rem(n, 1000);
+}
+pub susp fnc main(): int {
+  val a = task<int> { return await thread.create(spin, 30000011).run().join(); };
+  val b = task<int> { return await thread.create(spin, 20000013).run().join(); };
+  val c = task<int> {
+    let first = thread.create(spin, 10000008).run();
+    let second = thread.create(spin, 10000010).run();
+    return await first.join() + await second.join();
+  };
+  val one = await a;
+  val two = await b;
+  val three = await c;
+  return one + two + three;
+}

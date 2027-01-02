@@ -1,0 +1,15 @@
+// exit 42
+define class Item as
+  pub let int x;
+end
+susp fnc later(rebind Item item): int {
+  await process.sleep_async(5);
+  return item.x;
+}
+susp fnc plain(int x): int { return x; }
+define class Cell<T> as pub let T v; end
+susp fnc open<T>(rebind Cell<T> c, T other): T { return c.v; }
+pub susp fnc main(): int {
+  val p = open<int>(new Cell<int>(42), 1);
+  return await p;
+}

@@ -425,8 +425,8 @@ impl<'a> Reader<'a> {
         match self.p.current {
             Token::Word("||") => ("||", 1),
             Token::Word("&&") => ("&&", 2),
-            Token::Word("==") => ("==", 3),
-            Token::Word("!=") => ("!=", 3),
+            Token::Word("==" | "eq") => ("==", 3),
+            Token::Word("!=" | "neq") => ("!=", 3),
             Token::Punct(b'<') => ("<", 4),
             Token::Punct(b'>') => (">", 4),
             Token::Word("<=") => ("<=", 4),
@@ -1016,7 +1016,9 @@ pub(crate) fn parse_contextual(source: &str) -> R<Program> {
                 .get(&key)
                 .ok_or("E_CONTEXT_PROFILE: unknown mutable scalar")?
                 .ty;
-            r.ep(b'=')?;
+            if !r.w("<-")? {
+                r.ep(b'=')?;
+            }
             let v = r.expression(Some(&scalar_env), 1, 0)?;
             demand(v.ty == ty, "E_CONTEXT_PROFILE", "scalar rebind type")?;
             r.ep(b';')?;

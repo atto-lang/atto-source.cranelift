@@ -1,0 +1,11 @@
+// expect: migration of actor field 'sum'
+define serial actor Counter as
+  state { let int sum = 0; }
+
+  upgrade from (int total) as |old, s| -> { s.sum = old.total eq 1; }
+
+  receive(ActorMail<int> mail): void {
+    self.handle_state(critical-write |s| -> { s.sum = s.sum + mail.value; });
+    return;
+  }
+end

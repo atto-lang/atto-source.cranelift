@@ -1,0 +1,12 @@
+define actor P as
+  receive(ActorMail<int> mail): void {
+    val int n = mail.value;
+    stdio.println("a" + to_string(n)); stdio.println("b" + to_string(n)); show(n);
+  }
+end
+fnc show(int n): void { stdio.println("c" + to_string(n)); stdio.println("d" + to_string(n)); }
+pub fnc main(): int {
+  val p = spawn P();
+  for (let int i = 0; i < 40; set i++) { p.send(i); }
+  return 0;
+}

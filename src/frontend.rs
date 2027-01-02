@@ -3,19 +3,32 @@
 pub(crate) mod attached_scalar_values;
 #[path = "closed_option.rs"]
 mod closed_option;
+#[path = "frontend/http_actor.rs"]
+#[allow(dead_code)] // Used by the CLI hosted object compiler, not the scalar host library.
+pub(crate) mod http_actor;
 #[path = "ordered_scalar_helpers.rs"]
 mod ordered_scalar_helpers;
+#[path = "primitive_spelling.rs"]
+pub(crate) mod primitive_spelling;
 #[path = "quantity_scalar.rs"]
 mod quantity_scalar;
 #[path = "quoted_source.rs"]
-mod quoted_source;
+pub(crate) mod quoted_source;
+#[path = "frontend/unary_session.rs"]
+mod unary_session;
+/// The manifest key of a package's default namespace. As an expected namespace
+/// it means that the file has no name in its header; the linker checked it.
+pub(crate) const DEFAULT_NAMESPACE: &str = "default";
 // Generated subset of atto-common-source diagnostics.rs
 const E_BANG_KEYWORD_WHITESPACE: &str = "E_BANG_KEYWORD_WHITESPACE";
 const E_REMOVED_RT_FAIL: &str = "E_REMOVED_RT_FAIL";
+/// atto-spec decisions/2026-12-31-int-division.md: a backend gives a `double` or
+/// refuses. It must not truncate.
+pub(crate) const INT_DIVISION: &str = "E_INT_DIVISION: '/' on two integers gives a double, which this compiler does not support yet; use Integer.div_trunc(a, b) for whole-number division";
 
 // Use the same line boundaries as the Java/Rust source lexer and the
 // quoted-template scanner. Keep byte offsets stable for all diagnostics.
-fn line_break_width(bytes: &[u8], at: usize) -> usize {
+pub(crate) fn line_break_width(bytes: &[u8], at: usize) -> usize {
     match bytes.get(at).copied() {
         Some(b'\r' | b'\n') => 1,
         Some(0xc2) if bytes.get(at + 1) == Some(&0x85) => 2,
@@ -46,7 +59,7 @@ const MAX_LOCALS: usize = 64;
 // Git blob bba9e091c0ad1c9b75e0c61e9dd173fcc18a236a.
 // This only rejects reserved names in the narrow scalar parameter grammar.
 // It does not claim parity of native lexer tokens, parser, or guest runtime.
-const JAVA_V1_RESERVED_PARAMETER_NAMES: [&str; 93] = [
+const JAVA_V1_RESERVED_PARAMETER_NAMES: [&str; 92] = [
     "abstract",
     "actor",
     "arr",
@@ -120,7 +133,6 @@ const JAVA_V1_RESERVED_PARAMETER_NAMES: [&str; 93] = [
     "shared",
     "spawn",
     "static",
-    "stop",
     "struct",
     "super",
     "suspends",
@@ -146,9 +158,10 @@ fn is_java_v1_reserved_parameter_name(name: &str) -> bool {
     JAVA_V1_RESERVED_PARAMETER_NAMES
         .binary_search(&name)
         .is_ok()
+        || primitive_spelling::is_type_name(name)
 }
 
-fn integer_digits(token: &str) -> Result<String, String> {
+pub(crate) fn integer_digits(token: &str) -> Result<String, String> {
     let bytes = token.as_bytes();
     for (i, byte) in bytes.iter().enumerate() {
         if *byte == b'_'
@@ -361,6 +374,8 @@ struct NamedAggregate {
     fields: std::collections::BTreeMap<String, (bool, i64)>,
 }
 
+type ScalarBindings = Vec<(String, Option<i64>, usize)>;
+
 pub(crate) struct Parser<'a> {
     input: &'a str,
     pos: usize,
@@ -371,10 +386,12 @@ pub(crate) struct Parser<'a> {
     mutex_scan: bool,
     pub(crate) strict_fixed_arrays: bool,
     pub(crate) closed_growing_array_profile: bool,
+    protocol_client: bool,
+    hosted_http_actor: bool,
     closed_option_profile: bool,
     reusable_slot_profile: bool,
     point_placement_profile: bool,
-    bindings: Vec<(String, Option<i64>, usize)>,
+    bindings: ScalarBindings,
     local_initializers: Vec<Expr>,
     named_aggregate_types: std::collections::BTreeMap<String, NamedAggregate>,
     named_aggregate_locals: std::collections::BTreeMap<String, NamedAggregate>,
@@ -386,6 +403,8 @@ pub(crate) struct Parser<'a> {
     attached_struct_target: bool,
     attached_scalar_values: bool,
     conditional_ternary: bool,
+    value_region: bool,
+    task_count: usize,
     ordinary_bool_profile: bool,
     finite_matcher_profile: bool,
     portable_unresolved: Option<(&'a str, usize)>,
@@ -444,19 +463,44 @@ pub(crate) fn skip_block_comment(bytes: &[u8], start: usize) -> Result<usize, St
     Err(format!("unterminated block comment at byte {start}"))
 }
 
+type LexicalFailure = (&'static str, std::ops::Range<usize>);
+
+/// Only report a token when the ordinary scalar frontend rejects with the
+/// same failure. Never infer a position from prose or a later rejected token.
+#[allow(dead_code)] // Shared with the diagnostics_v4 example.
+pub fn diagnostic_lexical_failure(input: &str) -> Option<(&'static str, std::ops::Range<usize>)> {
+    let rejected = parse(input).err()?;
+    let mut parser = Parser::before_first_token(input, false).ok()?;
+    loop {
+        let mut failure = None;
+        match parser.advance_observed(false, &mut failure) {
+            Err(error) if error == rejected => return failure,
+            Err(_) => return None,
+            Ok(()) if parser.current == Token::End => return None,
+            Ok(()) => {}
+        }
+    }
+}
+
 impl<'a> Parser<'a> {
     pub(crate) fn new(input: &'a str) -> Result<Self, String> {
         Self::with_mutex_scan(input, false)
     }
 
     fn with_mutex_scan(input: &'a str, mutex_scan: bool) -> Result<Self, String> {
+        let mut p = Self::before_first_token(input, mutex_scan)?;
+        p.next()?;
+        Ok(p)
+    }
+
+    fn before_first_token(input: &'a str, mutex_scan: bool) -> Result<Self, String> {
         if input.len() > MAX_SOURCE {
             return Err("source exceeds 1 MiB limit".into());
         }
         if input.as_bytes().contains(&0) {
             return Err("source contains NUL byte".into());
         }
-        let mut p = Self {
+        Ok(Self {
             input,
             pos: 0,
             newline_before_current: false,
@@ -466,6 +510,8 @@ impl<'a> Parser<'a> {
             mutex_scan,
             strict_fixed_arrays: false,
             closed_growing_array_profile: false,
+            protocol_client: false,
+            hosted_http_actor: false,
             closed_option_profile: false,
             reusable_slot_profile: false,
             point_placement_profile: false,
@@ -481,12 +527,12 @@ impl<'a> Parser<'a> {
             attached_struct_target: false,
             attached_scalar_values: false,
             conditional_ternary: false,
+            value_region: false,
+            task_count: 0,
             ordinary_bool_profile: false,
             finite_matcher_profile: false,
             portable_unresolved: None,
-        };
-        p.next()?;
-        Ok(p)
+        })
     }
 
     /// True when the next significant byte (after whitespace and line
@@ -553,8 +599,19 @@ impl<'a> Parser<'a> {
                 continue;
             }
             let word = expected.as_bytes();
-            return b.get(at..at.saturating_add(word.len())) == Some(word)
-                && identifier_part_width(self.input, at + word.len()) == 0;
+            if b.get(at..at.saturating_add(word.len())) == Some(word)
+                && identifier_part_width(self.input, at + word.len()) == 0
+            {
+                return true;
+            }
+            let mut end = at;
+            while identifier_part_width(self.input, end) != 0 {
+                end += identifier_part_width(self.input, end);
+            }
+            return self
+                .input
+                .get(at..end)
+                .is_some_and(|found| primitive_spelling::canonical(found) == expected);
         }
     }
 
@@ -565,10 +622,19 @@ impl<'a> Parser<'a> {
     // Only the exact initializer of a closed grouped class getter may consume
     // one "new" token. No receiver allocation is emitted or otherwise enabled.
     fn advance_token(&mut self, grouped_initializer: bool) -> Result<(), String> {
+        self.advance_observed(grouped_initializer, &mut None)
+    }
+
+    fn advance_observed(
+        &mut self,
+        grouped_initializer: bool,
+        failure: &mut Option<LexicalFailure>,
+    ) -> Result<(), String> {
         let previous_end = self.pos;
         let b = self.input.as_bytes();
         let preceded_by_sync = self.current == Token::Word("sync");
         let preceded_by_as = self.current == Token::Word("as");
+        let preceded_by_dot = self.current == Token::Punct(b'.');
         let allow_aggregate_wrapper = std::mem::take(&mut self.allow_aggregate_wrapper_once);
         loop {
             while self.pos < b.len() {
@@ -634,7 +700,10 @@ impl<'a> Parser<'a> {
             self.current = Token::Word("<-");
             return Ok(());
         }
-        if (self.attached_struct_target || self.finite_matcher_profile)
+        if (self.protocol_client
+            || self.attached_struct_target
+            || self.finite_matcher_profile
+            || self.hosted_http_actor)
             && self.input[start..].starts_with("->")
         {
             self.pos += 2;
@@ -718,11 +787,12 @@ impl<'a> Parser<'a> {
             self.current = Token::Word(if spelling == "susp" {
                 "suspends"
             } else {
-                spelling
+                primitive_spelling::canonical_after(preceded_by_dot.then_some("."), spelling)
             });
             // Look ahead with the existing trivia-aware cursor before the parser
             // can consume or reject the reserved rt token on its own.
             if self.current == Token::Word("rt") && self.next_significant_word_is("fail") {
+                *failure = Some((E_REMOVED_RT_FAIL, start..self.pos));
                 return Err(format!(
                     "{E_REMOVED_RT_FAIL}: use typed throw! or raise! at byte {start}"
                 ));
@@ -734,6 +804,16 @@ impl<'a> Parser<'a> {
             // Distinguish contextual bangs from comparisons.
             let suffix = &self.input[self.pos..];
             let comparison = is_comparison_bang(suffix);
+            if matches!(self.current, Token::Word("lt" | "lifetime"))
+                && suffix
+                    .strip_prefix('!')
+                    .is_some_and(|rest| rest.trim_ascii_start().starts_with('('))
+            {
+                *failure = Some(("E_LIFETIME_CONTEXT", start..self.pos + 1));
+                return Err(format!(
+                    "E_LIFETIME_CONTEXT: declare lt! a in the signature and use lt=a on borrowed types at byte {start}"
+                ));
+            }
             if self.current == Token::Word("seq") && !comparison && b.get(self.pos) == Some(&b'!') {
                 self.pos += 1;
                 self.current = Token::Word("seq!");
@@ -803,10 +883,23 @@ impl<'a> Parser<'a> {
                         1
                     };
                 if !b.get(after).is_some_and(|c| b" \t\r\n\x0b\x0c".contains(c)) {
+                    *failure = Some((E_BANG_KEYWORD_WHITESPACE, start..after));
                     return Err(format!(
                         "{E_BANG_KEYWORD_WHITESPACE}: whitespace required after bang keyword"
                     ));
                 }
+            }
+            // Only the hosted HTTP signature parser admits its exact
+            // mutable exchange loan. No ownership operation is made available
+            // to the scalar compiler or to unrestricted actor bodies.
+            if self.hosted_http_actor
+                && self.current == Token::Word("borrow")
+                && b.get(self.pos) == Some(&b'!')
+                && !comparison
+            {
+                self.pos += 1;
+                self.current = Token::Word("borrow!");
+                return Ok(());
             }
             if matches!(
                 self.current,
@@ -899,11 +992,14 @@ impl<'a> Parser<'a> {
             if matches!(
                 self.current,
                 Token::Word("proxy")
-                    | Token::Word("spawn")
-                    | Token::Word("stop")
                     | Token::Word("ActorRef")
                     | Token::Word("ActorId" | "Supervisor" | "SupervisorId" | "SupervisorRef")
-            ) {
+            ) || (!self.protocol_client && self.current == Token::Word("spawn"))
+                // Only the bang spelling is the stop operation. Bare `stop` is a name.
+                || (self.current == Token::Word("stop")
+                    && b.get(self.pos) == Some(&b'!')
+                    && !comparison)
+            {
                 return Err(
                     "actor and supervisor capabilities are unsupported in Cranelift stage-0".into(),
                 );
@@ -1012,9 +1108,17 @@ impl<'a> Parser<'a> {
             );
         } else if first == b'!'
             && ((self.strict_fixed_arrays
-                && matches!(self.current, Token::Word("if") | Token::Punct(b'(' | b'&' | b'|') | Token::UnicodeNot))
+                && matches!(
+                    self.current,
+                    Token::Word("if") | Token::Punct(b'(' | b'&' | b'|') | Token::UnicodeNot
+                ))
                 || (self.ordinary_bool_profile
-                    && matches!(self.current, Token::Word("if" | "return") | Token::Punct(b'(' | b'&' | b'|' | b'=') | Token::UnicodeNot)))
+                    && matches!(
+                        self.current,
+                        Token::Word("if" | "return")
+                            | Token::Punct(b'(' | b'&' | b'|' | b'=')
+                            | Token::UnicodeNot
+                    )))
             && b.get(self.pos) != Some(&b'=')
             && !self.input[self.pos..].starts_with("eq")
         {
@@ -1024,7 +1128,8 @@ impl<'a> Parser<'a> {
         } else if first == b'!' && b.get(self.pos) != Some(&b'=') {
             // Bang invocation is not a runtime scalar call.
             return Err("CRANELIFT_MACRO_EXPANDER_REQUIRED: bang invocation requires compile-time macro expansion before AOT/CLIF; no runtime/JIT fallback".into());
-        } else if ((self.closed_option_profile
+        } else if ((self.protocol_client
+            || self.closed_option_profile
             || self.attached_struct_target
             || self.conditional_ternary
             || self.ordinary_bool_profile)
@@ -1108,6 +1213,10 @@ impl<'a> Parser<'a> {
             return Err("expression depth budget exceeded".into());
         }
         self.expect(Token::Word("sync"))?;
+        self.task_count += 1;
+        if self.value_region {
+            return Err("E_IF_EFFECT: task in value chain".into());
+        }
         self.expect(Token::Word("task"))?;
         let payload = if self.take(Token::Punct(b'<'))? {
             let is_int = if self.take(Token::Word("int"))? {
@@ -1170,14 +1279,7 @@ impl<'a> Parser<'a> {
         self.node(Expr::InlineTask(Box::new(body)))
     }
 
-    // Closed synchronous scalar frame: copied SSA captures, no escaping
-    // local storage, scheduler operation or writeback into the caller.
-    fn inline_local_frame(
-        &mut self,
-        depth: usize,
-        discard: bool,
-        payload: Option<bool>,
-    ) -> Result<Expr, String> {
+    fn scalar_captures(&mut self) -> Result<(Vec<Expr>, ScalarBindings), String> {
         let mut captures = Vec::new();
         let mut bindings = Vec::new();
         for (index, name) in self.parameters.clone().into_iter().enumerate() {
@@ -1200,6 +1302,125 @@ impl<'a> Parser<'a> {
         if captures.len() > 8 {
             return Err("E_TASK_CAPTURE_LIMIT: inline scalar frame admits eight captures".into());
         }
+        Ok((captures, bindings))
+    }
+
+    // Preserve order and faults inside a lazy branch. ScopedCall gives each
+    // arm its own local slots, with already evaluated outer operands as inputs.
+    fn value_arm(&mut self, depth: usize) -> Result<Expr, String> {
+        if depth > MAX_DEPTH {
+            return Err("E_VALUE_ARM: depth limit".into());
+        }
+        let (captures, bindings) = self.scalar_captures()?;
+        let old_params = std::mem::take(&mut self.parameters);
+        let old_bindings = std::mem::replace(&mut self.bindings, bindings);
+        let parsed = (|| -> Result<Expr, String> {
+            let mut prefix = Vec::new();
+            loop {
+                if captures.len() + prefix.len() >= MAX_LOCALS {
+                    return Err("E_VALUE_ARM: local limit".into());
+                }
+                if self.take(Token::Word("const"))? {
+                    self.expect(Token::Word("int"))?;
+                    let name = self.name()?;
+                    if is_java_v1_reserved_parameter_name(&name)
+                        || matches!(
+                            name.as_str(),
+                            "true" | "false" | "int" | "bool" | "main" | "ifnot" | "unless"
+                        )
+                        || self.bindings.iter().any(|(key, _, _)| key == &name)
+                    {
+                        return Err("E_VALUE_ARM: invalid or duplicate local".into());
+                    }
+                    self.expect(Token::Punct(b'='))?;
+                    let init = self.expr(0, depth + 1)?;
+                    self.expect(Token::Punct(b';'))?;
+                    self.bindings
+                        .push((name, None, captures.len() + prefix.len()));
+                    prefix.push(init);
+                    continue;
+                }
+                let value = self.expr(0, depth + 1)?;
+                let comma = self.take(Token::Punct(b','))?;
+                let semi = !comma && self.take(Token::Punct(b';'))?;
+                if !comma && matches!(self.current, Token::Word("else" | "elif" | "fi")) {
+                    return self.node(Expr::ScopedCall(captures, prefix, Box::new(value)));
+                }
+                if !comma && !semi {
+                    return Err("E_VALUE_ARM: expected separator or arm boundary".into());
+                }
+                prefix.push(value);
+            }
+        })();
+        self.parameters = old_params;
+        self.bindings = old_bindings;
+        parsed
+    }
+
+    fn scalar_comparison(&mut self, lhs: Expr, depth: usize) -> Result<Expr, String> {
+        let op = match self.current {
+            Token::Word("eq") => 0,
+            Token::Word("neq") => 1,
+            Token::Punct(b'<') => 2,
+            Token::Punct(b'>') => 4,
+            _ => return Err("E_TYPE: conditional requires bool".into()),
+        };
+        let inclusive = op >= 2 && self.input.as_bytes().get(self.pos) == Some(&b'=');
+        self.next()?;
+        if inclusive {
+            self.expect(Token::Punct(b'='))?;
+        }
+        let rhs = self.expr(0, depth + 1)?;
+        self.node(Expr::Compare(
+            op + u8::from(inclusive),
+            Box::new(lhs),
+            Box::new(rhs),
+        ))
+    }
+
+    fn value_chain(&mut self, depth: usize) -> Result<Expr, String> {
+        let inverted = self.current != Token::Word("if");
+        self.next()?;
+        let mut arms = Vec::new();
+        loop {
+            if arms.len() >= 127 {
+                return Err("E_VALUE_ARM: too many arms".into());
+            }
+            let test = if matches!(self.current, Token::Word("true" | "false")) {
+                let truth = self.current == Token::Word("true");
+                self.next()?;
+                self.node(Expr::Literal(i64::from(truth)))?
+            } else {
+                let lhs = self.expr(0, depth + 1)?;
+                self.scalar_comparison(lhs, depth)?
+            };
+            self.expect(Token::Word("then"))?;
+            arms.push((test, self.value_arm(depth + 1)?));
+            if !self.take(Token::Word("elif"))? {
+                break;
+            }
+        }
+        self.expect(Token::Word("else"))?;
+        let mut tail = self.value_arm(depth + 1)?;
+        self.expect(Token::Word("fi"))?;
+        for (index, (test, mut yes)) in arms.into_iter().enumerate().rev() {
+            if inverted && index == 0 {
+                std::mem::swap(&mut yes, &mut tail);
+            }
+            tail = self.node(Expr::Choose(Box::new(test), Box::new(yes), Box::new(tail)))?;
+        }
+        Ok(tail)
+    }
+
+    // Closed synchronous scalar frame: copied SSA captures, no escaping
+    // local storage, scheduler operation or writeback into the caller.
+    fn inline_local_frame(
+        &mut self,
+        depth: usize,
+        discard: bool,
+        payload: Option<bool>,
+    ) -> Result<Expr, String> {
+        let (captures, bindings) = self.scalar_captures()?;
         let old_params = std::mem::take(&mut self.parameters);
         let old_bindings = std::mem::replace(&mut self.bindings, bindings);
         let parsed = (|| -> Result<(Vec<Expr>, Expr), String> {
@@ -1241,7 +1462,9 @@ impl<'a> Parser<'a> {
                 if captures.len() + initializers.len() >= MAX_LOCALS {
                     return Err("E_TASK_LOCAL: over-budget inline local or write".into());
                 }
-                self.expect(Token::Punct(b'='))?;
+                if !write || !self.take(Token::Word("<-"))? {
+                    self.expect(Token::Punct(b'='))?;
+                }
                 let init = self.expr(0, depth + 1)?;
                 self.expect(Token::Punct(b';'))?;
                 let slot = captures.len() + initializers.len();
@@ -2110,6 +2333,15 @@ impl<'a> Parser<'a> {
         if depth > MAX_DEPTH {
             return Err("expression depth budget exceeded".into());
         }
+        if !self.strict_fixed_arrays
+            && !self.attached_scalar_values
+            && matches!(self.current, Token::Word("if" | "ifnot" | "unless"))
+        {
+            let previous = std::mem::replace(&mut self.value_region, true);
+            let result = self.value_chain(depth);
+            self.value_region = previous;
+            return result;
+        }
         if self.take(Token::Punct(b'<'))? {
             self.checked_i64_cast_target()?;
             self.expect(Token::Punct(b'>'))?;
@@ -2171,7 +2403,7 @@ impl<'a> Parser<'a> {
                 let operation = self.name()?;
                 if !matches!(
                     operation.as_str(),
-                    "bitXor" | "bitAnd" | "bitOr" | "rem" | "mod" | "pow"
+                    "bit_xor" | "bit_and" | "bit_or" | "rem" | "mod" | "div_trunc" | "pow"
                 ) {
                     return Err(format!("unsupported Integer operation: {operation}"));
                 }
@@ -2183,11 +2415,12 @@ impl<'a> Parser<'a> {
                 let lhs = Box::new(lhs);
                 let rhs = Box::new(rhs);
                 self.node(match operation.as_str() {
-                    "bitXor" => Expr::BitXor(lhs, rhs),
-                    "bitAnd" => Expr::BitAnd(lhs, rhs),
-                    "bitOr" => Expr::BitOr(lhs, rhs),
+                    "bit_xor" => Expr::BitXor(lhs, rhs),
+                    "bit_and" => Expr::BitAnd(lhs, rhs),
+                    "bit_or" => Expr::BitOr(lhs, rhs),
                     "rem" => Expr::NamedRem(lhs, rhs),
                     "mod" => Expr::NamedMod(lhs, rhs),
+                    "div_trunc" => Expr::Div(lhs, rhs),
                     "pow" => Expr::NamedPow(lhs, rhs),
                     _ => unreachable!(),
                 })
@@ -2296,7 +2529,11 @@ impl<'a> Parser<'a> {
                         && !self.point_placement_profile
                         && !self.finite_matcher_profile =>
                 {
-                    if op == b'&' { (2, 3, op) } else { (0, 1, op) }
+                    if op == b'&' {
+                        (2, 3, op)
+                    } else {
+                        (0, 1, op)
+                    }
                 }
                 Token::Punct(b'^') => {
                     return Err(format!("invalid character at byte {}", self.pos - 1));
@@ -2305,6 +2542,9 @@ impl<'a> Parser<'a> {
             };
             if l_bp < min_bp {
                 break;
+            }
+            if op == b'/' && !self.unsigned_scalar {
+                return Err(INT_DIVISION.into());
             }
             self.next()?;
             let rhs = self.expr(r_bp, depth + 1)?;
@@ -2844,7 +3084,10 @@ impl<'a> Parser<'a> {
         scan.ordinary_bool_profile = true;
         for _ in 0..MAX_DEPTH {
             if scan.current != Token::Punct(b'(') {
-                return matches!(scan.current, Token::Word("true" | "false") | Token::UnicodeNot);
+                return matches!(
+                    scan.current,
+                    Token::Word("true" | "false") | Token::UnicodeNot
+                );
             }
             if scan.next().is_err() {
                 return false;
@@ -2877,7 +3120,10 @@ impl<'a> Parser<'a> {
             lhs = self.node(Expr::Choose(Box::new(lhs), Box::new(one), Box::new(rhs)))?;
         }
         if self.current == Token::UnicodeNot {
-            return Err(format!("unexpected token at byte {}", self.pos - '¬'.len_utf8()));
+            return Err(format!(
+                "unexpected token at byte {}",
+                self.pos - '¬'.len_utf8()
+            ));
         }
         Ok(lhs)
     }
@@ -2928,7 +3174,10 @@ impl<'a> Parser<'a> {
             self.next()?;
             return self.node(Expr::Local(slot));
         }
-        Err(format!("expected typed bool expression at byte {}", self.pos))
+        Err(format!(
+            "expected typed bool expression at byte {}",
+            self.pos
+        ))
     }
 
     // Distinguish the existing braced scalar guard fixture profile from
@@ -3026,17 +3275,48 @@ impl<'a> Parser<'a> {
             locals.insert(name, slot);
         }
         let result = if self.take(Token::Word("if"))? {
-            let condition = self.ordinary_bool_expr(&locals, 0)?;
-            self.expect(Token::Word("then"))?;
-            self.expect(Token::Word("return"))?;
-            let yes = self.expr(0, 0)?;
-            self.expect(Token::Punct(b';'))?;
+            let mut arms = Vec::new();
+            let mut marker = "then";
+            loop {
+                if arms.len() >= 127 {
+                    return Err("E_VALUE_ARM: too many branches".into());
+                }
+                let condition = match self.current {
+                    Token::Word("true" | "false") | Token::UnicodeNot | Token::Punct(b'(') => {
+                        self.ordinary_bool_expr(&locals, 0)?
+                    }
+                    Token::Word(key) if locals.contains_key(key) => {
+                        self.ordinary_bool_expr(&locals, 0)?
+                    }
+                    _ => {
+                        let lhs = self.expr(0, 0)?;
+                        self.scalar_comparison(lhs, 0)?
+                    }
+                };
+                if arms.is_empty() && self.current == Token::Word("do") {
+                    marker = "do";
+                }
+                self.expect(Token::Word(marker))?;
+                self.expect(Token::Word("return"))?;
+                let yes = self.expr(0, 0)?;
+                self.expect(Token::Punct(b';'))?;
+                arms.push((condition, yes));
+                if !self.take(Token::Word("elif"))? {
+                    break;
+                }
+            }
             self.expect(Token::Word("else"))?;
+            if marker == "do" && !self.newline_before_current {
+                self.take(Token::Word("do"))?;
+            }
             self.expect(Token::Word("return"))?;
-            let no = self.expr(0, 0)?;
+            let mut tail = self.expr(0, 0)?;
             self.expect(Token::Punct(b';'))?;
             self.expect(Token::Word("fi"))?;
-            self.node(Expr::Choose(Box::new(condition), Box::new(yes), Box::new(no)))?
+            for (test, yes) in arms.into_iter().rev() {
+                tail = self.node(Expr::Choose(Box::new(test), Box::new(yes), Box::new(tail)))?;
+            }
+            tail
         } else {
             self.expect(Token::Word("return"))?;
             let condition = self.ordinary_bool_expr(&locals, 0)?;
@@ -3045,7 +3325,11 @@ impl<'a> Parser<'a> {
             self.expect(Token::Punct(b':'))?;
             let no = self.expr(0, 0)?;
             self.expect(Token::Punct(b';'))?;
-            self.node(Expr::Choose(Box::new(condition), Box::new(yes), Box::new(no)))?
+            self.node(Expr::Choose(
+                Box::new(condition),
+                Box::new(yes),
+                Box::new(no),
+            ))?
         };
         self.ordinary_bool_profile = false;
         Ok(result)
@@ -3267,7 +3551,7 @@ impl<'a> Parser<'a> {
             // Preserve the generic declaration-denial category for existing
             // clients, but make the unsupported protocol runtime explicit.
             if kind == "protocol" {
-                return Err("DECL_KIND_UNSUPPORTED: E_PROTOCOL_RUNTIME_UNSUPPORTED: typed protocol graph, affine authority and reply lowering are not verified in scalar Cranelift".into());
+                return Err(unary_session::denial(&mut self));
             }
             if kind == "singleton" {
                 return Err("DECL_KIND_UNSUPPORTED: ORES-SINGLETON-UNSUPPORTED: singleton requires compiler-resolved application-domain identity, once-only immutable publication and guarded unique-owner RW lowering; scalar Cranelift cannot provide it".into());
@@ -3412,7 +3696,6 @@ impl<'a> Parser<'a> {
                             | "recover"
                             | "defer"
                             | "spawn"
-                            | "stop"
                             | "select"
                             | "match"
                             | "switch"
@@ -3509,7 +3792,8 @@ impl<'a> Parser<'a> {
                 self.typed_local_pair_alias()?;
                 continue;
             }
-            if !sigil && kind == "const"
+            if !sigil
+                && kind == "const"
                 && (self.next_significant_word_is("Record")
                     || self.next_significant_word_is("Tuple")
                     || self.next_significant_word_is("struct"))
@@ -3525,9 +3809,15 @@ impl<'a> Parser<'a> {
             }
             if self.current == Token::Word("mut") {
                 if kind == "val" {
-                    eprintln!("warning[redundant_mut] byte={}: 'val' already implies mutable contents", self.pos - 3);
+                    eprintln!(
+                        "warning[redundant_mut] byte={}: 'val' already implies mutable contents",
+                        self.pos - 3
+                    );
                 } else if kind != "const" && !typed_sigil {
-                    return Err("E_MUT_BACKEND_UNSUPPORTED: duplicate or unsupported scalar qualifier".into());
+                    return Err(
+                        "E_MUT_BACKEND_UNSUPPORTED: duplicate or unsupported scalar qualifier"
+                            .into(),
+                    );
                 }
                 self.next()?;
                 kind = "val";
@@ -3559,7 +3849,8 @@ impl<'a> Parser<'a> {
                 return Err("local binding count exceeds 64".into());
             }
             self.expect(Token::Punct(b'='))?;
-            if !sigil && kind == "const"
+            if !sigil
+                && kind == "const"
                 && !typed
                 && matches!(self.current, Token::Word(_) | Token::Quoted(_))
                 && self.pair_separator_ahead()
@@ -3590,7 +3881,8 @@ impl<'a> Parser<'a> {
             // Only a complete empty literal in an untyped const binding
             // defaults to Tuple. Existing grouped scalar expressions, typed
             // scalar locals and other aggregate syntax keep their paths.
-            if !sigil && kind == "const"
+            if !sigil
+                && kind == "const"
                 && !typed
                 && self.current == Token::Punct(b'(')
                 && self.next_significant_word_is(")")
@@ -3612,7 +3904,30 @@ impl<'a> Parser<'a> {
                 self.finish_named_aggregate("Record", name, None, false)?;
                 continue;
             }
-            let initializer = self.expr(0, 0)?;
+            let tasks_before = self.task_count;
+            let was_ternary = std::mem::replace(&mut self.conditional_ternary, true);
+            let mut initializer = self.expr(0, 0)?;
+            if matches!(
+                self.current,
+                Token::Punct(b'<' | b'>') | Token::Word("eq" | "neq")
+            ) {
+                let condition = self.scalar_comparison(initializer, 0)?;
+                self.expect(Token::Punct(b'?'))?;
+                if self.task_count != tasks_before {
+                    return Err("E_IF_EFFECT: task in conditional predicate".into());
+                }
+                let previous = std::mem::replace(&mut self.value_region, true);
+                let yes = self.expr(0, 0)?;
+                self.expect(Token::Punct(b':'))?;
+                let no = self.expr(0, 0)?;
+                self.value_region = previous;
+                initializer = self.node(Expr::Choose(
+                    Box::new(condition),
+                    Box::new(yes),
+                    Box::new(no),
+                ))?;
+            }
+            self.conditional_ternary = was_ternary;
             self.expect(Token::Punct(b';'))?;
             validate_ast_depth(&initializer)?;
             let constant = if kind == "val" {
@@ -3697,7 +4012,9 @@ impl<'a> Parser<'a> {
                     _ => Expr::Mul(lhs, rhs),
                 })?
             } else {
-                self.expect(Token::Punct(b'='))?;
+                if !self.take(Token::Word("<-"))? {
+                    self.expect(Token::Punct(b'='))?;
+                }
                 self.expr(0, 0)?
             };
             self.expect(Token::Punct(b';'))?;
@@ -4258,7 +4575,7 @@ fn eval_const_i64(expr: &Expr) -> Result<i64, String> {
 
 /// Admit source bytes only when visual order and line breaks cannot disagree
 /// between editor display and the actual lexer. Check ignored comments too.
-fn reject_source_unicode_controls(text: &str) -> Result<(), String> {
+pub(crate) fn reject_source_unicode_controls(text: &str) -> Result<(), String> {
     for (offset, ch) in text.char_indices() {
         let cp = ch as u32;
         // Check the original UTF-8 source in byte order. Neither quotes nor
@@ -6010,9 +6327,13 @@ pub fn parse(text: &str) -> Result<Program, String> {
             || (text.contains("trap")
                 && text.contains("Option")
                 && (text.contains("is_ok") || text.contains("is_err"))))
-        && let Ok(program) = closed_option::parse(text)
     {
-        return Ok(program);
+        match closed_option::parse(text) {
+            Ok(program) => return Ok(program),
+            // Say why, instead of blaming the Option that surrounds it.
+            Err(reason) if reason == INT_DIVISION => return Err(reason),
+            Err(_) => {}
+        }
     }
     // Preserve authoritative declaration/effect/export diagnostics. Refine
     // only generic grammar denials (or the specific unsupported Struct case).
@@ -6147,7 +6468,12 @@ mod tests {
     #[test]
     fn strict_refinement_admission() {
         let pre = "type Bounded = int where self >= 1 and self <= 42;";
-        for expr in ["40+2", "84/2", "42 as Bounded"] {
+        for expr in [
+            "40+2",
+            "Integer.div_trunc(84, 2)",
+            "Integer.div_trunc(84,2)",
+            "42 as Bounded",
+        ] {
             assert!(
                 super::parse_verified_strict_i64(&format!(
                     "{pre} pub fnc main()->int {{return {expr};}}"
@@ -6157,8 +6483,10 @@ mod tests {
             );
         }
         for expr in [
-            "42/0",
-            "-9223372036854775808 / -1",
+            "Integer.div_trunc(42, 0)",
+            "Integer.div_trunc(-9223372036854775808, -1)",
+            "Integer.div_trunc(42,0)",
+            "Integer.div_trunc(-9223372036854775808,-1)",
             "9223372036854775807+1",
             "(9223372036854775807+1)*0",
             "43 as Bounded",
@@ -6289,7 +6617,7 @@ end"#;
 
     #[test]
     fn native_bitand_bitor_depth_is_checked_like_all_other_expr_variants() {
-        for (op, expected) in [("bitAnd", 2_i64), ("bitOr", 47_i64)] {
+        for (op, expected) in [("bit_and", 2_i64), ("bit_or", 47_i64)] {
             let valid = format!("fnc main(a:int):int{{return Integer.{op}(a,42);}}");
             let parsed = parse(&valid).expect("named bitwise scalar must remain admitted");
             assert_eq!(eval(&parsed.result, &[7]), Ok(expected));
@@ -6536,7 +6864,7 @@ end"#;
 
     #[test]
     fn pinned_java_v1_reserved_parameter_identifiers_fail_closed() {
-        assert_eq!(JAVA_V1_RESERVED_PARAMETER_NAMES.len(), 93);
+        assert_eq!(JAVA_V1_RESERVED_PARAMETER_NAMES.len(), 92);
         assert!(
             JAVA_V1_RESERVED_PARAMETER_NAMES
                 .windows(2)
@@ -6722,6 +7050,35 @@ end"#;
         let commented = parse("fnc main():int{return 42;} // define model Fake").unwrap();
         assert_eq!(eval(&commented.result, &[]), Ok(42));
     }
+
+    #[test]
+    fn classifier_acceptance_snippet_fails_closed_with_the_model_diagnostic() {
+        // Acceptance snippet from the define-model rollout (contract
+        // fixtures/accept_classifier.ores). Stage-0 Cranelift must reject at
+        // the declaration with the same DECL_KIND_UNSUPPORTED: model
+        // diagnostic as the minimal forms — the body is never reached.
+        let decl = "define model Classifier as Dense(784, 512) ReLU() Dense(512, 10) end";
+        let error = parse(decl).unwrap_err();
+        assert!(error.contains("DECL_KIND_UNSUPPORTED: model"), "{error}");
+        assert!(error.contains("nominal/ownership lowering"), "{error}");
+
+        // The full marketing snippet (model declaration plus the
+        // ml.trainer/ml.pipeline sketch) must also fail closed. The model
+        // declaration precedes the sketch here because the sketch's object
+        // literals fail closed on their own (E_UNSUPPORTED_INDEX_WRITE) in
+        // stage-0; either way the snippet is rejected, never lowered.
+        let full = "define model Classifier as Dense(784, 512) ReLU() Dense(512, 10) end
+        const trainer = ml.trainer({
+            pipeline: ml.pipeline({
+                stages: [\"fill\", \"drain\"],
+            }),
+            model: Classifier,
+            optimizer: AdamW({ lr: 0.001 }),
+            loss: CrossEntropy(),
+        });";
+        let error = parse(full).unwrap_err();
+        assert!(error.contains("DECL_KIND_UNSUPPORTED: model"), "{error}");
+    }
     #[test]
     fn precedence_and_arguments() {
         let p = parse("define pub fnc main(x:int,y:int):int{return (x+2)*y-1;}").unwrap();
@@ -6744,10 +7101,10 @@ end"#;
     #[test]
     fn native_bitwise_and_or_parser_and_reference_edges() {
         for (operation, left, right, expected) in [
-            ("bitAnd", "7", "3", 3),
-            ("bitOr", "4", "3", 7),
-            ("bitAnd", "-1", "-9223372036854775808", i64::MIN),
-            ("bitOr", "-9223372036854775808", "1", i64::MIN + 1),
+            ("bit_and", "7", "3", 3),
+            ("bit_or", "4", "3", 7),
+            ("bit_and", "-1", "-9223372036854775808", i64::MIN),
+            ("bit_or", "-9223372036854775808", "1", i64::MIN + 1),
         ] {
             let source = format!("fnc main():int{{return Integer.{operation}({left},{right});}}");
             let program = parse(&source).unwrap();
@@ -6755,9 +7112,9 @@ end"#;
         }
         for invalid in [
             "Integer.bitand(1,2)",
-            "Integer.bitOr(1)",
-            "Integer.bitAnd(1,2,3)",
-            "Integer.bitOr(1 || 2,3)",
+            "Integer.bit_or(1)",
+            "Integer.bit_and(1,2,3)",
+            "Integer.bit_or(1 || 2,3)",
         ] {
             let source = format!("fnc main():int{{return {invalid};}}");
             assert!(parse(&source).is_err(), "{source}");
@@ -6772,7 +7129,7 @@ end"#;
             ("1 | 2+4", 7),
             ("6 & 1+2", 2),
             ("8 ^^ 256 ashr 8", 9),
-            ("Integer.bitOr(1 | 2, 4)", 7),
+            ("Integer.bit_or(1 | 2, 4)", 7),
             ("-9223372036854775808 | 1", i64::MIN + 1),
             ("-1 & -9223372036854775808", i64::MIN),
         ] {
@@ -6780,7 +7137,9 @@ end"#;
             let program = parse(&source).unwrap();
             assert_eq!(eval(&program.result, &[]), Ok(expected), "{source}");
         }
-        for expr in ["1 || 2", "1 && 2", "1 ^ 2", "&1", "1 |", "1 & true", "true | 1", "1 |= 2", "1 & = 2"] {
+        for expr in [
+            "1 || 2", "1 && 2", "1 ^ 2", "&1", "1 |", "1 & true", "true | 1", "1 |= 2", "1 & = 2",
+        ] {
             let source = format!("fnc main():int{{return {expr};}}");
             assert!(parse(&source).is_err(), "{source}");
         }
@@ -6788,10 +7147,10 @@ end"#;
 
     #[test]
     fn guest_bitxor_parsing_and_eager_eval() {
-        let program = parse("fnc main(x:int,y:int):int{return Integer.bitXor(x+1,y*2);}").unwrap();
+        let program = parse("fnc main(x:int,y:int):int{return Integer.bit_xor(x+1,y*2);}").unwrap();
         assert_eq!(eval(&program.result, &[4, 3]), Ok(3));
         let edge = parse(
-            "fnc main():int{return Integer.bitXor(-9223372036854775808,9223372036854775807);}",
+            "fnc main():int{return Integer.bit_xor(-9223372036854775808,9223372036854775807);}",
         )
         .unwrap();
         assert_eq!(eval(&edge.result, &[]), Ok(-1));
@@ -6820,6 +7179,17 @@ end"#;
         // Comments are non-executable text and can contain a percent sign.
         assert!(parse("fnc main():int{return 42;} // 100% comment").is_ok());
     }
+    #[test]
+    fn lifetime_calls_have_a_distinct_diagnostic() {
+        for keyword in ["lt!", "lifetime!"] {
+            for gap in ["", " ", "\n"] {
+                let src = format!("fnc main():int{{ {keyword}{gap}(x,result); return 42; }}");
+                assert!(parse(&src).unwrap_err().contains("E_LIFETIME_CONTEXT"));
+            }
+        }
+        assert!(parse("fnc main():int{return 42;} // lt!(x, result)").is_ok());
+    }
+
     #[test]
     fn exceptional_bang_keywords_fail_closed_before_clif() {
         for op in ["trap!", "throw!", "raise!", "panic!"] {
@@ -6916,9 +7286,9 @@ end"#;
     #[test]
     fn actor_control_ownership_keywords_are_not_scalar_parameters() {
         for keyword in [
-            "rt", "panic", "raise", "throw", "recover", "defer", "spawn", "stop", "select",
-            "match", "switch", "suspend", "share", "borrow", "take", "copy", "gpu", "cpu",
-            "isoactor", "let", "val", "const", "final",
+            "rt", "panic", "raise", "throw", "recover", "defer", "spawn", "select", "match",
+            "switch", "suspend", "share", "borrow", "take", "copy", "gpu", "cpu", "isoactor",
+            "let", "val", "const", "final",
         ] {
             let source = format!("fnc main({keyword}:int):int{{return {keyword};}}");
             assert!(
@@ -6927,10 +7297,26 @@ end"#;
             );
         }
         // Valid snake_case identifiers containing reserved substrings remain legal.
-        for name in ["rt_count", "panic_count", "spawn_count", "gpu_cycles"] {
+        for name in [
+            "rt_count",
+            "panic_count",
+            "spawn_count",
+            "gpu_cycles",
+            "stop",
+        ] {
             let source = format!("fnc main({name}:int):int{{return {name};}}");
             let parsed = parse(&source).unwrap();
             assert_eq!(eval(&parsed.result, &[42]), Ok(42));
+        }
+        for source in [
+            "fnc main():int{return stop! worker;}",
+            "fnc main(stop:int):int{return stop;} stop! worker;",
+        ] {
+            let error = parse(source).unwrap_err();
+            assert!(
+                error.contains("actor and supervisor capabilities are unsupported"),
+                "{error}"
+            );
         }
         let ownership = parse("fnc main():int{return rt mut share;}").unwrap_err();
         assert!(ownership.contains("SharedMutex"), "{ownership}");
@@ -7044,8 +7430,8 @@ end"#;
         for source in [
             "fnc main():int{return 5 ^ 3;}",
             "fnc main():int{return Integer.div(5,3);}",
-            "fnc main():int{return Integer.bitXor(5);}",
-            "fnc main():int{return Integer.bitXor(5,3,1);}",
+            "fnc main():int{return Integer.bit_xor(5);}",
+            "fnc main():int{return Integer.bit_xor(5,3,1);}",
             "fnc main(Integer:int):int{return Integer;}",
             "fnc main():float{return 1;}",
             "fnc main():int{return x;}",
@@ -7404,7 +7790,7 @@ end"#;
             "seq! (1,seq! (2,42))",
             "seq! (1,(> 2,42))",
             "seq! (1,2)+40",
-            "seq! (1,Integer.bitAnd(3,1),42)",
+            "seq! (1,Integer.bit_and(3,1),42)",
         ] {
             let source = format!("fnc main():int{{return {expression};}}");
             let parsed = parse(&source).expect("scoped scalar seq must parse");
@@ -7612,19 +7998,26 @@ pub fn durable_counter_descriptor(source: &str) -> Result<Vec<u8>, String> {
             Word("state"),
         ],
     )?;
+    // The typed state block and the original broker spelling share one ABI.
+    let block = p.take(Punct(b'{'))?;
+    if block {
+        expect(&mut p, &[Word("let"), Word("int")])?;
+    }
     let field = match p.current {
         Word(v @ ("count" | "balance")) => v,
         _ => return Err(deny()),
     };
+    expect(&mut p, &[Word(field)])?;
+    if !block {
+        expect(&mut p, &[Punct(b':'), Word("int")])?;
+    }
+    expect(&mut p, &[Punct(b'='), Number("0"), Punct(b';')])?;
+    if block {
+        expect(&mut p, &[Punct(b'}')])?;
+    }
     expect(
         &mut p,
         &[
-            Word(field),
-            Punct(b':'),
-            Word("int"),
-            Punct(b'='),
-            Number("0"),
-            Punct(b';'),
             Word("receive"),
             Punct(b'('),
             Word("ActorMail"),
@@ -7645,22 +8038,69 @@ pub fn durable_counter_descriptor(source: &str) -> Result<Vec<u8>, String> {
     }
     expect(
         &mut p,
+        &[Punct(b'-'), Punct(b'>'), Word("void"), Punct(b'{')],
+    )?;
+    // Every actor, durable ones included, reaches its state through handle_state.
+    let mut scan = Parser::new(source)?;
+    let mut seen = [End; 3];
+    while scan.current != End {
+        seen = [seen[1], seen[2], scan.current];
+        if seen == [Word("self"), Punct(b'.'), Word(field)] {
+            return Err(format!(
+                "E_SEALED: actor state '{field}' is reachable only through self.handle_state"
+            ));
+        }
+        scan.next()?;
+    }
+    // One guarded update: self.handle_state(critical-write |s| -> { s.f = s.f + mail.value; });
+    if p.current == Word("self") {
+        expect(&mut p, &[Word("self"), Punct(b'.')])?;
+    }
+    expect(
+        &mut p,
+        &[
+            Word("handle_state"),
+            Punct(b'('),
+            Word("critical"),
+            Punct(b'-'),
+            Word("write"),
+            Punct(b'|'),
+        ],
+    )?;
+    let guard = match p.current {
+        Word(v)
+            if v != field
+                && v != mail
+                && !["self", "handle_state", "critical", "read", "write", "value"].contains(&v) =>
+        {
+            v
+        }
+        _ => return Err(deny()),
+    };
+    expect(&mut p, &[Word(guard), Punct(b'|')])?;
+    if p.current != Punct(b'-') || source.as_bytes().get(p.pos) != Some(&b'>') {
+        return Err(deny());
+    }
+    expect(
+        &mut p,
         &[
             Punct(b'-'),
             Punct(b'>'),
-            Word("void"),
             Punct(b'{'),
-            Word("self"),
+            Word(guard),
             Punct(b'.'),
             Word(field),
             Punct(b'='),
-            Word("self"),
+            Word(guard),
             Punct(b'.'),
             Word(field),
             Punct(b'+'),
             Word(mail),
             Punct(b'.'),
             Word("value"),
+            Punct(b';'),
+            Punct(b'}'),
+            Punct(b')'),
             Punct(b';'),
             Punct(b'}'),
             Word("end"),
@@ -7972,17 +8412,19 @@ pub(crate) fn hosted_stdio_plan(source: &str) -> Result<HostedStdioPlan, String>
     let mut endpoint_mode = false;
     while matches!(p.current, Token::Word("stdio" | "process")) {
         let process = p.take(Token::Word("process"))?;
-        if !process { expect(&mut p, Token::Word("stdio"))?; }
+        if !process {
+            expect(&mut p, Token::Word("stdio"))?;
+        }
         expect(&mut p, Token::Punct(b'.'))?;
         let endpoint = process || matches!(p.current, Token::Word("out" | "err" | "meta"));
         let sink;
         let (space, lf) = if endpoint {
-            sink = if p.take(Token::Word(if process {"stderr"} else {"err"}))? {
+            sink = if p.take(Token::Word(if process { "stderr" } else { "err" }))? {
                 1
-            } else if p.take(Token::Word(if process {"stdmeta"} else {"meta"}))? {
+            } else if p.take(Token::Word(if process { "stdmeta" } else { "meta" }))? {
                 2
             } else {
-                expect(&mut p, Token::Word(if process {"stdout"} else {"out"}))?;
+                expect(&mut p, Token::Word(if process { "stdout" } else { "out" }))?;
                 0
             };
             expect(&mut p, Token::Punct(b'.'))?;
@@ -8001,12 +8443,14 @@ pub(crate) fn hosted_stdio_plan(source: &str) -> Result<HostedStdioPlan, String>
             mode
         };
         expect(&mut p, Token::Punct(b'('))?;
-        if endpoint && !matches!(p.current, Token::Quoted(_)) { return Err(deny()); }
+        if endpoint && !matches!(p.current, Token::Quoted(_)) {
+            return Err(deny());
+        }
         let mut record = String::new();
         let mut count = 0;
         if !p.take(Token::Punct(b')'))? {
             loop {
-                if count == if endpoint {1} else {32} {
+                if count == if endpoint { 1 } else { 32 } {
                     return Err(deny());
                 }
                 if count > 0 && space {
@@ -8024,7 +8468,9 @@ pub(crate) fn hosted_stdio_plan(source: &str) -> Result<HostedStdioPlan, String>
         if lf {
             record.push('\n')
         }
-        if sink == 2 && record.len() > 256 { return Err(deny()); }
+        if sink == 2 && record.len() > 256 {
+            return Err(deny());
+        }
         total = total.checked_add(record.len()).ok_or_else(deny)?;
         if total > 16384 || records.len() >= 256 {
             return Err(deny());
@@ -8040,7 +8486,11 @@ pub(crate) fn hosted_stdio_plan(source: &str) -> Result<HostedStdioPlan, String>
     if p.current != Token::End || !(0..=63).contains(&result) {
         return Err(deny());
     }
-    Ok(HostedStdioPlan { records, result, endpoint_mode })
+    Ok(HostedStdioPlan {
+        records,
+        result,
+        endpoint_mode,
+    })
 }
 
 // Closed scalar diagnostic pilot: authenticate the entire original token
@@ -8166,14 +8616,30 @@ mod local_sigil_v2_tests {
     use super::*;
     #[test]
     fn aliases_are_fixed_and_scalar_only() {
-        for d in ["@x=42;", "@ x:int=42;", "@ int x=42;", "int @x=42;",
-                  "@mut x=42;", "@ mut x:int=42;", "int @ mut x=42;", "val mut x=42;"] {
-            assert!(parse(&format!("pub fnc main():int{{{d}return x;}}")).is_ok(), "{d}");
+        for d in [
+            "@x=42;",
+            "@ x:int=42;",
+            "@ int x=42;",
+            "int @x=42;",
+            "@mut x=42;",
+            "@ mut x:int=42;",
+            "int @ mut x=42;",
+            "val mut x=42;",
+        ] {
+            assert!(
+                parse(&format!("pub fnc main():int{{{d}return x;}}")).is_ok(),
+                "{d}"
+            );
         }
-        for d in ["@x=1;set x<-42;return x;", "val mut x=1;set x<-42;return x;",
-                  "int @ int x=42;return x;", "@ x=42;return @x;",
-                  "@ x=1;@ x=42;return x;", "val mut mut=42;return mut;",
-                  "@Inject x=42;return x;"] {
+        for d in [
+            "@x=1;set x<-42;return x;",
+            "val mut x=1;set x<-42;return x;",
+            "int @ int x=42;return x;",
+            "@ x=42;return @x;",
+            "@ x=1;@ x=42;return x;",
+            "val mut mut=42;return mut;",
+            "@Inject x=42;return x;",
+        ] {
             assert!(parse(&format!("pub fnc main():int{{{d}}}")).is_err(), "{d}");
         }
     }
@@ -8184,13 +8650,27 @@ mod removed_rt_fail_v1_tests {
     use super::*;
     #[test]
     fn removed_operation_before_scalar_lowering() {
-        for pair in ["rt fail", "rt\tfail", "rt\nfail", "rt /* outer /* nested */ */ fail", "rt // comment\n fail"] {
+        for pair in [
+            "rt fail",
+            "rt\tfail",
+            "rt\nfail",
+            "rt /* outer /* nested */ */ fail",
+            "rt // comment\n fail",
+        ] {
             let source = format!("fnc main():int{{{pair}(\"bad\"); return 42;}}");
             let err = parse(&source).unwrap_err();
             assert!(err.contains("E_REMOVED_RT_FAIL"), "{pair}: {err}");
-            assert!(Parser::new(pair).err().is_some_and(|e| e.contains("E_REMOVED_RT_FAIL")));
+            assert!(
+                Parser::new(pair)
+                    .err()
+                    .is_some_and(|e| e.contains("E_REMOVED_RT_FAIL"))
+            );
         }
-        for source in ["fnc main():int{/* rt fail /* nested */ */ return 42;}", "fnc main():int{return 42;} // rt fail", "fnc main(rt_failure:int):int{return rt_failure;}"] {
+        for source in [
+            "fnc main():int{/* rt fail /* nested */ */ return 42;}",
+            "fnc main():int{return 42;} // rt fail",
+            "fnc main(rt_failure:int):int{return rt_failure;}",
+        ] {
             assert!(parse(source).is_ok(), "{source}");
         }
     }

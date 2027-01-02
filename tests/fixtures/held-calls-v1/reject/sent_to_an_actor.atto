@@ -1,0 +1,21 @@
+// non-Sendable actor/task transfer shape
+define class Item as
+  pub let int x;
+end
+susp fnc later(rebind Item item): int {
+  await process.sleep_async(5);
+  return item.x;
+}
+susp fnc plain(int x): int { return x; }
+define class Box as pub let Future<int> p; end
+define actor A as
+  susp receive(ActorMail<Box> mail): void {
+    stdio.println("got");
+    return;
+  }
+end
+pub fnc main(): int {
+  val a = spawn A();
+  a.send(new Box(later(new Item(1))));
+  return 0;
+}

@@ -1,0 +1,6 @@
+// reject: E_OWNERSHIP
+// Without a body nothing shows that a loan is enough.
+define class P as pub let int v; end
+define interface Sink as accept(rebind P p): int; end
+fnc f(Sink s, P p): int { return s.accept(p); }
+pub susp fnc main(): int { return 0; }

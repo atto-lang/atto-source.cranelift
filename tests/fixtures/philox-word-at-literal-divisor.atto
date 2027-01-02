@@ -1,46 +1,46 @@
 // Candidate Philox4x32-10 scalar policy. Deterministic simulation only.
 // Precondition: all input words are in 0..4294967295; lane is 0..3.
 // Every arithmetic intermediate fits signed i64; no unsigned primitive required.
-fnc philox_mod_word(int x) -> int { return x - (x / 4294967296) * 4294967296; }
-fnc philox_low16(int x) -> int { return x - (x / 65536) * 65536; }
+fnc philox_mod_word(int x) -> int { return x - Integer.div_trunc(x, 4294967296) * 4294967296; }
+fnc philox_low16(int x) -> int { return x - Integer.div_trunc(x, 65536) * 65536; }
 fnc philox_mul_mid(int x, int y) -> int {
-  return (x / 65536) * philox_low16(y) + philox_low16(x) * (y / 65536) + (philox_low16(x) * philox_low16(y)) / 65536;
+  return Integer.div_trunc(x, 65536) * philox_low16(y) + philox_low16(x) * Integer.div_trunc(y, 65536) + Integer.div_trunc(philox_low16(x) * philox_low16(y), 65536);
 }
-fnc philox_mul_high(int x, int y) -> int { return (x / 65536) * (y / 65536) + philox_mul_mid(x,y) / 65536; }
+fnc philox_mul_high(int x, int y) -> int { return Integer.div_trunc(x, 65536) * Integer.div_trunc(y, 65536) + Integer.div_trunc(philox_mul_mid(x,y), 65536); }
 fnc philox_mul_low(int x, int y) -> int { return philox_low16(philox_mul_mid(x,y)) * 65536 + philox_low16(philox_low16(x) * philox_low16(y)); }
-fnc philox_bit_0(int x) -> int { val int q = x / 1; return q - (q / 2) * 2; }
-fnc philox_bit_1(int x) -> int { val int q = x / 2; return q - (q / 2) * 2; }
-fnc philox_bit_2(int x) -> int { val int q = x / 4; return q - (q / 2) * 2; }
-fnc philox_bit_3(int x) -> int { val int q = x / 8; return q - (q / 2) * 2; }
-fnc philox_bit_4(int x) -> int { val int q = x / 16; return q - (q / 2) * 2; }
-fnc philox_bit_5(int x) -> int { val int q = x / 32; return q - (q / 2) * 2; }
-fnc philox_bit_6(int x) -> int { val int q = x / 64; return q - (q / 2) * 2; }
-fnc philox_bit_7(int x) -> int { val int q = x / 128; return q - (q / 2) * 2; }
-fnc philox_bit_8(int x) -> int { val int q = x / 256; return q - (q / 2) * 2; }
-fnc philox_bit_9(int x) -> int { val int q = x / 512; return q - (q / 2) * 2; }
-fnc philox_bit_10(int x) -> int { val int q = x / 1024; return q - (q / 2) * 2; }
-fnc philox_bit_11(int x) -> int { val int q = x / 2048; return q - (q / 2) * 2; }
-fnc philox_bit_12(int x) -> int { val int q = x / 4096; return q - (q / 2) * 2; }
-fnc philox_bit_13(int x) -> int { val int q = x / 8192; return q - (q / 2) * 2; }
-fnc philox_bit_14(int x) -> int { val int q = x / 16384; return q - (q / 2) * 2; }
-fnc philox_bit_15(int x) -> int { val int q = x / 32768; return q - (q / 2) * 2; }
-fnc philox_bit_16(int x) -> int { val int q = x / 65536; return q - (q / 2) * 2; }
-fnc philox_bit_17(int x) -> int { val int q = x / 131072; return q - (q / 2) * 2; }
-fnc philox_bit_18(int x) -> int { val int q = x / 262144; return q - (q / 2) * 2; }
-fnc philox_bit_19(int x) -> int { val int q = x / 524288; return q - (q / 2) * 2; }
-fnc philox_bit_20(int x) -> int { val int q = x / 1048576; return q - (q / 2) * 2; }
-fnc philox_bit_21(int x) -> int { val int q = x / 2097152; return q - (q / 2) * 2; }
-fnc philox_bit_22(int x) -> int { val int q = x / 4194304; return q - (q / 2) * 2; }
-fnc philox_bit_23(int x) -> int { val int q = x / 8388608; return q - (q / 2) * 2; }
-fnc philox_bit_24(int x) -> int { val int q = x / 16777216; return q - (q / 2) * 2; }
-fnc philox_bit_25(int x) -> int { val int q = x / 33554432; return q - (q / 2) * 2; }
-fnc philox_bit_26(int x) -> int { val int q = x / 67108864; return q - (q / 2) * 2; }
-fnc philox_bit_27(int x) -> int { val int q = x / 134217728; return q - (q / 2) * 2; }
-fnc philox_bit_28(int x) -> int { val int q = x / 268435456; return q - (q / 2) * 2; }
-fnc philox_bit_29(int x) -> int { val int q = x / 536870912; return q - (q / 2) * 2; }
-fnc philox_bit_30(int x) -> int { val int q = x / 1073741824; return q - (q / 2) * 2; }
-fnc philox_bit_31(int x) -> int { val int q = x / 2147483648; return q - (q / 2) * 2; }
-fnc philox_parity3(int x, int y, int z) -> int { val int s = x + y + z; return s - (s / 2) * 2; }
+fnc philox_bit_0(int x) -> int { val int q = Integer.div_trunc(x, 1); return q - Integer.div_trunc(q, 2) * 2; }
+fnc philox_bit_1(int x) -> int { val int q = Integer.div_trunc(x, 2); return q - Integer.div_trunc(q, 2) * 2; }
+fnc philox_bit_2(int x) -> int { val int q = Integer.div_trunc(x, 4); return q - Integer.div_trunc(q, 2) * 2; }
+fnc philox_bit_3(int x) -> int { val int q = Integer.div_trunc(x, 8); return q - Integer.div_trunc(q, 2) * 2; }
+fnc philox_bit_4(int x) -> int { val int q = Integer.div_trunc(x, 16); return q - Integer.div_trunc(q, 2) * 2; }
+fnc philox_bit_5(int x) -> int { val int q = Integer.div_trunc(x, 32); return q - Integer.div_trunc(q, 2) * 2; }
+fnc philox_bit_6(int x) -> int { val int q = Integer.div_trunc(x, 64); return q - Integer.div_trunc(q, 2) * 2; }
+fnc philox_bit_7(int x) -> int { val int q = Integer.div_trunc(x, 128); return q - Integer.div_trunc(q, 2) * 2; }
+fnc philox_bit_8(int x) -> int { val int q = Integer.div_trunc(x, 256); return q - Integer.div_trunc(q, 2) * 2; }
+fnc philox_bit_9(int x) -> int { val int q = Integer.div_trunc(x, 512); return q - Integer.div_trunc(q, 2) * 2; }
+fnc philox_bit_10(int x) -> int { val int q = Integer.div_trunc(x, 1024); return q - Integer.div_trunc(q, 2) * 2; }
+fnc philox_bit_11(int x) -> int { val int q = Integer.div_trunc(x, 2048); return q - Integer.div_trunc(q, 2) * 2; }
+fnc philox_bit_12(int x) -> int { val int q = Integer.div_trunc(x, 4096); return q - Integer.div_trunc(q, 2) * 2; }
+fnc philox_bit_13(int x) -> int { val int q = Integer.div_trunc(x, 8192); return q - Integer.div_trunc(q, 2) * 2; }
+fnc philox_bit_14(int x) -> int { val int q = Integer.div_trunc(x, 16384); return q - Integer.div_trunc(q, 2) * 2; }
+fnc philox_bit_15(int x) -> int { val int q = Integer.div_trunc(x, 32768); return q - Integer.div_trunc(q, 2) * 2; }
+fnc philox_bit_16(int x) -> int { val int q = Integer.div_trunc(x, 65536); return q - Integer.div_trunc(q, 2) * 2; }
+fnc philox_bit_17(int x) -> int { val int q = Integer.div_trunc(x, 131072); return q - Integer.div_trunc(q, 2) * 2; }
+fnc philox_bit_18(int x) -> int { val int q = Integer.div_trunc(x, 262144); return q - Integer.div_trunc(q, 2) * 2; }
+fnc philox_bit_19(int x) -> int { val int q = Integer.div_trunc(x, 524288); return q - Integer.div_trunc(q, 2) * 2; }
+fnc philox_bit_20(int x) -> int { val int q = Integer.div_trunc(x, 1048576); return q - Integer.div_trunc(q, 2) * 2; }
+fnc philox_bit_21(int x) -> int { val int q = Integer.div_trunc(x, 2097152); return q - Integer.div_trunc(q, 2) * 2; }
+fnc philox_bit_22(int x) -> int { val int q = Integer.div_trunc(x, 4194304); return q - Integer.div_trunc(q, 2) * 2; }
+fnc philox_bit_23(int x) -> int { val int q = Integer.div_trunc(x, 8388608); return q - Integer.div_trunc(q, 2) * 2; }
+fnc philox_bit_24(int x) -> int { val int q = Integer.div_trunc(x, 16777216); return q - Integer.div_trunc(q, 2) * 2; }
+fnc philox_bit_25(int x) -> int { val int q = Integer.div_trunc(x, 33554432); return q - Integer.div_trunc(q, 2) * 2; }
+fnc philox_bit_26(int x) -> int { val int q = Integer.div_trunc(x, 67108864); return q - Integer.div_trunc(q, 2) * 2; }
+fnc philox_bit_27(int x) -> int { val int q = Integer.div_trunc(x, 134217728); return q - Integer.div_trunc(q, 2) * 2; }
+fnc philox_bit_28(int x) -> int { val int q = Integer.div_trunc(x, 268435456); return q - Integer.div_trunc(q, 2) * 2; }
+fnc philox_bit_29(int x) -> int { val int q = Integer.div_trunc(x, 536870912); return q - Integer.div_trunc(q, 2) * 2; }
+fnc philox_bit_30(int x) -> int { val int q = Integer.div_trunc(x, 1073741824); return q - Integer.div_trunc(q, 2) * 2; }
+fnc philox_bit_31(int x) -> int { val int q = Integer.div_trunc(x, 2147483648); return q - Integer.div_trunc(q, 2) * 2; }
+fnc philox_parity3(int x, int y, int z) -> int { val int s = x + y + z; return s - Integer.div_trunc(s, 2) * 2; }
 fnc philox_xor8_0(int x, int y, int z) -> int {
   val int b0 = philox_parity3(philox_bit_0(x),philox_bit_0(y),philox_bit_0(z)) * 1;
   val int b1 = philox_parity3(philox_bit_1(x),philox_bit_1(y),philox_bit_1(z)) * 2;

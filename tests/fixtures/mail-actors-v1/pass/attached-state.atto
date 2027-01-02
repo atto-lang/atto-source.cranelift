@@ -1,0 +1,19 @@
+define actor Counter as
+  on_start(): void using state.write {
+    self.handle_state(critical-write |s| -> { s.count = 0; });
+  }
+  receive(ActorMail<int> mail): void using state.read, state.write {
+    self.handle_state(critical-write |s| -> { s.count += mail.value; });
+    val observed = self.handle_state(critical-read |s| -> s.count);
+    stdio.println(observed);
+  }
+end
+
+define state on actor Counter as {
+  let int count;
+}
+pub fnc main(): int {
+  val c = spawn Counter();
+  c.send(1); c.send(2);
+  return 0;
+}

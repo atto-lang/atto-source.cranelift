@@ -1,0 +1,33 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// exit: 143
+// stop: waiting
+// never: kept
+// Told to stop while an isolated actor computes and another one waits.
+define enum Work { Compute, Wait }
+define isolated actor Own as
+  susp receive(ActorMail<Work> mail): void {
+    do match mail.value over
+      on Compute -> {
+        let int x = 1;
+        for (let int i = 0; i < 300000000; set i <- i + 1) { set x <- Integer.rem(x * 31 + i, 1000003); }
+        if x < 0 do stdio.println("kept"); fi
+      }
+      on Wait -> {
+        await process.sleep_async(50);
+        stdio.println("waiting");
+        await process.sleep_async(600000);
+        stdio.println("kept");
+      }
+    end
+  }
+end
+pub susp fnc main(): int {
+  val a = await spawn Own();
+  val b = await spawn Own() under workers;
+  a.send(Work.Compute);
+  b.send(Work.Wait);
+  await a.get_done();
+  await b.get_done();
+  return 42;
+}

@@ -1,6 +1,7 @@
 //! Opt-in unary signed-i32 native profile. No implicit widening, calls,
 //! allocation, or general frontend support.
 mod admission;
+use crate::frontend::primitive_spelling::{canonical, is_type_name};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{AbiParam, Block, InstBuilder, TrapCode, Value, types};
 use cranelift_codegen::settings::{self, Configurable};
@@ -82,7 +83,7 @@ fn tokenize(source: &str) -> Result<Vec<&str>> {
                 _ => return Err(error("unsupported token")),
             }
         }
-        tokens.push(&source[start..i]);
+        tokens.push(canonical(&source[start..i]));
     }
     Ok(tokens)
 }
@@ -112,6 +113,7 @@ impl<'a> Parser<'a> {
             .first()
             .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
             || t.len() > 64
+            || is_type_name(t)
             || matches!(
                 t,
                 "pub"

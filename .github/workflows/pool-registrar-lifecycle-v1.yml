@@ -7,6 +7,11 @@ on:
     paths: ['formal/pool-registrar-lifecycle-v1.mjs','.github/workflows/pool-registrar-lifecycle-v1.yml']
 permissions:
   contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: pool-registrar-lifecycle-v1-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   model:
     runs-on: ubuntu-24.04

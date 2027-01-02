@@ -1,0 +1,8 @@
+// out: parent cleanup
+// exit: nonzero
+susp fnc spawner(): int { val t = task<int> { await process.sleep_async(1); raise! new Error("child"); }; await process.sleep_async(20); return 1; }
+pub susp fnc main(): int {
+  defer { stdio.println("parent cleanup"); };
+  try { val int x = await spawner(); stdio.println("WRONG"); } catch (err) { stdio.println("WRONG"); }
+  return 0;
+}

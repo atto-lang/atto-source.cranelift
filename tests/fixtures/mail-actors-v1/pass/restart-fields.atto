@@ -1,0 +1,25 @@
+// `on_start` gives `count` its first value, so a restart keeps the stored one.
+// `starts` and `runs` already have a value, so each start's write stays.
+define actor Counter receives int as
+  state { let int count; let int starts = 0; let int runs; }
+  init(int runs): void using state.write { self.handle_state(critical-write |s| -> { s.runs = runs; }); return; }
+  on_start(): void using state.write {
+    self.handle_state(critical-write |s| -> { s.count = 0; s.starts = s.starts + 1; s.runs = s.runs + 10; });
+    return;
+  }
+  receive(ActorMail<int> mail): void using state.read, state.write {
+    if (mail.value < 0) { panic! Error("restart"); }
+    self.handle_state(critical-write |s| -> { s.count = s.count + mail.value; });
+    stdio.println(self.handle_state(critical-read |s| -> s.count));
+    stdio.println(self.handle_state(critical-read |s| -> s.starts));
+    stdio.println(self.handle_state(critical-read |s| -> s.runs));
+    return;
+  }
+end
+pub fnc main(): int {
+  val counter = spawn Counter(100);
+  counter.send(5);
+  counter.send(-1);
+  counter.send(2);
+  return 0;
+}

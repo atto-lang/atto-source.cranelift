@@ -1,0 +1,51 @@
+// A receive owns its message: it can change it, pass it on, or hand it to a function.
+define class Parcel as
+  pub let int weight;
+  pub let String label;
+  pub let mut Box inner;
+end
+define class Box as
+  pub let int size;
+end
+fnc weigh(rebind Parcel p): int { return p.weight + p.inner.size; }
+define actor Last as
+  receive(ActorMail<Parcel> mail): void {
+    val p = take! mail.value;
+    val String label = p.label + " ";
+    stdio.println(label + to_string(weigh(take! p)));
+  }
+end
+define actor Middle as
+  state { let ActorRef<Last> next; }
+  init(ActorRef<Last> n): void using state.write { self.handle_state(critical-write |s| -> { s.next = n; }); }
+  susp receive(ActorMail<Parcel> mail): void using state.read {
+    val next = self.handle_state(critical-read |s| -> s.next);
+    if mail.value.weight > 90 {
+      for (let int i = 0; i < 3; set i <- i + 1) {
+        if i eq 1 { next.send(take! mail.value); return; }
+      }
+      return;
+    }
+    if Integer.rem(mail.value.weight, 2) eq 0 {
+      let mut p = take! mail.value;
+      await sleep(1ms);
+      p.label = p.label + "+";
+      p.weight = p.weight + 1000;
+      p.inner.size = p.inner.size + 1;
+      next.send(take! p);
+    } else {
+      val lent = borrow! mail.value;
+      val int size = lent.inner.size;
+      next.send(take! mail.value);
+      if size < 0 { stdio.println("negative"); }
+    }
+  }
+end
+pub susp fnc main(): int {
+  val last = await spawn Last();
+  val middle = await spawn Middle(last);
+  middle.send(new Parcel(1, "odd", new Box(10)));
+  middle.send(new Parcel(2, "even", new Box(20)));
+  middle.send(new Parcel(99, "loop", new Box(30)));
+  return 0;
+}

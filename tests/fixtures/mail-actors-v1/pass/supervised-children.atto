@@ -1,0 +1,41 @@
+// A receive starts children and keeps going. Children outlive the turn that
+// started them, and all accepted mail settles before main's actors stop.
+define actor Leaf as
+  state { let int id; let ActorRef<Tally> tally; }
+  init(int id, ActorRef<Tally> tally): void using state.write {
+    self.handle_state(critical-write |s| -> { s.id = id; s.tally = tally; });
+  }
+  susp receive(ActorMail<int> mail): void using state.read {
+    val int id = self.handle_state(critical-read |s| -> s.id);
+    await sleep(2ms);
+    val tally = self.handle_state(critical-read |s| -> s.tally);
+    tally.send(id * mail.value);
+  }
+end
+define actor Tally as
+  state { let int total = 0; let int left = 8; }
+  receive(ActorMail<int> mail): void using state.read, state.write {
+    val int left = self.handle_state(critical-write |s| -> { s.total += mail.value; s.left -= 1; return s.left; });
+    if left eq 0 do stdio.println(self.handle_state(critical-read |s| -> s.total)); fi
+  }
+end
+define actor Root as
+  state { let ActorRef<Tally> tally; }
+  init(ActorRef<Tally> tally): void using state.write {
+    self.handle_state(critical-write |s| -> { s.tally = tally; });
+  }
+  susp receive(ActorMail<int> mail): void using state.read {
+    val tally = self.handle_state(critical-read |s| -> s.tally);
+    for (let int i = 1; i < 9; set i <- i + 1) {
+      val leaf = await spawn Leaf(i, tally);
+      leaf.send(mail.value);
+    }
+    stdio.println("started");
+  }
+end
+pub susp fnc main() -> int {
+  val tally = await spawn Tally();
+  val root = await spawn Root(tally);
+  root.send(10);
+  return 0;
+}

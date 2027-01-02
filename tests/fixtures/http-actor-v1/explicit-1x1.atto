@@ -1,5 +1,5 @@
 define pub http actor Endpoint as
-  int requestConcurrency = 1;
-  int messageConcurrency = 1;
+  int request_concurrency = 1;
+  int message_concurrency = 1;
   receive(ActorMail<int> mail): void { return; }
 end

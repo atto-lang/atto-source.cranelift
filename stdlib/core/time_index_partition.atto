@@ -1,0 +1,17 @@
+// Full Atto only. Allocation-free binary-search cursor arithmetic.
+// The caller owns a stable sorted snapshot and authenticates the sampled tick
+// at the midpoint of [lo,hi). No array access or clock-domain inference here.
+pub fnc time_partition_advance_right(int sampled_tick, int query_tick, bool upper_bound) -> bool {
+  if upper_bound do return sampled_tick <= query_tick; fi
+  return sampled_tick < query_tick;
+}
+pub fnc time_partition_next_lo(int length, int lo, int hi, bool advance_right) -> Option<int> {
+  if length < 0 || lo < 0 || lo >= hi || hi > length do return None; fi
+  if !advance_right do return Some(lo); fi
+  return Some(lo + Integer.div_trunc(hi - lo, 2) + 1);
+}
+pub fnc time_partition_next_hi(int length, int lo, int hi, bool advance_right) -> Option<int> {
+  if length < 0 || lo < 0 || lo >= hi || hi > length do return None; fi
+  if advance_right do return Some(hi); fi
+  return Some(lo + Integer.div_trunc(hi - lo, 2));
+}

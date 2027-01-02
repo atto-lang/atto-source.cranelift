@@ -15,18 +15,18 @@ test('standalone comments are not operations',()=>{
 
 test('Box requires explicit ownership transfer and forbids raw handle forging',()=>{
  const b=source('box');
- assert.match(b,/boxed<T>\(take! T value\)/);
+ assert.match(b,/boxed<T>\(rebind T value\)/);
  assert.match(b,/boxed_copy<T>\(T value\)/);
  assert.match(b,/replace_copy\(T next\)/);
  assert.match(b,/self\.slot = Some\(copy! next\)/);
- assert.match(b,/replace\(take! T next\)/);
+ assert.match(b,/replace\(rebind T next\)/);
  assert.match(b,/let Option<T> previous = take! self\.slot/);
  assert.match(b,/self\.slot = None/);
  assert.doesNotMatch(sourceLines(b),forbiddenRaw);
 });
 test('Vec reserves actual ownership for consuming operation and Copy for reads',()=>{
  const v=source('vec');
- assert.match(v,/push\(take! T item\)/);
+ assert.match(v,/push\(rebind T item\)/);
  assert.match(v,/push_copy\(T item\)/);
  assert.match(v,/self\.values\.add\(copy! item\)/);
  assert.match(v,/index < 0 \|\| index >= self\.values\.size/);
@@ -41,11 +41,11 @@ test('String stages writes and admits only valid UTF-8 scalars',()=>{
  const s=source('string');
  assert.match(s,/fnc append_encoded_scalar_unchecked\(/);
  assert.doesNotMatch(s,/pub fnc append_encoded_scalar_unchecked/);
- assert.match(s,/!valid_scalar\(scalar\) \|\| !valid_utf8\(self\.bytes\)/);
+ assert.match(s,/!valid_scalar\(scalar\) \|\| !valid_utf8\(borrow! self\.bytes\)/);
  assert.match(s,/n > 9223372036854775807 - width/);
  const a=s.indexOf('let mut Array<int> staged = new Array<int>()');
  const b=s.indexOf('append_encoded_scalar_unchecked(borrow! mut staged, scalar)');
- const c=s.indexOf('self.bytes = take! staged');
+ const c=s.indexOf('set self.bytes <- take! staged');
  assert.ok(a>=0 && a<b && b<c,'buffer commit must occur after staged encoding');
  assert.match(s,/a == 224 && \(b < 160 \|\| b > 191\)/);
  assert.match(s,/a == 237 && \(b < 128 \|\| b > 159\)/);
@@ -94,10 +94,13 @@ test('owned storage and UTF-8 loop state explicitly declare mutability',()=>{
  const b=source('box'),s=source('string');
  assert.match(b,/\blet mut Option<T> slot = None;/);
  assert.doesNotMatch(b,/\blet Option<T> slot = None;/);
+ // The canonical spelling makes a plain `let` scalar reassignable; `val` is not.
  for(const [name,count] of [['i',3],['count',1],['width',1]]) {
-  const mutable=new RegExp('\\blet mut int '+name+' = [01];','g');
-  const immutable=new RegExp('\\blet int '+name+' = [01];','g');
-  assert.equal([...s.matchAll(mutable)].length,count,name+' mutable declaration count');
+  // `let` alone is reassignable; `val` is the immutable spelling.
+  const mutable=new RegExp('\\blet (?:mut )?int '+name+' = [01];','g');
+  const immutable=new RegExp('\\bval int '+name+' = [01];','g');
+  assert.match(s,new RegExp('\\bset '+name+' <- '),name+' is reassigned');
+  assert.equal([...s.matchAll(mutable)].length,count,name+' reassignable declaration count');
   assert.equal([...s.matchAll(immutable)].length,0,name+' must not be immutable');
  }
 });

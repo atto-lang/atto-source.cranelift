@@ -7,7 +7,7 @@ define module metrics as
   pub fnc valid_name(String name): bool {
     let points = name.codepoints();
     if points.size < 1 || points.size > 128; do return false; fi
-    for (let int i = 0; i < points.size; i = i + 1) {
+    for (let int i = 0; i < points.size; set i <- i + 1) {
       let int ch = points.get(i);
       let bool letter = (ch >= 65 && ch <= 90) ||
                         (ch >= 97 && ch <= 122);
@@ -136,26 +136,26 @@ define module metrics as
       let mut Array<int> detached_bounds = new Array<int>();
       let mut Array<int> detached_counts = new Array<int>();
       let int total = 0;
-      for (let int i = 0; i < finite_bounds.size; i = i + 1) {
+      for (let int i = 0; i < finite_bounds.size; set i <- i + 1) {
         let int upper = finite_bounds.get(i);
         if upper < 0 || (i > 0 && upper <= finite_bounds.get(i - 1)); do
           throw! new Error("metrics: invalid snapshot bounds");
         fi
         detached_bounds.add(upper);
       }
-      for (let int i = 0; i < per_bucket.size; i = i + 1) {
+      for (let int i = 0; i < per_bucket.size; set i <- i + 1) {
         let int count = per_bucket.get(i);
         if count < 0 || count > accepted_samples - total; do
           throw! new Error("metrics: invalid snapshot bucket count");
         fi
-        total = total + count;
+        set total <- total + count;
         detached_counts.add(count);
       }
       if total != accepted_samples; do
         throw! new Error("metrics: snapshot bucket totals differ");
       fi
-      self.finite_bounds = detached_bounds;
-      self.per_bucket = detached_counts;
+      self.finite_bounds = take! detached_bounds;
+      self.per_bucket = take! detached_counts;
       self.accepted_samples = accepted_samples;
       self.accepted_sum = accepted_sum;
       self.rejected_samples = rejected_samples;
@@ -189,7 +189,7 @@ define module metrics as
     // Last bucket is +Inf; count and sum are bounded signed integers.
     pub constructor(Array<int> bounds) {
       if bounds.size > 64; do throw! new Error("metrics: too many buckets"); fi
-      for (let int i = 0; i < bounds.size; i = i + 1) {
+      for (let int i = 0; i < bounds.size; set i <- i + 1) {
         let int value = bounds.get(i);
         if value < 0 || (i > 0 && value <= bounds.get(i - 1)); do
           throw! new Error("metrics: unsorted histogram bounds");
@@ -210,9 +210,9 @@ define module metrics as
         return false;
       fi
       let int bucket = self.thresholds.size;
-      for (let int i = 0; i < self.thresholds.size; i = i + 1) {
+      for (let int i = 0; i < self.thresholds.size; set i <- i + 1) {
         if value <= self.thresholds.get(i); do
-          bucket = i;
+          set bucket <- i;
           break;
         fi
       }

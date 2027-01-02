@@ -1,0 +1,23 @@
+// out: sum 500500
+// out: fib 144
+// out: even 1
+// exit: 0
+susp fnc sum(int n): int {
+  if n eq 0 do await process.sleep_async(1); return 0; fi
+  val int rest = await sum(n - 1);
+  return n + rest;
+}
+susp fnc fib(int n): int {
+  if n < 2 do return n; fi
+  val int a = await fib(n - 1);
+  val int b = await fib(n - 2);
+  return a + b;
+}
+susp fnc even(int n): int { if n eq 0 do return 1; fi val int r = await odd(n - 1); return r; }
+susp fnc odd(int n): int { if n eq 0 do return 0; fi val int r = await even(n - 1); return r; }
+pub susp fnc main(): int {
+  val int a = await sum(1000); stdio.println("sum " + to_string(a));
+  val int b = await fib(12); stdio.println("fib " + to_string(b));
+  val int c = await even(100); stdio.println("even " + to_string(c));
+  return 0;
+}

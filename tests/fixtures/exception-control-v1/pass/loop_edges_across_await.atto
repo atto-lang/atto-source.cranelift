@@ -1,0 +1,20 @@
+// out: end 0
+// out: end 1
+// out: body 2
+// out: end 2
+// out: end 3
+// out: error at 3
+// exit: 0
+susp fnc step(int n): int { await process.sleep_async(1); if n eq 3 do throw! new Error("at 3"); fi return n; }
+pub susp fnc main(): int {
+  try {
+    for (let int i = 0; i < 9; set i++) {
+      try {
+        val int x = await step(i);
+        if x < 2 do continue; fi
+        stdio.println("body " + to_string(x));
+      } finally { await process.sleep_async(1); stdio.println("end " + to_string(i)); }
+    }
+  } catch (err) { stdio.println("error " + err.message); }
+  return 0;
+}

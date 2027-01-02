@@ -1,0 +1,12 @@
+// expect: found fi
+fnc pick(int x): int {
+    if x > 9 {
+        return 1;
+    } else {
+        return 42;
+    } fi
+}
+
+pub fnc main(): int {
+    return pick(5);
+}

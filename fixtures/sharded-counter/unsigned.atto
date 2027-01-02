@@ -1,0 +1,25 @@
+// expect-exit: 0
+// expect-stdout-json: "4294967295|4294967295|0|2147483648|0"
+import module sharded_counter from "atto.std/sharded_counter";
+import module counter_math from "atto.core/counter_math";
+pub fnc main(): void {
+  val requests = sharded_counter.automatic_int();
+  if sharded_counter.add_u64(requests, -1, 1) then stdio.stdout.write("bad high"); fi
+  if sharded_counter.add_u64(requests, 1, 4294967296) then stdio.stdout.write("bad low"); fi
+  if !sharded_counter.add_u64(requests, 4294967295, 4294967295) then stdio.stdout.write("bad max"); fi
+  val largest = sharded_counter.value_int(requests);
+  stdio.stdout.write(counter_math.u64_high(largest));
+  stdio.stdout.write("|");
+  stdio.stdout.write(counter_math.u64_low(largest));
+  sharded_counter.add_u64(requests, 0, 1);
+  stdio.stdout.write("|");
+  stdio.stdout.write(sharded_counter.value_int(requests));
+  sharded_counter.add_u64(requests, 2147483647, 4294967295);
+  sharded_counter.add_u64(requests, 0, 1);
+  val middle = sharded_counter.value_int(requests);
+  stdio.stdout.write("|");
+  stdio.stdout.write(counter_math.u64_high(middle));
+  stdio.stdout.write("|");
+  stdio.stdout.write(counter_math.u64_low(middle));
+  return;
+}

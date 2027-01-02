@@ -1,0 +1,13 @@
+// out: total 5050
+// out: total 1275
+// exit: 0
+susp fnc sum(int n): int { if n eq 0 do await process.sleep_async(1); return 0; fi val int r = await sum(n - 1); return n + r; }
+define actor A as
+  state { let int n = 0; }
+  susp receive(ActorMail<int> mail): void using state.read, state.write {
+    val int v = mail.value;
+    val int r = await sum(v);
+    stdio.println("total " + to_string(r));
+  }
+end
+pub susp fnc main(): int { val a = await spawn A(); a.send(100); await process.sleep_async(20); a.send(50); return 0; }

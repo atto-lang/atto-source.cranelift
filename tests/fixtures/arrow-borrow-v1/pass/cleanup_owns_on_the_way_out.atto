@@ -1,0 +1,11 @@
+// 3
+define class Box as
+  pub let int value;
+  constructor(int value) { self.value = value; }
+end
+pub fnc main(): int {
+  let b = new Box(1); let a = new Box(2);
+  while (true) do try { break; } finally { set a <- new Box(3); }  done
+  const c = take! b;
+  return a.value;
+}

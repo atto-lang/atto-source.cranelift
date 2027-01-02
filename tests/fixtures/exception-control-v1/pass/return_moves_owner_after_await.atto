@@ -1,0 +1,7 @@
+// exit: 42
+// The local lives in the frame across an await before it is returned.
+define class P as pub val int v; end
+fnc make(int n): P { val p = new P(n); return p; }
+susp fnc later(int n): Result<P, Error> { val p = new P(n); val int x = await sleep_a(1); return Ok(p); }
+susp fnc sleep_a(int n): int { return n; }
+pub susp fnc main(): int { val r = await later(41); if r.is_err() { return 1; } val q = make(42); return q.v; }

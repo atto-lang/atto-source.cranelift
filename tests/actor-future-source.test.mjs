@@ -8,11 +8,11 @@ const negative = readFileSync(new URL('../contracts/std-actor-v1/future-borrowed
 const doubleAwait = readFileSync(new URL('../contracts/std-actor-v1/future-double-await.reject.atto', import.meta.url), 'utf8');
 test('ActorFuture is sealed, affine and namespace-owned, never user-constructed', () => {
   assert.match(future, /use namespace std\.actor;/);
-  assert.match(future, /pub susp fnc await_reply<T>\(take! ActorFuture<T> receipt\) -> T/);
-  assert.match(future, /take! ActorFuture<Result<T,E>> receipt\) -> Result<T,E>/);
+  assert.match(future, /pub susp fnc await_reply<T>\(rebind ActorFuture<T> receipt\) -> T/);
+  assert.match(future, /rebind ActorFuture<Result<T,E>> receipt\) -> Result<T,E>/);
   assert.equal((future.match(/return await receipt;/g) || []).length, 2);
   assert.doesNotMatch(future, /\bdefine\s+(?:pub\s+)?(?:module|class)\s+(?:ActorFuture|actor)\b|\bnew ActorFuture\b/);
-  assert.match(positive, /take! ActorFuture<int>/);
+  assert.match(positive, /rebind ActorFuture<int>/);
   assert.match(negative, /reject_borrowed_reply\(ActorFuture<int> receipt\)/);
   assert.equal((doubleAwait.match(/await receipt/g) || []).length, 2);
 });

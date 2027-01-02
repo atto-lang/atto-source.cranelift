@@ -1,0 +1,8 @@
+{"profile":"atto-actor-image-int-v1","actor":"Quiet","abi":"cdecl","flags":0,
+"state_schema_id":"675f1dfa69a656eb","protocol_id":"0f4c29a431c5d7b1","control_id":"4f9280029729cf0c",
+"symbols":{"descriptor":"atto_actor_Quiet_abi_v1","fields":"atto_actor_Quiet_fields_v1","migrations":null,"init":"oreslang_actor_Quiet_init","on_message":"oreslang_actor_Quiet_on_message"},
+"message_type":"int64","result_type":"int64","replies":false,
+"fields":[
+{"name":"last","name_id":"0456d2ad905847d9","type":"int64","mutable":true,"upgrade_value":0}
+],
+"migrations":[]}

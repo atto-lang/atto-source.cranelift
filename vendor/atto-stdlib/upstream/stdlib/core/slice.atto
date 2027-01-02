@@ -1,0 +1,132 @@
+// Reading a range of an array that the caller owns. Nothing is allocated, copied
+// or kept. A range is an offset and a count; a wrong one gives None or false.
+define module slice as
+  // Written so that offset + count is never computed: it could overflow.
+  pub fnc valid_range(int offset, int count, int total): bool {
+    if offset < 0 || count < 0 || offset > total do return false; fi
+    return count <= total - offset;
+  }
+
+  pub fnc valid_index(int index, int count): bool {
+    return index >= 0 && index < count;
+  }
+
+  pub fnc is_empty(int count): bool { return count == 0; }
+
+  pub fnc can_split_at(int count, int middle): bool {
+    return middle >= 0 && middle <= count;
+  }
+
+  // The offset in the whole array of a range inside another range.
+  pub fnc subslice_offset(int offset, int count, int total,
+                          int relative_offset, int relative_count): Option<int> {
+    if !valid_range(offset, count, total) do return None; fi
+    if !valid_range(relative_offset, relative_count, count) do return None; fi
+    return Some(offset + relative_offset);
+  }
+
+  pub fnc get_int(Array<int> values, int offset, int count, int index): Option<int> {
+    if !valid_range(offset, count, values.size) do return None; fi
+    if !valid_index(index, count) do return None; fi
+    return Some(values.get(offset + index));
+  }
+
+  pub fnc first_int(Array<int> values, int offset, int count): Option<int> {
+    return get_int(values, offset, count, 0);
+  }
+
+  pub fnc last_int(Array<int> values, int offset, int count): Option<int> {
+    if count <= 0 do return None; fi
+    return get_int(values, offset, count, count - 1);
+  }
+
+  // The first match, counted from the start of the range.
+  pub fnc find_int(Array<int> values, int offset, int count, int needle): Option<int> {
+    if !valid_range(offset, count, values.size) do return None; fi
+    for (let int i = 0; i < count; set i <- i + 1) do
+      if values.get(offset + i) == needle do return Some(i); fi
+    done
+    return None;
+  }
+
+  pub fnc contains_int(Array<int> values, int offset, int count, int needle): bool {
+    return find_int(values, offset, count, needle).is_some();
+  }
+
+  pub fnc count_int(Array<int> values, int offset, int count, int needle): Option<int> {
+    if !valid_range(offset, count, values.size) do return None; fi
+    let int found = 0;
+    for (let int i = 0; i < count; set i <- i + 1) do
+      if values.get(offset + i) == needle do set found <- found + 1; fi
+    done
+    return Some(found);
+  }
+
+  pub fnc equal_int(Array<int> left, int left_offset, int left_count,
+                    Array<int> right, int right_offset, int right_count): bool {
+    if left_count != right_count do return false; fi
+    return starts_with_int(left, left_offset, left_count, right, right_offset, right_count);
+  }
+
+  pub fnc starts_with_int(Array<int> values, int offset, int count,
+                          Array<int> prefix, int prefix_offset, int prefix_count): bool {
+    if !valid_range(offset, count, values.size) do return false; fi
+    if !valid_range(prefix_offset, prefix_count, prefix.size) do return false; fi
+    if prefix_count > count do return false; fi
+    for (let int i = 0; i < prefix_count; set i <- i + 1) do
+      if values.get(offset + i) != prefix.get(prefix_offset + i) do return false; fi
+    done
+    return true;
+  }
+
+  pub fnc ends_with_int(Array<int> values, int offset, int count,
+                        Array<int> suffix, int suffix_offset, int suffix_count): bool {
+    if !valid_range(offset, count, values.size) do return false; fi
+    if suffix_count < 0 || suffix_count > count do return false; fi
+    val int tail = offset + (count - suffix_count);
+    return starts_with_int(values, tail, suffix_count, suffix, suffix_offset, suffix_count);
+  }
+
+  // -1, 0 or 1 by the first difference. A prefix comes before a longer range.
+  pub fnc compare_int(Array<int> left, int left_offset, int left_count,
+                      Array<int> right, int right_offset, int right_count): Option<int> {
+    if !valid_range(left_offset, left_count, left.size) do return None; fi
+    if !valid_range(right_offset, right_count, right.size) do return None; fi
+    for (let int i = 0; i < left_count && i < right_count; set i <- i + 1) do
+      val int a = left.get(left_offset + i);
+      val int b = right.get(right_offset + i);
+      if a < b do return Some(-1); fi
+      if a > b do return Some(1); fi
+    done
+    if left_count < right_count do return Some(-1); fi
+    if left_count > right_count do return Some(1); fi
+    return Some(0);
+  }
+
+  // Equal neighbours are in order.
+  pub fnc is_sorted_int(Array<int> values, int offset, int count): bool {
+    if !valid_range(offset, count, values.size) do return false; fi
+    for (let int i = 1; i < count; set i <- i + 1) do
+      if values.get(offset + i - 1) > values.get(offset + i) do return false; fi
+    done
+    return true;
+  }
+
+  // How many values of a sorted range are less than `needle`, which is also where
+  // it would be inserted.
+  pub fnc lower_bound_int(Array<int> values, int offset, int count, int needle): Option<int> {
+    if !valid_range(offset, count, values.size) do return None; fi
+    let int low = 0;
+    let int left = count;
+    while left > 0 do
+      val int half = left >>> 1;
+      if values.get(offset + low + half) < needle do
+        set low <- low + half + 1;
+        set left <- left - half - 1;
+      else
+        set left <- half;
+      fi
+    done
+    return Some(low);
+  }
+end

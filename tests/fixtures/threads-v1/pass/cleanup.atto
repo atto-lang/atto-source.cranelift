@@ -1,0 +1,65 @@
+// Threads together with throw!, raise!, panic! and cleanup.
+define class Refused extends Error as
+  pub val int detail;
+end
+// The cleanup of a thread's function runs on the thread.
+fnc guarded(int n): int {
+  let int total = 0;
+  try {
+    if n == 1 do throw! new Error("thrown"); fi
+    if n == 2 do raise! new Error("raised"); fi
+    if n == 3 do panic! new Error("panicked"); fi
+    if n == 4 do throw! new Refused("refused", 7); fi
+    set total <- n;
+  } finally {
+    set total <- total + 1;
+  }
+  return total;
+}
+fnc caught(int n): int {
+  try {
+    return guarded(n);
+  } catch (e) {
+    return 100;
+  }
+}
+// The handle is joined by the cleanup, after the protected statements.
+susp fnc joined_by_cleanup(): int {
+  let int value = 0;
+  let handle = thread.create(guarded, 10).run();
+  try {
+    set value <- 1;
+  } finally {
+    set value <- value + await handle.join();
+  }
+  return value;
+}
+// What a thread threw crosses a cleanup that suspends, then is caught.
+susp fnc passes_cleanup(): int {
+  let int seen = 0;
+  try {
+    try {
+      let value = await thread.create(guarded, 1).run().join();
+      return value;
+    } finally {
+      await process.sleep_async(1);
+      set seen <- 1;
+    }
+  } catch (e) {
+    return seen + 1;
+  }
+}
+pub susp fnc main(): int {
+  let int failed = 0;
+  for (let int n = 1; n < 5; set n <- n + 1) {
+    match trap! await thread.create(guarded, n).run().join() over
+      on Ok(value) -> { return 1; }
+      on Err(failure) -> { set failed <- failed + 1; }
+    end
+  }
+  if failed != 4 do return 2; fi
+  if await thread.create(caught, 1).run().join() != 100 do return 3; fi
+  if await joined_by_cleanup() != 12 do return 4; fi
+  if await passes_cleanup() != 2 do return 5; fi
+  return 42;
+}

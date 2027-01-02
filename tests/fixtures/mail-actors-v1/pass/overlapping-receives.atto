@@ -1,0 +1,16 @@
+define actor Worker as
+  state { let int done = 0; }
+  susp receive(ActorMail<int> mail): void using state.write {
+    val int n = mail.value;
+    stdio.println("start " + to_string(n));
+    await process.sleep_async(n);
+    val int d = self.handle_state(critical-write |s| -> { s.done = s.done + 1; return s.done; });
+    stdio.println("end " + to_string(n) + " done " + to_string(d));
+    return;
+  }
+end
+pub fnc main(): int {
+  val w = spawn Worker();
+  w.send(300); w.send(150); w.send(20);
+  return 0;
+}

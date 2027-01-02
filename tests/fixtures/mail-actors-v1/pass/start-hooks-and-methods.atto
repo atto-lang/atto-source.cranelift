@@ -1,0 +1,36 @@
+// init runs before on_start; methods return early and may suspend.
+define actor Worker as
+  state { let int base; let String log = ""; }
+  init(int base): void using state.write { self.handle_state(critical-write |s| -> { s.base = base; }); }
+  susp on_start(): void using state.read, state.write {
+    await sleep(1ms);
+    self.handle_state(critical-write |s| -> { s.base += 1; });
+    stdio.println("ready");
+  }
+  private fnc classify(int n): String {
+    if n < 10 do return "small"; fi
+    for (let int i = 0; i < 5; set i <- i + 1) {
+      if i * 10 eq n do return "tens"; fi
+    }
+    return "large";
+  }
+  private susp fnc settle(int n): int using state.read {
+    if n eq 0 do return 0 - 1; fi
+    await sleep(1ms);
+    return n + self.handle_state(critical-read |s| -> s.base);
+  }
+  susp receive(ActorMail<int> mail): void using state.read, state.write {
+    val int settled = await self.settle(mail.value);
+    stdio.println(self.classify(mail.value) + " " + to_string(settled));
+  }
+end
+pub susp fnc main() -> int {
+  val w = await spawn Worker(100);
+  stdio.println("spawned");
+  w.send(0); 
+  await process.sleep_async(20);
+  w.send(20);
+  await process.sleep_async(20);
+  w.send(77);
+  return 0;
+}

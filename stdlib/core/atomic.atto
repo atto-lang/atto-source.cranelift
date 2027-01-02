@@ -27,11 +27,11 @@ pub fnc valid_fence_order(int order): bool {
 // A CAS failure cannot have release semantics or stronger ordering than
 // the successful update. No mutation takes place in this validation helper.
 pub fnc valid_compare_exchange_orders(int success, int failure): bool {
-  if success < 0 || success > 4 then return false; fi
-  if failure != 0 && failure != 1 && failure != 4 then return false; fi
-  if success == 0 then return failure == 0; fi
-  if success == 1 then return failure == 0 || failure == 1; fi
-  if success == 2 then return failure == 0; fi
-  if success == 3 then return failure == 0 || failure == 1; fi
+  if success < 0 || success > 4 do return false; fi
+  if failure != 0 && failure != 1 && failure != 4 do return false; fi
+  if success == 0 do return failure == 0; fi
+  if success == 1 do return failure == 0 || failure == 1; fi
+  if success == 2 do return failure == 0; fi
+  if success == 3 do return failure == 0 || failure == 1; fi
   return failure == 0 || failure == 1 || failure == 4;
 }

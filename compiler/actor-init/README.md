@@ -2,7 +2,9 @@
 
 ## Backend integration
 
-ActorGenerationV1 checks startup declarations and immutable projections. ScalarActorV1 accepts runtime named arguments through spawn_with_init. The shared harness now reuses a compiled generation. Eight actor tests passed. The scalar JIT accepts four distinct input projections per expression. Caller syntax and AOT remain open.
+`ActorGenerationV1::compile_jit` checks startup declarations and immutable projections. The startup hook takes the input once before writing the actor's state through a guard. A scalar JIT expression can use up to four distinct input projections. `ScalarActorV1::spawn_with_init` copies named integer arguments for each child. The shared harness reuses one compiled generation. Linked v1 images reject startup declarations.
+
+`SupervisedScalarV1` retains a private copy for a bounded number of replacements. If a turn overflows, the supervisor initializes a fresh actor and restores its last committed scalar fields. Failed writes and output do not carry over. The supervisor releases its copy after the final replacement.
 
 Run from the checkout root.
 
@@ -12,7 +14,7 @@ cargo test --locked --test actor_scalar_profile_v1
 
 ## Initial experimental runner
 
-Generated Rust drives ActorGenerationV1 and ScalarActorV1. The local JIT experiment explicitly retires the actor on zero. It provides no AOT or supervisor certification.
+Generated Rust drives ActorGenerationV1 and ScalarActorV1. This separate harness retires the actor on zero and starts fresh with its original input. It provides no AOT or supervisor certification.
 
 From the repository root, run these commands with Node.js.
 

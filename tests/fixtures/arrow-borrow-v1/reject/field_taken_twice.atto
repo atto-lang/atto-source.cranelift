@@ -1,0 +1,12 @@
+// field
+define class Box as
+  pub let int value;
+  constructor(int value) { self.value = value; }
+end
+define class Shelf as
+  pub let Box item;
+  constructor(rebind Box item) { self.item = take! item; }
+end
+pub fnc main(): int {
+  let mut s = new Shelf(new Box(1)); let a = take! s.item; set s.item <- take! s.item; return a.value;
+}

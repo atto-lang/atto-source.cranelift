@@ -1,0 +1,92 @@
+// flags: --carriers 1
+// scheduled: yes
+// flags: --carriers 4
+// order: read boom | write boom | select boom | sleep boom | sibling cleanup | sibling boom | callee cleanup | call boom | loop boom | accept boom | instead 9 | 300 rounds | 20
+// never: late
+// A failed task stops the other tasks and the body of its scope, wherever the
+// body waits. The scope throws what the task had thrown.
+susp fnc fails(int ms): int { await process.sleep_async(ms); throw! new Error("boom"); }
+susp fnc reads(Channel<int> never): int {
+  task scope { val c = task<int> { return await fails(5); }; val x = readch never; stdio.println("late"); }
+  return 1;
+}
+susp fnc writes(Channel<int> full): int {
+  task scope { val c = task<int> { return await fails(5); }; writech full, 2; stdio.println("late"); }
+  return 1;
+}
+susp fnc selects(Channel<int> never, Channel<int> other): int {
+  task scope {
+    val c = task<int> { return await fails(5); };
+    val got = await select<int> over
+      when readch never: int n -> n
+      when readch other: int n -> n
+    end;
+    stdio.println("late");
+  }
+  return 1;
+}
+susp fnc sleeps(): int {
+  task scope { val c = task<int> { return await fails(5); }; await process.sleep_async(600000); stdio.println("late"); }
+  return 1;
+}
+susp fnc awaits(): int {
+  task scope {
+    val d = task<int> {
+      try { await process.sleep_async(600000); stdio.println("late"); } finally { stdio.println("sibling cleanup"); }
+      return 1;
+    };
+    val c = task<int> { return await fails(200); };
+    val n = await d;
+    stdio.println("late");
+  }
+  return 1;
+}
+susp fnc inner(Channel<int> never): int {
+  try { loop { val x = readch never; } } finally { stdio.println("callee cleanup"); }
+}
+susp fnc calls(Channel<int> never): int {
+  task scope { val c = task<int> { return await fails(5); }; val x = await inner(never); stdio.println("late"); }
+  return 1;
+}
+susp fnc loops(): int {
+  task scope { val c = task<int> { return await fails(5); }; loop { await process.sleep_async(0); } }
+}
+susp fnc accepts(): int {
+  val queue = Channel<int>.bounded(4);
+  writech queue, 1;
+  writech queue, 3;
+  task scope {
+    loop {
+      val ms = readch queue;
+      do task<void> { val n = await fails(ms); };
+    }
+  }
+}
+susp fnc instead(Channel<int> never): int {
+  try { task scope { val c = task<int> { return await fails(5); }; val x = readch never; return x; } } catch (e) { return 9; }
+}
+susp fnc deep(int n): int { if n < 1 do await process.sleep_async(1); return 0; fi val rest = await deep(n - 1); return rest + 1; }
+pub susp fnc main(): int {
+  val never = Channel<int>.bounded(1);
+  val other = Channel<int>.bounded(1);
+  val full = Channel<int>.bounded(1);
+  writech full, 1;
+  try { val x = await reads(never); stdio.println("late"); } catch (e) { stdio.println("read " + e.message); }
+  try { val x = await writes(full); stdio.println("late"); } catch (e) { stdio.println("write " + e.message); }
+  try { val x = await selects(never, other); stdio.println("late"); } catch (e) { stdio.println("select " + e.message); }
+  try { val x = await sleeps(); stdio.println("late"); } catch (e) { stdio.println("sleep " + e.message); }
+  try { val x = await awaits(); stdio.println("late"); } catch (e) { stdio.println("sibling " + e.message); }
+  try { val x = await calls(never); stdio.println("late"); } catch (e) { stdio.println("call " + e.message); }
+  try { val x = await loops(); stdio.println("late"); } catch (e) { stdio.println("loop " + e.message); }
+  try { val x = await accepts(); stdio.println("late"); } catch (e) { stdio.println("accept " + e.message); }
+  val nine = await instead(never);
+  stdio.println("instead " + to_string(nine));
+  let int rounds = 0;
+  for (let int i = 0; i < 300; set i <- i + 1) {
+    try { task scope { val t = task<int> { return await fails(1); }; val x = readch never; } } catch (e) { set rounds <- rounds + 1; }
+  }
+  stdio.println(to_string(rounds) + " rounds");
+  val depth = await deep(20);
+  stdio.println(to_string(depth));
+  return 42;
+}

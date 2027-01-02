@@ -1,0 +1,7 @@
+// E_BORROW
+define class Parcel as
+    pub let int value = 42;
+end
+pub fnc main(): int {
+    let mut a = new Parcel(); let b = new Parcel(); set a <- b; set a.value <- 1; return b.value;
+}

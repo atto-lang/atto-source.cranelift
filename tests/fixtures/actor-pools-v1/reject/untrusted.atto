@@ -1,0 +1,11 @@
+// expect: an untrusted actor runs only inside a tenant VM
+define untrusted actor Guest as
+  receive(ActorMail<int> mail): void { stdio.println("ran"); }
+end
+pub susp fnc main(): int {
+  val guest = await spawn Guest();
+  guest.send(1);
+  stop! guest;
+  await guest.get_done();
+  return 42;
+}

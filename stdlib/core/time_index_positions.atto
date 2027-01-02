@@ -1,0 +1,31 @@
+// Full Atto only. Allocation-free coordinate kernels for validated ordered indexes.
+// Callers establish sortedness, clock domain, stable snapshot and partition facts.
+// Option<int> distinguishes absence/invalid coordinates from valid zero.
+pub fnc time_floor_position(int length, int upper) -> Option<int> {
+  if length < 0 || upper <= 0 || upper > length do return None; fi
+  return Some(upper - 1);
+}
+pub fnc time_ceil_position(int length, int lower) -> Option<int> {
+  if length < 0 || lower < 0 || lower >= length do return None; fi
+  return Some(lower);
+}
+pub fnc time_range_count(int length, int lower, int upper) -> Option<int> {
+  if length < 0 || lower < 0 || upper < lower || upper > length do return None; fi
+  return Some(upper - lower);
+}
+// Insert at upper bound to preserve the order of existing equal timestamps.
+// No mutation or allocation here; validate capacity before any writes.
+pub fnc time_insert_destination(int capacity, int length, int insertion, int old_position) -> Option<int> {
+  if capacity < 0 || length < 0 || length >= capacity do return None; fi
+  if insertion < 0 || insertion > length do return None; fi
+  if old_position < 0 || old_position >= length do return None; fi
+  if old_position < insertion do return Some(old_position); fi
+  return Some(old_position + 1);
+}
+// Maps surviving positions after deleting exactly one item; deleted is absent.
+pub fnc time_delete_destination(int length, int deletion, int old_position) -> Option<int> {
+  if length <= 0 || deletion < 0 || deletion >= length do return None; fi
+  if old_position < 0 || old_position >= length || old_position eq deletion do return None; fi
+  if old_position < deletion do return Some(old_position); fi
+  return Some(old_position - 1);
+}

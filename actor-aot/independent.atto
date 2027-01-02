@@ -1,0 +1,32 @@
+// Two independent actors with one explicit supervisor.
+define serial actor Finish as
+  receive(ActorMail<int> mail): void {
+    self.send(mail.value + 11);
+    self.end();
+    return;
+  }
+end
+
+define actor Start as
+  receive(ActorMail<int> mail): void {
+    self.send(mail.value + 3);
+    self.end();
+    return;
+  }
+end
+
+pub async routine main(): void {
+  val first = spawn Start() under workers;
+  await first.get_ready();
+  val second = spawn Finish() with { supervisor = workers; };
+  await second.get_ready();
+  first.send(28);
+  second.send(7);
+  val intermediate = (await first.outputs.next()).value.unwrap();
+  val result = (await second.outputs.next()).value.unwrap();
+  stdio.stdout.write(intermediate.value);
+  stdio.stdout.write(result.value);
+  await first.get_done();
+  await second.get_done();
+  return;
+}

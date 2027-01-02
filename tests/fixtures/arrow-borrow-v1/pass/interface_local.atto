@@ -1,0 +1,21 @@
+// 8
+define class Box as
+  pub let int value;
+  constructor(int value) { self.value = value; }
+end
+define class Shelf as
+  pub let Box item;
+  constructor(rebind Box item) { self.item = take! item; }
+end
+define interface Sized as
+  size(): int;
+end
+define class One implements Sized as
+  pub size(): int { return 1; }
+end
+define class Two implements Sized as
+  pub size(): int { return 2; }
+end
+pub fnc main(): int {
+  let Sized a = new One(); set a <- new Two(); let Two t = new Two(); set a <- take! t; return a.size() * 4;
+}

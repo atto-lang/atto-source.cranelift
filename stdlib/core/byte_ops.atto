@@ -1,0 +1,15 @@
+// Byte helpers. No I/O.
+// Equality stops at the first difference: it is NOT constant-time, so never
+// use it for secrets.
+import module io from "atto.core/io";
+
+define pub module byte_ops as
+  pub fnc bytes_equal(io.ByteSource left, io.ByteSource right): bool {
+    val int length = left.byte_len();
+    if length != right.byte_len() do return false; fi
+    for (let int i = 0; i < length; set i <- i + 1) do
+      if left.byte_at(i) != right.byte_at(i) do return false; fi
+    done
+    return true;
+  }
+end

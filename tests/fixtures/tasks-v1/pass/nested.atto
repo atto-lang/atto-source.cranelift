@@ -1,0 +1,25 @@
+// flags: --carriers 1
+// scheduled: yes
+// flags: --carriers 4
+// order: inner | outer | 55
+// A task can start tasks and wait for them, and so can what it calls.
+susp fnc fib(int n): int {
+  if n < 2 do return n; fi
+  val left = task<int> { return await fib(n - 1); };
+  val right = task<int> { return await fib(n - 2); };
+  val a = await left;
+  val b = await right;
+  return a + b;
+}
+pub susp fnc main(): int {
+  val outer = task<int> {
+    val inner = task<int> { await process.sleep_async(5); stdio.println("inner"); return 1; };
+    val n = await inner;
+    stdio.println("outer");
+    return n + 1;
+  };
+  val two = await outer;
+  val ten = await fib(10);
+  stdio.println(to_string(ten));
+  return two + 40;
+}

@@ -1,0 +1,2 @@
+// expect: E_TASK_SCOPE: only a plain task scope is supported here
+pub susp fnc main(): int { task scope supervise { } return 42; }

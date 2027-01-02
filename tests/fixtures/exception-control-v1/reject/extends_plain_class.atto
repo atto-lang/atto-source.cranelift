@@ -1,0 +1,4 @@
+// reject: E_CLASS_EXTENDS
+define class Plain as end
+define class Foo extends Plain as end
+pub fnc main(): int { return 0; }

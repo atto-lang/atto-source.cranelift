@@ -48,7 +48,7 @@ fn closed_public_helpers_native_objects() {
             42,
         ),
         (
-            "pub fnc bad(int n):int{return 42/n;} pub fnc main():int{return bad(0);}",
+            "pub fnc bad(int n):int{return Integer.div_trunc(42, n);} pub fnc main():int{return bad(0);}",
             2,
             -99,
         ),

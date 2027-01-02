@@ -85,7 +85,7 @@ impl<'a> Cursor<'a> {
                     | "init"
                     | "send"
                     | "receive"
-                    | "endWithCleanup"
+                    | "end_with_cleanup"
                     | "tear_down"
                     | "handle_state"
                     | "on_panic"

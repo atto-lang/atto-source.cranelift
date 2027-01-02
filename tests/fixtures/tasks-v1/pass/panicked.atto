@@ -1,0 +1,17 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// exit: 1
+// order: before
+// never: after
+// A panic is not an error that somebody can trap. It ends the program.
+susp fnc fail(): int {
+  await process.sleep_async(1);
+  panic! new Error("panicked");
+}
+pub susp fnc main(): int {
+  val a = task<int> { return await fail(); };
+  stdio.println("before");
+  val n = trap! await a.get_ready();
+  stdio.println("after");
+  return 42;
+}

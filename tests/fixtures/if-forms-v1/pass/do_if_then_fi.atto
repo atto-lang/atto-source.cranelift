@@ -1,0 +1,12 @@
+// do if c then ... fi is a statement.
+fnc pick(int x): int {
+    do if x > 1 then
+        return 42;
+    fi
+    return 1;
+}
+
+pub susp fnc main(): int {
+    await process.sleep_async(1);
+    return pick(5);
+}

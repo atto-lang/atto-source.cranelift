@@ -25,7 +25,7 @@ fn named_actual_aot_preserves_slots_and_first_error() {
             .output()
             .unwrap()
     };
-    let header = "fnc over(int n):int{return n+1;} fnc div(int n):int{return 42/n;} fnc pair(int a,int b):int{return a*10+b;} ";
+    let header = "fnc over(int n):int{return n+1;} fnc div(int n):int{return Integer.div_trunc(42, n);} fnc pair(int a,int b):int{return a*10+b;} ";
     for (args, status, value) in [
         ("b:2,a:4", 0, 42),
         ("4,b:2", 0, 42),

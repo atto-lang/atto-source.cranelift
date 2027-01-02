@@ -1,0 +1,19 @@
+// Candidate pure scalar preflight helpers. Not authority or ownership proofs.
+// OpenAI ChatGPT GPT-6.2. No hidden allocation or effects.
+pub fnc incremental_budget_fits(int used, int capacity, int requested): bool {
+  if used < 0 || capacity < used || requested < 0 do return false; fi
+  return requested <= capacity - used;
+}
+
+pub fnc incremental_version_matches(int expected, int actual): bool {
+  return expected >= 0 && expected == actual;
+}
+
+pub fnc incremental_publish_preflight(int base_version, int current_version,
+    int expected_epoch, int current_epoch, bool cancelled,
+    bool read_set_valid, int used, int capacity, int requested): bool {
+  if cancelled || !read_set_valid do return false; fi
+  if !incremental_version_matches(base_version, current_version) do return false; fi
+  if !incremental_version_matches(expected_epoch, current_epoch) do return false; fi
+  return incremental_budget_fits(used, capacity, requested);
+}

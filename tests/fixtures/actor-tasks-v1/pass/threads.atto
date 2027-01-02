@@ -1,0 +1,22 @@
+// flags: --carriers 1 --threads 4
+// flags: --carriers 4 --threads 4
+// order: sum 30
+// Tasks of shared and isolated actors run native threads and wait for them.
+fnc twice(int n): int { return n * 2; }
+define isolated actor Own as
+  susp receive(ActorMail<int> mail): void {
+    val n = mail.value;
+    val a = task<int> { return await thread.create(twice, n).run().join(); };
+    val b = task<int> { return await thread.create(twice, n + 5).run().join(); };
+    val x = await a;
+    val y = await b;
+    stdio.println("sum " + to_string(x + y));
+  }
+end
+pub susp fnc main(): int {
+  val w = await spawn Own();
+  w.send(5);
+  stop! w;
+  await w.get_done();
+  return 42;
+}

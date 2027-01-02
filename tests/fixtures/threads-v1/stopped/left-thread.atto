@@ -1,0 +1,17 @@
+// As long-thread, but the program is over and only waits for its thread.
+fnc spin(int n): int {
+  let int x = 1;
+  for (let int i = 0; i < n; set i <- i + 1) { set x <- Integer.rem(x * 31 + i, 1000003); }
+  return x;
+}
+susp fnc leave(int n): int {
+  let handle = thread.create(spin, 4000000000000).run();
+  if n > 0 do throw! new Error("gone"); fi
+  return await handle.join();
+}
+pub susp fnc main(): int {
+  match trap! await leave(1) over
+    on Ok(value) -> { return 1; }
+    on Err(failure) -> { stdio.println("started"); return 42; }
+  end
+}

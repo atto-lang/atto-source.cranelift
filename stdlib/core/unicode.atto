@@ -1,0 +1,146 @@
+// Pure UTF-8 transition kernel, extracted from Zorde's scalar scanner rules.
+// 0 = scalar boundary; 1..3 = ordinary continuation count;
+// 4 = E0, 5 = ED, 6 = F0, 7 = F4 special first continuation.
+// -1 is sticky invalid. The caller must start at 0 and finish at 0.
+// Scalar count increases only on a transition to 0. No construction authority.
+pub fnc utf8_step(int state, int octet) -> int {
+  if octet < 0 || octet > 255 do return -1; fi
+  if state < 0 || state > 7 do return -1; fi
+  if state == 0 do
+    if octet <= 127 do return 0; fi
+    if octet >= 194 && octet <= 223 do return 1; fi
+    if octet == 224 do return 4; fi
+    if octet == 237 do return 5; fi
+    if octet >= 225 && octet <= 239 do return 2; fi
+    if octet == 240 do return 6; fi
+    if octet == 244 do return 7; fi
+    if octet >= 241 && octet <= 243 do return 3; fi
+    return -1;
+  fi
+  if octet < 128 || octet > 191 do return -1; fi
+  if state <= 3 do return state - 1; fi
+  if state == 4 && octet >= 160 do return 1; fi
+  if state == 5 && octet <= 159 do return 1; fi
+  if state == 6 && octet >= 144 do return 2; fi
+  if state == 7 && octet <= 143 do return 2; fi
+  return -1;
+}
+
+// Scalar codec candidate. Numeric values only; no references or heap allocation.
+// Caller stages exactly width octets, using -1 for unused positions.
+// Results: -1 invalid; otherwise exact scalar or octet. NUL is ordinary data.
+pub fnc utf8_scalar_width(int scalar) -> int {
+  if scalar < 0 || scalar > 1114111 do return -1; fi
+  if scalar >= 55296 && scalar <= 57343 do return -1; fi
+  if scalar <= 127 do return 1; fi
+  if scalar <= 2047 do return 2; fi
+  if scalar <= 65535 do return 3; fi
+  return 4;
+}
+
+// Exact nonnegative quotient by 64; operand is bounded before use.
+pub fnc utf8_scalar_q64(int value) -> int {
+  if value < 0 || value > 1114111 do return -1; fi
+  return Integer.div_trunc(value, 64);
+}
+
+// Portable nonnegative remainder from the checked integer quotient.
+pub fnc utf8_scalar_r64(int value) -> int {
+  if value < 0 || value > 1114111 do return -1; fi
+  return value - utf8_scalar_q64(value) * 64;
+}
+
+pub fnc utf8_scalar_octet(int scalar, int index) -> int {
+  if utf8_scalar_width(scalar) < 1 || index < 0 || index >= utf8_scalar_width(scalar) do return -1; fi
+  if scalar <= 127 do return scalar; fi
+  if utf8_scalar_width(scalar) == 2 do
+    if index == 0 do return 192 + utf8_scalar_q64(scalar); fi
+    return 128 + utf8_scalar_r64(scalar);
+  fi
+  if utf8_scalar_width(scalar) == 3 do
+    if index == 0 do return 224 + utf8_scalar_q64(utf8_scalar_q64(scalar)); fi
+    if index == 1 do return 128 + utf8_scalar_r64(utf8_scalar_q64(scalar)); fi
+    return 128 + utf8_scalar_r64(scalar);
+  fi
+  if index == 0 do return 240 + utf8_scalar_q64(utf8_scalar_q64(utf8_scalar_q64(scalar))); fi
+  if index == 1 do return 128 + utf8_scalar_r64(utf8_scalar_q64(utf8_scalar_q64(scalar))); fi
+  if index == 2 do return 128 + utf8_scalar_r64(utf8_scalar_q64(scalar)); fi
+  return 128 + utf8_scalar_r64(scalar);
+}
+
+// Reuse the canonical transition kernel, not a second UTF-8 admission grammar.
+pub fnc utf8_scalar_decode(int width, int b0, int b1, int b2, int b3) -> int {
+  if width == 1 do
+    if b1 != -1 || b2 != -1 || b3 != -1 || utf8_step(0,b0) != 0 do return -1; fi
+    return b0;
+  fi
+  if width == 2 do
+    if b2 != -1 || b3 != -1 || utf8_step(0,b0) != 1 || utf8_step(1,b1) != 0 do return -1; fi
+    return (b0 - 192) * 64 + b1 - 128;
+  fi
+  if width == 3 do
+    if b3 != -1 || utf8_step(utf8_step(0,b0),b1) != 1 || utf8_step(1,b2) != 0 do return -1; fi
+    if b0 < 224 || b0 > 239 do return -1; fi
+    return ((b0 - 224) * 64 + b1 - 128) * 64 + b2 - 128;
+  fi
+  if width == 4 do
+    if b0 < 240 || b0 > 244 || utf8_step(utf8_step(0,b0),b1) != 2 || utf8_step(2,b2) != 1 || utf8_step(1,b3) != 0 do return -1; fi
+    return (((b0 - 240) * 64 + b1 - 128) * 64 + b2 - 128) * 64 + b3 - 128;
+  fi
+  return -1;
+}
+
+// Numeric envelope only. Does not grant a borrow or authorize an address.
+// The trusted caller must independently check allocation identity and loan stability.
+pub fnc utf8_view_extent(int heap_capacity, int base, int allocation_extent, int relative, int length) -> bool {
+  if heap_capacity < 0 || heap_capacity > 4294967296 do return false; fi
+  if base < 0 || base > heap_capacity do return false; fi
+  if allocation_extent < 0 || allocation_extent > heap_capacity - base do return false; fi
+  if relative < 0 || relative > allocation_extent do return false; fi
+  if length < 0 || length > allocation_extent - relative do return false; fi
+  return true;
+}
+
+// Before any read, prove that the cursor is strictly inside the admitted view.
+// -1 invalid numeric range; 0 end; 1 a first octet may be staged.
+pub fnc utf8_cursor_probe(int length, int cursor) -> int {
+  if length < 0 || length > 4294967296 || cursor < 0 || cursor > length do return -1; fi
+  if cursor == length do return 0; fi
+  return 1;
+}
+
+// After staging exactly the first octet, determine required total width.
+// -1 invalid/truncated; never authorizes reads beyond the remaining extent.
+pub fnc utf8_cursor_width(int length, int cursor, int lead) -> int {
+  if utf8_cursor_probe(length,cursor) != 1 do return -1; fi
+  if utf8_step(0,lead) < 0 do return -1; fi
+  if lead <= 127 do return 1; fi
+  if lead <= 223 do
+    if length - cursor < 2 do return -1; fi
+    return 2;
+  fi
+  if lead <= 239 do
+    if length - cursor < 3 do return -1; fi
+    return 3;
+  fi
+  if length - cursor < 4 do return -1; fi
+  return 4;
+}
+
+// Commit only a decoded scalar with exact padding and an admitted width.
+// Returns a widened exclusive byte cursor, or -1 without cursor advancement.
+pub fnc utf8_cursor_advance(int length, int cursor, int width, int b0, int b1, int b2, int b3) -> int {
+  if utf8_cursor_width(length,cursor,b0) != width || width < 1 do return -1; fi
+  if utf8_scalar_decode(width,b0,b1,b2,b3) < 0 do return -1; fi
+  return cursor + width;
+}
+
+// Destination-passing numerical preflight: no writes or allocation here.
+// -1 invalid scalar/range or insufficient capacity; otherwise encoded width.
+// The runtime must hold an exclusive write loan over the entire destination.
+pub fnc utf8_destination_width(int capacity, int cursor, int scalar) -> int {
+  if utf8_cursor_probe(capacity,cursor) != 1 do return -1; fi
+  if utf8_scalar_width(scalar) < 1 do return -1; fi
+  if utf8_scalar_width(scalar) > capacity - cursor do return -1; fi
+  return utf8_scalar_width(scalar);
+}

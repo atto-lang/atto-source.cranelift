@@ -1,0 +1,11 @@
+// exit: 1
+// says: before
+// says: cleanup
+// says: first number: no number
+// never: WRONG
+fnc number(bool ok): Result<int, String> { if ok { return Ok(7); } return Err("no number"); }
+fnc read(String which): int {
+  defer { stdio.println("cleanup"); };
+  try { return number(false).expect(which + " number"); } catch (e) { stdio.println("WRONG"); return 2; }
+}
+pub susp fnc main(): int { stdio.println("before"); val n = read("first"); stdio.println("WRONG"); return n; }

@@ -1,0 +1,8 @@
+// expect-reject
+// expect-error: invalid u64 literal
+import module sharded_counter as c from "atto.std/sharded_counter";
+pub fnc main(): void {
+  val count = c.automatic_u64();
+  count.add(18446744073709551616u64);
+  return;
+}

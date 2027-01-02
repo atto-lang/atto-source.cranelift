@@ -1,0 +1,12 @@
+// 3
+define class Box as
+  pub let int value;
+  constructor(int value) { self.value = value; }
+end
+define class Shelf as
+  pub let Box item;
+  constructor(rebind Box item) { self.item = take! item; }
+end
+pub fnc main(): int {
+  let Option<Box> a = Some(new Box(1)); let n = 0; match a over on Some(x) -> { set n <- x.value; } on None -> { } end set a <- Some(new Box(2)); return n + a.unwrap().value;
+}

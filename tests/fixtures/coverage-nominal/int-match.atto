@@ -1,0 +1,11 @@
+fnc g(int n): int {
+  let int r = 0;
+  match n over
+    on 1 -> { if n == 1 { set r <- 1; } }
+    on 2 -> { set r <- 2; }
+    on _ -> { if n == 2 { set r <- 3; } }
+  end
+  if n == 1 { return r; }
+  return 9;
+}
+pub fnc main(): int { return g(1) + g(2) + g(3); }

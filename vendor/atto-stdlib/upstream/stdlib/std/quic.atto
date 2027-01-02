@@ -13,26 +13,26 @@ pub fnc quic_stream_id_valid(int stream_id): bool {
 }
 
 pub fnc quic_stream_client_initiated(int stream_id): bool {
-  return quic_stream_id_valid(stream_id) && (stream_id - (stream_id / 2) * 2) == 0;
+  return quic_stream_id_valid(stream_id) && Integer.rem(stream_id, 2) == 0;
 }
 
 pub fnc quic_stream_bidirectional(int stream_id): bool {
-  return quic_stream_id_valid(stream_id) && (stream_id - (stream_id / 4) * 4) < 2;
+  return quic_stream_id_valid(stream_id) && Integer.rem(stream_id, 4) < 2;
 }
 
 pub fnc quic_encoding_min_width(int value): int {
-  if !quic_wire_integer_valid(value) then return 0; fi
-  if value < 64 then return 1; fi
-  if value < 16384 then return 2; fi
-  if value < 1073741824 then return 4; fi
+  if !quic_wire_integer_valid(value) do return 0; fi
+  if value < 64 do return 1; fi
+  if value < 16384 do return 2; fi
+  if value < 1073741824 do return 4; fi
   return 8;
 }
 
 pub fnc quic_varint_fits_width(int value, int width): bool {
-  if !quic_wire_integer_valid(value) then return false; fi
-  if width == 1 then return value < 64; fi
-  if width == 2 then return value < 16384; fi
-  if width == 4 then return value < 1073741824; fi
+  if !quic_wire_integer_valid(value) do return false; fi
+  if width == 1 do return value < 64; fi
+  if width == 2 do return value < 16384; fi
+  if width == 4 do return value < 1073741824; fi
   return width == 8;
 }
 
@@ -40,27 +40,27 @@ pub fnc quic_varint_fits_width(int value, int width): bool {
 // Width may be non-minimal as RFC 9000 permits. Returns -1 for invalid args.
 // At most seven bounded multiply-by-256 steps, always within signed i64.
 pub fnc quic_varint_octet(int value, int width, int index): int {
-  if !quic_varint_fits_width(value, width) then return -1; fi
-  if index < 0 || index >= width then return -1; fi
+  if !quic_varint_fits_width(value, width) do return -1; fi
+  if index < 0 || index >= width do return -1; fi
   let divisor: int = 1;
-  for (let int i = index + 1; i < width; i = i + 1) {
-    divisor = divisor * 256;
+  for (let int i = index + 1; i < width; set i <- i + 1) {
+    set divisor <- divisor * 256;
   }
-  let octet: int = ((value / divisor) - ((value / divisor) / 256) * 256);
-  if index == 0 then
-    if width == 2 then return octet + 64; fi
-    if width == 4 then return octet + 128; fi
-    if width == 8 then return octet + 192; fi
+  let octet: int = Integer.rem(Integer.div_trunc(value, divisor), 256);
+  if index == 0 do
+    if width == 2 do return octet + 64; fi
+    if width == 4 do return octet + 128; fi
+    if width == 8 do return octet + 192; fi
   fi
   return octet;
 }
 
 // No offset + length or used + requested unchecked arithmetic.
 pub fnc quic_stream_range_fits(int offset, int length, int max_stream_data): bool {
-  if !quic_wire_integer_valid(offset) then return false; fi
-  if !quic_wire_integer_valid(length) then return false; fi
-  if !quic_wire_integer_valid(max_stream_data) then return false; fi
-  if offset > max_stream_data then return false; fi
+  if !quic_wire_integer_valid(offset) do return false; fi
+  if !quic_wire_integer_valid(length) do return false; fi
+  if !quic_wire_integer_valid(max_stream_data) do return false; fi
+  if offset > max_stream_data do return false; fi
   return length <= max_stream_data - offset;
 }
 
@@ -89,7 +89,7 @@ pub fnc quic_max_ack_delay_valid(int milliseconds): bool {
 }
 
 pub fnc quic_datagram_fits(int size, int available, int max_datagram): bool {
-  if size < 0 || available < 0 || max_datagram < 0 then return false; fi
+  if size < 0 || available < 0 || max_datagram < 0 do return false; fi
   return size <= available && size <= max_datagram;
 }
 
@@ -109,28 +109,28 @@ pub fnc quic_decode_octet_valid(int byte_value): bool {
 }
 
 pub fnc quic_decode_varint_1(int b0): int {
-  if !quic_decode_octet_valid(b0) || b0 >= 64 then return -1; fi
+  if !quic_decode_octet_valid(b0) || b0 >= 64 do return -1; fi
   return b0;
 }
 
 pub fnc quic_decode_varint_2(int b0, int b1): int {
-  if !quic_decode_octet_valid(b0) || !quic_decode_octet_valid(b1) then
+  if !quic_decode_octet_valid(b0) || !quic_decode_octet_valid(b1) do
     return -1;
   fi
-  if b0 < 64 || b0 >= 128 then return -1; fi
+  if b0 < 64 || b0 >= 128 do return -1; fi
   return (b0 - 64) * 256 + b1;
 }
 
 pub fnc quic_decode_varint_4(int b0, int b1, int b2, int b3): int {
   if !quic_decode_octet_valid(b0) || !quic_decode_octet_valid(b1) ||
-     !quic_decode_octet_valid(b2) || !quic_decode_octet_valid(b3) then
+     !quic_decode_octet_valid(b2) || !quic_decode_octet_valid(b3) do
     return -1;
   fi
-  if b0 < 128 || b0 >= 192 then return -1; fi
+  if b0 < 128 || b0 >= 192 do return -1; fi
   let value: int = b0 - 128;
-  value = value * 256 + b1;
-  value = value * 256 + b2;
-  value = value * 256 + b3;
+  set value <- value * 256 + b1;
+  set value <- value * 256 + b2;
+  set value <- value * 256 + b3;
   return value;
 }
 
@@ -140,17 +140,17 @@ pub fnc quic_decode_varint_8(
   if !quic_decode_octet_valid(b0) || !quic_decode_octet_valid(b1) ||
      !quic_decode_octet_valid(b2) || !quic_decode_octet_valid(b3) ||
      !quic_decode_octet_valid(b4) || !quic_decode_octet_valid(b5) ||
-     !quic_decode_octet_valid(b6) || !quic_decode_octet_valid(b7) then
+     !quic_decode_octet_valid(b6) || !quic_decode_octet_valid(b7) do
     return -1;
   fi
-  if b0 < 192 then return -1; fi
+  if b0 < 192 do return -1; fi
   let value: int = b0 - 192;
-  value = value * 256 + b1;
-  value = value * 256 + b2;
-  value = value * 256 + b3;
-  value = value * 256 + b4;
-  value = value * 256 + b5;
-  value = value * 256 + b6;
-  value = value * 256 + b7;
+  set value <- value * 256 + b1;
+  set value <- value * 256 + b2;
+  set value <- value * 256 + b3;
+  set value <- value * 256 + b4;
+  set value <- value * 256 + b5;
+  set value <- value * 256 + b6;
+  set value <- value * 256 + b7;
   return value;
 }

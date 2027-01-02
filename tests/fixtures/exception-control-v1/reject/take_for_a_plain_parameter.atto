@@ -1,0 +1,5 @@
+// reject: E_BORROW
+// Only `mut` and `rebind` parameters receive ownership.
+define class P as pub let int v; end
+fnc read(P p): int { return p.v; }
+pub susp fnc main(): int { val a = new P(1); return read(take! a); }

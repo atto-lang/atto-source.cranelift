@@ -1,0 +1,21 @@
+// More failed calls than one invocation has array slots.
+// out: 30000
+// exit: 0
+fnc odd(int a): int {
+  let Array<int> x = [a, a];
+  defer { let Array<int> y = [a]; };
+  if Integer.rem(a, 2) == 1 do throw! new Error("odd"); fi
+  return x.size;
+}
+pub susp fnc main(): int {
+  let int total = 0;
+  for (let int i = 0; i < 20000; set i <- i + 1) do
+    val one = trap! odd(i);
+    do match one over
+      on Ok(v) -> { set total <- total + v; }
+      on Err(e) -> { set total <- total + 1; }
+    end
+  done
+  stdio.println(to_string(total));
+  return 0;
+}

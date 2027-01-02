@@ -1,0 +1,10 @@
+// E_MOVED: use after move: b
+define class Box as
+  pub let int value;
+  constructor(int value) { self.value = value; }
+end
+pub fnc main(): int {
+  let b = new Box(1); let a = new Box(2); let n = 0;
+  try { set a <- take! b; } finally { set n <- b.value; }
+  return n;
+}

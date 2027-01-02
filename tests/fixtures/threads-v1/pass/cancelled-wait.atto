@@ -1,0 +1,16 @@
+// A cancelled task stops waiting. Its thread ends by itself, before the program.
+fnc spin(int n): int {
+  let int x = 1;
+  for (let int i = 0; i < n; set i <- i + 1) { set x <- Integer.rem(x * 31 + i, 1000003); }
+  return x;
+}
+pub susp fnc main(): int {
+  for (let int i = 0; i < 20; set i <- i + 1) {
+    val waiting = task<int> { return await thread.create(spin, 20000000).run().join(); };
+    await process.sleep_async(Integer.rem(i, 3));
+    waiting.cancel_task();
+    val result = trap! await waiting.get_ready();
+    if !result.is_err() do return 2; fi
+  }
+  return 42;
+}

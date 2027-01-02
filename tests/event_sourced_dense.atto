@@ -1,0 +1,61 @@
+// Uses every operator and statement that an event-sourced actor can have. It means
+// nothing. tests/event_sourced_actor_v1.test.mjs compares two compilers with it.
+use namespace demo.dense;
+
+define record State as
+  int a;
+  bool active;
+  string name;
+  int b;
+end
+
+define enum Command { Mix { x: int, y: int, flag: bool, text: string }, Name { text: string }, Count { n: int }, Nothing }
+
+define enum Event { Moved { a: int, b: int }, Named { text: string, active: bool }, Cleared }
+
+define durable actor Dense implements EventSourced<State, Command, Event>, Publishes<State, Event, string> as
+  state { let State now = State { a: 1, active: true, name: "start", b: -2 }; }
+
+  pure decide(State now, Command command): Result<Array<Event>, string> {
+    const int limit = now.a * 3 - now.b;
+    do match command over
+      on Command.Mix { x, y, flag, text } -> {
+        const bool near = x - y < 10 && y - x < 10 || flag;
+        if (!near && text != now.name) { return Err(text); }
+        else if (x * y >= limit || (flag == now.active && text == "a")) {
+          return Ok([Event.Moved({ a: x * y, b: -x }), Event.Named({ text: text, active: near != flag }), Event.Cleared]);
+        } else if (x > y) { return Ok([]); }
+      }
+      on Command.Name { text } -> {
+        const Event named = Event.Named({ text: text, active: !now.active });
+        if (text == "") { return Err("a name cannot be empty"); }
+        return Ok([named, named]);
+      }
+      on Command.Count { n } -> {
+        if (n <= 0) { return Err(now.name); }
+        const int next = n + now.a + now.b;
+        return Ok([Event.Moved({ a: next, b: next - limit })]);
+      }
+      default -> { if (now.active) { return Ok([Event.Cleared]); } }
+    end
+    return Ok([Event.Moved({ a: limit, b: now.b + 1 })]);
+  }
+
+  pure apply_event(State now, Event event): State {
+    const State cleared = State { a: 0, active: false, name: "", b: 0 };
+    return match event over
+      on Event.Moved { a, b } -> State { a: a + now.a, active: a > b, name: now.name, b: -b };
+      on Event.Named { text, active } -> State { a: now.a, active: active || now.active, name: text, b: now.b };
+      on Event.Cleared -> cleared;
+    end;
+  }
+
+  pure effects(State now, Event event): Array<string> {
+    do match event over
+      on Event.Named { text, active } -> { if (active && now.active) { return ["named", text, now.name]; } }
+      on Event.Cleared -> { return ["cleared"]; }
+      default -> { if (now.a != now.b) { return [now.name]; } }
+    end
+    return [];
+  }
+end

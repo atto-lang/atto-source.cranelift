@@ -21,7 +21,7 @@ define module json as
     // Root kinds: null=1, bool=2, number=3, string=4, array=5, object=6.
     pub kind(): int { return self.root_kind; }
     pub node_count(): int { return self.nodes; }
-    pub raw(): String { return self.original; }
+    pub raw(): String { return copy! self.original; }
   end
 
   define class Scanner as
@@ -33,8 +33,9 @@ define module json as
     let mut Array<int> decoded = new Array<int>();
 
     constructor(String raw) {
-      self.source = raw.codepoints();
-      self.length = self.source.size;
+      let Array<int> points = raw.codepoints();
+      self.length = points.size;
+      self.source = take! points;
     }
 
     skip_space(mut self)(): int {
@@ -60,10 +61,10 @@ define module json as
     hex4(mut self)(): int {
       if self.length - self.index < 4; do return -1; fi
       let int scalar = 0;
-      for (let int i = 0; i < 4; i = i + 1) {
+      for (let int i = 0; i < 4; set i <- i + 1) {
         let int digit = self.hex_digit(self.source.get(self.index + i));
         if digit < 0; do return -1; fi
-        scalar = scalar * 16 + digit;
+        set scalar <- scalar * 16 + digit;
       }
       self.index = self.index + 4;
       return scalar;
@@ -118,7 +119,7 @@ define module json as
               self.index = self.index + 2;
               let int low = self.hex4();
               if low < 56320 || low > 57343; do return false; fi
-              unicode = 65536 + (unicode - 55296) * 1024 + low - 56320;
+              set unicode <- 65536 + (unicode - 55296) * 1024 + low - 56320;
             elif unicode >= 56320 && unicode <= 57343; do
               return false;
             fi
@@ -136,7 +137,7 @@ define module json as
 
     keys_equal(Array<int> left, Array<int> right): bool {
       if left.size != right.size; do return false; fi
-      for (let int i = 0; i < left.size; i = i + 1) {
+      for (let int i = 0; i < left.size; set i <- i + 1) {
         if left.get(i) != right.get(i); do return false; fi
       }
       return true;
@@ -145,7 +146,7 @@ define module json as
     read_keyword(mut self)(String word): bool {
       let chars = word.codepoints();
       if chars.size > self.length - self.index; do return false; fi
-      for (let int i = 0; i < chars.size; i = i + 1) {
+      for (let int i = 0; i < chars.size; set i <- i + 1) {
         if self.source.get(self.index + i) != chars.get(i); do
           return false;
         fi
@@ -232,7 +233,7 @@ define module json as
       while self.index < self.length; do
         if keys.size >= 128 || !self.read_string(true); do return false; fi
         if self.decoded.size > 256; do return false; fi
-        for (let int i = 0; i < keys.size; i = i + 1) {
+        for (let int i = 0; i < keys.size; set i <- i + 1) {
           if self.key_comparisons >= 65536; do return false; fi
           self.key_comparisons = self.key_comparisons + 1;
           if self.keys_equal(keys.get(i), self.decoded); do
@@ -240,10 +241,10 @@ define module json as
           fi
         }
         let mut Array<int> detached = new Array<int>();
-        for (let int i = 0; i < self.decoded.size; i = i + 1) {
+        for (let int i = 0; i < self.decoded.size; set i <- i + 1) {
           detached.add(self.decoded.get(i));
         }
-        keys.add(detached);
+        keys.add(take! detached);
         self.skip_space();
         if self.index >= self.length || self.source.get(self.index) != 58; do
           return false;
@@ -339,22 +340,22 @@ define module json as
     if chars.size < 1 || chars.size > 20; do return Err("IntegerRange"); fi
     let int start = 0;
     let bool negative = chars.get(0) == 45;
-    if negative; do start = 1; fi
+    if negative; do set start <- 1; fi
     if start >= chars.size; do return Err("InvalidInteger"); fi
     if chars.get(start) == 48 && chars.size - start > 1; do
       return Err("LeadingZero");
     fi
     let int floor = -9223372036854775807;
-    if negative; do floor = floor - 1; fi
-    let int threshold = floor / 10;
+    if negative; do set floor <- floor - 1; fi
+    let int threshold = Integer.div_trunc(floor, 10);
     let int value = 0;
-    for (let int j = start; j < chars.size; j = j + 1) {
+    for (let int j = start; j < chars.size; set j <- j + 1) {
       let int digit = chars.get(j) - 48;
       if digit < 0 || digit > 9; do return Err("InvalidInteger"); fi
       if value < threshold; do return Err("IntegerRange"); fi
-      value = value * 10;
+      set value <- value * 10;
       if value < floor + digit; do return Err("IntegerRange"); fi
-      value = value - digit;
+      set value <- value - digit;
     }
     if negative; do return Ok(value); fi
     return Ok(-value);

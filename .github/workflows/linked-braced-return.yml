@@ -1,7 +1,25 @@
 name: Linked Cranelift braced return guest qualification
-on: [push, pull_request]
+# Runs nightly, and on a change to its own files. ci.yml and nominal-native-guests.yml test every change.
+on:
+  push:
+    paths:
+      - .github/workflows/linked-braced-return.yml
+      - tests/linked-braced-return.mjs
+  pull_request:
+    paths:
+      - .github/workflows/linked-braced-return.yml
+      - tests/linked-braced-return.mjs
+  schedule:
+    - cron: 5 12 * * *
+  workflow_dispatch:
+
 permissions:
   contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: linked-braced-return-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   braced:
     runs-on: ubuntu-24.04

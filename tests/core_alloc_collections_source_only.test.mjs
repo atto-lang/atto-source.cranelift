@@ -23,9 +23,10 @@ test("text-producing methods only appear in alloc tier",()=>{
 });
 test("collection loans are read-only and outputs newly allocated",()=>{
   const code=stripComments(source("stdlib/std/collections.atto"));
-  assert.match(code,/borrow Array<int> values/);
-  assert.match(code,/borrow Array<int> left,\s*borrow Array<int> right/);
-  assert.doesNotMatch(code,/borrow mut Array<int>/);
+  // A plain parameter lends its argument read-only; only `mut` and `rebind` do more.
+  assert.match(code,/\(Array<int> values/);
+  assert.match(code,/Array<int> left,\s*Array<int> right/);
+  assert.doesNotMatch(code,/\b(?:mut|rebind|take!?) Array<int> (?:values|left|right)\b/);
   assert.doesNotMatch(code,/\b(?:values|left|right)\.(?:set|add|remove|clear|push|pop)\(/);
   assert.doesNotMatch(code,/is_sorted_int\s*\(\s*(?:values|left|right)\s*\)/,
     "do not create implicit nested reborrows of collection inputs");
@@ -33,7 +34,7 @@ test("collection loans are read-only and outputs newly allocated",()=>{
   assert.match(code,/new Array<int>\(\)/);
   const bound=code.indexOf("values.size > 4096"), alloc=code.indexOf("new Array<int>()");
   assert.ok(bound>=0&&alloc>bound,"CPU budget must precede allocation");
-  assert.match(code,/return Ok\(rt take output\)/);
+  assert.match(code,/return Ok\(take! output\)/);
 });
 test("borrow fixtures are explicitly unexecuted semantic candidates",()=>{
   const manifest=JSON.parse(source("tests/fixtures/core-alloc-ownership/manifest.json"));

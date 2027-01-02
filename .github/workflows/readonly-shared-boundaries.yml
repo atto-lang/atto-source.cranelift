@@ -1,11 +1,27 @@
 name: Readonly reference shared guest boundaries
+# Runs nightly, and on a change to its own files. ci.yml and nominal-native-guests.yml test every change.
 on:
-  pull_request:
   push:
-    branches: [main]
+    branches:
+      - main
+    paths:
+      - .github/workflows/readonly-shared-boundaries.yml
+      - verification/readonly_reference_boundaries.rs
+  pull_request:
+    paths:
+      - .github/workflows/readonly-shared-boundaries.yml
+      - verification/readonly_reference_boundaries.rs
+  schedule:
+    - cron: 41 12 * * *
   workflow_dispatch:
+
 permissions:
   contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: readonly-shared-boundaries-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   shared-readonly:
     runs-on: ubuntu-24.04

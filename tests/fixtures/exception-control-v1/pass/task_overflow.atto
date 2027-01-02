@@ -1,0 +1,4 @@
+// out: integer overflow
+// exit: 0
+susp fnc g(int n): int { await process.sleep_async(1); return n + 9223372036854775807; }
+pub susp fnc main(): int { val t = task<int> { return await g(3); }; try { val int x = await t.get_ready(); } catch (e) { stdio.println(e.message); } return 0; }

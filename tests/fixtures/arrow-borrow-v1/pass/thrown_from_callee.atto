@@ -1,0 +1,11 @@
+// 7
+define class Box as
+  pub let int value;
+  constructor(int value) { self.value = value; }
+end
+fnc make(int n): Array<int> { if (n > 2) { throw! new Error("no"); } return [n, n, n]; }
+pub fnc main(): int {
+  let Array<int> xs = [1]; let sum = 0;
+  for (let i = 0; i < 200; set i++) { try { set xs <- make(i); } catch (e) { set sum <- 4; } }
+  return sum + xs.size;
+}

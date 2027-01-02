@@ -1,0 +1,20 @@
+// Mail to a reserved actor waits. Leaving the scope without spawning ends it.
+define actor Sink receives int as
+  receive(ActorMail<int> mail): void { stdio.println(mail.value); return; }
+end
+fnc leak(): ActorRef<Sink> {
+  val slot = ActorSlot<Sink>.reserve();
+  val r = slot.actor_ref();
+  r.send(1);
+  return r;
+}
+pub fnc main(): int {
+  val r = leak();
+  do match r.send(2) over
+    on Ok(ack) -> { stdio.println("sent"); }
+    on Err(why) -> { stdio.println(why.message); }
+  end
+  val unused = ActorSlot<Sink>.reserve();
+  unused.actor_ref().send(3);
+  return 0;
+}

@@ -1,0 +1,6 @@
+// expect: E_TYPE: unsupported ActorMail payload
+define enum Held { Empty, Full { it: Array<int> } }
+define actor Keeper as
+  receive(ActorMail<Held> mail): void { return; }
+end
+pub susp fnc main(): int { val k = await spawn Keeper(); k.send(Held.Empty); return 42; }

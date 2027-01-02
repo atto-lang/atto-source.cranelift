@@ -1,0 +1,52 @@
+// flags: --carriers 1 --isolated-actors 3
+// flags: --carriers 4 --isolated-actors 3
+// flags: --carriers 10
+// order: total 42000
+// More isolated actors than may live at once, each in turn: the place of one
+// that has ended is free at once. They talk to each other and a shared actor.
+define actor Sum as
+  state { let int total = 0; }
+  receive(ActorMail<int> mail): void using state.write {
+    self.handle_state(critical-write |s| -> { set s.total <- s.total + mail.value; });
+  }
+  tear_down(): void using state.read {
+    val total = self.handle_state(critical-read |s| -> s.total);
+    stdio.println("total " + to_string(total));
+  }
+end
+define isolated actor Relay as
+  state { val ActorRef<Sum> sum; }
+  init(ActorRef<Sum> sum): void using state.write {
+    self.handle_state(critical-write |s| -> { set s.sum <- sum; });
+  }
+  susp receive(ActorMail<int> mail): void using state.read {
+    await process.sleep_async(1);
+    val sum = self.handle_state(critical-read |s| -> s.sum);
+    sum.send(mail.value);
+  }
+end
+define isolated actor First as
+  state { val ActorRef<Relay> next; }
+  init(ActorRef<Relay> next): void using state.write {
+    self.handle_state(critical-write |s| -> { set s.next <- next; });
+  }
+  receive(ActorMail<int> mail): void using state.read {
+    val next = self.handle_state(critical-read |s| -> s.next);
+    next.send(mail.value);
+  }
+end
+pub susp fnc main(): int {
+  val sum = await spawn Sum();
+  for (let int round = 0; round < 200; set round <- round + 1) {
+    val relay = await spawn Relay(sum);
+    val first = await spawn First(relay);
+    for (let int i = 1; i <= 20; set i <- i + 1) { first.send(i); }
+    stop! first;
+    await first.get_done();
+    stop! relay;
+    await relay.get_done();
+  }
+  stop! sum;
+  await sum.get_done();
+  return 42;
+}
