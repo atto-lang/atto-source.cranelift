@@ -2145,6 +2145,7 @@ pub(super) fn contains_return(body: &[Stmt]) -> bool {
         Stmt::For(_, _, _, body)
         | Stmt::ForEach(_, _, _, body)
         | Stmt::Loop(body)
+        | Stmt::Callback(_, body)
         | Stmt::TaskScope(body) => contains_return(body),
         Stmt::If(_, yes, no) | Stmt::Try(yes, _, no) => contains_return(yes) || contains_return(no),
         Stmt::Protect(body, cleanup) => contains_return(body) || contains_return(&cleanup.body),

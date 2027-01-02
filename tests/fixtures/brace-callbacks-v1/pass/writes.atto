@@ -1,0 +1,15 @@
+// order: after | wrote | wrote late | refused
+pub susp fnc main(): int {
+  val Channel<int> ch = Channel<int>.bounded(1);
+  do writech ch, 20, { err -> stdio.println("no"); }, { _ -> stdio.println("wrote"); };
+  do writech ch, 22, { err -> stdio.println("no"); }, { _ -> stdio.println("wrote late"); };
+  stdio.println("after");
+  await process.sleep_async(5);
+  val int a = readch ch;
+  await process.sleep_async(5);
+  val int b = readch ch;
+  ch.close();
+  do writech ch, 1, { err -> stdio.println("refused"); };
+  await process.sleep_async(5);
+  return a + b;
+}

@@ -1,0 +1,6 @@
+// expect: E_CALLBACK_ARITY
+pub susp fnc main(): int {
+  val Channel<int> ch = Channel<int>.bounded(1);
+  do readch ch, { |err, other| -> };
+  return 42;
+}

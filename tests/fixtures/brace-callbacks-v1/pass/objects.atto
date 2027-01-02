@@ -1,0 +1,14 @@
+// An object that is read moves into the callback.
+define class Box as
+  pub let int n;
+  pub constructor(int n) { self.n = n; }
+end
+pub susp fnc main(): int {
+  val Channel<Box> ch = Channel<Box>.bounded(2);
+  val Channel<int> out = Channel<int>.bounded(2);
+  do readch ch, { err -> stdio.println("no"); }, susp { box -> writech out, box.n; };
+  do readch ch, { err -> stdio.println("no"); }, susp { |Box box|: void -> writech out, box.n; };
+  writech ch, new Box(20);
+  writech ch, new Box(22);
+  return readch out + readch out;
+}
