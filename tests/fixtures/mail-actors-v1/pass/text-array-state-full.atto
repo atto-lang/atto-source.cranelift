@@ -1,0 +1,35 @@
+// Text that does not fit in the actor's heap of 64 MB fails the turn, in an
+// array and in a column. The rows are then as the turn before left them.
+define inverted class Item as
+  pub let String title;
+  pub constructor(String title) { self.title = title; }
+end
+define actor Notes as
+  state {
+    let Array<String> seen = new Array<String>();
+    let InvertedArray<Item> items = new InvertedArray<Item>();
+  }
+  receive(ActorMail<int> mail): void using state.read, state.write {
+    val int n = mail.value;
+    self.handle_state(critical-write |s| -> {
+      let String pad = "0123456789abcdef";
+      while pad.length < 4096 do set pad <- pad + pad; done
+      s.seen.add("turn " + to_string(n));
+      s.items.push(new Item("item " + to_string(n)));
+      if n eq 2 do for (let int i = 0; i < 20000; i++) { s.seen.add(pad); } fi
+      if n eq 3 do for (let int i = 0; i < 20000; i++) { s.items.push(new Item(pad)); } fi
+      if n eq 4 do
+        for (let int i = 0; i < 9000; i++) { s.seen.add("small"); }
+        for (let int i = 0; i < 20000; i++) { s.seen.set(Integer.rem(i, 9000), pad + to_string(i)); }
+        for (let int i = 0; i < 9000; i++) { s.items.push(new Item(pad)); }
+      fi
+    });
+    stdio.println(self.handle_state(critical-read |s| ->
+      to_string(s.seen.size) + " " + s.seen[s.seen.size - 1] + ", " + to_string(s.items.size) + " " + s.items[s.items.size - 1].title));
+  }
+end
+pub fnc main(): int {
+  val w = spawn Notes();
+  for (let int i = 1; i < 6; i++) { w.send(i); }
+  return 0;
+}

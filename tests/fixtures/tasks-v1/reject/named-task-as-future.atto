@@ -1,0 +1,7 @@
+// expect: E_TASK_OWNER
+pub susp fnc main(): int {
+  let a = task<int> { return 1; };
+  val first = await a;
+  val Future<int> again = take! a;
+  return await again;
+}

@@ -1,0 +1,12 @@
+define pub class Button as
+    let (fnc(int) => int) on_press;
+    pub constructor(rebind (fnc(int) => int) on_press) { self.on_press = take! on_press; }
+    pub fnc press(int times): int { return self.on_press(times); }
+end
+fnc twice(int n): int { return n * 2; }
+pub susp fnc main(): int {
+    print("ran");
+    val Button b = new Button(|int n| -> n + 2);
+    val t = task { ^ b.press(40); };
+    return await t;
+}

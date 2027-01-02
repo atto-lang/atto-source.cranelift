@@ -32,7 +32,7 @@ fn an_alias_can_name_a_function_type() {
         type Pair = (Number, Number);
         type Number = int;
         fnc add(int a, int b): int { return a + b; }
-        fnc keep(Change f): fnc(int, int) -> int { return f; }
+        fnc keep(rebind Change f): fnc(int, int) -> int { return f; }
         fnc first(fnc(int, int) => Pair f): int { val (a, b) = f(1, 42); return a - b; }
         pub fnc main(): int {
           val Change a = keep(add);
@@ -42,14 +42,23 @@ fn an_alias_can_name_a_function_type() {
             + first(|int a, int b| : (int, int) -> (a, b));
         }";
     assert_eq!(run(source), Some(6 + 8 + 41 - 41));
-    // An alias hides nothing: a function value still cannot be a field.
+    // A field takes the alias as it takes the written type.
+    let field = "
+        type Change = fnc(int) => int;
+        define class Step as pub val Change run; end
+        pub fnc main(): int {
+          val step = new Step(|int x| -> x + 1);
+          return step.run(41);
+        }";
+    assert_eq!(run(field), Some(42));
+    // An alias hides nothing: a lent function still cannot leave the call.
     let refusal = compile(
         "type Change = fnc(int) => int;
-        define class Step as pub val Change run; end
+        fnc keep(Change f): Change { return f; }
         pub fnc main(): int { return 1; }",
     )
-    .expect_err("a function in a field");
-    assert!(refusal.contains("E_FUNCTION_TYPE"), "{refusal}");
+    .expect_err("returning a lent function");
+    assert!(refusal.contains("E_BORROW"), "{refusal}");
 }
 
 #[test]
@@ -87,7 +96,7 @@ fn a_tuple_literal_is_a_value_and_can_be_taken_apart() {
         fnc names(): (String, String, String) { return (\"a\", \"bb\", \"ccc\"); }
         pub fnc main(): int {
           let (low, high) = order(9, 4);
-          low = low * 10;
+          set low <- low * 10;
           val (x, y, z) = names();
           const (p, q) = (true, false);
           if !p || q do return 0; fi

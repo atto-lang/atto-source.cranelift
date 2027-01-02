@@ -3,6 +3,15 @@
 //! and protocol decisions remain in typed guest functions.
 use super::*;
 
+/// Operations of the host that only one file of the library may call: the
+/// name, the operation and that file. Everybody else calls the file.
+const HOST_OPERATIONS: [(&str, &str, &str); 4] = [
+    ("host_fs", "read_text", "atto.std/fs"),
+    ("host_fs", "write_text", "atto.std/fs"),
+    ("host_env", "state", "compiler/env"),
+    ("host_env", "text", "compiler/env"),
+];
+
 pub(crate) const NIO_PAIR_SCHEMA: i64 = (1 << 25) + 8;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) enum BytesOp {
@@ -30,6 +39,8 @@ pub(crate) enum NioOp {
     Write,
     Close,
     Sleep,
+    ReadText,
+    WriteText,
     /// The result type of the joined thread.
     ThreadJoin(usize),
 }
@@ -96,7 +107,42 @@ impl Checker<'_> {
             };
             return Ok(Some(self.nio_value(Ty::Bytes, CliOp::Bytes(op, 0), values)));
         }
+        let host = HOST_OPERATIONS
+            .iter()
+            .find(|(module, operation, _)| alias == module && name == operation);
+        if let Some((_, _, file)) = host {
+            let unit = &self.declarations.units[self.signature.unit];
+            if unit.library.as_deref() != Some(file) {
+                return Err(error(format!(
+                    "E_HOST_OPERATION: only {file} can call {alias}.{name}, so import that file"
+                )));
+            }
+            self.uses_files |= alias == "host_fs";
+        }
+        // No program can spell the second module: a constant stands for it.
+        let env = match (alias.as_str(), name.as_str()) {
+            ("host_env", "state") => Some((Ty::Int, CliOp::EnvState)),
+            ("host_env" | constant::ENVIRONMENT, "text") | ("os", "read_env") => {
+                Some((Ty::Text, CliOp::EnvText))
+            }
+            _ => None,
+        };
+        if let Some((ty, op)) = env {
+            self.uses_env = true;
+            let args = self.cli_args(scope, args, &[Ty::Text])?;
+            return Ok(Some(self.cli_value(ty, op, args)));
+        }
         let (ty, op, params): (_, _, &[_]) = match (alias.as_str(), name.as_str()) {
+            ("host_fs", "read_text") => (
+                Ty::NioFuture(NioOp::ReadText),
+                CliOp::Nio(NioOp::ReadText),
+                &[Ty::Text],
+            ),
+            ("host_fs", "write_text") => (
+                Ty::NioFuture(NioOp::WriteText),
+                CliOp::Nio(NioOp::WriteText),
+                &[Ty::Text, Ty::Text],
+            ),
             ("Bytes", "empty") => (Ty::Bytes, CliOp::Bytes(BytesOp::Empty, 0), &[]),
             ("Bytes", "from_string") => {
                 (Ty::Bytes, CliOp::Bytes(BytesOp::FromString, 0), &[Ty::Text])
@@ -250,7 +296,8 @@ impl Checker<'_> {
             NioOp::LocalPort => Ty::Int,
             NioOp::Accept => Ty::NioConnection,
             NioOp::Read => Ty::Bytes,
-            NioOp::Write | NioOp::Close | NioOp::Sleep => Ty::Void,
+            NioOp::ReadText => Ty::Text,
+            NioOp::Write | NioOp::Close | NioOp::Sleep | NioOp::WriteText => Ty::Void,
             NioOp::ThreadJoin(payload) => self.declarations.future_types.borrow()[payload],
             NioOp::Split => return Err(error("split is synchronous")),
         };

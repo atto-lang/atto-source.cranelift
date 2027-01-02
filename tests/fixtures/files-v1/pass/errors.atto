@@ -1,0 +1,68 @@
+// flags: --allow-read=data,half,elsewhere,out,huge.txt --allow-write=out,half/open --deny-read=data/secret --deny-write=out/kept
+// before: mkdir -p data/secret data/folder out/kept half/open; echo no > data/secret/key; echo no > hidden.txt
+// before: ln -s ../hidden.txt data/link.txt; ln -s data elsewhere; echo twice > data/one; ln data/one data/two
+// before: printf 'a\xff' > data/bad.txt; head -c 1048577 /dev/zero | tr '\0' x > huge.txt; mkfifo data/pipe
+// after: [[ "$(cat hidden.txt)" == no && -z "$(ls -A out/kept)" && ! -e out/big.txt && ! -e nowhere ]]
+// order: data/none.txt: not_found | data/none/x.txt: not_found | hidden.txt: permission_denied | data/secret/key: permission_denied
+// order: data/link.txt: permission_denied | elsewhere/bad.txt: permission_denied | data/two: permission_denied | data/pipe: permission_denied
+// order: data/../hidden.txt: invalid_path | /etc/hosts: invalid_path | : invalid_path | data//bad.txt: invalid_path
+// order: data/folder: not_file | data/bad.txt: invalid_utf8 | huge.txt: resource_limit
+// order: write out/kept/x: permission_denied | write data/x: permission_denied | write out/none/x: not_found | write out/kept: permission_denied
+// order: write half/open: not_file | write out/../x: invalid_path | write out/big.txt: resource_limit | write half/open/x: ok
+// order: trapped: read_text of data/none.txt
+import namespace fs from std.fs;
+fnc name_of(fs.FsErrorKind kind): String {
+  if kind == fs.FsErrorKind.not_found do return "not_found"; fi
+  if kind == fs.FsErrorKind.permission_denied do return "permission_denied"; fi
+  if kind == fs.FsErrorKind.invalid_path do return "invalid_path"; fi
+  if kind == fs.FsErrorKind.not_file do return "not_file"; fi
+  if kind == fs.FsErrorKind.invalid_utf8 do return "invalid_utf8"; fi
+  if kind == fs.FsErrorKind.resource_limit do return "resource_limit"; fi
+  return "another";
+}
+susp fnc read(String path): void {
+  try { val text = await fs.read_text(path); stdio.println(path + ": ok"); }
+  catch (fs.FsError e) { stdio.println(path + ": " + name_of(e.kind)); }
+  return;
+}
+susp fnc write(String path, String text): void {
+  try { await fs.write_text(path, text); stdio.println("write " + path + ": ok"); }
+  catch (fs.FsError e) { stdio.println("write " + path + ": " + name_of(e.kind)); }
+  return;
+}
+pub susp fnc main(): int {
+  await read("data/none.txt");
+  await read("data/none/x.txt");
+  await read("hidden.txt");
+  await read("data/secret/key");
+  await read("data/link.txt");
+  await read("elsewhere/bad.txt");
+  await read("data/two");
+  await read("data/pipe");
+  await read("data/../hidden.txt");
+  await read("/etc/hosts");
+  await read("");
+  await read("data//bad.txt");
+  await read("data/folder");
+  await read("data/bad.txt");
+  await read("huge.txt");
+  await write("out/kept/x", "x");
+  await write("data/x", "x");
+  await write("out/none/x", "x");
+  await write("out/kept", "x");
+  await write("half/open", "x");
+  await write("out/../x", "x");
+  let String big = "0123456789abcdef";
+  for (let int i = 0; i < 17; set i <- i + 1) { set big <- big + big; }
+  await write("out/big.txt", big);
+  await write("half/open/x", "x");
+  val missing = trap! await fs.read_text("data/none.txt");
+  do match missing over
+    on Ok(text) -> { return 1; }
+    on Err(e) -> {
+      try { throw! e; }
+      catch (fs.FsError known) { stdio.println("trapped: " + known.operation + " of " + known.path); }
+    }
+  end
+  return 42;
+}

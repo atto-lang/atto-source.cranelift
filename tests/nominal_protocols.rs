@@ -98,6 +98,34 @@ fn a_handle_has_no_reference_to_take() {
     }
 }
 
+/// A function value that nobody calls would drop the conversation.
+#[test]
+fn a_function_value_cannot_keep_a_handle() {
+    for body in [
+        "val shut = await spawn Door(); val close = |int n| : int -> { shut.abort_protocol(); return n; }; return 42;",
+        "val shut = await spawn Door(); val kept = Some(take! shut); val look = |int n| : int -> { return kept.is_some() ? n : 0; }; return look(42);",
+        "val shut = await spawn Door(); val close = susp |int n| : int -> { shut.abort_protocol(); return n; }; return 42;",
+        "val shut = await spawn Door(); val step = susp |int n| : int -> { val got = await shut.call(new Open(n)); return 1; }; return await step(42);",
+    ] {
+        let main = format!("{DOOR} pub susp fnc main(): int {{ {body} }}");
+        let error = refused(&main, &[]);
+        assert!(error.contains("E_CAPTURE"), "{error}");
+    }
+}
+
+/// A handle is a class of sendable parts, but only its owner may finish it.
+#[test]
+fn a_handle_is_not_sendable() {
+    for argument in ["take! shut", "Some(take! shut)"] {
+        let main = format!(
+            "{DOOR} fnc keep<T: Sendable>(rebind T value): T {{ return value; }}
+            pub susp fnc main(): int {{ val shut = await spawn Door(); val same = keep({argument}); return 42; }}"
+        );
+        let error = refused(&main, &[]);
+        assert!(error.contains("E_GENERIC_BOUND"), "{error}");
+    }
+}
+
 #[test]
 fn a_program_without_protocols_may_still_use_the_words() {
     let main = "

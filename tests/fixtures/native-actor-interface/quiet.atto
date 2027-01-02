@@ -1,5 +1,5 @@
 define actor Quiet as
-  let int last = 0;
+  state { let int last = 0; }
 
   receive(ActorMail<int> mail): void using state.write {
     self.handle_state(critical-write |s| -> { s.last = mail.value; });

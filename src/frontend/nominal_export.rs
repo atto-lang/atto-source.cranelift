@@ -22,7 +22,7 @@ pub(super) struct Reexport {
     pub(super) target: Option<(usize, String)>,
 }
 
-const KINDS: [&str; 9] = [
+const KINDS: [&str; 10] = [
     "class",
     "struct",
     "interface",
@@ -32,7 +32,27 @@ const KINDS: [&str; 9] = [
     "fnc",
     "module",
     "const",
+    "extension",
 ];
+
+/// Names of these groups do not meet: a type, a function, a module and an
+/// extension may share one.
+fn group(kind: &str) -> &str {
+    match kind {
+        "fnc" | "module" | "extension" => kind,
+        _ => "type",
+    }
+}
+
+impl Reexport {
+    /// The published name as a lookup table spells it.
+    pub(super) fn symbol(&self) -> String {
+        match self.kind {
+            "extension" => extension::symbol(&self.published),
+            _ => self.published.clone(),
+        }
+    }
+}
 
 impl Parser {
     /// The rest of a line after `export`.
@@ -97,10 +117,14 @@ impl RawUnit {
     /// What the file publishes under `name`: its visibility, and the unit that
     /// declares it with the name there. `own` is the number of this unit.
     fn published(&self, own: usize, kind: &str, name: &str) -> Option<(Visibility, usize, String)> {
+        let symbol = match kind {
+            "extension" => extension::symbol(name),
+            _ => name.to_owned(),
+        };
         let declared = match kind {
-            "fnc" => {
+            "fnc" | "extension" => {
                 // An overload set is published as a whole.
-                let functions = self.functions.iter().filter(|f| f.name == name);
+                let functions = self.functions.iter().filter(|f| f.name == symbol);
                 functions.map(|function| function.public).min()
             }
             "module" => {
@@ -119,7 +143,7 @@ impl RawUnit {
                 .map(|(_, public)| public),
         };
         if let Some(visibility) = declared {
-            return Some((visibility, own, name.to_owned()));
+            return Some((visibility, own, symbol));
         }
         let found = self.reexported(name, |other| other == kind)?;
         let (unit, name) = found.target.clone()?;
@@ -127,8 +151,11 @@ impl RawUnit {
     }
     /// Why `alias.name` finds no function of this file.
     pub(super) fn no_member(&self, alias: &str, name: &str) -> String {
-        if self.reach.internal.contains(name) {
-            return error(format!("private imported function {alias}.{name}"));
+        let extension = extension::symbol(name);
+        if self.reach.internal.contains(name) || self.reach.internal.contains(&extension) {
+            return error(format!(
+                "E_PRIVATE: private imported function {alias}.{name}"
+            ));
         }
         if self.facade && !self.named.functions.contains_key(name) {
             return error(format!("E_IMPORT: {alias} has no fnc {name}"));
@@ -143,16 +170,15 @@ impl RawUnit {
         let mut lines = self.reexports.iter();
         lines.find(|line| line.published == name && kind(line.kind))
     }
-    /// The function or type that an import of `name` by `user` reaches through a
-    /// re-export.
+    /// The declaration of this kind that an import of `name` by `user` reaches
+    /// through a re-export.
     pub(super) fn reexport_for(
         &self,
         name: &str,
-        function: bool,
+        kind: &str,
         user: &Reach,
     ) -> Result<Option<&Reexport>, String> {
-        let kind = |kind: &str| kind != "module" && (kind == "fnc") == function;
-        let Some(line) = self.reexported(name, kind) else {
+        let Some(line) = self.reexported(name, |other| group(other) == group(kind)) else {
             return Ok(None);
         };
         if !self.reach.opens(line.visibility, user) {
@@ -216,7 +242,10 @@ impl RawUnit {
             )));
         }
         let declares = match *kind {
-            "fnc" => self.functions.iter().any(|f| f.name == *published),
+            "fnc" | "extension" => {
+                let symbol = line.symbol();
+                self.functions.iter().any(|f| f.name == symbol)
+            }
             "module" => self
                 .file_modules
                 .iter()
@@ -234,10 +263,6 @@ impl RawUnit {
     /// Call once the imports are bound: every re-export has its target, and one
     /// name has one meaning.
     pub(super) fn check_reexports(&self) -> Result<(), String> {
-        let group = |kind: &'static str| match kind {
-            "fnc" | "module" => kind,
-            _ => "type",
-        };
         let mut seen = HashMap::new();
         for line in &self.reexports {
             let Some(target) = &line.target else {
@@ -266,6 +291,14 @@ impl RawUnit {
             if self.functions.iter().any(|function| function.name == name) {
                 kinds.push("fnc");
             }
+            let extension = extension::symbol(name);
+            if self
+                .functions
+                .iter()
+                .any(|function| function.name == extension)
+            {
+                kinds.push("extension");
+            }
             if self
                 .file_modules
                 .iter()
@@ -293,6 +326,7 @@ impl RawUnit {
                 }
             };
             if self.reach.internal.contains(name)
+                || kind == "extension" && self.reach.internal.contains(&extension)
                 || self.internal_modules().any(|module| module == name)
             {
                 return Err(error(format!(
@@ -334,7 +368,11 @@ impl RawUnit {
     /// Where the visibility of `name` is kept. A function has one for each
     /// number of parameters.
     fn visibilities(&mut self, kind: &str, name: &str) -> Vec<&mut Visibility> {
-        if kind == "fnc" {
+        if matches!(kind, "fnc" | "extension") {
+            let name = match kind {
+                "extension" => extension::symbol(name),
+                _ => name.to_owned(),
+            };
             let functions = self.functions.iter_mut();
             return functions
                 .filter(|function| function.name == name)
@@ -391,12 +429,14 @@ impl ModuleGraph {
             let unit = &self.units[at];
             pending.extend(unit.imports.values());
             pending.extend(&unit.named.files);
+            let extensions = unit.named.extensions.iter().map(|(_, target)| target);
             let named = unit
                 .named
                 .types
                 .values()
                 .chain(unit.named.functions.values())
-                .chain(unit.named.consts.values());
+                .chain(unit.named.consts.values())
+                .chain(extensions);
             pending.extend(named.map(|(unit, _)| *unit));
             // A module sees the other declarations of its file.
             pending.extend(file_of.get(&at));

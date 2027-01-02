@@ -1,8 +1,6 @@
 // The version that is running. The other files here migrate its state.
 define serial actor Counter as
-  let int total = 0;
-  let int count = 0;
-  let int scratch = 7;
+  state { let int total = 0; let int count = 0; let int scratch = 7; }
 
   receive(ActorMail<int> mail): void {
     self.handle_state(critical-write |s| -> {

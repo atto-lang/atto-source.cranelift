@@ -14,9 +14,7 @@ fnc broken(int n): int {
   return n;
 }
 define actor Worker as
-  let int notes = 0;
-  let int sums = 0;
-  let int failures = 0;
+  state { let int notes = 0; let int sums = 0; let int failures = 0; }
   susp receive(ActorMail<Job> mail): void using state.read, state.write {
     do match mail.value over
       on Sum { upto } -> {

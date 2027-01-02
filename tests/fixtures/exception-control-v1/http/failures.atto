@@ -1,6 +1,7 @@
 // get: /caught 200 caught too many
 // get: /loop 200 0ff2ff
 // get: /overflow 200 integer overflow
+// get: /unwrap 200 called Result::unwrap() on an Err value
 // get: /missing 200 Missing
 // get: /other 200 Error other
 // get: /none 200 value is None
@@ -67,6 +68,11 @@ define actor Failures as
     if request.target == "/overflow" {
       let int big = 9223372036854775807;
       try { await sleep(1ms); set big <- big + 1; } catch (err) { set text <- err.message; }
+      await request.respond(200, "text/plain", text);
+      return;
+    }
+    if request.target == "/unwrap" {
+      try { await sleep(1ms); set text <- need("/other").unwrap(); } catch (err) { set text <- err.message; }
       await request.respond(200, "text/plain", text);
       return;
     }

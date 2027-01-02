@@ -90,7 +90,7 @@ impl Declarations {
         self.targets.statuses = add(Enum::plain(&STATUSES));
         self.targets.report = add(Enum::text_record());
         for (index, (unit, syntax)) in written.into_iter().enumerate() {
-            let message = self.resolve_member(unit, &syntax)?;
+            let message = self.resolve_sent(unit, &syntax)?;
             let copyable = matches!(message, Ty::Int | Ty::Double | Ty::Bool)
                 || self
                     .enum_cells(message)
@@ -140,7 +140,7 @@ impl Declarations {
             }
             return Ok(Some(Ty::Slot(actor)));
         }
-        let message = self.resolve_member(unit, argument)?;
+        let message = self.resolve_sent(unit, argument)?;
         let (_, list, class) = self
             .targets
             .lists
@@ -498,7 +498,7 @@ impl Checker<'_> {
         // The payload is evaluated once, before the first admission.
         let once = self.hidden_local(message)?;
         let count = self.declarations.enum_cells(ty).map_or(0, <[Ty]>::len);
-        let targets = self.mail_state_read(index, ty).value;
+        let targets = self.mail_state_read(index, ty)?.value;
         let list = self.hidden_local(ty)?;
         let entries = enums::cell_of(ty, count, Value::Local(list), 1);
         let sent = self

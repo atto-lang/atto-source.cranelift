@@ -53,7 +53,7 @@ define actor Breaker as
       stdio.println(far);
     }
     if n == 8 {
-      for (let int i = 0; i < Integer.div_trunc(10, i - 3) + 20; i = i + 1) { //! division_by_zero
+      for (let int i = 0; i < Integer.div_trunc(10, i - 3) + 20; set i <- i + 1) { //! division_by_zero
         stdio.println(i);
       }
     }
@@ -71,7 +71,7 @@ define actor Breaker as
   }
 end
 pub fnc main(): int {
-  for (let int i = 0; i < 12; i = i + 1) {
+  for (let int i = 0; i < 12; set i <- i + 1) {
     val breaker = spawn Breaker();
     breaker.send(i);
   }

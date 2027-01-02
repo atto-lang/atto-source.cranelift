@@ -159,25 +159,74 @@ source, compiler, object, runtime, and binary hash receipts to its cache.
 
 ## Function values
 
-A lambda or the name of a function can be a local, a parameter or a result, and
-can be called. Every spelling of a function type in the spec is accepted:
-`fnc(A) => R`, `(A) => R`, `(A) -> R`, `(A). => R`, `|A|. => R` and `Fnc<R, (A)>`.
+A lambda or the name of a function is a value. It can be a local, a parameter, a
+result, a field, an array element, the payload of an `Option`, `Result` or enum, a
+type argument, and something that another lambda keeps. Every spelling of a
+function type in the spec is accepted: `fnc(A) => R`, `(A) => R`, `(A) -> R`,
+`(A). => R`, `|A|. => R` and `Fnc<R, (A)>`.
 
-A function value is one immutable record. Its schema names the compiled body, and
-its fields are the captured values. A call selects the body by schema, as an
-interface call does, so there are no function pointers and no run-time code. A
-function value never changes, so a function may return one that it only borrows,
-and `val b = a;` gives a function a second name.
+With `susp` or `suspends` before it, each of them is the type of a function that may
+wait, which is another type: an ordinary function is not accepted for it, nor the
+other way round (`E_EFFECT`). `susp |x| -> await read(x)` makes such a value, and so
+does the name of a `susp fnc`. Write `await f(1)` in a function that may wait
+itself. The call borrows the value and its arguments until it ends, so the `await`
+stands directly before it. Such a lambda can start tasks.
 
-These limits are checked and give `E_CAPTURE` or `E_FUNCTION_TYPE`:
+A call can name the place: `self.on_press(1)` calls the function in the field
+`on_press`, and `handlers[i](1)` calls an array element. The place is borrowed until
+the call ends. A class cannot have a method and a function field with one name.
 
-- A lambda can capture `int` and `bool` bindings that never change. It copies them
-  when it is made. For a `let` binding, copy it to a `val` first.
-- A function value cannot be a field, an element or the payload of an `Option`,
-  `Result`, `Future` or channel.
-- The function cannot suspend.
+A function value has one owner, like an object. Storing one that has a name needs
+`take!`, and a function that is only lent cannot be stored or returned.
+
+What a lambda uses from outside is decided where it is written:
+
+| From outside | A lambda written as an argument that is only lent | Any other lambda |
+| --- | --- | --- |
+| A copyable value that the lambda does not set | Copied in | Copied in |
+| A `let` variable with a copyable value that the lambda sets | `E_CAPTURE` | Moves in |
+| An object | Borrowed until the call ends | Moves in |
+| An object that is only lent to the function | Borrowed until the call ends | `E_CAPTURE` |
+
+A variable that moved in keeps its value between calls. The name cannot be used
+outside any more (`E_MOVED`), unless it is set again, which makes another variable.
+
+A function value is one record. Its schema names the compiled body, and its fields
+are the captured values. The body reads and sets a variable directly in the record,
+so a call that starts during another call sees its changes. A call selects the body
+by schema, as an interface call does, so there are no function pointers and no
+run-time code. All calls of one suspending type go through one function that makes this choice, so the
+rest of the compiler sees an ordinary suspending call.
+
+These limits are checked and give `E_CAPTURE`, `E_BORROW` or `E_FUNCTION_TYPE`:
+
+- The body reads the objects that the lambda keeps. It cannot change them, give
+  them away or put another object in their variable. A lambda keeps at most 16
+  values.
+- A lambda cannot keep a socket, a thread, a future or a row of an
+  `InvertedArray`.
+- A function value cannot be a member of a union, or be kept in actor state.
+  Messages, channels, tasks, threads and futures cannot carry one at any depth.
+- A call of a suspending function is awaited where it is written.
 - A parameter of a class type inside a function type is a read loan.
 
 Coverage and `--index-nominal-facts-v1` refuse a program with a lambda. `--check
 --index` gives its functions and calls, without statements. Passing a named
 function is fine.
+
+## Extension methods
+
+`pub extension mtd (int self) is_even(): bool { ... }` is a function that is called
+like a method: `n.is_even()`. The receiver is `int`, `double`, `bool`, `String`, or a
+struct, class or enum of another namespace that has no type parameters. A struct or
+class can also be `(mut self: T)`.
+
+A file calls the extensions that it declares and those that it names:
+`import extension is_even, clamped as limited from "atto.core/int_methods";`. Another
+file of the same folder needs that import as well. `ints.is_even(n)` calls one
+through its namespace without an import.
+
+The call finds an extension by the exact type of the receiver and compiles to the
+same direct call as `ints.is_even(n)`. A member always wins, so an extension that has
+the name of a member the file can use is refused with `E_EXTENSION_SHADOWS_MEMBER`.
+An error class cannot be a receiver yet.

@@ -1,7 +1,7 @@
 fnc count(int n): int {
   let int k = 0;
   while k < n do
-    k = k + 1;
+    set k <- k + 1;
   done
   if k == 3 { return 100; }
   return k;
@@ -11,9 +11,9 @@ pub fnc main(): int {
   for (let int i = 0; i < 5; i++) do
     if (i == 1) { continue; }
     if i == 3 { break; }
-    s = s + i;
+    set s <- s + i;
   done
-  if s > 1 { s = s + 1; } else { s = 0; }
-  loop { s = s + 1; if s > 9 { break; } }
+  if s > 1 { set s <- s + 1; } else { set s <- 0; }
+  loop { set s <- s + 1; if s > 9 { break; } }
   return s + count(3) + count(2);
 }

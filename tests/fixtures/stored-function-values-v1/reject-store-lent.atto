@@ -1,0 +1,7 @@
+define pub class Button as
+    let (fnc(int) => int) on_press;
+    pub constructor(rebind (fnc(int) => int) on_press) { self.on_press = take! on_press; }
+    pub fnc press(int times): int { return self.on_press(times); }
+end
+fnc keep((fnc(int) => int) f): Button { return new Button(take! f); }
+pub fnc main(): int { print("ran"); return keep(|int n| -> n + 2).press(40); }

@@ -10,7 +10,7 @@ define protocol Counting as
   end
   terminal state Done
 end
-define class Start implements UnaryRequest<bool> as pub val int from; end
+define class Start implements UnaryRequest<bool> as pub val int base; end
 define class Add implements UnaryRequest<int> as pub val int n; end
 define class Finish implements UnaryRequest<String> as pub val int code; end
 define actor Counter implements Counting as
@@ -18,11 +18,13 @@ define actor Counter implements Counting as
   receive(ActorMail<Start | Add | Finish> mail): void using state.read, state.write {
     do match mail.value over
       on is Start as val start -> {
-        self.handle_state(critical-write |s| -> { s.sum = start.from; });
+        val first = start.base;
+        self.handle_state(critical-write |s| -> { s.sum = first; });
         mail.respond_with(true).unwrap();
       }
       on is Add as val add -> {
-        val sum = self.handle_state(critical-write |s| -> { s.sum = s.sum + add.n; return s.sum; });
+        val more = add.n;
+        val sum = self.handle_state(critical-write |s| -> { s.sum = s.sum + more; return s.sum; });
         mail.respond_with(sum).unwrap();
       }
       on is Finish as val finish -> {

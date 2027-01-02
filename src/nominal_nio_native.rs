@@ -3,19 +3,33 @@ use super::*;
 use crate::nominal_frontend::{BytesOp, CliOp, NIO_PAIR_SCHEMA, NioOp};
 
 macro_rules! nio_imports {
-    ($($field:ident: $name:literal, $arity:literal;)+) => {
-        pub(super) struct NioImports<T> {$(pub(super) $field: T,)+}
-        impl NioImports<FuncId> {
+    ($imports:ident; $($field:ident: $name:literal, $arity:literal;)+) => {
+        pub(super) struct $imports<T> {$(pub(super) $field: T,)+}
+        impl $imports<FuncId> {
             pub(super) fn declare(module: &mut ObjectModule) -> Result<Self, String> {
                 Ok(Self { $($field: declare(module, $name, Linkage::Import, $arity, &[I32])?,)+ })
             }
-            pub(super) fn references(&self, module: &mut ObjectModule, ctx: &mut cranelift_codegen::Context) -> NioImports<FuncRef> {
-                NioImports { $($field: module.declare_func_in_func(self.$field, &mut ctx.func),)+ }
+            pub(super) fn references(&self, module: &mut ObjectModule, ctx: &mut cranelift_codegen::Context) -> $imports<FuncRef> {
+                $imports { $($field: module.declare_func_in_func(self.$field, &mut ctx.func),)+ }
             }
         }
     };
 }
+// Only in a program that uses them, because the runtime links them in for that.
 nio_imports! {
+    FileImports;
+    read_text: "atto_source_fs_read_text", 2;
+    read_text_result: "atto_source_fs_read_text_result", 2;
+    write_text: "atto_source_fs_write_text", 3;
+    write_text_result: "atto_source_fs_write_text_result", 1;
+}
+nio_imports! {
+    EnvImports;
+    state: "atto_source_env_state", 2;
+    text: "atto_source_env_text", 2;
+}
+nio_imports! {
+    NioImports;
     empty: "ores_source_bytes_empty", 1;
     from_string: "ores_source_bytes_from_string", 2;
     from_list: "ores_source_bytes_from_list", 3;

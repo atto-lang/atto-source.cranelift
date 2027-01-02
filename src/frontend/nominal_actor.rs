@@ -71,8 +71,13 @@ impl Declarations {
         Ty::Channel(id)
     }
     pub(super) fn actor_value_layout(&self, ty: Ty) -> Result<ActorValueLayout, String> {
+        self.value_layout(ty, false)
+    }
+    /// With `stays`, also of what an actor can keep but not send: errors and products.
+    pub(super) fn value_layout(&self, ty: Ty, stays: bool) -> Result<ActorValueLayout, String> {
         fn visit(
             d: &Declarations,
+            stays: bool,
             ty: Ty,
             stack: &mut Vec<Ty>,
             layout: &mut ActorValueLayout,
@@ -121,11 +126,17 @@ impl Declarations {
                     (7, Declarations::sum_schema(ty).unwrap(), vec![ok, err], 0)
                 }
                 Ty::Array(id) => (8, 0, vec![d.array_element(id)], 0),
+                Ty::Product(id) if stays => {
+                    let (element, count) = d.product_types.borrow()[id];
+                    (4, Declarations::product_schema(id), vec![element; count], 0)
+                }
+                // Its class, which `Program::error_layouts` lists, is in the record.
+                Ty::Error | Ty::ErrorClass(_) if stays => (11, ERROR_SCHEMA, vec![], 0),
                 _ => return Err(error("non-Sendable actor/task transfer shape")),
             };
             let mut edges = Vec::new();
             for child in children {
-                edges.push(visit(d, child, stack, layout)?);
+                edges.push(visit(d, stays, child, stack, layout)?);
             }
             let child_begin = layout.edges.len() as u64;
             let child_count = edges.len() as u64;
@@ -146,7 +157,7 @@ impl Declarations {
             edges: vec![],
             root: 0,
         };
-        layout.root = visit(self, ty, &mut vec![], &mut layout)?;
+        layout.root = visit(self, stays, ty, &mut vec![], &mut layout)?;
         Ok(layout)
     }
     pub(super) fn actor_index(&self, unit: usize, ty: &TypeSyntax) -> Result<usize, String> {
@@ -245,10 +256,10 @@ impl Checker<'_> {
                     "E_SEALED: an ActorTargets field is only broadcast to",
                 ));
             }
-            if ty.owner() {
+            if self.declarations.state_cells(ty).is_none() {
                 return self.mail_state_array(index, ty, mutable);
             }
-            return Ok(self.mail_state_read(index, ty));
+            return self.mail_state_read(index, ty);
         }
         if self.state_taken.contains(&index) {
             return Err(error("state read after take"));
@@ -588,6 +599,11 @@ impl Checker<'_> {
                     .find(|(_, b)| b.index == place && b.access == Access::Own)
                     .map(|(name, _)| name.clone())
                     .ok_or_else(|| error("task control requires owned handle"))?;
+                if scope[&name_of_owner].task_as_future {
+                    return Err(error(format!(
+                        "a Future has no {name}; declare {name_of_owner} without a type, or as a TaskFuture"
+                    )));
+                }
                 if !args.is_empty() {
                     return Err(error("task control arity"));
                 }
@@ -625,9 +641,19 @@ impl Checker<'_> {
                     .as_ref()
                     .ok_or_else(|| error("generic actor reference contract"))?;
                 match name {
-                    "request" => {
-                        let [message] = args else {
-                            return Err(error("actor request arity"));
+                    "request" | "ask" => {
+                        let (message, timeout) = match args {
+                            [message] => (message, None),
+                            [message, Expr::NamedArg(label, value)]
+                                if name == "ask" && label == "timeout_ms" =>
+                            {
+                                (message, Some(value))
+                            }
+                            _ => {
+                                return Err(error(
+                                    "expected message and optional timeout_ms on ask",
+                                ));
+                            }
                         };
                         let message = self.expression(scope, message)?;
                         let Ty::Class(class) = message.ty else {
@@ -646,6 +672,10 @@ impl Checker<'_> {
                         else {
                             unreachable!()
                         };
+                        let mut operands = vec![receiver.value, message];
+                        if let Some(timeout) = timeout {
+                            operands.push(self.expression(scope, timeout)?.expect(Ty::Int, false)?);
+                        }
                         Ok(self.cli_value(
                             if contract.v2 {
                                 Ty::RequestFutureV2(result)
@@ -657,7 +687,7 @@ impl Checker<'_> {
                             } else {
                                 CliOp::ActorRequest
                             },
-                            vec![receiver.value, message],
+                            operands,
                         ))
                     }
                     "get_done" => {
@@ -671,7 +701,7 @@ impl Checker<'_> {
                     )),
                 }
             }
-            Ty::GenericMail(_) | Ty::UnionMail(_) if name == "respond_with" => {
+            Ty::GenericMail(_) | Ty::UnionMail(_) if matches!(name, "respond_with" | "reply") => {
                 let actor = self
                     .signature
                     .actor
@@ -714,13 +744,12 @@ impl Checker<'_> {
     pub(super) fn generic_task(
         &mut self,
         scope: &mut Scope,
-        ty: &TypeSyntax,
+        result: Ty,
         body: &[Stmt],
     ) -> Result<TypedValue, String> {
         if !self.can_suspend() || self.state_guard.is_some() {
             return Err(error("task admission requires suspendable owner scope"));
         }
-        let result = self.declarations.resolve_type(self.signature.unit, ty)?;
         let shape = self.declarations.actor_value_shape(result).ok();
         let layout = self.declarations.actor_value_layout(result)?;
         let signature = Signature {
@@ -734,6 +763,7 @@ impl Checker<'_> {
             routine: false,
             suspends: true,
             actor: None,
+            instance_receiver: false,
             implicit_receiver: false,
             params: vec![],
             result,
@@ -781,6 +811,8 @@ impl Checker<'_> {
             uses_cli: true,
             uses_channel_probe: false,
             uses_nio: false,
+            uses_files: false,
+            uses_env: false,
             tail_initial_reads: 0,
             channel_reads: 0,
             tasks: Vec::new(),
@@ -791,6 +823,8 @@ impl Checker<'_> {
             task_base: self.task_base + self.tasks.len(),
             capture_limit: Some(self.locals),
             external_reads: HashSet::new(),
+            kept_variables: self.kept_variables.clone(),
+            lends_lambda: false,
             uses_pop: false,
             uses_codepoints: false,
             uses_double_text: false,
@@ -810,9 +844,12 @@ impl Checker<'_> {
             member_suspends: None,
             loop_edges: Vec::new(),
             exceptional_ownership: Vec::new(),
+            caught: Vec::new(),
+            enclosing_loans: EnclosingLoans::default(),
             needs: Default::default(),
             arm_needs: Default::default(),
             handler_needs: Default::default(),
+            value_needs: None,
             cleanup_suspends: true,
             uses_cleanup: false,
             in_cleanup: false,
@@ -918,7 +955,7 @@ impl Checker<'_> {
             captures,
             layout: v2.then(|| layout.clone()),
         });
-        function::not_inside(result)?;
+        function::stays_here(result)?;
         let Ty::Future(payload) = self.declarations.future_type(result) else {
             unreachable!()
         };

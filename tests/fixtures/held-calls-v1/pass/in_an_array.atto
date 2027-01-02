@@ -11,7 +11,7 @@ pub susp fnc main(): int {
   val Array<Future<int>> all = [later(new Item(40)), plain(2)];
   let mut int n = 0;
   for (val p of all) {
-    n = n + 1;
+    set n <- n + 1;
   }
   return n;
 }

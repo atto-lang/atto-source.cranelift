@@ -1,0 +1,282 @@
+// Shared AttoLang alloc source: stdlib/alloc/decimal.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+//
+// alloc/decimal: exact decimal numbers, for example for money. The rules are in
+// contracts/library/v1/decimal-precision.json. A Decimal is coefficient / 10^scale, so
+// 1.50 has the coefficient 150 and the scale 2. A value never changes, and nothing here
+// uses binary floating point.
+//
+// The coefficient has up to 2048 digits, and the scale is in -2048 .. 2048. A result
+// outside of that is Err("LimitExceeded"), so the work and the memory of every call are
+// bounded. Inside these limits no step needs more than the 7399 digits of BigInt.
+import module bigint from "atto.alloc/bigint";
+
+define module decimal as
+  // What happens to the digits that do not fit. Up and Down are away from zero and
+  // toward zero. Ceiling and Floor are toward the larger and the smaller number.
+  // Unnecessary refuses to drop anything but zeros.
+  define pub enum Rounding as HalfEven, HalfUp, HalfDown, Up, Down, Ceiling, Floor, Unnecessary end
+
+  fnc max_digits(): int { return 2048; }
+  fnc max_scale(): int { return 2048; }
+
+  fnc is_zero(bigint.BigInt value): bool { return value.signum() == 0; }
+
+  fnc same(bigint.BigInt value): bigint.BigInt {
+    return value.add(bigint.from_int(0)).unwrap();
+  }
+
+  // base^exponent. The result has to fit in a BigInt.
+  fnc power(int base, int exponent): bigint.BigInt {
+    let bigint.BigInt out = bigint.from_int(1);
+    let bigint.BigInt square = bigint.from_int(base);
+    let int rest = exponent;
+    while rest > 0 do
+      if (rest & 1) == 1 do set out <- out.mul(square).unwrap(); fi
+      set rest <- rest >>> 1;
+      // The last square is not needed and might not fit.
+      if rest > 0 do set square <- square.mul(square).unwrap(); fi
+    done
+    return take! out;
+  }
+
+  // value * 10^places, or the value itself when places is not above 0.
+  fnc moved(bigint.BigInt value, int places): bigint.BigInt {
+    if places <= 0 do return same(value); fi
+    return value.mul(power(10, places)).unwrap();
+  }
+
+  // The decimal digits of a value: 0 for 0, 3 for -100.
+  fnc digits(bigint.BigInt value): int {
+    val int bits = value.bit_length();
+    if bits == 0 do return 0; fi
+    val bigint.BigInt size = value.abs();
+    val bigint.BigInt ten = bigint.from_int(10);
+    // A little below the logarithm of 2, so the count starts at most 2 too low.
+    let int count = Integer.div_trunc((bits - 1) * 30102, 100000);
+    let bigint.BigInt limit = power(10, count);
+    while limit.compare(size) <= 0 do
+      set limit <- limit.mul(ten).unwrap();
+      set count <- count + 1;
+    done
+    return count;
+  }
+
+  // How often 2 or 5 divides a value that is not zero.
+  fnc factors(bigint.BigInt value, int prime): int {
+    let bigint.BigInt rest = same(value);
+    let int count = 0;
+    for (let int step = 256; step > 0; set step <- step >>> 4) do
+      val bigint.BigInt divisor = power(prime, step);
+      let bool divides = true;
+      while divides do
+        val bigint.DivRem parts = rest.div_rem(divisor).unwrap();
+        set divides <- is_zero(parts.remainder);
+        if divides do
+          set rest <- same(parts.quotient);
+          set count <- count + step;
+        fi
+      done
+    done
+    return count;
+  }
+
+  fnc made(rebind bigint.BigInt coefficient, int scale): Result<Decimal, String> {
+    if scale < -max_scale() || scale > max_scale() do return Err("LimitExceeded"); fi
+    if digits(coefficient) > max_digits() do return Err("LimitExceeded"); fi
+    return Ok(new Decimal(take! coefficient, scale));
+  }
+
+  // Whether the magnitude grows by 1. half compares the part that is dropped, which is
+  // not zero, with one half: -1, 0 or 1.
+  fnc grows(Rounding mode, bool negative, int half, bool odd): bool {
+    return match mode over
+      on HalfEven -> half > 0 || (half == 0 && odd)
+      on HalfUp -> half >= 0
+      on HalfDown -> half > 0
+      on Up -> true
+      on Down -> false
+      on Ceiling -> !negative
+      on Floor -> negative
+      on Unnecessary -> false
+    end;
+  }
+
+  // top / bottom, rounded to an integer. bottom is above zero.
+  fnc divided(bigint.BigInt top, bigint.BigInt bottom, Rounding mode): Result<bigint.BigInt, String> {
+    val bigint.DivRem parts = top.div_rem(bottom).unwrap();
+    if is_zero(parts.remainder) do return Ok(same(parts.quotient)); fi
+    if mode == Rounding.Unnecessary do return Err("INEXACT"); fi
+    val bigint.BigInt twice = parts.remainder.abs().mul(bigint.from_int(2)).unwrap();
+    val bool odd = !is_zero(parts.quotient.rem(bigint.from_int(2)).unwrap());
+    if !grows(mode, top.signum() < 0, twice.compare(bottom), odd) do return Ok(same(parts.quotient)); fi
+    return Ok(parts.quotient.add(bigint.from_int(top.signum())).unwrap());
+  }
+
+  // top / bottom / 10^scale with at most `precision` digits. bottom is above zero.
+  fnc rounded(bigint.BigInt top, bigint.BigInt bottom, int scale, int precision, Rounding mode): Result<Decimal, String> {
+    // A quotient has digits(top) - digits(bottom) digits, or one more. Here it
+    // gets `precision` digits, or one too many.
+    let int places = precision + digits(bottom) - digits(top);
+    if digits(moved(top, places).quot(moved(bottom, -places)).unwrap()) > precision do set places <- places - 1; fi
+    match divided(moved(top, places), moved(bottom, -places), mode) over
+      on Ok(value) -> {
+        // 99.9 becomes 100 with two digits, which is 10 with one zero less.
+        if digits(value) > precision do return made(value.quot(bigint.from_int(10)).unwrap(), scale + places - 1); fi
+        return made(take! value, scale + places);
+      }
+      on Err(reason) -> { return Err(reason); }
+    end
+  }
+
+  pub define class Decimal as
+    val bigint.BigInt coefficient;
+    val int places;
+
+    // Programs use from_int, from_parts and parse.
+    constructor(rebind bigint.BigInt coefficient, int places) {
+      self.coefficient = take! coefficient;
+      self.places = places;
+    }
+
+    // -1, 0 or 1.
+    pub signum(): int { return self.coefficient.signum(); }
+
+    // The digits after the point: 2 for 1.50, and -3 for 12000 with the coefficient 12.
+    pub scale(): int { return self.places; }
+
+    // The digits of the coefficient: 3 for 1.50, and 1 for 0.
+    pub precision(): int {
+      val int count = digits(self.coefficient);
+      return count == 0 ? 1 : count;
+    }
+
+    // -1, 0 or 1. Zeros at the end do not count, so 1.5 and 1.50 are equal.
+    pub compare(Decimal other): int {
+      if self.signum() != other.signum() do return self.signum() < other.signum() ? -1 : 1; fi
+      if self.places == other.places do return self.coefficient.compare(other.coefficient); fi
+      if self.places < other.places do
+        return moved(self.coefficient, other.places - self.places).compare(other.coefficient);
+      fi
+      return self.coefficient.compare(moved(other.coefficient, self.places - other.places));
+    }
+
+    pub equal(Decimal other): bool { return self.compare(other) == 0; }
+
+    pub neg(): Decimal { return new Decimal(self.coefficient.neg(), self.places); }
+
+    pub abs(): Decimal { return new Decimal(self.coefficient.abs(), self.places); }
+
+    // Exact, with the larger of both scales: 1.50 + 1 is 2.50.
+    pub add(Decimal other): Result<Decimal, String> {
+      val int scale = self.places > other.places ? self.places : other.places;
+      val bigint.BigInt left = moved(self.coefficient, scale - self.places);
+      val bigint.BigInt right = moved(other.coefficient, scale - other.places);
+      return made(left.add(right).unwrap(), scale);
+    }
+
+    pub sub(Decimal other): Result<Decimal, String> { return self.add(other.neg()); }
+
+    // Exact, with the sum of both scales: 1.5 * 1.5 is 2.25.
+    pub mul(Decimal other): Result<Decimal, String> {
+      return made(self.coefficient.mul(other.coefficient).unwrap(), self.places + other.places);
+    }
+
+    // Exact, or Err("NONTERMINATING_REQUIRES_CONTEXT") for a quotient such as 1 by 3.
+    pub div_exact(Decimal other): Result<Decimal, String> {
+      if other.signum() == 0 do return Err("DIVISOR_ZERO"); fi
+      val int scale = self.places - other.places;
+      if self.signum() == 0 do return made(bigint.from_int(0), scale); fi
+      // Every further decimal place gives one more 2 and one more 5 to divide by.
+      val int twos = factors(other.coefficient, 2) - factors(self.coefficient, 2);
+      val int fives = factors(other.coefficient, 5) - factors(self.coefficient, 5);
+      let int more = twos > fives ? twos : fives;
+      if more < 0 do set more <- 0; fi
+      // Checked before the division, because the steps below have to fit as well.
+      if digits(self.coefficient) + more > max_digits() + digits(other.coefficient) do return Err("LimitExceeded"); fi
+      val bigint.DivRem parts = moved(self.coefficient, more).div_rem(other.coefficient).unwrap();
+      if !is_zero(parts.remainder) do return Err("NONTERMINATING_REQUIRES_CONTEXT"); fi
+      return made(same(parts.quotient), scale + more);
+    }
+
+    // Rounded to `precision` digits. An exact quotient has no more zeros at the end
+    // than div_exact gives it: 1 by 4 is 0.25.
+    pub div(Decimal other, int precision, Rounding mode): Result<Decimal, String> {
+      if precision < 1 || precision > max_digits() do return Err("InvalidPrecision"); fi
+      match self.div_exact(other) over
+        on Ok(value) -> { return value.round(precision, mode); }
+        on Err(reason) -> { if reason == "DIVISOR_ZERO" do return Err(reason); fi }
+      end
+      let bigint.BigInt top = same(self.coefficient);
+      if other.signum() < 0 do set top <- top.neg(); fi
+      return rounded(top, other.coefficient.abs(), self.places - other.places, precision, mode);
+    }
+
+    // At most `precision` digits: 12345 with 2 digits is 12000.
+    pub round(int precision, Rounding mode): Result<Decimal, String> {
+      if precision < 1 || precision > max_digits() do return Err("InvalidPrecision"); fi
+      if digits(self.coefficient) <= precision do return Ok(new Decimal(same(self.coefficient), self.places)); fi
+      return rounded(self.coefficient, bigint.from_int(1), self.places, precision, mode);
+    }
+
+    // Exactly `scale` digits after the point: 2.5 with scale 2 is 2.50, and 2.675 with
+    // HalfUp is 2.68.
+    pub with_scale(int scale, Rounding mode): Result<Decimal, String> {
+      if scale < -max_scale() || scale > max_scale() do return Err("LimitExceeded"); fi
+      if scale >= self.places do return made(moved(self.coefficient, scale - self.places), scale); fi
+      match divided(self.coefficient, power(10, self.places - scale), mode) over
+        on Ok(value) -> { return made(take! value, scale); }
+        on Err(reason) -> { return Err(reason); }
+      end
+    }
+
+    // Without exponent, and with the zeros that the scale asks for: 1.50, -0.02, 12000.
+    pub to_text(): String {
+      val Array<int> source = self.coefficient.abs().to_text().codepoints();
+      let mut Array<int> points = new Array<int>();
+      if self.signum() < 0 do points.add(45); fi
+      if self.places >= source.size do
+        points.add(48);
+        points.add(46);
+        for (let int i = source.size; i < self.places; set i <- i + 1) do points.add(48); done
+      fi
+      for (let int i = 0; i < source.size; set i <- i + 1) do
+        if i > 0 && source.size - i == self.places do points.add(46); fi
+        points.add(source.get(i));
+      done
+      if self.signum() != 0 do
+        for (let int i = self.places; i < 0; set i <- i + 1) do points.add(48); done
+      fi
+      return String.from_codepoints(borrow! points).unwrap();
+    }
+  end
+
+  pub fnc from_int(int value): Decimal { return new Decimal(bigint.from_int(value), 0); }
+
+  // coefficient / 10^scale: from_parts(bigint.from_int(1999), 2) is 19.99.
+  pub fnc from_parts(rebind bigint.BigInt coefficient, int scale): Result<Decimal, String> {
+    return made(take! coefficient, scale);
+  }
+
+  // Digits with an optional point, which has digits on both sides, and `-` in front for
+  // a value below zero. The scale is the number of digits after the point.
+  pub fnc parse(String text): Result<Decimal, String> {
+    val Array<int> points = text.codepoints();
+    let mut Array<int> plain = new Array<int>();
+    let int point = -1;
+    for (let int i = 0; i < points.size; set i <- i + 1) do
+      val int code = points.get(i);
+      if code == 46 do
+        if point >= 0 || i == 0 || points.get(i - 1) == 45 || i == points.size - 1 do return Err("InvalidDecimal"); fi
+        set point <- i;
+      else
+        plain.add(code);
+      fi
+    done
+    val int scale = point < 0 ? 0 : points.size - point - 1;
+    match bigint.parse(String.from_codepoints(borrow! plain).unwrap()) over
+      on Ok(value) -> { return made(take! value, scale); }
+      on Err(reason) -> { return Err(reason); }
+    end
+  }
+end

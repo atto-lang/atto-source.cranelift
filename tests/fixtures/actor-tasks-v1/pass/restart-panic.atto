@@ -1,0 +1,28 @@
+// flags: --carriers 1
+// scheduled: yes
+// flags: --carriers 4
+// order: waits | actor Worker restarted after a failure | next
+// never: late
+// never: cleanup
+// A panic runs no cleanup in its actor: not in the receive that panicked, and
+// not in the others.
+define actor Worker as
+  susp receive(ActorMail<int> mail): void {
+    if mail.value == 3 do stdio.println("next"); return; fi
+    try {
+      if mail.value == 2 do panic! new Error("asked"); fi
+      stdio.println("waits");
+      await process.sleep_async(600000);
+      stdio.println("late");
+    } finally { stdio.println("cleanup"); }
+  }
+end
+pub susp fnc main(): int {
+  val w = await spawn Worker() under workers;
+  w.send(1);
+  w.send(2);
+  w.send(3);
+  stop! w;
+  await w.get_done();
+  return 42;
+}

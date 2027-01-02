@@ -1,0 +1,9 @@
+// expect: E_TASK_OWNER
+susp fnc later(int n): Future<int> {
+  val Future<int> kept = task { return n; };
+  return kept;
+}
+pub susp fnc main(): int {
+  val kept = await later(7);
+  return await kept;
+}

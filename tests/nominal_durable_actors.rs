@@ -127,6 +127,14 @@ fn a_durable_actor_has_no_storage_hooks_and_no_actor_in_its_state() {
         )
     );
     rejects(&held, "E_NON_PERSISTABLE_STATE");
+    let texts = program(
+        "durable actor Counter",
+        &format!(
+            "state {{ let int count = 0; let Array<String> names = new Array<String>(); }} {RECEIVE}"
+        ),
+        "",
+    );
+    rejects(&texts, "E_NON_PERSISTABLE_STATE");
 }
 
 #[test]

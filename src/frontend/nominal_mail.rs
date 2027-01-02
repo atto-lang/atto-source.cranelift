@@ -7,8 +7,14 @@ use super::*;
 
 /// Runtime kind of an array in actor state (NativeSourceMailActorsV1.h).
 pub(crate) const STATE_ARRAY: u64 = 4;
+/// The same for an array of text, which the actor keeps a copy of.
+pub(crate) const STATE_TEXT_ARRAY: u64 = 5;
+pub(crate) fn is_state_array(kind: u64) -> bool {
+    matches!(kind, STATE_ARRAY | STATE_TEXT_ARRAY)
+}
 
 pub(crate) struct MailActorSignature {
+    mailbox_capacity: Option<u32>,
     pub(crate) messages: Vec<Ty>,
     pub(crate) init_types: Vec<Ty>,
     init_names: Vec<String>,
@@ -81,13 +87,13 @@ impl MailActorSignature {
     /// Position among all arrays of the actor of the one in `cell`.
     fn state_array(&self, cell: usize) -> usize {
         let before = &self.state_kinds[..cell];
-        before.iter().filter(|kind| **kind == STATE_ARRAY).count()
+        before.iter().filter(|kind| is_state_array(**kind)).count()
     }
 }
 impl MailActorProgram {
     pub(crate) fn state_arrays(&self) -> usize {
         let kinds = self.state_kinds.iter();
-        kinds.filter(|kind| **kind == STATE_ARRAY).count()
+        kinds.filter(|kind| is_state_array(**kind)).count()
     }
 }
 
@@ -122,14 +128,18 @@ impl Parser {
             op @ ("+" | "-" | "*" | "/") if token(self.at + 4) == "=" => Some(op.to_owned()),
             _ => return Ok(None),
         };
+        let head = self.at;
         let binding = self.name()?;
         self.need(".")?;
-        let target = Expr::Member(Box::new(Expr::Name(binding)), self.name()?);
+        let field = self.name()?;
+        let target = Expr::Member(Box::new(Expr::Name(binding)), field.clone());
         if operator.is_some() {
             self.at += 1;
         }
         self.need("=")?;
+        let start = self.at;
         let value = self.expr(0, 0)?;
+        self.names_field(head, &field, start, operator.is_some());
         self.need(";")?;
         let value = match operator {
             Some(op) => Expr::Binary(op, Box::new(target.clone()), Box::new(value)),
@@ -476,9 +486,12 @@ impl Declarations {
         self.mail_actors.contains(&actor)
     }
     /// The arrays a state field of type `ty` owns: one, or one per column.
-    /// The actor keeps them apart from the memory of its messages, so an
-    /// element cannot refer to anything.
     pub(super) fn state_arrays(&self, ty: Ty) -> Result<usize, String> {
+        Ok(self.state_array_kinds(ty)?.len())
+    }
+    /// The runtime kind of each of them. The actor keeps them apart from the
+    /// memory of its messages, so an element cannot refer to anything there.
+    fn state_array_kinds(&self, ty: Ty) -> Result<Vec<u64>, String> {
         let elements: Vec<Ty> = match ty {
             Ty::Array(element) => vec![self.array_element(element)],
             Ty::Class(store) => match self.classes[store].rows {
@@ -486,19 +499,18 @@ impl Declarations {
                     let fields = self.classes[class].fields.iter();
                     fields.map(|field| field.ty).collect()
                 }
-                None => return Ok(0),
+                None => return Ok(vec![]),
             },
-            _ => return Ok(0),
+            _ => return Ok(vec![]),
         };
-        if elements
-            .iter()
-            .any(|ty| !matches!(ty, Ty::Int | Ty::Double | Ty::Bool | Ty::Enum(_)))
-        {
-            return Err(error(
-                "E_STATE: an array in actor state holds int, double, bool or plain enum values",
-            ));
-        }
-        Ok(elements.len())
+        let kind = |ty: &Ty| match ty {
+            Ty::Int | Ty::Double | Ty::Bool | Ty::Enum(_) => Ok(STATE_ARRAY),
+            Ty::Text => Ok(STATE_TEXT_ARRAY),
+            _ => Err(error(
+                "E_STATE: an array in actor state holds int, double, bool, String or plain enum values",
+            )),
+        };
+        elements.iter().map(kind).collect()
     }
     /// Whether a value of this type names a running actor.
     fn holds_actor(&self, ty: Ty) -> bool {
@@ -525,23 +537,35 @@ impl Declarations {
                 .iter()
                 .any(|field| field.ty.owner())
     }
+    /// The cells of a state field that holds a value, not memory of its own.
+    /// An `Option` is one cell that says whether there is a value, and the
+    /// cells of that value, which are zero or "" when there is none.
+    pub(super) fn state_cells(&self, ty: Ty) -> Option<Vec<Ty>> {
+        match ty {
+            Ty::Int | Ty::Double | Ty::Bool | Ty::Text => Some(vec![ty]),
+            Ty::ActorRef(target) if self.is_mail_actor(target) => Some(vec![ty]),
+            Ty::Option(id) => {
+                let payload = self.option_types.borrow()[id];
+                let mut cells = vec![Ty::Bool];
+                cells.extend(self.state_cells(payload)?);
+                Some(cells)
+            }
+            _ => self.enum_cells(ty).map(<[Ty]>::to_vec),
+        }
+    }
     /// Runtime kind of every cell of a state field.
     pub(super) fn state_kinds(&self, ty: Ty) -> Result<Vec<u64>, String> {
-        if let Some(cells) = self.enum_cells(ty) {
-            let kind = |cell: &Ty| if *cell == Ty::Text { 3 } else { 1 };
-            return Ok(cells.iter().map(kind).collect());
-        }
-        Ok(vec![match ty {
-            Ty::Int | Ty::Double => 1,
-            Ty::ActorRef(target) if self.is_mail_actor(target) => 1,
+        let cells = self.state_cells(ty).ok_or_else(|| {
+            error(
+                "E_STATE: actor state fields are int, double, bool, String, enum, ActorRef, an Option of these, Array or InvertedArray",
+            )
+        })?;
+        let kind = |cell: &Ty| match cell {
             Ty::Bool => 2,
             Ty::Text => 3,
-            _ => {
-                return Err(error(
-                    "E_STATE: actor state fields are int, double, bool, String, enum, ActorRef, Array or InvertedArray",
-                ));
-            }
-        }])
+            _ => 1,
+        };
+        Ok(cells.iter().map(kind).collect())
     }
     pub(super) fn register_mail_actor(
         &mut self,
@@ -560,7 +584,7 @@ impl Declarations {
         if receive.result.name.as_slice() != ["void"] {
             return Err(error("E_TYPE: actor receive returns void"));
         }
-        let payload = self.resolve_member(unit, &message.ty.args[0])?;
+        let payload = self.resolve_sent(unit, &message.ty.args[0])?;
         let messages = self.union_members(payload);
         if messages.iter().any(|ty| {
             !matches!(
@@ -604,7 +628,7 @@ impl Declarations {
             .0
             .params
             .iter()
-            .map(|param| self.resolve_member(unit, &param.ty))
+            .map(|param| self.resolve_sent(unit, &param.ty))
             .collect::<Result<Vec<_>, _>>()?;
         let init_layouts = layouts(&init_types)?;
         let init_names = first.0.params.iter().map(|param| param.name.clone());
@@ -638,7 +662,7 @@ impl Declarations {
         let (mut fields, mut defaults) = (vec![], vec![]);
         let (mut state_kinds, mut slots, mut literals) = (vec![], vec![], vec![]);
         for field in actor.fields {
-            let ty = self.resolve_member(unit, &field.ty)?;
+            let ty = self.resolve_sent(unit, &field.ty)?;
             if actor.durable && self.holds_actor(ty) {
                 return Err(error(format!(
                     "E_NON_PERSISTABLE_STATE: an ActorRef cannot be stored, because the actor it names may be gone: {}",
@@ -650,10 +674,17 @@ impl Declarations {
                 ty,
                 cell: state_kinds.len(),
             });
-            match self.state_arrays(ty)? {
-                0 => state_kinds.extend(self.state_kinds(ty)?),
-                arrays => state_kinds.extend(std::iter::repeat_n(STATE_ARRAY, arrays)),
+            let mut kinds = self.state_array_kinds(ty)?;
+            if actor.durable && kinds.contains(&STATE_TEXT_ARRAY) {
+                return Err(error(format!(
+                    "E_NON_PERSISTABLE_STATE: an array of String cannot be stored yet: {}",
+                    field.name
+                )));
             }
+            if kinds.is_empty() {
+                kinds = self.state_kinds(ty)?;
+            }
+            state_kinds.extend(kinds);
             let kept = field
                 .init
                 .as_ref()
@@ -720,6 +751,7 @@ impl Declarations {
             generic: None,
             pipe: None,
             mail: Some(MailActorSignature {
+                mailbox_capacity: actor.mailbox_capacity,
                 messages,
                 init_types,
                 init_names,
@@ -1191,12 +1223,15 @@ impl Checker<'_> {
         let mut chain = vec![Instruction::Panic(Value::Text("invalid match tag".into()))];
         let mut all_return = true;
         let mut continuing: Option<Scope> = None;
+        let reply_before = self.claimed_http;
+        let mut continuing_reply = false;
         let mut ends = Vec::new();
         let (mut left, mut audit_ends) = (arms.len(), Vec::new());
         if let Some(audit) = &mut self.audit {
             audit.statement_end();
         }
         for (condition, bindings, body) in arms.into_iter().rev() {
+            self.claimed_http = reply_before;
             left -= 1;
             // One of the arms runs, so the last one needs no branch of its own.
             let other = self.audit.as_mut().filter(|_| left > 0).map(|audit| {
@@ -1253,6 +1288,7 @@ impl Checker<'_> {
             all_return &= returned;
             if !returned {
                 self.require_consumed_try_writes(&arm_scope, payload)?;
+                continuing_reply |= self.claimed_http;
                 if let Some(previous) = &continuing {
                     self.check_request_join(scope, previous, &arm_scope)?;
                 }
@@ -1261,6 +1297,7 @@ impl Checker<'_> {
             }
             chain = vec![Instruction::If(condition, selected, chain)];
         }
+        self.claimed_http = continuing_reply;
         if let Some(audit) = &mut self.audit {
             audit.join_all(&audit_ends);
         }
@@ -1277,21 +1314,38 @@ impl Checker<'_> {
             vec![Value::Int((nanoseconds + 999_999) / 1_000_000)],
         )
     }
-    pub(super) fn mail_state_read(&mut self, index: usize, ty: Ty) -> TypedValue {
+    pub(super) fn mail_state_read(&mut self, index: usize, ty: Ty) -> Result<TypedValue, String> {
         let actor = self.signature.actor.expect("mail actor state");
         let first = self.declarations.mail(actor).expect("mail actor").slots[index].cell;
         self.read_cells(first, ty)
     }
-    pub(super) fn read_cells(&mut self, first: usize, ty: Ty) -> TypedValue {
+    pub(super) fn read_cells(&mut self, first: usize, ty: Ty) -> Result<TypedValue, String> {
         if let Ty::Data(id) = ty {
             self.uses_cli = true;
             let count = self.declarations.enum_cells(ty).map_or(0, <[Ty]>::len);
             let cells = (0..count)
                 .map(|at| Value::Cli(CliOp::MailStateGet(first + at), vec![]))
                 .collect();
-            return TypedValue::plain(ty, Value::Product(Declarations::enum_schema(id), cells));
+            let value = Value::Product(Declarations::enum_schema(id), cells);
+            return Ok(TypedValue::plain(ty, value));
         }
-        self.cli_value(ty, CliOp::MailStateGet(first), vec![])
+        if let Ty::Option(_) = ty {
+            let payload = self.declarations.sum_payload(ty, true).expect("Option");
+            let schema = Declarations::sum_schema(ty).expect("Option schema");
+            let present = self.cli_value(Ty::Bool, CliOp::MailStateGet(first), vec![]);
+            let some = Box::new(self.read_cells(first + 1, payload)?.value);
+            // Every read makes a value of its own. Reading state is an effect,
+            // so this is a statement and not a value conditional.
+            let made = self.chosen_local(ty)?;
+            let code = Instruction::If(
+                present.value,
+                vec![Instruction::Let(made, Value::Sum(schema, 1, Some(some)))],
+                vec![Instruction::Let(made, Value::Sum(schema, 0, None))],
+            );
+            let value = Value::Block(vec![code], Box::new(Value::Local(made)));
+            return Ok(TypedValue::owned(ty, value));
+        }
+        Ok(self.cli_value(ty, CliOp::MailStateGet(first), vec![]))
     }
     /// An array field inside a loan. Every read in the loan names one local,
     /// which the loan binds first (`bind_state_arrays`).
@@ -1397,6 +1451,32 @@ impl Checker<'_> {
         let first = self.declarations.mail(actor).expect("mail actor").slots[index].cell;
         self.write_cells(first, ty, value)
     }
+    /// Copies the `Option` at `place` into its cells. `place` is only looked
+    /// at, so an `Option` inside it keeps its one owner.
+    fn write_option(&mut self, first: usize, ty: Ty, place: &Value) -> Result<Instruction, String> {
+        let set = |at: usize, value| {
+            Instruction::Eval(Value::Cli(CliOp::MailStateSet(first + at), vec![value]))
+        };
+        let payload = self.declarations.sum_payload(ty, true)?;
+        let schema = Declarations::sum_schema(ty).expect("Option schema");
+        let inner = Value::SumUnwrap(schema, 1, Box::new(place.clone()));
+        let some = match payload {
+            Ty::Option(_) => self.write_option(first + 1, payload, &inner)?,
+            _ => Instruction::Eval(self.write_cells(first + 1, payload, inner)?),
+        };
+        // Nothing of the old value stays behind, such as its text.
+        let cells = self.declarations.state_cells(ty).expect("Option cells");
+        self.uses_text |= cells.contains(&Ty::Text);
+        let none = cells.iter().enumerate().map(|(at, cell)| match cell {
+            Ty::Text => set(at, Value::Text(String::new())),
+            _ => set(at, Value::Int(0)),
+        });
+        Ok(Instruction::If(
+            Value::SumTest(schema, 1, Box::new(place.clone())),
+            vec![set(0, Value::Int(1)), some],
+            none.collect(),
+        ))
+    }
     pub(super) fn write_cells(
         &mut self,
         first: usize,
@@ -1405,6 +1485,12 @@ impl Checker<'_> {
     ) -> Result<Value, String> {
         self.uses_cli = true;
         let set = |at: usize, value| Value::Cli(CliOp::MailStateSet(first + at), vec![value]);
+        if let Ty::Option(_) = ty {
+            let local = self.hidden_local(ty)?;
+            let write = self.write_option(first, ty, &Value::Local(local))?;
+            let code = vec![Instruction::Let(local, value), write];
+            return Ok(Value::Block(code, Box::new(Value::Int(0))));
+        }
         if !matches!(ty, Ty::Data(_)) {
             return Ok(set(0, value));
         }
@@ -1440,7 +1526,12 @@ impl Checker<'_> {
         let ordinal = self.declarations.mail_index(id);
         Ok(self.cli_value(
             Ty::ActorRef(id),
-            CliOp::MailSpawn(ordinal, selection, self.site),
+            CliOp::MailSpawn(
+                ordinal,
+                selection,
+                self.site,
+                self.declarations.mail(id).unwrap().mailbox_capacity,
+            ),
             operands,
         ))
     }
@@ -1481,7 +1572,7 @@ impl Checker<'_> {
             ));
         }
         match (name, args) {
-            ("send", [message]) => {
+            ("send" | "try_send" | "try_send_result", [message]) => {
                 if self.in_init {
                     return Err(error("E_STATE: init cannot send"));
                 }
@@ -1521,7 +1612,9 @@ impl Checker<'_> {
             }
             ("get_done", []) => Ok(TypedValue::owned(Ty::DoneFuture, receiver)),
             ("get_ready", []) => Ok(TypedValue::owned(Ty::SpawnFuture(actor), receiver)),
-            ("send" | "get_done" | "get_ready", _) => Err(error("E_TYPE: ActorRef method arity")),
+            ("send" | "try_send" | "try_send_result" | "get_done" | "get_ready", _) => {
+                Err(error("E_TYPE: ActorRef method arity"))
+            }
             _ => Err(error(
                 "E_PRIVATE: ActorRef exposes send, get_ready and get_done only",
             )),

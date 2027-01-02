@@ -1,6 +1,6 @@
 // expect: the two binders need names of their own
 define serial actor Counter as
-  let int sum = 0;
+  state { let int sum = 0; }
 
   upgrade from (int total) as |s, s| -> { s.sum = 1; }
 

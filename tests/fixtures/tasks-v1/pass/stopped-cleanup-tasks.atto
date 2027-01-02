@@ -1,0 +1,23 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// exit: 143
+// stop: waits
+// says: inner cleaned
+// never: lost
+// The same after SIGTERM: the cleanup of a task waits for the task it starts.
+susp fnc work(): int {
+  susp defer {
+    val t = task<int> { await process.sleep_async(20); return 7; };
+    val n = trap! await t;
+    if n.is_ok() do stdio.println("inner cleaned"); else stdio.println("inner lost"); fi
+  };
+  await process.sleep_async(600000);
+  return 1;
+}
+pub susp fnc main(): int {
+  val w = task<int> { return await work(); };
+  await process.sleep_async(300);
+  stdio.println("waits");
+  val n = await w;
+  return n;
+}

@@ -416,3 +416,69 @@ fn a_fresh_variant_without_type_arguments_is_owned() {
         "cannot consume a borrowed value",
     );
 }
+
+#[test]
+fn parentheses_around_the_fields_change_nothing() {
+    accept("", "return area(Shape.One({ box: new Box(7) }));", 7);
+    accept(
+        "",
+        "return area(Shape.Many({ tag: \"ab\", items: [1, 2, 3], }));",
+        5,
+    );
+    accept(
+        "",
+        "return total(Tree<int>.Node({ left: Tree<int>.Leaf, value: 4, right: Tree<int>.Leaf }));",
+        4,
+    );
+    accept(
+        "",
+        "val p = Poll.Ready({ value: 9 }) with <T=int>; return match p over on Ready { value } -> value, on Pending -> 0 end;",
+        9,
+    );
+    // Like the form without parentheses, it takes its fields.
+    refuse(
+        "",
+        "val Box b = new Box(1); val s = Shape.One({ box: b }); return show(b);",
+        "E_",
+    );
+    refuse(
+        "",
+        "return area(Shape.One({ other: 1 }));",
+        "enum variant One field",
+    );
+    refuse(
+        "",
+        "return area(Shape.One({ box: new Box(1), box: new Box(2) }));",
+        "E_DUPLICATE",
+    );
+    refuse(
+        "",
+        "return area(Shape.One({ box: new Box(1) }, 2));",
+        "expected )",
+    );
+    refuse("", "return show({ value: 1 });", "expected");
+}
+
+#[test]
+fn a_list_can_end_with_a_comma() {
+    accept(
+        "",
+        "val Array<int> few = [1, 2, 3,]; return few.size * 10 + few.get(2);",
+        33,
+    );
+    accept(
+        "",
+        "return area(Shape.Many({ tag: \"\", items: [1,] }));",
+        1,
+    );
+    refuse(
+        "",
+        "val Array<int> none = [,]; return none.size;",
+        "expected",
+    );
+    refuse(
+        "",
+        "val Array<int> two = [1,,]; return two.size;",
+        "expected",
+    );
+}

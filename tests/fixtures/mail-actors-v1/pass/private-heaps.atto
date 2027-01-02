@@ -4,8 +4,7 @@ define class Item as
   pub val String text;
 end
 define actor Builder as
-  let String kept = "";
-  let int seen = 0;
+  state { let String kept = ""; let int seen = 0; }
   susp receive(ActorMail<Item> mail): void using state.read, state.write {
     let String local = "";
     for (let int i = 0; i < 20; set i <- i + 1) {

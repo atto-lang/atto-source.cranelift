@@ -11,6 +11,8 @@ pub(super) struct Named {
     pub(super) types: HashMap<String, (usize, String)>,
     pub(super) functions: HashMap<String, (usize, String)>,
     pub(super) consts: HashMap<String, (usize, String)>,
+    /// One name may stand for extensions of several types.
+    pub(super) extensions: Vec<(String, (usize, String))>,
     /// Every file that the imports name.
     pub(super) files: Vec<usize>,
 }
@@ -47,19 +49,27 @@ pub(super) fn import_one(
         package: import.importer_package.clone(),
         ..Reach::default()
     };
+    if import.kind == LinkedImportKind::Type("extension") {
+        return extension::import(user, other, index, import, &from);
+    }
     let mut target = (index, name.clone());
     let mut forwarded = false;
     if found.is_empty()
-        && let Some(line) = other.reexport_for(name, keyword == "fnc", &from)?
+        && let Some(line) = other.reexport_for(name, keyword, &from)?
     {
         found.push((line.kind, Visibility::Public));
         target = line.target.clone().unwrap_or(target);
         forwarded = true;
     }
-    if found.is_empty() && keyword == "const" && other.functions.iter().any(|f| f.name == *name) {
-        found.push(("fnc", Visibility::Private));
-    } else if found.is_empty() && other.consts.iter().any(|item| item.name == *name) {
-        found.push(("const", Visibility::Private));
+    // What the name is instead, for the message.
+    if found.is_empty() {
+        let extension = extension::symbol(name);
+        let declares = |name: &str| other.functions.iter().any(|f| f.name == name);
+        let function = declares(name).then_some("fnc");
+        let extension = declares(&extension).then_some("extension");
+        let other = other.type_keyword(name).map(|(keyword, _)| keyword);
+        let other = other.or(function).or(extension);
+        found.extend(other.map(|keyword| (keyword, Visibility::Private)));
     }
     match found.first() {
         Some((actual, _)) if *actual != keyword => {
@@ -69,13 +79,8 @@ pub(super) fn import_one(
         }
         Some(_) => {}
         None => {
-            let code = if keyword == "const" {
-                "E_UNBOUND"
-            } else {
-                "E_IMPORT"
-            };
             return Err(error(format!(
-                "{code}: the file declares no {keyword} {name}"
+                "E_UNBOUND: the file declares no {keyword} {name}"
             )));
         }
     }
@@ -85,12 +90,7 @@ pub(super) fn import_one(
             .iter()
             .any(|(_, public)| other.reach.opens(*public, &from))
     {
-        let code = if keyword == "const" {
-            "E_PRIVATE: "
-        } else {
-            ""
-        };
-        return Err(error(format!("{code}private {keyword} {name}")));
+        return Err(error(format!("E_PRIVATE: private {keyword} {name}")));
     }
     let declared = user.type_keyword(local).is_some()
         || user
@@ -280,7 +280,7 @@ pub(crate) fn published_names(source: &str) -> Result<Vec<String>, String> {
         .declared()
         .into_iter()
         .filter(|(_, _, public)| *public == Visibility::Public)
-        .map(|(_, name, _)| name.to_owned())
+        .map(|(_, name, _)| extension::written(name).to_owned())
         .collect();
     let modules = std::iter::once(&unit).chain(&unit.file_modules);
     let modules = modules.filter_map(|unit| unit.module.as_ref());
@@ -318,7 +318,10 @@ pub(crate) fn shared_names(source: &str) -> Result<Vec<String>, String> {
     names.extend(unit.enums.iter().map(|item| item.export().0.to_owned()));
     names.extend(unit.aliases.into_iter().map(|(name, _, _)| name));
     names.extend(unit.consts.into_iter().map(|item| item.name));
-    names.retain(|name| name != "main" && !unit.reach.internal.contains(name));
+    // An extension is active only in its own file, or where it is imported.
+    names.retain(|name| {
+        name != "main" && extension::written(name) == name && !unit.reach.internal.contains(name)
+    });
     Ok(names)
 }
 
@@ -433,13 +436,13 @@ impl ModuleGraph {
                     continue;
                 };
                 let kind = match line.kind {
-                    "fnc" => Member::Function,
+                    "fnc" | "extension" => Member::Function,
                     "module" => Member::Module,
                     "const" => Member::Const,
                     _ => Member::Type,
                 };
                 let open = unit.reach.opens(line.visibility, &reach);
-                found.push((kind, line.published.clone(), target, open));
+                found.push((kind, line.symbol(), target, open));
             }
         }
         let mut facade = RawUnit {
@@ -448,7 +451,10 @@ impl ModuleGraph {
             ..RawUnit::default()
         };
         let mut modules: HashMap<String, (usize, String)> = HashMap::new();
-        found.retain(|(_, name, _, _)| words.contains(name.split('.').next().unwrap_or(name)));
+        found.retain(|(_, name, _, _)| {
+            let name = extension::written(name);
+            words.contains(name.split('.').next().unwrap_or(name))
+        });
         for (kind, name, target, open) in found {
             if !open {
                 facade.reach.internal.insert(name);
@@ -463,7 +469,8 @@ impl ModuleGraph {
             let first = names.entry(name.clone()).or_insert_with(|| target.clone());
             if *first != target {
                 return Err(error(format!(
-                    "E_EXPORT: {alias}.{name} has two declarations; import one of them by name"
+                    "E_EXPORT: {alias}.{} has two declarations; import one of them by name",
+                    extension::written(&name)
                 )));
             }
         }

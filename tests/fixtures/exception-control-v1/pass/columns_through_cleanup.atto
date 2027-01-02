@@ -12,7 +12,7 @@ define inverted class P as
 end
 fnc total(InvertedArray<P> ps): int {
   let int sum = 0;
-  for (let int i = 0; i < ps.size; i++) { sum = sum + ps[i].x; }
+  for (let int i = 0; i < ps.size; i++) { set sum <- sum + ps[i].x; }
   return sum;
 }
 fnc move_all(mut InvertedArray<P> ps, int by, int bad): int {

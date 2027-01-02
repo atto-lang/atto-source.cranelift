@@ -10,7 +10,7 @@
 // and its other tasks end with the receive that failed.
 define enum Job { Add, Panic, Throw, Forget }
 define actor Worker as
-  let int kept = 0;
+  state { let int kept = 0; }
   susp receive(ActorMail<Job> mail): void using state.write {
     do match mail.value over
       on Add -> { self.handle_state(critical-write |s| -> { set s.kept <- s.kept + 2; }); }

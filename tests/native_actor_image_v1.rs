@@ -21,9 +21,7 @@ const COUNTER: &str = include_str!("fixtures/native-actor-image/counter-v1.atto"
 /// Three fields: assigned by on_start, immutable, and a plain literal.
 const LEDGER: &str = "
 define actor Ledger as
-  let int total = 1;
-  val int step;
-  let int seen = -7;
+  state { let int total = 1; val int step; let int seen = -7; }
   on_start(): void {
     self.handle_state(critical-write |s| -> { s.step = 10; s.total = s.step * 3; });
     return;
@@ -41,7 +39,7 @@ end
 
 fn receive_only(body: &str) -> String {
     format!(
-        "define actor T as let int a = 1; let int b = 2;
+        "define actor T as state {{ let int a = 1; let int b = 2; }}
          receive(ActorMail<int> mail): void {{ {body} return; }} end"
     )
 }
@@ -227,7 +225,7 @@ fn a_turn_that_overflows_panics_and_writes_nothing() {
 #[test]
 fn a_panic_in_on_start_initializes_no_field() {
     let image = Image::load(
-        "define actor T as let int a = 9223372036854775807; let int b = 0;
+        "define actor T as state { let int a = 9223372036854775807; let int b = 0; }
          on_start(): void { self.handle_state(critical-write |s| -> { s.b = s.a + 1; }); return; }
          receive(ActorMail<int> mail): void { return; } end",
         "T",
@@ -281,12 +279,12 @@ fn a_source_no_restart_could_run_is_refused() {
     let receive = "receive(ActorMail<int> mail): void { return; }";
     for (source, why) in [
         (
-            format!("define actor T as let int a; {receive} end"),
+            format!("define actor T as state {{ let int a; }} {receive} end"),
             "field a is never initialized",
         ),
         (
             format!(
-                "define actor T as let int a; let int b;
+                "define actor T as state {{ let int a; let int b; }}
                  on_start(): void {{ self.handle_state(critical-write |s| -> {{ s.b = s.a; s.a = 1; }}); return; }}
                  {receive} end"
             ),
@@ -326,7 +324,7 @@ impl Block {
 #[test]
 fn migration_blocks_are_exported_and_run() {
     let image = Image::load(
-        "define actor T as let int sum = 0; let int extra = 4; let int kept = 0;
+        "define actor T as state { let int sum = 0; let int extra = 4; let int kept = 0; }
          upgrade from (int kept, int total) as |old, s| -> { s.sum = old.total + old.kept; }
          downgrade to (int total, int kept) as |cur, s| -> { s.total = cur.sum - cur.kept; drop! cur.extra; }
          receive(ActorMail<int> mail): void { return; } end",
@@ -554,13 +552,13 @@ fn each_digest_covers_its_own_part() {
 fn a_source_without_an_image_has_no_interface() {
     let receive = "receive(ActorMail<int> mail): void { return; }";
     for source in [
-        format!("define actor T as let int a; {receive} end"),
-        format!("define actor T as let bool a = true; {receive} end"),
+        format!("define actor T as state {{ let int a; }} {receive} end"),
+        format!("define actor T as state {{ let bool a = true; }} {receive} end"),
         format!("define actor T as {receive} end"),
         format!(
-            "define actor T as let int a = 1; {receive} end define actor U as let int a = 1; {receive} end"
+            "define actor T as state {{ let int a = 1; }} {receive} end define actor U as state {{ let int a = 1; }} {receive} end"
         ),
-        "define actor T as let int a = 1; receive(ActorMail<String> mail): void { return; } end"
+        "define actor T as state { let int a = 1; } receive(ActorMail<String> mail): void { return; } end"
             .into(),
     ] {
         assert!(native_actor_interface(&source).is_err(), "{source}");

@@ -8,14 +8,14 @@ fnc price(int n): int { return n * rate(); }
 fnc label(int n): string { return "item " + to_string(n); }
 fnc unused(int n): int { return n + 1; }
 define actor Stock as
-  let int left = 9;
+  state { let int left = 9; }
   receive(ActorMail<int> mail): void using state.write {
     val int rest = self.handle_state(critical-write |s| -> { set s.left <- s.left - mail.value; return s.left; });
     stdio.println(label(rest));
   }
 end
 define actor Cart as
-  let int total = 0;
+  state { let int total = 0; }
   receive(ActorMail<int> mail): void using state.write {
     val int sum = self.handle_state(critical-write |s| -> { set s.total <- s.total + price(mail.value); return s.total; });
     stdio.println(label(sum));
@@ -79,7 +79,9 @@ fn an_edit_changes_every_type_that_can_reach_it_and_no_other() {
         ),
         ("log.send(1)", "log.send(\"1\")"),
     ];
-    let cases: &[(&str, &[(&str, &str)], &str)] = &[
+    /// What is edited, the replacements, and the types whose digest changes.
+    type Case<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a str);
+    let cases: &[Case] = &[
         ("nothing", &[], ""),
         (
             "a comment",
@@ -130,6 +132,49 @@ fn an_edit_changes_every_type_that_can_reach_it_and_no_other() {
         })
         .collect();
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A larger `main` needs more room for itself and leaves the types as they are.
+#[test]
+fn a_larger_main_changes_no_type() {
+    let lines = |count: usize, line: &dyn Fn(usize) -> String| -> String {
+        let more: String = (0..count).map(line).collect();
+        let end = PROGRAM.rfind("  return 0;").unwrap();
+        format!("{}{more}{}", &PROGRAM[..end], &PROGRAM[end..])
+    };
+    let helper = lines(1, &|_| "  log.send(helper(4));\n".into()).replace(
+        "pub susp",
+        "fnc helper(int n): int { return n * 7; }\npub susp",
+    );
+    let first = lines(1, &|_| "  log.send(zero(4));\n".into());
+    let cases = [
+        ("sends", lines(10, &|n| format!("  cart.send({n});\n"))),
+        (
+            "locals",
+            lines(40, &|n| {
+                format!("  val int v{n} = {n} + 1;\n  log.send(v{n});\n")
+            }),
+        ),
+        (
+            "text",
+            lines(30, &|n| {
+                format!("  stdio.println(\"line {n} \" + to_string({n}));\n")
+            }),
+        ),
+        (
+            "actors",
+            lines(12, &|n| {
+                format!("  val more{n} = spawn Cart();\n  more{n}.send({n});\n")
+            }),
+        ),
+        ("a function at the end", helper),
+        (
+            "a function at the start",
+            format!("fnc zero(int n): int {{ return n * 7; }}\n{first}"),
+        ),
+    ];
+    let found = cases.map(|(what, source)| (what, changed(what, PROGRAM, &source)));
+    assert!(found.iter().all(|(_, names)| names == "main"), "{found:#?}");
 }
 
 /// A call names a type by its position. When another type stands there, the code

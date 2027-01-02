@@ -3,7 +3,7 @@
 // order: warm
 define enum Temp { Cold, At { degrees: double } }
 define actor Meter as
-  let Temp temp = Temp.Cold;
+  state { let Temp temp = Temp.Cold; }
   receive(ActorMail<int> mail): void using state.read, state.write {
     val next = Temp.At { degrees: 1.5 }; self.handle_state(critical-write |s| -> { s.temp = next; });
     val now = self.handle_state(critical-read |s| -> s.temp);

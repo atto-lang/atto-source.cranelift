@@ -1,0 +1,7 @@
+// expect: E_CONST
+// This os is a module of the program, so it is no reader of the environment.
+define module os as
+  pub fnc read_env(String name): String { return name; }
+end
+define const string host = os.read_env("HOST");
+pub fnc main(): int { return host.length; }

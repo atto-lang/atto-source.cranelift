@@ -55,7 +55,7 @@ susp fnc refused(): void {
   }
 }
 define isolated actor Worker as
-  let int kept = 0;
+  state { let int kept = 0; }
   susp receive(ActorMail<int> mail): void using state.write {
     val seven = await both();
     stdio.println(to_string(seven));

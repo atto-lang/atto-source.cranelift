@@ -4,7 +4,7 @@
 define enum Zone { Hall, Yard { row: int } }
 define enum Seen { Empty, Full { zone: Zone, ok: bool } }
 define actor Guard as
-  let Seen last = Seen.Empty;
+  state { let Seen last = Seen.Empty; }
   receive(ActorMail<int> mail): void using state.read, state.write {
     val n = mail.value;
     val next = Seen.Full { zone: Zone.Yard { row: n }, ok: true }; self.handle_state(critical-write |s| -> { s.last = next; });

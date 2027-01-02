@@ -22,7 +22,7 @@ fn elements_are_read_where_they_are_after_a_push() {
            xs.add(1); xs.set(0, 2);
            val seen = grow(borrow! mut xs, 9);
            let int sum = 0;
-           for (const x of xs) { sum = sum + x; }
+           for (const x of xs) { set sum <- sum + x; }
            return seen * 1000 + sum;
          }",
         // 2, 4, .. 20
@@ -40,7 +40,7 @@ fn a_local_of_a_loop_reads_the_array_of_its_round() {
          }
          fnc total(Array<int> xs): int {
            let int sum = 0;
-           for (let int i = 0; i < xs.size; i++) { sum = sum + xs[i]; }
+           for (let int i = 0; i < xs.size; i++) { set sum <- sum + xs[i]; }
            return sum;
          }
          pub fnc main(): int {
@@ -48,8 +48,8 @@ fn a_local_of_a_loop_reads_the_array_of_its_round() {
            for (let int round = 0; round < 30; round++) {
              const mut xs = make(round);
              const Array<int> same = xs;
-             if (round > 27) { const inner = make(100); sum = sum + inner[round - 28]; }
-             sum = sum + same[1] + total(same);
+             if (round > 27) { const inner = make(100); set sum <- sum + inner[round - 28]; }
+             set sum <- sum + same[1] + total(same);
            }
            return sum;
          }",
@@ -84,7 +84,7 @@ fn loops_over_elements_keep_their_edges() {
         "define enum Color as RED, GREEN end
          fnc evens(Array<int> xs): int {
            let int sum = 0;
-           for (const x of xs) { if ((x & 1) == 1) { continue; } if (x > 6) { break; } sum = sum + x; }
+           for (const x of xs) { if ((x & 1) == 1) { continue; } if (x > 6) { break; } set sum <- sum + x; }
            return sum;
          }
          pub fnc main(): int {
@@ -93,10 +93,10 @@ fn loops_over_elements_keep_their_edges() {
            for (let int i = 0; i < 9; i++) { xs.add(i); }
            const mut flags = new Array<bool>(); flags.add(true); flags.add(false); flags.add(true);
            let int both = 0;
-           for (const flag of flags) { for (const again of flags) { if (flag && again) { both = both + 1; } } }
+           for (const flag of flags) { for (const again of flags) { if (flag && again) { set both <- both + 1; } } }
            const mut colors = new Array<Color>(); colors.add(Color.RED); colors.add(Color.GREEN);
            let int green = 0;
-           for (const color of colors) { if (color == Color.GREEN) { green = green + 1; } }
+           for (const color of colors) { if (color == Color.GREEN) { set green <- green + 1; } }
            return evens(xs) * 100 + both * 10 + green;
          }",
         1200 + 40 + 1,
@@ -110,7 +110,7 @@ fn temporaries_and_recursion_pass_their_arrays() {
          fnc sum(Array<int> xs, int at): int { if (at == xs.size) { return 0; } return xs[at] + sum(xs, at + 1); }
          pub fnc main(): int {
            let int all = 0;
-           for (let int i = 0; i < 100; i++) { all = all + sum(make(i), 0); }
+           for (let int i = 0; i < 100; i++) { set all <- all + sum(make(i), 0); }
            return all;
          }",
         10_000,
@@ -147,7 +147,7 @@ const GRID: &str = "define class Grid as
   pub at(int x, int y): int { return self.cells[y * self.width + x]; }
   pub put(mut self)(int x, int y, int to): void { self.cells.set(y * self.width + x, to); return; }
   pub grow(mut self)(): void { self.cells.add(self.cells[self.cells.size - 1] + 1); return; }
-  pub sum(): int { let int sum = 0; for (const cell of self.cells) { sum = sum + cell; } return sum; }
+  pub sum(): int { let int sum = 0; for (const cell of self.cells) { set sum <- sum + cell; } return sum; }
   pub spares(): int { return self.spare.size; }
 end
 ";
@@ -191,7 +191,7 @@ fn an_array_that_an_object_replaces_is_read_anew() {
          pub fnc main(): int {
            const mut b = new Buffers();
            let int sum = 0;
-           for (let int i = 0; i < 5; i++) { sum = sum * 10 + b.first() + b.front[0]; b.swap(); }
+           for (let int i = 0; i < 5; i++) { set sum <- sum * 10 + b.first() + b.front[0]; b.swap(); }
            return sum + b.back[0];
          }",
         24_690 + 50,
@@ -221,7 +221,7 @@ fn objects_of_a_loop_and_stores_in_objects() {
            for (let int id = 1; id < 4; id++) {
              const mut world = new World(id, id * 2);
              for (let int t = 0; t < 10; t++) { world.tick(); }
-             sum = sum * 1000 + world.far(1) * 10 + world.balls.size + world.far(99);
+             set sum <- sum * 1000 + world.far(1) * 10 + world.balls.size + world.far(99);
            }
            return sum;
          }",
@@ -236,7 +236,7 @@ fn a_function_value_gets_only_the_arguments_of_its_type() {
     check(
         "fnc total(Array<int> xs): int {
            let int sum = 0;
-           for (const x of xs) { sum = sum + x; }
+           for (const x of xs) { set sum <- sum + x; }
            return sum + xs[0];
          }
          fnc twice((fnc(Array<int>) => int) f, Array<int> xs): int { return f(xs) + f(xs); }
@@ -246,7 +246,7 @@ fn a_function_value_gets_only_the_arguments_of_its_type() {
            val int by = xs[1]; val bool up = xs.size > 3;
            val scaled = |Array<int> ys| : int -> {
              let int sum = 0;
-             for (let int i = 0; i < ys.size; i++) { sum = sum + ys[i] * (up ? by : 1); }
+             for (let int i = 0; i < ys.size; i++) { set sum <- sum + ys[i] * (up ? by : 1); }
              return sum;
            };
            return twice(total, xs) * 1000 + twice(scaled, xs) * 10 + total(xs) - 11;

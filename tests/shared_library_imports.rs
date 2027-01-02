@@ -5,11 +5,9 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Files that this compiler cannot compile yet.
-const UNSUPPORTED: [&str; 2] = [
+const UNSUPPORTED: [&str; 1] = [
     // Units of measure exist only in the scalar compiler.
     "core/measure",
-    // Reads the environment through a runtime function that is missing here.
-    "std/env",
 ];
 
 fn check(source: &str) -> Output {
@@ -167,4 +165,11 @@ fn unknown_files_and_names_are_refused() {
         "import fnc missing from \"atto.std/log\";\npub fnc main(): int { return missing(); }\n",
         "missing",
     );
+}
+
+#[test]
+fn programs_that_read_and_write_files_compile() {
+    let copy = include_str!("fixtures/files-v1/pass/copy.atto");
+    assert!(copy.contains("from std.fs;"));
+    accepts(copy);
 }

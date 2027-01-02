@@ -31,6 +31,8 @@ pub(crate) struct CoverGuard {
     pub(crate) text: String,
     /// The earlier arms of the same `if`, which must have failed.
     pub(crate) negates: Vec<usize>,
+    /// The tokens of the condition.
+    pub(crate) tokens: names::Range,
 }
 
 /// A function as it was declared.
@@ -65,6 +67,9 @@ pub(crate) struct CoverCall {
     pub(crate) line: usize,
     pub(crate) column: usize,
     pub(crate) guard: Option<usize>,
+    pub(crate) tokens: names::Range,
+    /// The tokens of each argument, and the name of a named one.
+    pub(crate) args: Vec<(names::Range, Option<String>)>,
 }
 
 /// What the plan of one source knows. A function's entry site comes before its
@@ -81,6 +86,7 @@ pub(crate) struct Inventory {
     pub(crate) guards: Vec<CoverGuard>,
     pub(crate) signatures: Vec<Signature>,
     pub(crate) calls: Vec<CoverCall>,
+    pub(crate) names: names::Names,
 }
 
 /// Words with no facts and no counters yet. A source that uses one is refused.
@@ -131,28 +137,31 @@ struct Ordinals {
 
 pub(super) struct Plan {
     /// The first site of each imported file. In those only functions count.
-    files: Vec<(usize, PathBuf)>,
+    pub(super) files: Vec<(usize, PathBuf)>,
     /// Only functions and calls are wanted, so nothing is refused.
-    declarations: bool,
+    pub(super) declarations: bool,
     /// The kind of each class and actor of the source, by its name.
     kinds: HashMap<String, &'static str>,
     /// The module that the functions are in.
-    module: Option<String>,
+    pub(super) module: Option<String>,
     /// Line and column of every token, counted from 1.
-    positions: Vec<(usize, usize)>,
+    pub(super) positions: Vec<(usize, usize)>,
     source: String,
     /// Where every token starts in the source.
     starts: Vec<usize>,
-    sites: Vec<CoverSite>,
-    guards: Vec<CoverGuard>,
+    pub(super) sites: Vec<CoverSite>,
+    pub(super) guards: Vec<CoverGuard>,
     signatures: Vec<Signature>,
     calls: Vec<CoverCall>,
+    pub(super) names: names::Names,
+    /// The arguments that were read last, until `cover_call`.
+    arguments: Vec<(names::Range, Option<String>)>,
     /// The statement that is being parsed, as an index of `sites`.
-    current: Option<usize>,
+    pub(super) current: Option<usize>,
     /// The guards around the current token, as indexes of `guards`.
-    open: Vec<usize>,
-    owner: Option<(&'static str, String)>,
-    function: String,
+    pub(super) open: Vec<usize>,
+    pub(super) owner: Option<(&'static str, String)>,
+    pub(super) function: String,
     next: Ordinals,
     refused: Option<String>,
     /// The next `match` is the whole value of a `return`.
@@ -168,15 +177,26 @@ pub(super) struct Mark {
     open: usize,
     next: Ordinals,
     refused: bool,
+    names: names::NamesMark,
 }
 
 /// A type as the index names it: `Result<int,string>`.
-fn type_name(ty: &TypeSyntax) -> String {
+pub(super) fn type_name(ty: &TypeSyntax) -> String {
     let args: Vec<_> = ty.args.iter().map(type_name).collect();
-    match ty.name.join(".").as_str() {
+    if let Ok(Some((_, name))) = generics::placed_name(&ty.name) {
+        return name;
+    }
+    let name = ty.name.join(".");
+    if let Some(function) = function::shown(&name, &args, ",", "=>") {
+        return function;
+    }
+    match name.as_str() {
         "$product" => format!("({})", args.join(",")),
         "$union" => args.join("|"),
-        "$fnc" => format!("fnc({})=>{}", args[1..].join(","), args[0]),
+        // Two spellings of one type have one name.
+        "String" => "string".into(),
+        "boolean" => "bool".into(),
+        "f64" => "double".into(),
         name if args.is_empty() => name.into(),
         name => format!("{name}<{}>", args.join(",")),
     }
@@ -232,6 +252,8 @@ impl Plan {
             guards: Vec::new(),
             signatures: Vec::new(),
             calls: Vec::new(),
+            names: names::Names::default(),
+            arguments: Vec::new(),
             current: None,
             open: Vec::new(),
             owner: None,
@@ -276,7 +298,7 @@ impl Parser {
         });
     }
     /// The plan, if it wants every site and not only functions.
-    fn cover_all(&mut self) -> Option<&mut Plan> {
+    pub(super) fn cover_all(&mut self) -> Option<&mut Plan> {
         let plan = self.cover.as_mut();
         plan.filter(|plan| !plan.declarations && plan.files.is_empty())
     }
@@ -311,6 +333,7 @@ impl Parser {
         let last = self.at.saturating_sub(1);
         if let Some(plan) = self.cover.as_mut() {
             plan.current = None;
+            plan.names.leave();
             let line = plan.positions.get(last).map(|(line, _)| *line);
             if let (Some(line), Some(signature)) = (line, plan.signatures.last_mut()) {
                 signature.end = line;
@@ -376,7 +399,15 @@ impl Parser {
             plan.current = enclosing;
         }
     }
-    pub(super) fn cover_call(&mut self, token: usize, written: String, arity: usize) {
+    /// The arguments of a call were read. `cover_call` comes next.
+    pub(super) fn cover_arguments(&mut self, arguments: Vec<(names::Range, Option<String>)>) {
+        if let Some(plan) = self.cover.as_mut() {
+            plan.arguments = arguments;
+        }
+    }
+    /// A call that begins at `start` and ends here, and is reported at `token`.
+    pub(super) fn cover_call(&mut self, start: usize, token: usize, written: String, arity: usize) {
+        let end = self.at;
         // A field initializer is in no function.
         if let Some(plan) = self.cover.as_mut()
             && plan.current.is_some()
@@ -390,6 +421,8 @@ impl Parser {
                 line,
                 column,
                 guard: plan.open.last().map(|&open| plan.guards[open].number),
+                tokens: (start, end),
+                args: std::mem::take(&mut plan.arguments),
             });
         }
     }
@@ -436,7 +469,9 @@ impl Parser {
     ) -> Result<Expr, String> {
         let enclosing = self.cover_current();
         let site = self.cover_statement(token);
+        let start = self.at;
         let value = parse(self)?;
+        self.names_return(token, start);
         self.cover_resume(enclosing);
         Ok(match site {
             Some(Stmt::Cover(site)) => Expr::Cover(site, Box::new(value)),
@@ -460,6 +495,7 @@ impl Parser {
                 column,
                 text: plan.text(text, to),
                 negates: Vec::new(),
+                tokens: (text, to),
             });
             plan.next.guard += 1;
             plan.open.push(plan.guards.len() - 1);
@@ -481,6 +517,7 @@ impl Parser {
             plan.guards[guard].arm = negates.len();
             plan.guards[guard].negates = negates;
             if form == "else" {
+                plan.guards[guard].tokens = (0, 0);
                 plan.guards[guard].text = form.into();
             }
         }
@@ -510,14 +547,17 @@ impl Parser {
         result: Option<&TypeSyntax>,
     ) {
         if let Some(plan) = self.cover.as_mut() {
+            let params: Vec<_> = params
+                .iter()
+                .map(|param| (param.name.clone(), type_name(&param.ty)))
+                .collect();
+            let mail = params.len() == 1 && params[0].1.starts_with("ActorMail<");
+            plan.enter(receiver.map(|one| one.name.as_str()), &params, mail);
             plan.signatures.push(Signature {
                 function: plan.function.clone(),
                 owner: plan.owner.clone(),
                 receiver: receiver.map(|receiver| receiver.name.clone()),
-                params: params
-                    .iter()
-                    .map(|param| (param.name.clone(), type_name(&param.ty)))
-                    .collect(),
+                params,
                 result: result.map_or_else(|| "void".into(), type_name),
                 end: 0,
                 suspends: false,
@@ -550,7 +590,7 @@ impl Parser {
         }
         self.root
     }
-    fn peek_at(&self, at: usize) -> &str {
+    pub(super) fn peek_at(&self, at: usize) -> &str {
         self.tokens.get(at).map_or("", String::as_str)
     }
     /// Remembers a construct the plan cannot count.
@@ -569,6 +609,7 @@ impl Parser {
             open: plan.open.len(),
             next: plan.next,
             refused: plan.refused.is_some(),
+            names: plan.names.mark(),
         })
     }
     pub(super) fn cover_rewind(&mut self, mark: Option<Mark>) {
@@ -576,6 +617,7 @@ impl Parser {
             plan.sites.truncate(mark.sites);
             plan.guards.truncate(mark.guards);
             plan.calls.truncate(mark.calls);
+            plan.names.rewind(&mark.names);
             plan.current = mark.current;
             plan.open.truncate(mark.open);
             plan.next = mark.next;
@@ -685,6 +727,7 @@ fn covered(
     let mut guards = std::mem::take(&mut plan.guards);
     let mut signatures = std::mem::take(&mut plan.signatures);
     let mut calls = std::mem::take(&mut plan.calls);
+    let mut found_names = std::mem::take(&mut plan.names);
     if declarations {
         guards.clear();
         calls.iter_mut().for_each(|call| call.guard = None);
@@ -702,6 +745,7 @@ fn covered(
         .ok_or_else(|| error("main is missing"))?;
     let plan = numbered.or(kept).expect("the plan stays until here");
     require_all(&program, &plan.sites, own)?;
+    found_names.resolve(&program.local_types);
     let inventory = Inventory {
         declarations,
         own,
@@ -710,6 +754,7 @@ fn covered(
         guards,
         signatures,
         calls,
+        names: found_names,
     };
     Ok((program, inventory))
 }

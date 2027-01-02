@@ -55,7 +55,7 @@ fn loops_read_and_change_rows() {
             "for (let int i = 0; i < 5; i++) { ps.push(new Particle(i, i + 1, i)); }
              for (borrow! mut p of ps) { if (p.id == 3) { continue; } p.step(10); }
              let int sum = 0;
-             for (const p of ps) { sum = sum + p.x; if (p.id == 3) { break; } }
+             for (const p of ps) { set sum <- sum + p.x; if (p.id == 3) { break; } }
              for (borrow! mut p: Particle in ps) { p.x = p.x + 1; }
              return sum * 1000 + ps[4].x;",
         ),
@@ -134,7 +134,7 @@ fn an_ordinary_class_can_be_stored_in_columns() {
                cells.add(new Cell(1, \"ab\", true)); cells.add(new Cell(2, \"cdef\", false));
                for (borrow! mut c of cells) {{ c.grow(5); }}
                let int sum = 0;
-               for (const c of cells) {{ sum = sum * 100 + c.n * 10 + c.name.length; }}
+               for (const c of cells) {{ set sum <- sum * 100 + c.n * 10 + c.name.length; }}
                return sum * 10 + cells.size;
              }}"
         )
@@ -193,7 +193,7 @@ fn columns_that_grow_are_read_where_they_are_now() {
                ps[0].step(1);
                val int seen = grow(borrow! mut ps, 9);
                let int sum = 0;
-               for (const p of ps) {{ sum = sum + p.x; }}
+               for (const p of ps) {{ set sum <- sum + p.x; }}
                return seen * 1000 + sum + ps[9].id;
              }}"
         ),
@@ -210,7 +210,7 @@ fn function_values_and_columns_go_together() {
             "{PARTICLE}
              fnc total(InvertedArray<Particle> ps, (fnc(int) => int) f): int {{
                let int sum = 0;
-               for (let int i = 0; i < ps.size; i++) {{ sum = sum + f(ps[i].x); }}
+               for (let int i = 0; i < ps.size; i++) {{ set sum <- sum + f(ps[i].x); }}
                return sum;
              }}
              pub fnc main(): int {{
@@ -248,7 +248,7 @@ fn a_method_body_decides_whether_a_row_is_written() {
                }}
                pub sum(): int {{
                  let int total = 0;
-                 for (const b of self.balls) {{ total = total + b.twice(); }}
+                 for (const b of self.balls) {{ set total <- total + b.twice(); }}
                  return total;
                }}
              end
@@ -291,8 +291,8 @@ fn generic_classes_and_structs() {
            }
            for (borrow! mut p of ints) { if (p.second) { const int next = p.first + 100; p.replace(next); } }
            let int sum = 0;
-           for (const p of ints) { sum = sum + p.first; }
-           for (const p of flags) { if (p.first) { sum = sum + p.second * 1000; } }
+           for (const p of ints) { set sum <- sum + p.first; }
+           for (const p of flags) { if (p.first) { set sum <- sum + p.second * 1000; } }
            return sum + ints[1].get() * 100000;
          }",
         130_206,
@@ -385,7 +385,7 @@ fn stores_live_in_fields_and_parameters() {
                pub sum(): int {{ return total(self.ps) + self.time; }}
              end
              fnc total(InvertedArray<Particle> ps): int {{
-               let int sum = 0; for (const p of ps) {{ sum = sum + p.x; }} return sum;
+               let int sum = 0; for (const p of ps) {{ set sum <- sum + p.x; }} return sum;
              }}
              fnc fill(mut InvertedArray<Particle> ps): void {{ ps.push(new Particle(4, 0, 0)); return; }}
              pub fnc main(): int {{
@@ -413,7 +413,7 @@ fn enum_columns_and_interfaces() {
            jobs.push(new Job(Kind.Idle, 4)); jobs.push(new Job(Kind.Busy, 5));
            jobs[0].kind = Kind.Busy;
            let int busy = 0;
-           for (const j of jobs) { if (j.kind == Kind.Busy) { busy = busy + j.size_of(); } }
+           for (const j of jobs) { if (j.kind == Kind.Busy) { set busy <- busy + j.size_of(); } }
            return busy;
          }",
         9,
@@ -676,7 +676,7 @@ fn handles_follow_named_arguments_recursion_and_other_callers() {
                val climbed = climb(ps[0], ps, 0);
                val held = made(5);
                let int again = 0;
-               for (let int i = 0; i < 3; i++) {{ val turn = made(i); again = again * 10 + turn[0].y; }}
+               for (let int i = 0; i < 3; i++) {{ val turn = made(i); set again <- again * 10 + turn[0].y; }}
                val any: Total = new Grid();
                return named * 100000000 + grid.total(3) * 1000000 + climbed * 10000 + first(held) * 100 + again + any.total(0 - 1);
              }}"
@@ -711,7 +711,7 @@ fn index_loops_keep_stores_apart() {
              fnc cross(InvertedArray<Point> a, InvertedArray<Point> b): int {{
                let int sum = 0;
                for (let int i = 0; i < a.size; i++) {{
-                 for (let int j = 0; j < b.size; j++) {{ sum = sum + a[i].x * b[j].y; }}
+                 for (let int j = 0; j < b.size; j++) {{ set sum <- sum + a[i].x * b[j].y; }}
                }}
                return sum;
              }}
@@ -726,7 +726,7 @@ fn index_loops_keep_stores_apart() {
                let int total = 0;
                for (let int turn = 0; turn < 2; turn++) {{
                  const mut fresh = new InvertedArray<Point>(); fresh.push(turn, 7);
-                 for (let int i = 0; i < fresh.size; i++) {{ total = total * 10 + fresh[i].x + fresh[i].y; }}
+                 for (let int i = 0; i < fresh.size; i++) {{ set total <- total * 10 + fresh[i].x + fresh[i].y; }}
                }}
                return pair.sum() * 1000000 + ps[3].x * 10000 + ps[3].y * 100 + total;
              }}"
@@ -751,7 +751,7 @@ fn sixteen_columns_and_a_suspending_caller() {
             "define inverted struct Wide as {fields} end
              fnc sum(Wide w): int {{ return {}; }}
              fnc all(InvertedArray<Wide> ws): int {{
-               let int total = 0; for (const w of ws) {{ total = total + sum(w); }} return total;
+               let int total = 0; for (const w of ws) {{ set total <- total + sum(w); }} return total;
              }}
              {head} main(): int {{
                const mut ws = new InvertedArray<Wide>();
@@ -777,7 +777,7 @@ fn stores_made_in_a_loop_or_a_call_give_back_their_arrays() {
                const mut qs = new InvertedArray<Particle>();
                qs.push(new Particle(1, 1, i));
                qs[0].step(1);
-               t = t + qs[0].x;
+               set t <- t + qs[0].x;
              }
              return t;",
         ),
@@ -793,7 +793,7 @@ fn stores_made_in_a_loop_or_a_call_give_back_their_arrays() {
              }}
              pub fnc main(): int {{
                let int t = 0;
-               for (let int i = 0; i < 1000; i++) {{ const p = round(i); t = t + p.x + p.y; }}
+               for (let int i = 0; i < 1000; i++) {{ const p = round(i); set t <- t + p.x + p.y; }}
                return t;
              }}"
         ),

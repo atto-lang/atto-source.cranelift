@@ -1,0 +1,7 @@
+define pub class Item as
+    pub let int n;
+    pub constructor(int n) { self.n = n; }
+end
+fnc pick((fnc(int) => Item) f): Item { return f(1); }
+fnc steal(Item i): Item { return pick(|int m| -> i); }
+pub fnc main(): int { print("ran"); val Item i = new Item(42); return steal(i).n; }

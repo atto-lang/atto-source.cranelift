@@ -1,0 +1,10 @@
+// A raise is stronger than a throw, so no `catch` takes the error of `finally`.
+// out: finally
+// out: outer
+// exit: nonzero
+// err: raised
+fnc f(): void { try { raise! new Error("raised"); } finally { stdio.println("finally"); throw! new Error("thrown"); } }
+pub susp fnc main(): int {
+  try { f(); } catch (e) { stdio.println("WRONG"); } finally { stdio.println("outer"); }
+  return 0;
+}

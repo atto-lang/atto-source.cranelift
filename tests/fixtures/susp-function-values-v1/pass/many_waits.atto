@@ -1,0 +1,12 @@
+// exit 42
+susp fnc around((susp fnc(int, int) => int) f, int depth): int {
+  if depth == 0 { return 0; }
+  val below = await around(f, depth - 1);
+  return await f(below, depth);
+}
+pub susp fnc main(): int {
+  val k = 1;
+  val sum = await around(susp |a, d| -> { await process.sleep_async(0); return a + k; }, 200);
+  val other = await around(susp |a, d| -> d == 20 ? 10 : a, 20);
+  return sum - 168 + other;
+}
