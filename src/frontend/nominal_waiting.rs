@@ -1,9 +1,9 @@
 //! Interface methods that wait: `susp read(): int;` in an interface.
 //!
 //! Waiting is part of the contract, so a class declares the method with `susp`
-//! exactly when the interface does. A call is awaited where it is made. With
+//! exactly when the interface does. A call waits where it is made. With
 //! one class it is a call of that class's method. With several, the schema of
-//! the object chooses, as it does for a call that was kept (`nominal_held`).
+//! the object chooses.
 use super::*;
 
 pub(super) const CHANGING_LOAN: &str =
@@ -95,24 +95,12 @@ fn gives_at_once(declarations: &Declarations, caller: &Signature, value: &Expr) 
 
 impl Checker<'_> {
     /// Whether `method` may be called here with `args`.
-    pub(super) fn may_wait(
-        &self,
-        method: &str,
-        contract: &InterfaceMethod,
-        args: &[Expr],
-        immediately_awaited: bool,
-    ) -> Result<(), String> {
-        if !immediately_awaited {
-            return Err(error(format!(
-                "E_HELD_CALL: {method} suspends and is called through an interface; \
-                 write `await` before the call"
-            )));
-        }
+    pub(super) fn may_wait(&self, contract: &InterfaceMethod, args: &[Expr]) -> Result<(), String> {
         if self.state_guard.is_some() {
             return Err(error("suspending helper in state guard"));
         }
         if !self.can_suspend() {
-            return Err(error("suspending call requires suspendable owner"));
+            return Err(error(NEEDS_SUSP));
         }
         let changes = |(formal, arg): (&Formal, &Expr)| {
             formal.ty.owner() && formal.loan_for(arg) == Loan::BorrowMut

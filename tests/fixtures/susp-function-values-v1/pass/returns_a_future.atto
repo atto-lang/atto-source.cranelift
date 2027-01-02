@@ -1,11 +1,11 @@
 // exit 42
 susp fnc later(int x): int { await process.sleep_async(1); return x; }
 susp fnc start((susp fnc(int) => Future<int>) make, int x): int {
-  val p = await make(x);
+  val p = make(x);
   return await p;
 }
 pub susp fnc main(): int {
-  val a = await start(susp |int x| : Future<int> -> { await process.sleep_async(1); return later(x + 1); }, 19);
-  val b = await start(susp |int x| : Future<int> -> later(x), 22);
+  val a = await start(susp |int x| : Future<int> -> { await process.sleep_async(1); return task<int> { return await later(x + 1); }; }, 19);
+  val b = await start(susp |int x| : Future<int> -> task<int> { return await later(x); }, 22);
   return a + b;
 }

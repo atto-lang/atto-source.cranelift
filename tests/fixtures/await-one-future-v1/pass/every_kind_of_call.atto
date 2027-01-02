@@ -1,0 +1,53 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// order: cleaned up 2 | caught no | cleaned up 1 | method | interface | function value | generic | recursion | arguments
+// A call waits where it is written, also without `await`, and its loans end with it.
+define class Item as
+  pub let int x;
+  pub susp mtd later(): int { await process.sleep_async(1); return self.x; }
+end
+define interface Reads as susp read(): int; end
+define class One implements Reads as pub let int x; pub susp read(): int { await process.sleep_async(1); return self.x; } end
+define class Two implements Reads as pub let int x; pub susp read(): int { return self.x * 2; } end
+susp fnc read_later(Item item): int { await process.sleep_async(1); return item.x; }
+susp fnc fails(int n): int {
+  defer { stdio.println("cleaned up " + to_string(n)); };
+  await process.sleep_async(1);
+  if n > 1 do throw! new Error("no"); fi
+  return n;
+}
+susp fnc same<T: Sendable>(rebind T value): T { await process.sleep_async(1); return take! value; }
+susp fnc down(int n): int {
+  if n == 0 do await process.sleep_async(1); return 39; fi
+  return down(n - 1) + 1;
+}
+susp fnc apply((susp fnc(int) => int) f): int { val n = f(20); return n + f(1); }
+susp fnc sum(int a, int b, int c): int { return a * 100 + b * 10 + c; }
+pub susp fnc main(): int {
+  try { val n = fails(2); stdio.println("late"); } catch (Error e) { stdio.println("caught " + e.message); }
+  if fails(1) != 1 do return 1; fi
+  val item = new Item(40);
+  val a = item.later();
+  val b = read_later(item);
+  val moved = take! item;
+  if a + b + moved.x != 120 do return 2; fi
+  stdio.println("method");
+  val Reads one = new One(4);
+  val Reads two = new Two(4);
+  val c = one.read();
+  val d = two.read();
+  if c + d != 12 do return 3; fi
+  stdio.println("interface");
+  val e = apply(susp |x| -> { await process.sleep_async(1); return x * 2; });
+  if e != 42 do return 4; fi
+  stdio.println("function value");
+  val text = same<String>("kept");
+  if text != "kept" do return 5; fi
+  stdio.println("generic");
+  if down(3) != 42 do return 6; fi
+  stdio.println("recursion");
+  val one_by_one = sum(same<int>(1), same<int>(2), same<int>(3));
+  if one_by_one != 123 do return 7; fi
+  stdio.println("arguments");
+  return 42;
+}

@@ -627,19 +627,6 @@ impl Checker<'_> {
             _ => Ok(()),
         }
     }
-    /// A kept call that nobody awaits never runs, and its arguments are lost.
-    pub(super) fn require_awaited(&self, called: &Signature, result: Ty) -> Result<(), String> {
-        let lost = called.params.iter().find_map(|formal| {
-            let unused = self.declarations.must_use(formal.ty)?;
-            (formal.loan == Loan::Take).then_some((unused, &formal.name))
-        });
-        match lost {
-            Some((unused, name)) if self.declarations.must_use(result).is_none() => Err(error(
-                format!("{unused}: await the call that takes parameter {name} where it is made"),
-            )),
-            _ => Ok(()),
-        }
-    }
     /// Only its start function spawns an actor with a protocol. Another file
     /// would get an `ActorRef`, and could send without a handle.
     pub(super) fn only_started(&self, actor: usize) -> Result<(), String> {

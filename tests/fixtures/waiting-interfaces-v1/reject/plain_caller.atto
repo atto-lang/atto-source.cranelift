@@ -1,4 +1,4 @@
-// suspends
+// only a susp function can make it
 // A function that never waits cannot call a waiting method.
 define pub interface Source as
   susp read(): int;

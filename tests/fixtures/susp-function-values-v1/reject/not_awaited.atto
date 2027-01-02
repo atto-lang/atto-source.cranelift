@@ -1,3 +1,0 @@
-// E_BORROW_SUSP_CALL_REQUIRES_IMMEDIATE_AWAIT
-susp fnc apply((susp fnc(int) => int) f): int { val p = f(1); return await p; }
-pub susp fnc main(): int { return await apply(susp |x| -> x); }

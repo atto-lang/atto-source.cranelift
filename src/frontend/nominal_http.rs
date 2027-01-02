@@ -564,8 +564,10 @@ impl Checker<'_> {
                 let index = owner.index;
                 self.record_exceptional_ownership(scope);
                 TypedValue::owned(Ty::TaskReady(payload), Value::Local(index))
-            } else {
+            } else if Self::local(scope, name)?.ty.awaited() {
                 self.consume(scope, name)?
+            } else {
+                self.expression(scope, expression)?
             }
         } else {
             let value = self.expression_context(scope, expression, true)?;
@@ -581,6 +583,19 @@ impl Checker<'_> {
             }
         };
         self.expire_local_loans(scope)?;
+        // A call gives its declared result. If that is a Future, this `await`
+        // opens it, as it does for a function that does not suspend.
+        let value = match value.ty {
+            Ty::CallFuture(id)
+                if matches!(
+                    self.declarations.future_types.borrow()[id],
+                    Ty::Future(_) | Ty::TaskFuture(_)
+                ) =>
+            {
+                self.generic_await(value)?
+            }
+            _ => value,
+        };
         if matches!(value.ty, Ty::NioFuture(_)) {
             return self.nio_await(value);
         }
@@ -602,7 +617,15 @@ impl Checker<'_> {
             return self.generic_await(value);
         }
         let Ty::Future(index) = value.ty else {
-            return Err(error("await requires Future<T>"));
+            if value.ty == Ty::Void {
+                return Err(error("E_AWAIT_TYPE: there is no value to await"));
+            }
+            let warning = format!(
+                "warning[redundant_await]: this value in {} is not a Future, so its `await` does nothing and is removed",
+                self.signature.name
+            );
+            self.declarations.warnings.borrow_mut().insert(warning);
+            return Ok(value);
         };
         if value.access != Access::Own {
             return Err(error("await requires owned future"));
@@ -625,7 +648,7 @@ impl Checker<'_> {
                 TypedValue::plain(result, value)
             });
         }
-        // Whether this is a response or a kept call is known once every body is
+        // Whether this is a response or a task is known once every body is
         // checked.
         self.awaits_future = true;
         if result == Ty::Text {

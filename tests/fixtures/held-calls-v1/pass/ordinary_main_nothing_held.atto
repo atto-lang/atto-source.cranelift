@@ -1,4 +1,0 @@
-// exit 42
-susp fnc one(): int { return 1; }
-susp fnc two(): int { return await one() + 1; }
-pub fnc main(): int { return 42; }

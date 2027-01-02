@@ -1,0 +1,7 @@
+// exit: 5
+susp fnc plain(): int { await process.sleep_async(2); return 5; }
+susp fnc next(): Future<int> { await process.sleep_async(2); return task { await process.sleep_async(2); return 5; }; }
+fnc next_plain(): Future<int> { return task { await process.sleep_async(2); return 5; }; }
+susp fnc handle(): TaskFuture<int> { return task<int> { return 5; }; }
+susp fnc nested(): Future<Future<int>> { return task<Future<int>> { return task<int> { return 5; }; }; }
+pub susp fnc main(): int { val int n = await handle(); return n; }

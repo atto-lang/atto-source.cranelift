@@ -1,7 +1,8 @@
 // expect: E_TASK_CANCEL_TARGET
-susp fnc later(int n): int { return n; }
+// Nothing can cancel a read of a channel.
 pub susp fnc main(): int {
-  val f = later(1);
+  val Channel<int> ch = Channel.new<int>(1);
+  val Future<int> f = nb readch ch;
   f.cancel();
   return 42;
 }

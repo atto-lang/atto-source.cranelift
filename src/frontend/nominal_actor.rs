@@ -79,7 +79,7 @@ pub(super) enum Goes {
     /// functions.
     Task,
     /// Nowhere. An actor or a waiting function keeps it: also values that are one of
-    /// several records, which are function values, kept calls and objects behind an
+    /// several records, which are function values and objects behind an
     /// interface.
     Stays,
 }

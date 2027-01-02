@@ -1359,14 +1359,12 @@ impl Checker<'_> {
         Ok(captures)
     }
     /// Calls `receiver`, which has a function type. The call only borrows it. When
-    /// the call may wait, that loan and those of the arguments last until it ends,
-    /// so it has to be awaited `at_once`.
+    /// the call may wait, that loan and those of the arguments last until it ends.
     pub(super) fn function_call(
         &mut self,
         scope: &mut Scope,
         receiver: TypedValue,
         args: &[Expr],
-        at_once: bool,
     ) -> Result<TypedValue, String> {
         let (Ty::Function(index) | Ty::Worker(index)) = receiver.ty else {
             return Err(error("unsupported callable expression"));
@@ -1380,13 +1378,8 @@ impl Checker<'_> {
             if self.state_guard.is_some() {
                 return Err(error("suspending helper in state guard"));
             }
-            if !at_once {
-                return Err(error(
-                    "E_BORROW_SUSP_CALL_REQUIRES_IMMEDIATE_AWAIT: a call of a susp fnc value borrows the value until it ends, so write `await` directly before it",
-                ));
-            }
             if !self.can_suspend() {
-                return Err(error("suspending call requires suspendable owner"));
+                return Err(error(NEEDS_SUSP));
             }
             stays_here(result)?;
         }

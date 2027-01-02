@@ -42,7 +42,7 @@ end
 susp fnc talk(): Result<int, RequestError> {
   val unopened = await spawn FileServer();
   val opening = unopened.call(new OpenFile("/tmp/notes"));
-  val (opened_result, opened) = (await opening)?;
+  val (opened_result, opened) = (take! opening)?;
   stdio.println("opened " + opened_result.path);
   let current = take! opened;
   for (let int i = 0; i < 3; set i <- i + 1) {

@@ -24,7 +24,7 @@ susp fnc leaves(): int {
   return 1;
 }
 pub susp fnc main(): int {
-  val a = await later();
+  val a = later();
   stdio.println("started");
   await process.sleep_async(20);
   a.cancel();

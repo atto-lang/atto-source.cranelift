@@ -1,0 +1,13 @@
+// type mismatch
+// A call through an interface gives its declared result, not a Future.
+define interface Source as
+  susp read(): int;
+end
+define class Slow implements Source as
+  pub susp fnc read(): int { await sleep(1ms); return 42; }
+end
+susp fnc ask(Source input): int { val Future<int> later = input.read(); return await later; }
+pub susp fnc main(): int {
+  val Slow input = new Slow();
+  return await ask(input);
+}

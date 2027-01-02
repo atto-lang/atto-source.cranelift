@@ -26,9 +26,9 @@ fnc plain_task_fails(): Future<int> {
   return task { return await fail("plain task"); };
 }
 pub susp fnc main(): int {
-  try { val f = await body_fails(true); stdio.println("late"); } catch (Error e) { stdio.println("call: " + e.message); }
+  try { val f = body_fails(true); stdio.println("late"); } catch (Error e) { stdio.println("call: " + e.message); }
   try { val f = plain_fails(true); stdio.println("late"); } catch (Error e) { stdio.println("call: " + e.message); }
-  val g = await task_fails();
+  val g = task_fails();
   try { val n = await g; stdio.println("late"); } catch (Error e) { stdio.println("await: " + e.message); }
   val h = plain_task_fails();
   await process.sleep_async(5);

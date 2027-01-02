@@ -116,6 +116,7 @@ pub(crate) use migration::{MailDefault, MailField};
 pub(crate) use stream::StreamStage;
 
 const MAX_SOURCE: usize = 64 * 1024;
+const NEEDS_SUSP: &str = "E_AWAIT: a suspending call waits for its result, so only a susp function can make it; to start it here, write `task { return await ...; }`";
 const MAX_TOKENS: usize = 32768;
 const MAX_DEPTH: usize = 48;
 const MAX_FIELDS: usize = 16;
@@ -4144,6 +4145,26 @@ impl Ty {
                 | Self::SendError
         )
     }
+    /// Whether `await` has something to wait for.
+    fn awaited(self) -> bool {
+        matches!(
+            self,
+            Self::Future(_)
+                | Self::NioFuture(_)
+                | Self::SpawnFuture(_)
+                | Self::RequestFuture(_)
+                | Self::RequestFutureV2(_)
+                | Self::DoneFuture
+                | Self::TaskFuture(_)
+                | Self::TaskReady(_)
+                | Self::CallFuture(_)
+                | Self::StreamFuture(_)
+                | Self::StreamCloseFuture
+                | Self::StreamSinkFuture
+                | Self::PipeDoneFuture(_)
+                | Self::PipeEmitFuture
+        )
+    }
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Access {
@@ -4533,9 +4554,6 @@ impl TypedValue {
             if matches!(self.ty, Ty::Row(_)) {
                 return Err(error(inverted::ESCAPE));
             }
-            if held::target(&self.value).is_some() && !matches!(expected, Ty::Future(_)) {
-                return Err(held::not_awaited());
-            }
             if (self.ty, expected) == (Ty::Double, Ty::Int) {
                 return Err(error(double::NO_INT));
             }
@@ -4777,6 +4795,8 @@ struct Declarations {
     records: RefCell<Vec<Record>>,
     /// Empty unless the index asks.
     local_types: RefCell<names::LocalTypes>,
+    /// What the user is told about a program that is accepted.
+    warnings: RefCell<BTreeSet<String>>,
     builtin_calls: RefCell<names::BuiltinCalls>,
     function_values: RefCell<names::FunctionValues>,
     /// The constants that are used, as they are written.
@@ -5972,6 +5992,7 @@ impl Declarations {
             function_types: RefCell::new(Vec::new()),
             records: RefCell::default(),
             local_types: RefCell::default(),
+            warnings: RefCell::default(),
             builtin_calls: RefCell::default(),
             function_values: RefCell::default(),
             constants,
@@ -7220,9 +7241,6 @@ impl<'d> Checker<'d> {
                 }
             });
         }
-        if held::target(&value.value).is_some() && !matches!(expected, Ty::Future(_)) {
-            return Err(held::not_awaited());
-        }
         if (value.ty, expected) == (Ty::Double, Ty::Int) {
             return Err(error(double::NO_INT));
         }
@@ -7625,9 +7643,6 @@ impl<'d> Checker<'d> {
     fn trap_call(&mut self, value: TypedValue, preserve: bool) -> Result<TypedValue, String> {
         if value.ty.owner() && value.access != Access::Own {
             return Err(error("trap! requires an owned or Copy result"));
-        }
-        if held::target(&value.value).is_some() {
-            return Err(held::not_awaited());
         }
         if matches!(value.ty, Ty::Result(_))
             && self.declarations.sum_payload(value.ty, false)? == Ty::Error
@@ -9991,12 +10006,6 @@ impl<'d> Checker<'d> {
                 // are one channel.
                 let channels = matches!((lhs.ty, rhs.ty), (Ty::Channel(_), Ty::Channel(_)));
                 if lhs.ty != rhs.ty && !channels {
-                    if [&lhs, &rhs]
-                        .iter()
-                        .any(|side| held::target(&side.value).is_some())
-                    {
-                        return Err(held::not_awaited());
-                    }
                     return Err(error("binary operand type mismatch"));
                 }
                 if matches!(lhs.ty, Ty::Owning(_)) {
@@ -10341,9 +10350,16 @@ impl<'d> Checker<'d> {
             if matches!(receiver.ty, Ty::Worker(_)) && !immediately_awaited {
                 return self.worker_call(scope, callee, args);
             }
-            let value = self.function_call(scope, receiver, args, immediately_awaited)?;
+            let value = self.function_call(scope, receiver, args)?;
             if matches!(value.ty, Ty::CallFuture(_)) {
-                return Ok(value);
+                if immediately_awaited {
+                    return Ok(value);
+                }
+                return self.wait_here(
+                    scope,
+                    value,
+                    (enclosing_reads, enclosing_fields, enclosing_writes),
+                );
             }
             self.temporary_loans = enclosing_reads;
             self.temporary_field_loans = enclosing_fields;
@@ -10624,7 +10640,7 @@ impl<'d> Checker<'d> {
                             .cloned()
                             .ok_or_else(|| error(format!("unknown interface method {name}")))?;
                         if contract.suspends {
-                            self.may_wait(name, &contract, args, immediately_awaited)?;
+                            self.may_wait(&contract, args)?;
                         }
                         if contract.receiver_mut {
                             receiver = self.acquire_write(scope, receiver, &previous_reads)?;
@@ -10659,11 +10675,19 @@ impl<'d> Checker<'d> {
                         self.uses_dispatch |= targets.len() > 1;
                         let ty = contract.result;
                         if contract.suspends {
-                            return self.waiting_call(
+                            let call = self.waiting_call(
                                 ty,
                                 receiver,
                                 (&contract.params, arguments),
                                 &targets,
+                            )?;
+                            if immediately_awaited {
+                                return Ok(call);
+                            }
+                            return self.wait_here(
+                                scope,
+                                call,
+                                (enclosing_reads, enclosing_fields, enclosing_writes),
                             );
                         }
                         let value = Value::InterfaceCall(
@@ -10988,10 +11012,16 @@ impl<'d> Checker<'d> {
                     }) {
                         // The loan of the field lasts until the call has finished.
                         let function = self.class_field(receiver, class, name, None, false)?;
-                        let value =
-                            self.function_call(scope, function, args, immediately_awaited)?;
+                        let value = self.function_call(scope, function, args)?;
                         if matches!(value.ty, Ty::CallFuture(_)) {
-                            return Ok(value);
+                            if immediately_awaited {
+                                return Ok(value);
+                            }
+                            return self.wait_here(
+                                scope,
+                                value,
+                                (enclosing_reads, enclosing_fields, enclosing_writes),
+                            );
                         }
                         self.temporary_loans = enclosing_reads;
                         self.temporary_field_loans = enclosing_fields;
@@ -11096,6 +11126,9 @@ impl<'d> Checker<'d> {
     ) -> Result<TypedValue, String> {
         let receiver = self.audit.as_mut().and_then(Audit::receiver_lent);
         let signature = &self.declarations.functions[index];
+        // A suspending call without `await` waits where it is written.
+        let waits_here = signature.suspends && !immediately_awaited;
+        let immediately_awaited = immediately_awaited || waits_here;
         self.builtin_function(signature);
         if let Some(contract) = &signature.named_lifetime {
             if let (Some(audit), Some(mark)) = (&mut self.audit, receiver) {
@@ -11139,14 +11172,6 @@ impl<'d> Checker<'d> {
                     "exclusive call loan requires proof of nonparking routine",
                 ));
             }
-        }
-        if signature.suspends && !immediately_awaited && lends(Loan::Borrow) {
-            if let Some(audit) = &mut self.audit {
-                audit.unsupported("source admission rejects a retained borrowed helper before ownership graph lowering");
-            }
-            return Err(error(
-                "E_BORROW_SUSP_CALL_REQUIRES_IMMEDIATE_AWAIT: suspending call with borrowed arguments must be directly awaited",
-            ));
         }
         if actuals.len() + args.len() != signature.params.len() {
             return Err(error("call arity mismatch"));
@@ -11192,22 +11217,8 @@ impl<'d> Checker<'d> {
         }
         let ty = signature.result;
         if signature.suspends {
-            if !immediately_awaited {
-                self.require_awaited(signature, ty)?;
-                Self::no_rows(&actuals)?;
-                if let Some(audit) = &mut self.audit {
-                    audit.unsupported("kept suspending call outside observed ownership profile");
-                }
-                self.temporary_loans = enclosing_reads;
-                self.temporary_field_loans = enclosing_fields;
-                self.temporary_exclusive = enclosing_writes;
-                return Ok(TypedValue::owned(
-                    self.declarations.future_type(ty),
-                    held::call(index, actuals)?,
-                ));
-            }
             if !self.can_suspend() {
-                return Err(error("suspending call requires suspendable owner"));
+                return Err(error(NEEDS_SUSP));
             }
             function::stays_here(ty)?;
             let Ty::Future(id) = self.declarations.future_type(ty) else {
@@ -11215,10 +11226,15 @@ impl<'d> Checker<'d> {
             };
             self.uses_cli = true;
             Self::no_rows(&actuals)?;
-            return Ok(TypedValue::owned(
-                Ty::CallFuture(id),
-                Value::SuspCall(index, actuals),
-            ));
+            let call = TypedValue::owned(Ty::CallFuture(id), Value::SuspCall(index, actuals));
+            if waits_here {
+                return self.wait_here(
+                    scope,
+                    call,
+                    (enclosing_reads, enclosing_fields, enclosing_writes),
+                );
+            }
+            return Ok(call);
         }
         if !signature.routine {
             self.temporary_loans = enclosing_reads;
@@ -11231,6 +11247,22 @@ impl<'d> Checker<'d> {
         } else {
             TypedValue::plain(ty, value)
         })
+    }
+    /// A suspending call gives its declared result, also without `await`. The
+    /// call is over then, so the loans of its arguments end.
+    fn wait_here(
+        &mut self,
+        scope: &mut Scope,
+        call: TypedValue,
+        (reads, fields, writes): EnclosingLoans,
+    ) -> Result<TypedValue, String> {
+        self.require_suspendable_cleanup()?;
+        self.expire_local_loans(scope)?;
+        let value = self.generic_await(call)?;
+        self.temporary_loans = reads;
+        self.temporary_field_loans = fields;
+        self.temporary_exclusive = writes;
+        Ok(value)
     }
     fn merge_moves(scope: &mut Scope, alternate: &Scope) {
         let locals = arrow::locals(scope);
@@ -12638,7 +12670,6 @@ impl<'d> Checker<'d> {
                             )?;
                             if self.task_blocks > 0
                                 && matches!(value.ty, Ty::Future(_) | Ty::TaskFuture(_))
-                                && held::target(&value.value).is_none()
                             {
                                 return Err(error(IN_TASK_SCOPE));
                             }
@@ -12786,9 +12817,6 @@ impl<'d> Checker<'d> {
                         continue;
                     }
                     if matches!(value.ty, Ty::Future(_)) {
-                        if held::target(&value.value).is_some() {
-                            return Err(held::discarded());
-                        }
                         // Only the fresh synchronous response operation may
                         // discard its loan-bound result. A read loan of an
                         // already-owned Future grants no discard authority.
@@ -13311,12 +13339,10 @@ fn checked_units(
         .collect();
     uses_dispatch |= declarations.link_lambdas(lambdas, &mut functions);
     held::settle_layouts(&declarations, &mut functions, &mut tasks)?;
-    let kept = held::resolve(&mut functions, &mut tasks)?;
-    uses_cli |= kept.awaits;
-    uses_cli |= kept.awaits_task || kept.discards_task || kept.keeps_task;
-    uses_nio |= kept.discards_task;
-    uses_http |= awaits_future && kept.awaits_runtime || kept.discards_response;
-    uses_dispatch |= kept.dispatch;
+    let needs = held::resolve(&mut functions, &mut tasks)?;
+    uses_cli |= needs.awaits_task || needs.discards_task || needs.keeps_task;
+    uses_nio |= needs.discards_task;
+    uses_http |= awaits_future && needs.awaits_runtime || needs.discards_response;
     purity::task_scopes(&declarations, &mut functions, &mut tasks, entry)?;
     purity::check(&declarations, &functions, &tasks)?;
     // A suspending main without HTTP is a CLI root even if nothing in it
@@ -13373,12 +13399,6 @@ fn checked_units(
     }
     let mail_actors = declarations.mail_programs(&mail_tasks);
     let actor_interfaces = declarations.actor_interfaces()?;
-    for index in &kept.held {
-        let callee = &functions[*index];
-        let of = declarations.future_type(callee.result);
-        let record = held::record(*index, callee, of);
-        declarations.records.borrow_mut().push(record);
-    }
     let local_layouts = declarations.local_layouts(&functions, &tasks);
     let error_layouts = declarations.error_layouts();
     let (widths, widths_with_errors) = (declarations.widths(false), declarations.widths(true));
@@ -13386,6 +13406,12 @@ fn checked_units(
     let plain_classes = declarations.classes.iter().map(Declarations::plain_class);
     let plain_classes = plain_classes.collect();
     let threads = declarations.thread_entries.take();
+    // Another pass follows while a call waits for its type arguments.
+    if declarations.templates.sites.is_empty() {
+        for warning in declarations.warnings.take() {
+            eprintln!("{warning}");
+        }
+    }
     Ok(entry.map(|entry| Program {
         plain_classes,
         local_types: declarations.local_types.take(),
@@ -13412,7 +13438,7 @@ fn checked_units(
         uses_channel_probe,
         starts_channels,
         uses_futures,
-        keeps_tasks: kept.keeps_task,
+        keeps_tasks: needs.keeps_task,
         uses_nio,
         uses_files,
         uses_http_get,
@@ -13793,7 +13819,7 @@ mod library_checks {
     }
 
     #[test]
-    fn suspending_calls_cannot_defer_shared_loans() {
+    fn suspending_calls_end_their_shared_loans() {
         let decl = r#"
           define class Parcel as pub val int value; end
           susp fnc read_later(Parcel p): int {
@@ -13808,21 +13834,8 @@ mod library_checks {
         "#;
         let main = |body: &str| format!("{decl} pub susp fnc main(): int {{ {body} }}");
         for body in [
-            "val p = new Parcel(21); val pending = read_later(p); val moved = take! p; return await pending;",
-            "val p = new Parcel(21); read_later(borrow! p); return 42;",
-        ] {
-            let src = main(body);
-            for failure in [
-                check(&src, &[]).unwrap_err(),
-                parse(&src, &[]).err().unwrap(),
-            ] {
-                assert!(
-                    failure.contains("E_BORROW_SUSP_CALL_REQUIRES_IMMEDIATE_AWAIT"),
-                    "{failure}"
-                );
-            }
-        }
-        for body in [
+            "val p = new Parcel(21); val n = read_later(p); val moved = take! p; return n + moved.value;",
+            "val p = new Parcel(21); read_later(borrow! p); val moved = take! p; return moved.value;",
             "val p = new Parcel(21); val n = await read_later(p); return n + p.value;",
             "val p = new Parcel(21); val n = await read_later(borrow! p); return n + p.value;",
             "val p = new Parcel(21); val n = await take_later(take! p); return n + n;",

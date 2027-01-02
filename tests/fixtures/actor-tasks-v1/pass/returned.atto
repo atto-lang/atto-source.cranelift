@@ -27,7 +27,7 @@ susp fnc failing(): Future<int> {
 define serial actor Worker as
   susp receive(ActorMail<int> mail): void {
     if mail.value == 1 do
-      val a = await later(7);
+      val a = later(7);
       val first = await a;
       stdio.println(to_string(first));
       val b = start(6);
@@ -42,7 +42,7 @@ define serial actor Worker as
     fi
     try {
       task scope {
-        val f = await failing();
+        val f = failing();
         await process.sleep_async(600000);
         stdio.println("late");
       }
