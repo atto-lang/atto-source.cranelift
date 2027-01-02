@@ -97,6 +97,7 @@ impl Parser {
                 Loan::Default
             },
             rebind: false,
+            take: false,
         };
         function.params.insert(0, receiver);
         Ok(function)

@@ -343,6 +343,8 @@ struct Parameter {
     ty: TypeSyntax,
     loan: Loan,
     rebind: bool,
+    /// Written `take!`: the function becomes the owner.
+    take: bool,
 }
 
 #[derive(Clone)]
@@ -783,15 +785,13 @@ fn is_minimum_magnitude(token: &str) -> bool {
 }
 
 /// The ownership operator that starts here, and the declaration to write in its
-/// place on a parameter. Operators are written at call sites only (atto-spec,
-/// decision of 2026-12-31).
+/// place on a parameter. Only `take!` may stand in a signature (atto-spec,
+/// decision of 2027-01-02).
 fn signature_operator(token: &str, next: Option<&str>) -> Option<(&'static str, &'static str)> {
-    const TAKEN: &str = "'rebind T x', or 'mut T x' to write through it";
     Some(match (token, next) {
         ("borrow!", Some("mut")) => ("borrow! mut", "'mut T x'"),
         ("borrow!", _) => ("borrow!", "'T x'"),
-        ("take!", _) => ("take!", TAKEN),
-        ("move", Some("!")) => ("move!", TAKEN),
+        ("move", Some("!")) => ("move!", "'take! T x'"),
         ("share!", _) => ("share!", "'Shared<T> x'"),
         ("copy!", _) => ("copy!", "'T x' and copy at the call"),
         ("copy!!", _) => ("copy!!", "'T x' and copy at the call"),
@@ -1109,31 +1109,47 @@ impl Parser {
         let mut params = Vec::new();
         if self.peek() != ")" {
             loop {
+                // `take! rebind mut T x`, or `rebind x: take! mut T`.
+                let mut take = self.eat("take!");
                 // `rebind` is a type name when only a parameter name follows it,
                 // and a parameter name when a `:` does.
                 let rebind = self.peek() == "rebind"
                     && token(self, 1) != Some(":")
                     && !matches!(token(self, 2), Some("," | ")") | None);
                 self.at += usize::from(rebind);
-                // `take! T x`, `take! x: T` and `x: take! T`.
-                let typed = 2 * usize::from(token(self, 1) == Some(":"));
+                let name_first = token(self, 1) == Some(":");
+                let typed = 2 * usize::from(name_first);
                 let at = token(self, typed).unwrap_or_default();
+                if take && (name_first || at == "take!") || at == "take!" && !name_first {
+                    return Err(error(
+                        "E_SIGNATURE: write 'take! rebind mut T x' or 'rebind x: take! mut T'",
+                    ));
+                }
                 if let Some((operator, instead)) = signature_operator(at, token(self, typed + 1)) {
                     return Err(error(format!(
                         "E_SIGNATURE: {operator} belongs at the call, not on a parameter; write {instead}"
                     )));
                 }
-                let loan = if self.eat("mut") {
-                    Loan::BorrowMut
+                let mut writes = self.eat("mut");
+                let (ty, name) = if name_first && !writes {
+                    let name = self.name()?;
+                    self.need(":")?;
+                    take = self.eat("take!");
+                    writes = self.eat("mut");
+                    (self.ty(0)?, name)
                 } else {
-                    Loan::Default
+                    self.typed_name()?
                 };
-                let (ty, name) = self.typed_name()?;
                 params.push(Parameter {
                     name,
                     ty,
-                    loan,
+                    loan: if writes {
+                        Loan::BorrowMut
+                    } else {
+                        Loan::Default
+                    },
                     rebind,
+                    take,
                 });
                 if params.len() > MAX_FIELDS {
                     return Err(error("parameter limit"));
@@ -4611,9 +4627,12 @@ struct Formal {
     loan: Loan,
     /// The loan as written, before the body is read.
     declared: Loan,
-    /// Written `mut` or `rebind`: the call may pass ownership with `take!`.
+    /// Written `take!`: the call passes ownership with `take!`. A `mut` or
+    /// `rebind` parameter still accepts it too, until the shared library and the
+    /// programs are written with `take!`.
     transfer: bool,
     rebind: bool,
+    take: bool,
 }
 impl Formal {
     /// The loan this argument is checked against. An owned argument moves into
@@ -5491,7 +5510,7 @@ impl Declarations {
         let result = self.named_borrow(unit, &function.result, &function.lifetimes)?;
         let mut parameters = Vec::with_capacity(function.params.len());
         for formal in &function.params {
-            if formal.loan != Loan::Default || formal.rebind {
+            if formal.loan != Loan::Default || formal.rebind || formal.take {
                 return Err(error(
                     "E_LIFETIME: Borrow signature has implicit immutable access",
                 ));
@@ -5561,7 +5580,8 @@ impl Declarations {
                     "E_LIFETIME: elided field result requires exactly one input formal",
                 ));
             };
-            if !matches!(formal.loan, Loan::Default | Loan::Borrow) || formal.rebind {
+            if !matches!(formal.loan, Loan::Default | Loan::Borrow) || formal.rebind || formal.take
+            {
                 return Err(error(
                     "E_LIFETIME: elided result requires one ordinary nominal read loan",
                 ));
@@ -5654,6 +5674,7 @@ impl Declarations {
                 declared: loan,
                 transfer: false,
                 rebind: false,
+                take: false,
             });
         }
         let mut names = params
@@ -5675,6 +5696,12 @@ impl Declarations {
             self.validate_frozen_type(ty)?;
             if !names.insert(param.name.clone()) {
                 return Err(error("duplicate parameter"));
+            }
+            if param.take && !ty.owner() && !function.copy {
+                return Err(error(format!(
+                    "E_SIGNATURE: parameter {} is always a copy, so nobody gives it away; leave out take!",
+                    param.name
+                )));
             }
             let mut formal = Self::formal(param, ty, function.copy)
                 .ok_or_else(|| error("unsupported parameter ownership"))?;
@@ -5739,7 +5766,8 @@ impl Declarations {
         } else if declared == Loan::Default {
             declared = Loan::Borrow;
         }
-        let transfer = ty.owner() && (declared == Loan::BorrowMut || param.rebind);
+        let take = ty.owner() && param.take;
+        let transfer = take || ty.owner() && (declared == Loan::BorrowMut || param.rebind);
         // These can be lent for writing. The others can only move in.
         let writable = matches!(
             ty,
@@ -5765,10 +5793,15 @@ impl Declarations {
         Some(Formal {
             name: param.name,
             ty,
-            loan: if lendable { declared } else { Loan::Take },
+            loan: if lendable && !take {
+                declared
+            } else {
+                Loan::Take
+            },
             declared,
             transfer,
             rebind: param.rebind,
+            take,
         })
     }
     fn substitute_borrow_type(syntax: &mut TypeSyntax, parameter: &str, actual: &str) -> bool {
@@ -7163,7 +7196,7 @@ impl<'d> Checker<'d> {
     }
     /// Whether a parameter is written so that an owned argument moves into it.
     fn moves_in(param: &Parameter) -> bool {
-        param.rebind || matches!(param.loan, Loan::Take | Loan::BorrowMut)
+        param.take || param.rebind || matches!(param.loan, Loan::Take | Loan::BorrowMut)
     }
     fn can_suspend(&self) -> bool {
         self.member_suspends.unwrap_or(self.signature.suspends)
@@ -7291,7 +7324,7 @@ impl<'d> Checker<'d> {
             && matches!(supplied, Expr::Prefix(op, _) if op == "take!")
         {
             return Err(error(
-                "E_BORROW: take! requires a consuming formal, not a read or write loan; declare the parameter mut or rebind",
+                "E_BORROW: take! requires a consuming formal, not a read or write loan; declare the parameter 'take! T x'",
             ));
         }
         if loan == Loan::Take && formal.loan != Loan::Take {
@@ -7315,8 +7348,9 @@ impl<'d> Checker<'d> {
             _ => false,
         };
         if formal.transfer && formal.loan == Loan::Take && lent {
-            // Only an interface method declares a transfer without `take!`.
-            let reason = if formal.declared == Loan::Take {
+            let reason = if formal.take {
+                "parameter {} takes ownership"
+            } else if formal.declared == Loan::Take {
                 "through an interface, rebind parameter {} always receives the value"
             } else {
                 "the body keeps parameter {}, so a loan is not enough"
@@ -10190,7 +10224,7 @@ impl<'d> Checker<'d> {
                 .declarations
                 .resolve_type(self.signature.unit, &param.ty)?;
             if (!generic && ty.owner())
-                || (param.loan != Loan::Default || param.rebind)
+                || (param.loan != Loan::Default || param.rebind || param.take)
                     && !(generic && Self::moves_in(param))
             {
                 return Err(error(

@@ -985,7 +985,7 @@ impl Checker<'_> {
             let moves = ty.owner() && !self.declarations.copy_sum(ty);
             if moves && binding.access != Access::Own {
                 return Err(error(format!(
-                    "E_TASK_CAPTURE: {name} is only lent here, so a task cannot take it; take it as a rebind parameter"
+                    "E_TASK_CAPTURE: {name} is only lent here, so a task cannot take it; take it as a 'take!' parameter"
                 )));
             }
             let flavor = match moves && binding.flavor.writable() {

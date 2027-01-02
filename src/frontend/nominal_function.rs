@@ -99,6 +99,14 @@ impl Parser {
         let result = self.ty(depth + 1)?;
         Ok(Some(function_syntax(result, params)))
     }
+    fn no_take(&self) -> Result<(), String> {
+        if self.peek() == "take!" {
+            return Err(error(
+                "E_UNSUPPORTED: a function value cannot take ownership of an argument yet; a declared function can",
+            ));
+        }
+        Ok(())
+    }
     /// Types up to `end`, which may come at once.
     fn type_list(&mut self, end: &str, depth: usize) -> Result<Vec<TypeSyntax>, String> {
         let mut types = Vec::new();
@@ -106,6 +114,7 @@ impl Parser {
             return Ok(types);
         }
         loop {
+            self.no_take()?;
             // A `|` closes a `|int, int|` list, so there it makes no union.
             types.push(if end == "|" {
                 self.single_ty(depth + 1)?
@@ -258,6 +267,7 @@ impl Parser {
         if !self.eat("||") {
             self.need("|")?;
             loop {
+                self.no_take()?;
                 let at = self.at;
                 let next = self.tokens.get(at + 1).map(String::as_str);
                 params.push(match next {
@@ -265,6 +275,7 @@ impl Parser {
                     Some(":") => {
                         let name = self.name()?;
                         self.need(":")?;
+                        self.no_take()?;
                         (Some(self.single_ty(0)?), name)
                     }
                     _ => {
@@ -684,6 +695,7 @@ fn formal(ty: Ty) -> Formal {
         declared: loan,
         transfer: false,
         rebind: false,
+        take: false,
     }
 }
 
@@ -1341,7 +1353,7 @@ impl Checker<'_> {
                 self.consume(scope, &name)?.expect(ty, true)?
             } else {
                 return Err(error(format!(
-                    "E_CAPTURE: {name} {ONLY_LENT}; take it as a rebind parameter"
+                    "E_CAPTURE: {name} {ONLY_LENT}; take it as a 'take!' parameter"
                 )));
             };
             captures.push(Capture {

@@ -107,7 +107,7 @@ fn a_parameter_that_only_borrows_accepts_both() {
 fn the_markers_grant_nothing_else() {
     refuses(
         &main_with("return plain(take! a);"),
-        "declare the parameter mut or rebind",
+        "declare the parameter 'take! T x'",
     );
     // `rebind` alone gives no right to write, however the value arrives.
     for argument in ["a", "borrow! a", "take! a"] {
@@ -134,15 +134,17 @@ fn the_markers_grant_nothing_else() {
         &main_with("const view = borrow! a; bump(take! a); return view.x;"),
         "E_BORROW",
     );
-    // An operator is not part of a rebind parameter.
-    for written in ["rebind take! Item item", "rebind borrow! Item item"] {
+    for (written, reason) in [
+        ("rebind take! Item item", "write 'take! rebind mut T x'"),
+        ("rebind borrow! Item item", "belongs at the call"),
+    ] {
         refuses(
             &format!(
                 "define class Item as pub let int x; end
                  fnc f({written}): int {{ return item.x; }}
                  pub fnc main(): int {{ return 0; }}"
             ),
-            "belongs at the call",
+            reason,
         );
     }
 }
@@ -375,8 +377,7 @@ fn a_signature_names_the_form_to_write_instead_of_an_operator() {
     for (operator, instead) in [
         ("borrow!", "write 'T x'"),
         ("borrow! mut", "write 'mut T x'"),
-        ("take!", "write 'rebind T x'"),
-        ("move!", "write 'rebind T x'"),
+        ("move!", "write 'take! T x'"),
         ("share!", "write 'Shared<T> x'"),
         ("copy!", "write 'T x' and copy at the call"),
         ("copy!!", "write 'T x' and copy at the call"),
@@ -393,10 +394,10 @@ fn a_signature_names_the_form_to_write_instead_of_an_operator() {
     }
     // Methods, constructors and a scalar parameter follow the same rule.
     for declaration in [
-        "define class Keeper as val int n; pub constructor(take! int n) { self.n = n; } end",
+        "define class Keeper as val int n; pub constructor(copy! int n) { self.n = n; } end",
         "define class Reader as val int n; pub read(self, borrow! Item item): int { return 1; } end",
-        "fnc scalar(take! int n): int { return n; }",
-        "fnc generic<T>(take! T value): int { return 1; }",
+        "fnc scalar(share! int n): int { return n; }",
+        "fnc generic<T>(borrow! T value): int { return 1; }",
     ] {
         refuses(
             &format!(
