@@ -184,7 +184,7 @@ impl HttpImports<FuncId> {
             }))
         .then(|| -> Result<ClientImports<FuncId>, String> {
             Ok(ClientImports {
-                invocation_storage: import("ores_source_http_actor_invocation_storage", 4)?,
+                invocation_storage: import("ores_source_http_actor_invocation_storage_v2", 5)?,
                 byte_buffer: import("ores_source_http_actor_byte_buffer", 2)?,
                 result_status: import("ores_source_http_future_result_status", 1)?,
                 take_error: import("ores_source_http_future_take_error", 3)?,
