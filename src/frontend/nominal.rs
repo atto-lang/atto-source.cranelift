@@ -4374,7 +4374,18 @@ impl ArrayFreeTypes {
             .is_some_and(|free| *free)
     }
 }
+/// A class whose fields are numbers and text only, so that a loop can build an
+/// object of it again after it freed its round.
+#[derive(Clone, Copy)]
+pub(crate) struct PlainClass {
+    pub(crate) fields: usize,
+    /// The fields that hold text, and those that may change.
+    pub(crate) text: u64,
+    pub(crate) writable: u64,
+}
 pub(crate) struct Program {
+    /// Per class, its fields if they are that simple.
+    pub(crate) plain_classes: Vec<Option<PlainClass>>,
     /// The types of the locals, by statement. Empty in an ordinary build.
     local_types: names::LocalTypes,
     builtin_calls: names::BuiltinCalls,
@@ -4798,6 +4809,27 @@ impl Declarations {
     }
     fn is_list(&self, ty: Ty) -> bool {
         matches!(ty, Ty::Array(id) if self.lists.borrow().contains(&id))
+    }
+    fn plain_class(class: &Class) -> Option<PlainClass> {
+        if class.inverted || class.store.is_some() || class.rows.is_some() {
+            return None;
+        }
+        let mut plain = PlainClass {
+            fields: class.fields.len(),
+            text: 0,
+            writable: 0,
+        };
+        for (index, field) in class.fields.iter().enumerate() {
+            match field.ty {
+                Ty::Int | Ty::Double | Ty::Bool | Ty::Enum(_) | Ty::ActorRef(_) => {}
+                Ty::Text => plain.text |= 1 << index,
+                _ => return None,
+            }
+            if field.mutable {
+                plain.writable |= 1 << index;
+            }
+        }
+        Some(plain)
     }
     fn flat_shape(&self, ty: Ty) -> Option<FlatShape> {
         let Ty::Class(class) = ty else {
@@ -6822,6 +6854,8 @@ struct Checker<'a> {
     uses_durable_calls: bool,
     uses_env: bool,
     tail_initial_reads: usize,
+    /// Waits for a channel, a stream or a select. A loop that has one runs for as
+    /// long as there is input, so its rounds free what they made if they can.
     channel_reads: usize,
     tasks: Vec<TaskSignature>,
     lambdas: Vec<function::Lambda>,
@@ -13326,8 +13360,11 @@ fn checked_units(
     let error_layouts = declarations.error_layouts();
     let (widths, widths_with_errors) = (declarations.widths(false), declarations.widths(true));
     let array_free = declarations.array_free_types();
+    let plain_classes = declarations.classes.iter().map(Declarations::plain_class);
+    let plain_classes = plain_classes.collect();
     let threads = declarations.thread_entries.take();
     Ok(entry.map(|entry| Program {
+        plain_classes,
         local_types: declarations.local_types.take(),
         builtin_calls: declarations.builtin_calls.take(),
         function_values: declarations.function_values.take(),

@@ -967,7 +967,7 @@ impl Compiler {
     }
     fn branch(&mut self, l: Code, op: &str, r: Code, yes: Code, no: Code) -> R<Code> {
         let text = format!(
-            "  if {} {op} {} then return {}; fi\n  return {};\n",
+            "  if {} {op} {} do return {}; fi\n  return {};\n",
             l.text, r.text, yes.text, no.text
         );
         let vars = &(&l.vars | &r.vars) | &(&yes.vars | &no.vars);

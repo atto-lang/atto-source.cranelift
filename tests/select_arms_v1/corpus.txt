@@ -236,11 +236,11 @@ pub susp fnc main(): int {
 }
 --- output
 fnc h0(int s0): int {
-  if s0 > 4 then return 1; fi
+  if s0 > 4 do return 1; fi
   return 0;
 }
 fnc h1(int s1): int {
-  if s1 == 1 then return 42; fi
+  if s1 == 1 do return 42; fi
   return 0;
 }
 pub fnc main(): int {
@@ -364,7 +364,7 @@ pub susp fnc main(): int {
 }
 --- output
 fnc h0(int s0, int s1): int {
-  if s0 == 1 then return (s1 + 1); fi
+  if s0 == 1 do return (s1 + 1); fi
   return (s1 - 1);
 }
 pub fnc main(): int {
@@ -388,7 +388,7 @@ pub susp fnc main(): int {
 }
 --- output
 fnc h0(int s0, int s1): int {
-  if s0 == 1 then return (s1 + 1); fi
+  if s0 == 1 do return (s1 + 1); fi
   return (s1 - 1);
 }
 pub fnc main(): int {
@@ -462,7 +462,7 @@ pub susp fnc main(): int {
 }
 --- output
 fnc h0(int s0, int s1): int {
-  if s1 == 1 then return 3; fi
+  if s1 == 1 do return 3; fi
   return (s0 + 2);
 }
 pub fnc main(): int {
@@ -523,7 +523,7 @@ pub susp fnc main(): int {
 }
 --- output
 fnc h0(int s0): int {
-  if s0 < 5 then return 0; fi
+  if s0 < 5 do return 0; fi
   return (s0 + 37);
 }
 pub fnc main(): int {
@@ -572,11 +572,11 @@ pub susp fnc main(): int {
 }
 --- output
 fnc h0(int s0): int {
-  if (s0 + 1) > 0 then return 0; fi
+  if (s0 + 1) > 0 do return 0; fi
   return 42;
 }
 fnc h1(int s0): int {
-  if s0 < 0 then return h0(s0); fi
+  if s0 < 0 do return h0(s0); fi
   return 42;
 }
 pub fnc main(): int {
@@ -598,11 +598,11 @@ pub susp fnc main(): int {
 }
 --- output
 fnc h0(int s0): int {
-  if (s0 + 1) > 0 then return 42; fi
+  if (s0 + 1) > 0 do return 42; fi
   return 0;
 }
 fnc h1(int s0): int {
-  if s0 > 0 then return 42; fi
+  if s0 > 0 do return 42; fi
   return h0(s0);
 }
 pub fnc main(): int {
@@ -624,19 +624,19 @@ pub susp fnc main(): int {
 }
 --- output
 fnc h0(int s0): int {
-  if s0 == 5 then return 42; fi
+  if s0 == 5 do return 42; fi
   return 0;
 }
 fnc h1(int s0): int {
-  if s0 == 0 then return 42; fi
+  if s0 == 0 do return 42; fi
   return h0(s0);
 }
 fnc h2(int s0): int {
-  if s0 < 9 then return h1(s0); fi
+  if s0 < 9 do return h1(s0); fi
   return 0;
 }
 fnc h3(int s0): int {
-  if s0 > 1 then return h2(s0); fi
+  if s0 > 1 do return h2(s0); fi
   return 0;
 }
 pub fnc main(): int {
@@ -658,7 +658,7 @@ pub susp fnc main(): int {
 }
 --- output
 fnc h0(int s0): int {
-  if s0 == 9223372036854775807 then return 42; fi
+  if s0 == 9223372036854775807 do return 42; fi
   return (s0 + 1);
 }
 pub fnc main(): int {
@@ -682,27 +682,27 @@ pub susp fnc main(): int {
 }
 --- output
 fnc h0(int s0): int {
-  if s0 == 3 then return 1; fi
+  if s0 == 3 do return 1; fi
   return 0;
 }
 fnc h1(int s0): int {
-  if s0 == 4 then return 0; fi
+  if s0 == 4 do return 0; fi
   return 2;
 }
 fnc h2(int s0): int {
-  if s0 < 4 then return 4; fi
+  if s0 < 4 do return 4; fi
   return 0;
 }
 fnc h3(int s0): int {
-  if s0 > 3 then return 0; fi
+  if s0 > 3 do return 0; fi
   return 8;
 }
 fnc h4(int s0): int {
-  if s0 > 2 then return 16; fi
+  if s0 > 2 do return 16; fi
   return 0;
 }
 fnc h5(int s0): int {
-  if s0 < 3 then return 0; fi
+  if s0 < 3 do return 0; fi
   return 32;
 }
 pub fnc main(): int {
@@ -723,23 +723,23 @@ pub susp fnc main(): int {
 }
 --- output
 fnc h0(int s0): int {
-  if s0 == 1 then return 1; fi
+  if s0 == 1 do return 1; fi
   return 0;
 }
 fnc h1(int s0): int {
-  if s0 == 1 then return h0(s0); fi
+  if s0 == 1 do return h0(s0); fi
   return 0;
 }
 fnc h2(int s1): int {
-  if s1 == 1 then return 1; fi
+  if s1 == 1 do return 1; fi
   return 0;
 }
 fnc h3(int s1): int {
-  if s1 == 1 then return h2(s1); fi
+  if s1 == 1 do return h2(s1); fi
   return s1;
 }
 fnc h4(int s2): int {
-  if s2 == 1 then return 42; fi
+  if s2 == 1 do return 42; fi
   return 0;
 }
 pub fnc main(): int {
@@ -824,7 +824,7 @@ pub susp fnc main(): int {
 }
 --- output
 fnc h0(int s0): int {
-  if s0 == 1 then return s0; fi
+  if s0 == 1 do return s0; fi
   return 0;
 }
 pub fnc main(): int {
