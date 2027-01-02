@@ -3,7 +3,7 @@
 define class Box as
   pub let int n;
   pub constructor(int n) { self.n = n; }
-  pub show(): void { stdio.println("got ${self.n}"); }
+  pub show(): void { stdio.println("got " + to_string(self.n)); }
 end
 pub susp fnc main(): int {
   val f = { |int val|: int -> val int more = val + 1; ^ more * val; };

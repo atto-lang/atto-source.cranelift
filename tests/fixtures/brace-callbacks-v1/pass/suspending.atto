@@ -6,7 +6,7 @@ pub susp fnc main(): int {
   val Channel<int> out = Channel<int>.bounded(2);
   do readch ch, { err -> stdio.println("no"); }, susp { val ->
     val int n = await slow(val);
-    stdio.println("value ${n}");
+    stdio.println("value " + to_string(n));
     writech out, n;
   };
   stdio.println("started");

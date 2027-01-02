@@ -16,7 +16,7 @@ const WORDS: &[&str] = &[
     "void", "int", "bool", "string", "double", "float", "i8", "i16", "i32", "i64", "int64", "u8",
     "u16", "u32", "u64", "f32", "f64",
 ];
-/// The names that a program cannot write for what a callback gets.
+/// Names that a program cannot write, for what a callback gets.
 const GIVEN: &str = "$given";
 const IGNORED: &str = "$ignored";
 
@@ -238,21 +238,22 @@ impl Parser {
             self.need(";")?;
         }
         let name = format!("$do{}", self.at);
-        let (value, done) = match done {
-            Some(done) => done.arm(write)?,
-            None => ("_".into(), Vec::new()),
+        let done = match done {
+            Some(done) => {
+                if write {
+                    done.takes_nothing()?;
+                }
+                done.arm("Ok")?
+            }
+            None => (enums::Pattern::single("Ok", Some("_".into())), Vec::new()),
         };
-        let (problem, failed) = failed.arm(false)?;
-        let arms = vec![
-            (enums::Pattern::single("Ok", Some(value)), done),
-            (enums::Pattern::single("Err", Some(problem)), failed),
-        ];
+        let arms = vec![done, failed.arm("Err")?];
         let end = Expr::Prefix("await".into(), Box::new(Expr::Name(name.clone())));
         let end = Expr::Prefix("trap".into(), Box::new(end));
-        let wait = vec![Stmt::EnumMatch(end, arms)];
+        let task = vec![Stmt::EnumMatch(end, arms)];
         Ok(vec![
             Stmt::Let(name, None, started, BindingFlavor::Read),
-            Stmt::Eval(Expr::Task(Some(mail::void_type()), wait)),
+            Stmt::Eval(Expr::Task(Some(mail::void_type()), task)),
         ])
     }
     /// One callback of a `do` channel word.
@@ -286,36 +287,43 @@ impl Parser {
 /// A checked callback of a `do` channel word.
 struct Outcome(LambdaSyntax);
 impl Outcome {
-    /// What its pattern binds, and its arm.
-    fn arm(self, nothing: bool) -> Result<(String, Vec<Stmt>), String> {
+    /// A write has no value for its second block.
+    fn takes_nothing(&self) -> Result<(), String> {
+        if matches!(self.0.params.as_slice(), [(None, name)] if name == "_") {
+            return Ok(());
+        }
+        Err(error(
+            "E_CALLBACK_VALUE: a write gives no value; write { _ -> … }",
+        ))
+    }
+    /// The arm that runs the block. What it gets moves into its parameter, so the
+    /// block may keep an object while it waits.
+    fn arm(self, variant: &str) -> Result<(enums::Pattern, Vec<Stmt>), String> {
         let LambdaSyntax {
             suspends,
             mut params,
-            mut body,
+            body,
             ..
         } = self.0;
         let (ty, name) = params.pop().expect("one parameter");
-        if nothing && (ty.is_some() || name != "_") {
-            return Err(error(
-                "E_CALLBACK_VALUE: a write gives no value; write { _ -> … }",
-            ));
-        }
         // `|val| -> f(val)` gives the value of `f(val)`, and nobody takes it.
         if matches!(body.as_slice(), [Stmt::Return(Some(_))]) {
             return Err(error(
                 "E_CALLBACK_RESULT: type mismatch: a callback of 'do' returns void; write its body in braces, without a value",
             ));
         }
-        let binding = match ty {
-            None => name,
-            Some(ty) => {
-                let name = if name == "_" { IGNORED.into() } else { name };
-                let given = Expr::Name(GIVEN.into());
-                body.insert(0, Stmt::Let(name, Some(ty), given, BindingFlavor::Read));
-                GIVEN.into()
-            }
-        };
-        Ok((binding, vec![Stmt::Callback(suspends, body)]))
+        let ignored = name == "_" && ty.is_none();
+        let given = if ignored { "_" } else { GIVEN };
+        let mut run = Vec::new();
+        if !ignored {
+            let name = if name == "_" { IGNORED.into() } else { name };
+            let owned = Expr::Prefix("take!".into(), Box::new(Expr::Name(given.into())));
+            run.push(Stmt::Let(name, ty, owned, BindingFlavor::Read));
+        }
+        // What the block starts, such as another `do readch`, would be cancelled with
+        // this task. The scope keeps the task until that has ended too.
+        run.push(Stmt::TaskScope(vec![Stmt::Callback(suspends, body)]));
+        Ok((enums::Pattern::single(variant, Some(given.into())), run))
     }
 }
 
