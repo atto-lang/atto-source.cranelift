@@ -20,7 +20,7 @@ define actor Rows as
       for (let int i = 0; i < s.items.size; i++) { set s.items[i].title <- pad + to_string(n * 10000 + i); }
       for (let int i = 0; i < 10; i++) { s.items.erase_swap(i * 7); s.items.push(new Item(pad)); }
       let int total = 0;
-      for (const item of s.items) { total = total + item.title.length; }
+      for (const item of s.items) { set total <- total + item.title.length; }
       s.bytes = s.bytes + total;
     });
     if n eq 219 do

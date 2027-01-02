@@ -46,6 +46,9 @@ pub susp fnc main(): int {
             "starts - Cart".into(),
             "starts Cart Log".into(),
             "starts Cart Payment".into(),
+            "outside Payment -".into(),
+            "outside Log -".into(),
+            "outside Cart starting an actor".into(),
         ]
     );
 }
@@ -66,6 +69,71 @@ fn a_broadcast_can_reach_every_type_that_takes_the_message() {
     assert!(
         !found.iter().any(|l| l.starts_with("sends - Sink")),
         "{found:?}"
+    );
+}
+
+/// What `receive` of an actor with this body does outside the actor.
+fn outside(helpers: &str, kind: &str, body: &str) -> String {
+    let found = lines(&format!(
+        r#"define actor Log as
+  receive(ActorMail<int> mail): void {{ stdio.println(mail.value); }}
+end
+{helpers}
+define actor Cart as
+  state {{
+    let int total = 0;
+    val ActorRef<Log> log;
+  }}
+  init(ActorRef<Log> log): void using state.write {{
+    self.handle_state(critical-write |s| -> {{ set s.log <- log; }});
+  }}
+  {kind} receive(ActorMail<int> mail): void using state.read, state.write {{
+    {body}
+  }}
+end
+pub susp fnc main(): int {{
+  val log = await spawn Log();
+  val cart = await spawn Cart(log);
+  cart.send(2);
+  return 0;
+}}
+"#
+    ));
+    let line = found.iter().find_map(|l| l.strip_prefix("outside Cart "));
+    line.unwrap_or_else(|| panic!("{found:?}")).to_string()
+}
+
+#[test]
+fn a_receive_that_only_changes_its_state_sends_and_prints_stays_inside() {
+    let add = "self.handle_state(critical-write |s| -> { set s.total <- s.total + mail.value; });";
+    let send = "val log = self.handle_state(critical-read |s| -> s.log);\n log.send(mail.value);";
+    let all = format!(
+        "{add}\n{send}\nstdio.println(mail.value);\nif mail.value > 9 do panic! new Error(\"much\"); fi"
+    );
+    for body in [add, send, &all] {
+        assert_eq!(outside("", "", body), "-", "{body}");
+        assert_eq!(outside("", "susp", body), "-", "{body}");
+    }
+    let helper = "fnc twice(int n): int { let int all = 0; set all <- n + n; return all; }";
+    assert_eq!(
+        outside(helper, "", "stdio.println(twice(mail.value));"),
+        "-"
+    );
+}
+
+#[test]
+fn whatever_else_a_receive_can_reach_is_named() {
+    let sleep = "await process.sleep_async(5);";
+    assert_eq!(outside("", "susp", sleep), "await");
+    assert_eq!(
+        outside("", "susp", &format!("if mail.value > 9 do {sleep} fi")),
+        "await"
+    );
+    let helper = format!("susp fnc rest(): void {{ {sleep} }}");
+    assert_eq!(outside(&helper, "susp", "await rest();"), "await");
+    assert_eq!(
+        outside("", "", "val other = spawn Log();\n other.send(1);"),
+        "starting an actor"
     );
 }
 

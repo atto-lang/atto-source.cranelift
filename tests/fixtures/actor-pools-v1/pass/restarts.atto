@@ -6,7 +6,7 @@
 // the same carrier, and the supervisor in the shared pool hears of its end.
 define enum Job { Add { n: int }, Fail, Wait }
 define isolated actor Worker as
-  let int kept = 0;
+  state { let int kept = 0; }
   on_start(): void { stdio.println("started"); }
   susp receive(ActorMail<Job> mail): void using state.read, state.write {
     do match mail.value over

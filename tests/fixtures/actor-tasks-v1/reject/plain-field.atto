@@ -1,0 +1,13 @@
+// expect: E_ACTOR_FIELD
+// An actor keeps its fields in a state block.
+define actor Counter receives int as
+  let int count = 0;
+  receive(ActorMail<int> mail): void using state.write {
+    self.handle_state(critical-write |s| -> { s.count = s.count + mail.value; });
+  }
+end
+pub susp fnc main(): int {
+  val counter = await spawn Counter();
+  counter.send(1);
+  return 42;
+}

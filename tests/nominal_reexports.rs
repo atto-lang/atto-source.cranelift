@@ -223,7 +223,7 @@ fn what_a_re_export_cannot_do() {
 fn interfaces_and_actors_are_published_too() {
     let shape = "define pub interface Shape as area(): int; end";
     let worker = "pub define actor Worker as
-        let int total = 0;
+        state { let int total = 0; }
         receive(ActorMail<int> mail): void using state.write {
           val int by = mail.value;
           self.handle_state(critical-write |s| -> { s.total = s.total + by; });

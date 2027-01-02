@@ -1,7 +1,13 @@
 use super::*;
 
-/// A general actor with `state` and `blocks`, and a program that starts it.
+/// A general actor with `state` (its fields, or a whole state block with hooks
+/// after it) and `blocks`, and a program that starts it.
 fn program(state: &str, blocks: &str) -> String {
+    let state = if state.starts_with("state {") {
+        state.to_owned()
+    } else {
+        format!("state {{ {state} }}")
+    };
     format!(
         r#"
         define enum Mode {{ Idle, Busy }}
@@ -101,7 +107,7 @@ fn a_downgrade_writes_the_header() {
 #[test]
 fn enum_state_moves_with_all_its_cells() {
     let program = accepted(
-        "let Mode mode = Mode.Idle; let Shape shape = Shape.Dot; let ActorRef<Sink> sink;
+        "state { let Mode mode = Mode.Idle; let Shape shape = Shape.Dot; let ActorRef<Sink> sink; }
          init(ActorRef<Sink> to): void using state.write {
            self.handle_state(critical-write |s| -> { s.sink = to; }); return;
          }",
@@ -141,11 +147,41 @@ fn an_actor_ref_moves_into_an_enum_and_between_enums() {
     assert_eq!(cells(&program), [&[(3, None)], carried.as_slice()].concat());
 }
 
+/// An `Option` is carried as it is, made from a value, and taken apart.
+#[test]
+fn an_option_moves_with_the_cells_of_its_value() {
+    let held =
+        "let Option<int> held = None; let Option<ActorRef<Sink>> sink = None; let int total = 0;";
+    let program = accepted(
+        held,
+        r#"upgrade from (int total, Option<ActorRef<Sink>> sink, int count) as |old, s| -> { s.held = Some(old.count); }"#,
+    );
+    let all = cells(&program);
+    // `held` is written in cells 0 and 1; the other fields are carried.
+    assert_eq!(
+        &all[all.len() - 3..],
+        &[(2, Some(1)), (3, Some(2)), (4, Some(0))]
+    );
+    accepted(
+        held,
+        r#"upgrade from (Option<int> held, ActorRef<Sink> sink) as |old, s| -> {
+             s.held = None;
+             s.sink = Some(old.sink);
+             s.total = match old.held over on Some(v) -> v, on None -> 0 end;
+           }"#,
+    );
+    refused(
+        held,
+        "upgrade from (int count) as |old, s| -> { s.held = Some(later(old.count)); s.sink = None; }",
+        "E_UPGRADE_MIGRATE_IMPURE",
+    );
+}
+
 #[test]
 fn a_literal_counts_only_while_no_start_hook_replaces_it() {
     let started = |body: &str| {
         format!(
-            "let int total = 0; let int origin = -7; let bool open = true; let String label = \"a\";
+            "state {{ let int total = 0; let int origin = -7; let bool open = true; let String label = \"a\"; }}
              on_start(): void using state.read, state.write {{ {body} return; }}
              private reset(): void using state.write {{
                self.handle_state(critical-write |s| -> {{ s.origin = 3; }}); return;
@@ -298,7 +334,7 @@ fn blocks_that_lose_invent_or_reuse_state_are_refused() {
 fn only_general_actors_take_blocks() {
     let source = r#"
         define actor Echo as
-          let int count = 0;
+          state { let int count = 0; }
           upgrade from (int old_count) as |old, s| -> { s.count = old.old_count; }
           susp receive(ActorMail<String> mail): void {
             val request = http.claim(mail.value);

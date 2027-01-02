@@ -242,7 +242,7 @@ fn a_local_with_the_same_name_is_nearer() {
             43,
         ),
         (
-            "define const int n = 3; pub fnc main(): int { let mut int sum = 0; if sum == 0 { val int n = 7; sum = n; } return sum * 10 + n; }",
+            "define const int n = 3; pub fnc main(): int { let mut int sum = 0; if sum == 0 { val int n = 7; set sum <- n; } return sum * 10 + n; }",
             73,
         ),
         (
@@ -300,8 +300,16 @@ fn wrong_constants_are_refused() {
             "E_CONST",
         ),
         (
-            "define const String a = std.env.read_env(\"A\"); pub fnc main(): int { return 1; }",
-            "at startup is not supported yet",
+            "define const String a = std.env.read_env(); pub fnc main(): int { return 1; }",
+            "E_CONST: read_env takes the name of one",
+        ),
+        (
+            "define const String a = std.env.read_env(7); pub fnc main(): int { return 1; }",
+            "E_CONST_TYPE",
+        ),
+        (
+            "define const String a = std.env.other(\"A\"); pub fnc main(): int { return 1; }",
+            "E_CONST",
         ),
         (
             "define const int a = missing; pub fnc main(): int { return 1; }",
@@ -320,7 +328,7 @@ fn wrong_constants_are_refused() {
             "E_DUPLICATE",
         ),
         (
-            "define const int a = 1; pub fnc main(): int { a = 2; return a; }",
+            "define const int a = 1; pub fnc main(): int { set a <- 2; return a; }",
             "E_ASSIGN_CONST",
         ),
         (
@@ -449,7 +457,7 @@ fn constants_are_shared_and_imported() {
         ),
         (
             &folder,
-            "import const most from \"./limits.atto\";\npub fnc main(): int { most = 1; return most; }",
+            "import const most from \"./limits.atto\";\npub fnc main(): int { set most <- 1; return most; }",
             "E_ASSIGN_CONST",
         ),
         (
@@ -492,4 +500,44 @@ fn a_constant_can_be_published_again() {
         import namespace api from \"./api/all.atto\";
         pub fnc main(): int { return most + title.length + seven + api.most; }";
     assert_eq!(run_package(source, &files), Some(53));
+}
+
+/// Its value is the runtime's, so `tests/fixtures/env-v1` runs such programs.
+/// Here the object only has to ask for it, and only if the program does.
+#[test]
+fn a_constant_from_the_environment_is_imported() {
+    let files = [(
+        "api/settings.atto",
+        "define pub const string host = std.env.read_env(\"APP_HOST\");
+         define const string own = os.read_env(\"APP_OWN\");
+         define pub const int size = 3;",
+    )];
+    let asks = |source: &str| {
+        let object = compile_package(source, &files).expect(source);
+        let name = b"atto_source_env_text";
+        object.windows(name.len()).any(|part| part == name)
+    };
+    for source in [
+        "import const host from \"./api/settings.atto\";\npub fnc main(): int { return host.length; }",
+        "import const host as h from \"./api/settings.atto\";\npub fnc main(): int { return h.length; }",
+        "import namespace s from \"./api/settings.atto\";\npub fnc main(): int { return s.host.length; }",
+    ] {
+        assert!(asks(source), "{source}");
+    }
+    assert!(!asks(
+        "import const size from \"./api/settings.atto\";\npub fnc main(): int { return size; }"
+    ));
+    for (source, text) in [
+        (
+            "import const own from \"./api/settings.atto\";\npub fnc main(): int { return own.length; }",
+            "E_PRIVATE",
+        ),
+        (
+            "import const host from \"./api/settings.atto\";\ndefine const string url = host + \"/\"; pub fnc main(): int { return 1; }",
+            "E_CONST: host has its value when the program starts",
+        ),
+    ] {
+        let message = compile_package(source, &files).expect_err(source);
+        assert!(message.contains(text), "{source}\n{message}");
+    }
 }

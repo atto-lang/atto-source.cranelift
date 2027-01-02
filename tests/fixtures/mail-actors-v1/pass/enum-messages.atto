@@ -27,11 +27,13 @@ define actor Printer as
   }
 end
 define actor Alarm as
-  val ActorRef<Printer> printer;
-  let AlarmMsg last = AlarmMsg.Stop;
-  let Link link = Link.Nobody;
-  let Zone zone = Zone.Garage;
-  let int count = 0;
+  state {
+    val ActorRef<Printer> printer;
+    let AlarmMsg last = AlarmMsg.Stop;
+    let Link link = Link.Nobody;
+    let Zone zone = Zone.Garage;
+    let int count = 0;
+  }
   init(ActorRef<Printer> printer, Link link, Zone zone): void using state.write {
     self.handle_state(critical-write |s| -> { set s.printer <- printer; set s.link <- link; set s.zone <- zone; });
   }

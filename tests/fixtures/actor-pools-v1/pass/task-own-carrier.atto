@@ -1,0 +1,61 @@
+// flags: --carriers 1
+// order: task computing | task computed
+// order: shared | task computed
+// order: isolated 1 | task computed
+// order: isolated 2 | task computed
+// order: task 7 | task computed
+// threads: own:Busy=2
+// Run with one carrier in the shared pool. A task of an isolated actor waits,
+// and computes for a while once it is woken. It still runs on that actor's own
+// carrier, so main, its tasks, shared actors and other isolated actors go on.
+// The actor itself takes its next message while that task still waits.
+fnc spin(int n): int {
+  let int x = 1;
+  for (let int i = 0; i < n; set i <- i + 1) { set x <- Integer.rem(x * 31 + i, 1000003); }
+  return x;
+}
+define enum Work { Compute, Say { n: int } }
+define isolated actor Busy as
+  susp receive(ActorMail<Work> mail): void {
+    do match mail.value over
+      on Compute -> {
+        val outer = task<int> {
+          val inner = task<int> {
+            await process.sleep_async(5);
+            stdio.println("task computing");
+            val int x = spin(600000000);
+            stdio.println("task computed");
+            return x;
+          };
+          return await inner;
+        };
+        val int x = await outer;
+        if x < 0 do stdio.println("never"); fi
+      }
+      on Say { n } -> { stdio.println("isolated " + to_string(n)); }
+    end
+  }
+end
+define actor Common as
+  receive(ActorMail<Work> mail): void { stdio.println("shared"); }
+end
+pub susp fnc main(): int {
+  val busy = await spawn Busy();
+  val other = await spawn Busy();
+  val shared = await spawn Common();
+  busy.send(Work.Compute);
+  busy.send(Work.Say { n: 1 });
+  await process.sleep_async(80);
+  val later = task<int> { await process.sleep_async(10); return 7; };
+  shared.send(Work.Compute);
+  other.send(Work.Say { n: 2 });
+  stop! shared;
+  stop! other;
+  await shared.get_done();
+  await other.get_done();
+  val seven = await later;
+  stdio.println("task " + to_string(seven));
+  stop! busy;
+  await busy.get_done();
+  return 42;
+}

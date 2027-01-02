@@ -1,0 +1,11 @@
+// expect: E_PROTOCOL_TERMINAL_INCOMPLETE
+define protocol Opening as
+  initial Closed
+  state Closed as on Push -> Gone replies int end
+  terminal state Gone
+end
+define class Push implements UnaryRequest<int> as pub val int force; end
+define pub actor Door implements Opening as
+  receive(ActorMail<Push> mail): void { do match mail.value over on is Push as val push -> { mail.respond_with(push.force).unwrap(); } end }
+end
+pub susp fnc main(): int { val door = await spawn Door(); return 42; }

@@ -1,13 +1,15 @@
 name: Shared relational Cranelift AOT
+# Runs nightly, and on a change to its own files. ci.yml and nominal-native-guests.yml test every change.
 on:
   pull_request:
     paths:
-      - 'src/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'tests/fixtures/shared-relational-v1/**'
-      - 'tests/shared_relational_aot_v1.py'
-      - '.github/workflows/shared-relational-aot-v1.yml'
+      - tests/fixtures/shared-relational-v1/**
+      - tests/shared_relational_aot_v1.py
+      - .github/workflows/shared-relational-aot-v1.yml
+  schedule:
+    - cron: 50 12 * * *
+  workflow_dispatch:
+
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.
@@ -22,11 +24,11 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Build exact compiler and execute native object guests
         env:
-          EXPECTED: ${{ github.event.pull_request.head.sha }}
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED"

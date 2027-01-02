@@ -39,8 +39,8 @@ fn an_int_next_to_a_double_converts() {
     check(
         "pub fnc main(): int {
            val int n = 7; let double x = 1.5;
-           x = x + n; if x != 8.5 { return 1; }
-           x = n * x - 1; if x != 58.5 { return 2; }
+           set x <- x + n; if x != 8.5 { return 1; }
+           set x <- n * x - 1; if x != 58.5 { return 2; }
            if n / 2.0 != 3.5 || 7 / 2 != 3.5 { return 3; }
            if !(x > 58) || x < 0 || 2.0 != 2 || !(-3 == -3.0) { return 4; }
            // 2^53 + 1 is between two doubles; the even one is nearest.
@@ -70,8 +70,8 @@ fn doubles_live_in_objects_arrays_and_columns() {
              for (borrow! mut b of self.bodies) { b.step(dt); }
              self.log.add(self.total()); return;
            }
-           pub total(): double { let double sum = 0.0; for (const b of self.bodies) { sum = sum + b.x; } return sum; }
-           pub logged(): double { let double sum = 0.0; for (const x of self.log) { sum = sum + x; } return sum; }
+           pub total(): double { let double sum = 0.0; for (const b of self.bodies) { set sum <- sum + b.x; } return sum; }
+           pub logged(): double { let double sum = 0.0; for (const x of self.log) { set sum <- sum + x; } return sum; }
          end
          pub fnc main(): int {
            const mut w = new World();
@@ -101,7 +101,7 @@ fn doubles_pass_through_options_enums_lambdas_and_choices() {
            val scale = 1.5;
            if apply(|x| -> x * scale, 3.0) != 4.5 { return 3; }
            if positive(0.25).unwrap_or(9.0) != 0.25 || positive(-1.0).unwrap_or(9.5) != 9.5 { return 4; }
-           let double count = 0.5; count++; count = count + 2; if count != 3.5 { return 5; }
+           let double count = 0.5; count++; set count <- count + 2; if count != 3.5 { return 5; }
            return 42;
          }",
     );
@@ -136,12 +136,12 @@ fn a_replaced_array_or_store_is_read_afresh() {
          end
          fnc sum(Array<double> xs): double {
            let double s = 0.0;
-           for (let int i = 0; i < xs.size; i++) { s = s + xs[i]; }
+           for (let int i = 0; i < xs.size; i++) { set s <- s + xs[i]; }
            return s;
          }
          fnc column(InvertedArray<P> ps): double {
            let double s = 0.0;
-           for (const p of ps) { s = s + p.x; }
+           for (const p of ps) { set s <- s + p.x; }
            return s;
          }
          fnc total(Box b): double { return sum(b.ds) + b.ds[0]; }
@@ -155,7 +155,7 @@ fn a_replaced_array_or_store_is_read_afresh() {
            let mut Array<int> ns = [1, 2, 3];
            let double seen = 0.0;
            for (let int i = 0; i < 4; i++) {
-             seen = seen + sum(xs) + xs[xs.size - 1] + ns[ns.size - 1];
+             set seen <- seen + sum(xs) + xs[xs.size - 1] + ns[ns.size - 1];
              set xs <- [i / 2, 4.0, 8.0];
              set ns <- [i];
            }
@@ -163,7 +163,7 @@ fn a_replaced_array_or_store_is_read_afresh() {
            if seen != 8.0 + 20.0 + 21.5 + 23.0 { return 1; }
            let mut ps = made(2);
            let double rows = 0.0;
-           for (let int i = 3; i < 6; i++) { rows = rows + column(ps) + ps[0].x; set ps <- made(i); }
+           for (let int i = 3; i < 6; i++) { set rows <- rows + column(ps) + ps[0].x; set ps <- made(i); }
            if rows != 3.0 + 6.0 + 10.0 { return 2; }
            if column(ps) != 12.5 { return 3; }
            let mut b = new Box([1.0]);

@@ -11,7 +11,7 @@ define state container Counter as
     val skipped = false && state_w(|s| -> { s.count = 99; return true; });
     stdio.println(second);
     let int next = 0;
-    next = handle_state(critical-write |s| -> { s.count = s.count + 3; return s.count; });
+    set next <- handle_state(critical-write |s| -> { s.count = s.count + 3; return s.count; });
     stdio.println(next);
     stdio.println(skipped);
     return next;

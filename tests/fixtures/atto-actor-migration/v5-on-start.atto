@@ -1,9 +1,7 @@
 // on_start sets origin, but a hot upgrade never runs on_start. The first block
 // gives it a value. The second lets a v2 actor skip to this version.
 define serial actor Counter as
-  let int total = 0;
-  let int count = 0;
-  let int origin = 0;
+  state { let int total = 0; let int count = 0; let int origin = 0; }
 
   upgrade from (int total, int count, int scratch) as |old, s| -> {
     s.origin = old.scratch;

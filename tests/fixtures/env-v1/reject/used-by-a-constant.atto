@@ -1,0 +1,4 @@
+// expect: E_CONST: host has its value when the program starts
+define const string host = std.env.read_env("HOST");
+define const string url = "https://" + host;
+pub fnc main(): int { return url.length; }

@@ -5,7 +5,7 @@
 // order: child 5 | total 60
 // Tasks of an actor send, and start actors that they stop again.
 define actor Total as
-  let int sum = 0;
+  state { let int sum = 0; }
   receive(ActorMail<int> mail): void using state.write {
     self.handle_state(critical-write |s| -> { set s.sum <- s.sum + mail.value; });
   }

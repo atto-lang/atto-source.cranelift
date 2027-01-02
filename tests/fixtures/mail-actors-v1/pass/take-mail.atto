@@ -16,7 +16,7 @@ define actor Last as
   }
 end
 define actor Middle as
-  let ActorRef<Last> next;
+  state { let ActorRef<Last> next; }
   init(ActorRef<Last> n): void using state.write { self.handle_state(critical-write |s| -> { s.next = n; }); }
   susp receive(ActorMail<Parcel> mail): void using state.read {
     val next = self.handle_state(critical-read |s| -> s.next);

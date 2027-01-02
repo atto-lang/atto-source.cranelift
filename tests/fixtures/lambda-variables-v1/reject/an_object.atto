@@ -1,0 +1,7 @@
+// E_CAPTURE: a function value cannot set b, an object that is declared outside it
+define class Box as let int n; pub constructor(int n) { self.n = n; } end
+pub fnc main(): int {
+  let b = new Box(1);
+  val f = || : int -> { b = new Box(2); return b.n; };
+  return f();
+}

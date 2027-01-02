@@ -26,6 +26,8 @@ use std::fmt::Write;
 use std::ops::Range;
 
 const COUNT: &str = "oreslang_source_mail_actor_count_v1";
+/// Follows from the code of each type, which is covered already.
+const OUTSIDE: &str = "atto_source_mail_outside_v1";
 /// Exported tables with one row for each actor type, in the same order.
 const TABLES: [&str; 4] = [
     "oreslang_source_mail_actor_table_v1",
@@ -113,7 +115,7 @@ impl Recorder {
                 continue;
             };
             let name = declaration.name.as_deref().unwrap_or_default();
-            if declaration.linkage != Linkage::Export || name == COUNT {
+            if declaration.linkage != Linkage::Export || [COUNT, OUTSIDE].contains(&name) {
                 continue;
             }
             if TABLES.contains(&name) {

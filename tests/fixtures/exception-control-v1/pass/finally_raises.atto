@@ -1,0 +1,9 @@
+// A raise from a `finally` passes every `catch`, whatever was on its way.
+// out: outer
+// exit: nonzero
+// err: second
+fnc f(): void { try { throw! new Error("first"); } finally { raise! new Error("second"); } }
+pub susp fnc main(): int {
+  try { f(); } catch (e) { stdio.println("WRONG"); } finally { stdio.println("outer"); }
+  return 0;
+}

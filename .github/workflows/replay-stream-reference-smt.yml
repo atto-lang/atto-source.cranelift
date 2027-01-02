@@ -29,7 +29,7 @@ jobs:
           test -z "$(git status --porcelain --untracked-files=all)"
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
           test "$(git hash-object contracts/replay_stream_v1/ReplayAckOrder.smt2)" = 65e65999bb4509a694942c3fa8371f02d0caec2f
-          test "$(git hash-object contracts/replay_stream_v1/replay_stream.atto)" = 86a042b83bf8897f506351c27515c6e4ddd41016
+          test "$(git hash-object contracts/replay_stream_v1/replay_stream.atto)" = 7d8283b3adf2d6970994747e47ec668ba765bf6e
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends z3
           z3 --version

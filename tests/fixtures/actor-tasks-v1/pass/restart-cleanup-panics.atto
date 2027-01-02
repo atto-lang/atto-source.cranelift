@@ -1,0 +1,36 @@
+// flags: --carriers 1
+// scheduled: yes
+// flags: --carriers 4
+// order: cleanup 2 | actor Worker restarted after a failure | kept 1
+// says: cleanup after cancellation failed
+// never: late
+// never: cleanup 1
+// A panic in the cleanup of a receive ends all cleanup of the actor, and what
+// that receive wrote after its last wait is undone.
+define actor Worker as
+  state { let int kept = 0; }
+  susp receive(ActorMail<int> mail): void using state.read, state.write {
+    if mail.value == 3 do throw! new Error("asked"); fi
+    if mail.value == 4 do
+      val kept = self.handle_state(critical-read |s| -> s.kept);
+      stdio.println("kept " + to_string(kept));
+      return;
+    fi
+    try { self.handle_state(critical-write |s| -> { set s.kept <- 1; }); await process.sleep_async(600000); stdio.println("late"); }
+    finally {
+      stdio.println("cleanup " + to_string(mail.value));
+      self.handle_state(critical-write |s| -> { set s.kept <- 9; });
+      panic! new Error("asked");
+    }
+  }
+end
+pub susp fnc main(): int {
+  val w = await spawn Worker() under workers;
+  w.send(1);
+  w.send(2);
+  w.send(3);
+  w.send(4);
+  stop! w;
+  await w.get_done();
+  return 42;
+}

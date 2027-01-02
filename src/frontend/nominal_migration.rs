@@ -56,7 +56,14 @@ pub(super) struct StateSlot {
 /// cannot change while the block runs, so each field is one immutable local.
 pub(super) struct OldState {
     binder: String,
-    fields: HashMap<String, (Ty, usize)>,
+    fields: HashMap<String, OldField>,
+}
+#[derive(Clone, Copy)]
+enum OldField {
+    Local(Ty, usize),
+    /// An `Option`, by its first cell. The cells of the old version do not
+    /// change, so each read makes the value again and it has one owner.
+    Cells(Ty, usize),
 }
 /// What a field without a source starts from: a literal that no start hook
 /// replaces, because an upgrade does not run them.
@@ -314,7 +321,7 @@ impl Declarations {
             text: format!("{}:{}", slot.name, self.contract_type(slot.ty)),
             cells: match self.state_arrays(slot.ty) {
                 Ok(arrays @ 1..) => arrays,
-                _ => self.enum_cells(slot.ty).map_or(1, <[Ty]>::len),
+                _ => self.state_cells(slot.ty).map_or(1, |cells| cells.len()),
             },
             default,
         }
@@ -375,7 +382,7 @@ impl Checker<'_> {
                             );
                         }
                         if !std::mem::replace(&mut read[at], true) {
-                            code.push(self.read_old(&source[at])?);
+                            code.extend(self.read_old(&source[at])?);
                         }
                     }
                     let slot = &target[at];
@@ -401,7 +408,8 @@ impl Checker<'_> {
                 .filter(|from| !dropped[*from]);
             if let Some(from) = carried {
                 read[from] = true;
-                let cells = self.declarations.enum_cells(slot.ty).map_or(1, <[Ty]>::len);
+                let cells = self.declarations.state_cells(slot.ty);
+                let cells = cells.map_or(1, |cells| cells.len());
                 for cell in 0..cells {
                     let value = Value::Cli(CliOp::MailStateGet(source[from].cell + cell), vec![]);
                     let write = CliOp::MailStateSet(slot.cell + cell);
@@ -447,20 +455,35 @@ impl Checker<'_> {
         Ok(Some(code))
     }
 
-    fn read_old(&mut self, slot: &StateSlot) -> Result<Instruction, String> {
-        let local = self.hidden_local(slot.ty)?;
-        let value = self.read_cells(slot.cell, slot.ty).value;
+    fn read_old(&mut self, slot: &StateSlot) -> Result<Option<Instruction>, String> {
+        let (field, code) = if let Ty::Option(_) = slot.ty {
+            (OldField::Cells(slot.ty, slot.cell), None)
+        } else {
+            let local = self.hidden_local(slot.ty)?;
+            let value = self.read_cells(slot.cell, slot.ty)?.value;
+            let code = Instruction::Let(local, value);
+            (OldField::Local(slot.ty, local), Some(code))
+        };
         if let Some(old) = &mut self.migration_source {
-            old.fields.insert(slot.name.clone(), (slot.ty, local));
+            old.fields.insert(slot.name.clone(), field);
         }
-        Ok(Instruction::Let(local, value))
+        Ok(code)
     }
     /// `old.field` inside a block.
-    pub(super) fn old_state(&self, receiver: &Expr, name: &str) -> Option<TypedValue> {
-        let old = self.migration_source.as_ref()?;
-        let (ty, local) = old.fields.get(name)?;
-        matches!(receiver, Expr::Name(binder) if *binder == old.binder)
-            .then(|| TypedValue::plain(*ty, Value::Local(*local)))
+    pub(super) fn old_state(
+        &mut self,
+        receiver: &Expr,
+        name: &str,
+    ) -> Result<Option<TypedValue>, String> {
+        let old = self.migration_source.as_ref();
+        let old = old.filter(|old| matches!(receiver, Expr::Name(name) if *name == old.binder));
+        let Some(field) = old.and_then(|old| old.fields.get(name).copied()) else {
+            return Ok(None);
+        };
+        Ok(Some(match field {
+            OldField::Cells(ty, cell) => self.read_cells(cell, ty)?,
+            OldField::Local(ty, local) => TypedValue::plain(ty, Value::Local(local)),
+        }))
     }
 
     /// The fields an expression reads. No call can be checked for effects
@@ -492,6 +515,10 @@ impl Checker<'_> {
                     work.extend([test.as_ref(), yes.as_ref(), no.as_ref()]);
                 }
                 Expr::Call(callee, arguments) => {
+                    if matches!(callee.as_ref(), Expr::Name(name) if name == "Some") {
+                        work.extend(arguments);
+                        continue;
+                    }
                     let Expr::Member(receiver, _) = callee.as_ref() else {
                         return Err(IMPURE.into());
                     };

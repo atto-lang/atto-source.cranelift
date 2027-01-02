@@ -1,6 +1,6 @@
 // expect: E_UPGRADE_MIGRATE_IMPURE: a migration block may only use constants, arithmetic and the fields it is given, not calls or the new state
 define serial actor Counter as
-  let int sum = 0;
+  state { let int sum = 0; }
 
   upgrade from (int total) as |old, s| -> { s.sum = main(old.total); }
 

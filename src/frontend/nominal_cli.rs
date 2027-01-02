@@ -38,6 +38,10 @@ pub(crate) enum CliOp {
     ByteOptionTake(i64),
     ByteOptionSet(i64),
     Nio(NioOp),
+    /// Whether an environment variable is set, as a number.
+    EnvState,
+    /// Its value, and the empty string if there is none.
+    EnvText,
     /// The entry function, and which options are given: 1 name, 2 stack size.
     ThreadCreate(usize, i64),
     ThreadRun,
@@ -98,7 +102,7 @@ pub(crate) enum CliOp {
     PipeAwaitDone(i64),
     PipeEmit,
     /// Spawns and sends end with their statement, if the source has a plan.
-    MailSpawn(usize, SupervisorSelection, Option<u32>),
+    MailSpawn(usize, SupervisorSelection, Option<u32>, Option<u32>),
     /// The actor, the position of the message in its mail type, and the schema.
     MailSend(usize, usize, i64, Option<u32>),
     MailReserve(usize),
@@ -718,7 +722,7 @@ pub(super) fn rebinds_outer_text(
             rebinds_outer_text(yes, local_start, local_types)
                 || rebinds_outer_text(no, local_start, local_types)
         }
-        Instruction::Protect(body, _, _, cleanup) => {
+        Instruction::Protect(body, _, _, cleanup, _) => {
             rebinds_outer_text(body, local_start, local_types)
                 || rebinds_outer_text(cleanup, local_start, local_types)
         }

@@ -204,7 +204,7 @@ fn inline_task_lexical_slots_and_explicit_rebinding() {
             &[],
         ),
         (
-            "fnc main():int {return sync task {let int x=20;val before=x;set x=22;return before+x;};}",
+            "fnc main():int {return sync task {let int x=20;val before=x;set x <- 22;return before+x;};}",
             &[],
         ),
         (
@@ -226,8 +226,8 @@ fn inline_task_lexical_slots_and_explicit_rebinding() {
         "fnc main():int {return sync task<int> {val x=x;return x;};}",
         "fnc main():int {return sync task<int> {val x=1;val x=42;return x;};}",
         "fnc main():int {return sync task<int> {let x=1;x=42;return x;};}",
-        "fnc main():int {return sync task<int> {val x=1;set x=42;return x;};}",
-        "fnc main():int {val x=1;return sync task<int> {val y=42;set x=2;return y;};}",
+        "fnc main():int {return sync task<int> {val x=1;set x <- 42;return x;};}",
+        "fnc main():int {val x=1;return sync task<int> {val y=42;set x <- 2;return y;};}",
         "fnc main():int {do sync task {val x=1;return x;};return 42;}",
     ] {
         let fixture = Source::new(source);

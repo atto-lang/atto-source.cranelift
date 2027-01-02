@@ -1,0 +1,5 @@
+// The program has no other throw, so unwrap() alone must bring the error's texts.
+pub susp fnc main(): int {
+  val Option<int> none = None;
+  try { return none.unwrap(); } catch (e) { stdio.println(e.message); return 42; }
+}

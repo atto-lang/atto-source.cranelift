@@ -160,22 +160,80 @@ fn a_refused_write_is_in_the_graph() {
 #[test]
 fn what_the_recorder_does_not_know_has_no_graph() {
     let records = records(&[
-        "let a = new Box(); let b = new Box(); let c <- a; set c <- b; return show(c);",
         "let mut a = new Box(); let int n = a.add(2); return n;",
         "let a = new Box(); let int n = 0; try { set n <- show(a); } finally { set n <- n + 1; } return n;",
     ]);
-    // The write is refused for what the last statement does in another round.
+    // `b` is set while `w` borrows it, in a loop.
     let round = "let mut a = new Box(); let mut b = new Box(); val w = borrow! mut b; let int n = 0; \
                  while n < 2 do n = n + 1; if n > 4 do n = n + w.grow(); break; fi \
                  set b <- a; done return n;";
     for record in records_of("main", &[round]) {
         assert!(record.contains("\"code\":\"E_BORROW\""), "{record}");
-        assert!(!record.contains("\"mir\":"), "{record}");
+        assert!(record.contains("\"mir\":"), "{record}");
     }
     for record in &records {
         assert!(record.contains("\"verdict\":\"accept\""), "{record}");
         assert!(!record.contains("\"mir\":"), "{record}");
         assert!(record.contains("\"mirUnavailable\":"), "{record}");
+    }
+}
+
+#[test]
+fn a_local_that_borrows_may_borrow_something_else() {
+    let start = "let mut a = new Box(); let mut b = new Box(); let int n = 0; let c <- a;";
+    let body = |rest: &str| format!("{start} {rest}");
+    let accepted = [
+        // The first loan is over, so its lender may change.
+        body("set c <- b; a.grow(); return show(c);"),
+        body("if n > 4 do set c <- b; fi return show(c);"),
+        body("set c <- new Box(); a.grow(); b.grow(); return show(c);"),
+        body("if n > 4 do set c <- new Box(); fi return show(c);"),
+        body("while n < 3 do set n <- n + show(c); set c <- b; done return show(c);"),
+        body("try { set c <- b; } catch (e) { set n <- 1; } return show(c);"),
+        // No round needs the loan any more when `b` changes.
+        body("while n < 3 do set n <- n + show(c); b.grow(); set c <- b; done return n;"),
+        // The second loan keeps the lender, not the local.
+        body("let d <- c; set c <- b; b.grow(); return show(d);"),
+    ];
+    let refused = [
+        body("set c <- b; b.grow(); return show(c);"),
+        body("if n > 4 do set c <- b; fi a.grow(); return show(c);"),
+        body("if n > 4 do set c <- b; fi b.grow(); return show(c);"),
+        body("if n > 4 do set c <- b; fi let d <- c; set c <- a; return show(d);"),
+    ];
+    let bodies = accepted.iter().chain(&refused).map(String::as_str);
+    let records = records(&bodies.collect::<Vec<_>>());
+    for record in &records[..accepted.len()] {
+        assert!(record.contains("\"verdict\":\"accept\""), "{record}");
+    }
+    for record in &records[accepted.len()..] {
+        assert!(record.contains("\"code\":\"E_BORROW\""), "{record}");
+    }
+    let loans = |record: &str| {
+        let operations = operations(record).concat();
+        operations
+            .iter()
+            .filter(|op| matches!(**op, "Shared" | "Mutable"))
+            .count()
+    };
+    // `c` borrows a, then b. `show` borrows once more.
+    assert_eq!(loans(&records[0]), 4, "{}", records[0]);
+    // After the branch it may be a loan of either one.
+    assert_eq!(loans(&records[1]), 5, "{}", records[1]);
+    for record in &records {
+        assert!(record.contains("\"mir\":"), "{record}");
+    }
+    // On one path `a` is gone, and nothing borrows it there.
+    let moved = body("if n > 4 do set c <- b; eat(take! a); fi return show(c);");
+    for record in records_of("main", &[&moved]) {
+        assert!(record.contains("\"verdict\":\"accept\""), "{record}");
+        assert!(!record.contains("\"mir\":"), "{record}");
+    }
+    // Refused for a later statement of the loop, which the graph does not reach.
+    let round = body("while n < 3 do b.grow(); set n <- n + show(c); set c <- b; done return n;");
+    for record in records_of("main", &[&round]) {
+        assert!(record.contains("\"code\":\"E_BORROW\""), "{record}");
+        assert!(!record.contains("\"mir\":"), "{record}");
     }
 }
 
@@ -206,7 +264,7 @@ fn receives(bodies: &[&str]) -> Vec<String> {
         .map(|body| {
             format!(
                 "return 0; }} define actor Sink as receive(ActorMail<Box> mail): void {{ return; }} end \
-                 define actor Worker as let int total = 0; let ActorRef<Sink> sink; \
+                 define actor Worker as state {{ let int total = 0; let ActorRef<Sink> sink; }} \
                  init(ActorRef<Sink> to): void using state.write {{ \
                  self.handle_state(critical-write |s| -> {{ s.sink = to; }}); }} \
                  receive(ActorMail<Box> mail): void using state.read, state.write {{ \
@@ -259,7 +317,7 @@ fn a_refused_use_of_a_message_is_in_the_graph() {
 
 #[test]
 fn state_that_owns_objects_has_no_graph() {
-    let source = "return 0; } define actor Keeper as let Array<int> kept = [1, 2]; \
+    let source = "return 0; } define actor Keeper as state { let Array<int> kept = [1, 2]; } \
                   receive(ActorMail<Box> mail): void { show(mail.value); } end \
                   fnc unused(): int { return 0;";
     for record in records_of("$actor_0", &[source]) {
@@ -424,6 +482,53 @@ fn an_arm_is_not_in_the_way_of_another() {
     ];
     for record in records(&refused) {
         assert!(record.contains("\"verdict\":\"reject\""), "{record}");
+    }
+}
+
+#[test]
+fn an_arm_with_bindings_respects_the_loans_of_the_call() {
+    let helpers = "fnc two(Box b, int n): int { return b.value + n; } \
+                   fnc mixed(mut Box b, int n): int { return b.grow() + n; }";
+    let body = |call: &str| {
+        format!(
+            "let mut c = new Box(); let int n = 2; return {call}; }} {helpers} \
+             fnc unused(): int {{ return 0;"
+        )
+    };
+    let refused = [
+        body("two(c, if n > 1 then eat(take! c) else 3 fi)"),
+        body("two(c, if n > 1 then val k = 1; eat(take! c) + k else 3 fi)"),
+        body("two(c, if n > 1 then val k = eat(take! c); k else 3 fi)"),
+        body("mixed(borrow! mut c, if n > 1 then val k = 1; c.value + k else 3 fi)"),
+        body(
+            "two(c, if n > 1 then val k = 1; if k > 0 then val j = 2; eat(take! c) + j else 1 fi else 3 fi)",
+        ),
+    ];
+    let accepted = [
+        body("two(c, if n > 1 then val k = 1; show(c) + k else 3 fi)"),
+        body("show(c) + if n > 1 then val k = 1; eat(take! c) + k else 3 fi"),
+    ];
+    // `v` is over where `c` is given away, unless the call needs it as well.
+    let named = |call: &str| {
+        let end = body("0");
+        let end = end.split_once("return 0;").unwrap().1.to_owned();
+        format!(
+            "let c = new Box(); let d = new Box(); let int n = 2; val v = borrow! c; \
+             return {call}; {end}"
+        )
+    };
+    let over = named("two(d, if n > 1 then show(v) else eat(take! c) fi)");
+    let used = named("two(v, if n > 1 then show(v) else eat(take! c) fi)");
+    let ends = records_of("main", &[&over, &used]);
+    assert!(ends[0].contains("\"verdict\":\"accept\""), "{}", ends[0]);
+    assert!(ends[1].contains("\"code\":\"E_BORROW\""), "{}", ends[1]);
+    let bodies = refused.iter().chain(&accepted).map(String::as_str);
+    let records = records(&bodies.collect::<Vec<_>>());
+    for record in &records[..refused.len()] {
+        assert!(record.contains("\"code\":\"E_BORROW\""), "{record}");
+    }
+    for record in &records[refused.len()..] {
+        assert!(record.contains("\"verdict\":\"accept\""), "{record}");
     }
 }
 
