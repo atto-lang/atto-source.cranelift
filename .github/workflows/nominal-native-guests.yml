@@ -229,7 +229,7 @@ jobs:
       - name: Stop programs at their lines while actors and tasks wait
         env:
           # A commit of atto-source.llvm, which holds the runtime.
-          RUNTIME_COMMIT: 02eb1ae0b1641e6853cc8e2c79e40eb8fceff38e
+          RUNTIME_COMMIT: 64ec66114821b2a2c2d2ca078e68b4778eab4019
         run: |
           set -euo pipefail
           git init -q "$RUNNER_TEMP/native"
