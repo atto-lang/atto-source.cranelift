@@ -4,11 +4,6 @@ on:
     paths:
       - 'formal/LoanIssuerDurableReservation.smt2'
       - '.github/workflows/loan-issuer-durable-reservation.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'formal/LoanIssuerDurableReservation.smt2'
-      - '.github/workflows/loan-issuer-durable-reservation.yml'
   workflow_dispatch:
 permissions:
   contents: read

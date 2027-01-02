@@ -2,9 +2,6 @@ name: Inspection identity and credit composition
 on:
   pull_request:
     paths: ['formal/inspection-identity-credit-composition.mjs', '.github/workflows/inspection-identity-credit-composition.yml']
-  push:
-    branches: [main]
-    paths: ['formal/inspection-identity-credit-composition.mjs', '.github/workflows/inspection-identity-credit-composition.yml']
   workflow_dispatch:
 permissions:
   contents: read

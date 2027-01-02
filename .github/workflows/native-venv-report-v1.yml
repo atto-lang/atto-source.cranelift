@@ -1,7 +1,6 @@
 name: Native venv report reference
 on:
-  push:
-    paths: ['verification/venv_backend_report_v1.rs', '.github/workflows/native-venv-report-v1.yml']
+  workflow_dispatch:
   pull_request:
     paths: ['verification/venv_backend_report_v1.rs', '.github/workflows/native-venv-report-v1.yml']
 permissions:

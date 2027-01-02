@@ -2,9 +2,7 @@ name: Named integer normalization proof
 on:
   pull_request:
     paths: ['formal/NamedIntegerNormalization.smt2', 'formal/NamedIntegerNormalizationBV.smt2', '.github/workflows/named-integer-normalization.yml']
-  push:
-    branches: [main]
-    paths: ['formal/NamedIntegerNormalization.smt2', 'formal/NamedIntegerNormalizationBV.smt2', '.github/workflows/named-integer-normalization.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

@@ -2,9 +2,6 @@ name: Inspection receipt induction
 on:
   pull_request:
     paths: ['formal/inspection-receipt-induction.smt2', '.github/workflows/inspection-receipt-induction.yml']
-  push:
-    branches: [main]
-    paths: ['formal/inspection-receipt-induction.smt2', '.github/workflows/inspection-receipt-induction.yml']
   workflow_dispatch:
 permissions:
   contents: read

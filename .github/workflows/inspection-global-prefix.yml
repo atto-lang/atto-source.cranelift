@@ -2,9 +2,6 @@ name: Inspection global prefix cardinality
 on:
   pull_request:
     paths: ['formal/inspection-global-prefix.smt2', '.github/workflows/inspection-global-prefix.yml']
-  push:
-    branches: [main]
-    paths: ['formal/inspection-global-prefix.smt2', '.github/workflows/inspection-global-prefix.yml']
   workflow_dispatch:
 permissions:
   contents: read

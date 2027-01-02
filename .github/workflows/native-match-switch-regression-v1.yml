@@ -1,12 +1,6 @@
 name: Permanent Cranelift native match and switch regression
 # Runs nightly, and on a change to its own files. ci.yml and nominal-native-guests.yml test every change.
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - .github/workflows/native-match-switch-regression-v1.yml
-      - ci/test_native_match_switch_v1.sh
   pull_request:
     paths:
       - .github/workflows/native-match-switch-regression-v1.yml

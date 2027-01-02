@@ -11,17 +11,7 @@ on:
       - 'stdlib/perf_counter_slots.atto'
       - 'tests/perf_source_contract.test.mjs'
       - '.github/workflows/perf-hooks-source-contract.yml'
-  push:
-    paths:
-      - 'stdlib/perf.atto'
-      - 'core/perf_policy.atto'
-      - 'tests/perf_policy_source.test.mjs'
-      - 'stdlib/perf_ids.atto'
-      - 'stdlib/alloc/perf_trace_buffer.atto'
-      - 'stdlib/alloc/perf_trace_slots.atto'
-      - 'stdlib/perf_counter_slots.atto'
-      - 'tests/perf_source_contract.test.mjs'
-      - '.github/workflows/perf-hooks-source-contract.yml'
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

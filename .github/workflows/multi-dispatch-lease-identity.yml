@@ -2,9 +2,7 @@ name: Multi-dispatch lease identity reference
 on:
   pull_request:
     paths: ['formal/multi-dispatch-lease-identity.mjs', '.github/workflows/multi-dispatch-lease-identity.yml']
-  push:
-    branches: [main]
-    paths: ['formal/multi-dispatch-lease-identity.mjs', '.github/workflows/multi-dispatch-lease-identity.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

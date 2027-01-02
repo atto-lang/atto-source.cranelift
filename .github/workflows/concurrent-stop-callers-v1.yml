@@ -2,9 +2,6 @@ name: Concurrent STOP callers reference v1
 on:
   pull_request:
     paths: ['formal/concurrent-stop-callers-v1.mjs', '.github/workflows/concurrent-stop-callers-v1.yml']
-  push:
-    branches: [main]
-    paths: ['formal/concurrent-stop-callers-v1.mjs', '.github/workflows/concurrent-stop-callers-v1.yml']
   workflow_dispatch:
 permissions:
   contents: read

@@ -2,9 +2,7 @@ name: Actual dual budget Loom refinement (HOST_ONLY)
 on:
   pull_request:
     paths: ['src/physical_reservation_ledger_v1.rs','verification/loom-ledger/**','.github/workflows/dual-budget-loom.yml']
-  push:
-    branches: [main]
-    paths: ['src/physical_reservation_ledger_v1.rs','verification/loom-ledger/**','.github/workflows/dual-budget-loom.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

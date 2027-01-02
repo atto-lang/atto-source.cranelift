@@ -4,11 +4,6 @@ on:
     paths:
       - 'formal/EnumFiniteMultiLoanExhaustion.mjs'
       - '.github/workflows/enum-finite-multi-loan-exhaustion.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'formal/EnumFiniteMultiLoanExhaustion.mjs'
-      - '.github/workflows/enum-finite-multi-loan-exhaustion.yml'
   workflow_dispatch:
 permissions:
   contents: read

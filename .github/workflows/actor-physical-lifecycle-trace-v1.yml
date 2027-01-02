@@ -2,9 +2,6 @@ name: Physical actor lifecycle reference trace checker
 on:
   pull_request:
     paths: ['formal/actor-physical-lifecycle-trace-v1.mjs', '.github/workflows/actor-physical-lifecycle-trace-v1.yml']
-  push:
-    branches: [main]
-    paths: ['formal/actor-physical-lifecycle-trace-v1.mjs', '.github/workflows/actor-physical-lifecycle-trace-v1.yml']
   workflow_dispatch:
 permissions:
   contents: read

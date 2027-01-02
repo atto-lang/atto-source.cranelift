@@ -34,7 +34,7 @@ struct Stores {
     parameters: BTreeSet<usize>,
     /// Text into a variable from before the round, which can keep it.
     texts: BTreeSet<usize>,
-    /// The same for an object of numbers and text.
+    /// The same for an object of numbers, text and arrays of numbers.
     objects: BTreeSet<usize>,
 }
 /// What one round of a loop can free.
@@ -120,6 +120,22 @@ fn walk_code<'a>(code: &'a [Instruction], visit: &mut dyn FnMut(Node<'a>)) {
             | Instruction::Return(None) => {}
         }
     }
+}
+/// Visits each loop with its condition, its step and its body.
+fn walk_loops<'a>(
+    code: &'a [Instruction],
+    visit: &mut dyn FnMut(&'a Instruction, &'a Guest, &'a [Instruction], &'a [Instruction]),
+) {
+    walk_code(code, &mut |node| {
+        let Node::Code(at) = node else { return };
+        match at {
+            Instruction::For(_, condition, step, body, _) => visit(at, condition, step, body),
+            Instruction::ForEach(.., body) | Instruction::Loop(body, _) => {
+                visit(at, &Guest::Int(0), &[], body);
+            }
+            _ => {}
+        }
+    });
 }
 fn walk_value<'a>(value: &'a Guest, visit: &mut dyn FnMut(Node<'a>)) {
     visit(Node::Value(value));
@@ -614,13 +630,13 @@ impl<'a> Region<'a> {
                     let rebinds_parameter = self.whole && *local < self.function.parameters;
                     let outlives = !self.whole && !self.declared.contains(local);
                     if (rebinds_parameter || outlives) && !self.free(value) {
-                        let handles = outlives && self.lifetimes.kind == Kind::Handles;
+                        let handles = self.lifetimes.kind == Kind::Handles;
                         match self.function.local_types.get(*local) {
-                            Some(Ty::Text) if handles => {
+                            Some(Ty::Text) if outlives && handles => {
                                 stores.texts.insert(*local);
                             }
                             Some(Ty::Class(class))
-                                if handles && self.program.plain_classes[*class].is_some() =>
+                                if outlives && self.program.plain_classes[*class].is_some() =>
                             {
                                 stores.objects.insert(*local);
                             }
@@ -748,6 +764,19 @@ impl<'a> Region<'a> {
     }
 }
 
+fn kept_objects(program: &Program, function: &Function, stores: &Stores) -> Vec<KeptObject> {
+    let objects = stores.objects.iter().filter_map(|local| {
+        let Some(Ty::Class(class)) = function.local_types.get(*local) else {
+            return None;
+        };
+        Some(KeptObject {
+            local: *local,
+            class: *class,
+            plain: program.plain_classes[*class]?,
+        })
+    });
+    objects.collect()
+}
 fn is_plain_call(function: &Function) -> bool {
     !function.suspends && !function.spawns_tasks && function.actor.is_none()
 }
@@ -824,7 +853,8 @@ impl ArrayLifetimes {
             && self.nothing_escapes(program, index)
             && Region::new(program, self, &program.functions[index], None).makes_arrays()
     }
-    /// The loop makes arrays, and none can be reached after the round.
+    /// The loop makes arrays, and after a round none can be reached except in the
+    /// objects of these variables.
     pub(super) fn round_frees(
         &self,
         program: &Program,
@@ -832,13 +862,70 @@ impl ArrayLifetimes {
         condition: &Guest,
         step: &[Instruction],
         body: &[Instruction],
-    ) -> bool {
+    ) -> Option<Vec<KeptObject>> {
         let function = &program.functions[index];
-        if !program.uses_arrays || !is_plain_call(function) {
-            return false;
+        if !is_plain_call(function) {
+            return None;
+        }
+        self.round_arrays(program, function, condition, step, body)
+    }
+    fn round_arrays(
+        &self,
+        program: &Program,
+        function: &Function,
+        condition: &Guest,
+        step: &[Instruction],
+        body: &[Instruction],
+    ) -> Option<Vec<KeptObject>> {
+        if !program.uses_arrays {
+            return None;
         }
         let round = Region::new(program, self, function, Some((condition, step, body)));
-        round.makes_arrays() && round.stores() == Stores::default()
+        let stores = round.stores();
+        let kept = kept_objects(program, function, &stores);
+        let frees = round.makes_arrays()
+            && !stores.anywhere
+            && stores.parameters.is_empty()
+            && kept.len() <= MOST_KEPT_OBJECTS;
+        frees.then_some(kept)
+    }
+    /// The loops of a frame that can wait whose rounds free the arrays they made,
+    /// with the objects that stay. No such round can wait itself: `waits` names the
+    /// functions that are part of the frame, and printing can wait as well.
+    pub(super) fn waiting_rounds<'a>(
+        &self,
+        program: &Program,
+        function: &'a Function,
+        waits: &dyn Fn(usize) -> bool,
+    ) -> Vec<(&'a Instruction, Vec<KeptObject>)> {
+        if function.actor.is_some() {
+            return Vec::new();
+        }
+        let mut rounds = Vec::new();
+        walk_loops(&function.body, &mut |at, condition, step, body| {
+            let mut stays = true;
+            let mut look = |node: Node<'_>| {
+                stays &= match node {
+                    Node::Code(_) => true,
+                    Node::Value(Guest::Print(..)) => false,
+                    Node::Value(Guest::Call(called, _) | Guest::CallOrdered(called, ..)) => {
+                        !waits(*called)
+                    }
+                    Node::Value(Guest::InterfaceCall(targets, ..)) => {
+                        !targets.list().iter().any(|(_, called)| waits(*called))
+                    }
+                    Node::Value(value) => !not_followed(Kind::Arrays, value),
+                };
+            };
+            walk_value(condition, &mut look);
+            walk_code(step, &mut look);
+            walk_code(body, &mut look);
+            if stays && let Some(kept) = self.round_arrays(program, function, condition, step, body)
+            {
+                rounds.push((at, kept));
+            }
+        });
+        rounds
     }
     /// The tables that some loop of the program empties.
     pub(super) fn tables(&self, program: &Program) -> u8 {
@@ -855,15 +942,7 @@ impl ArrayLifetimes {
         function: &'a Function,
     ) -> Vec<(&'a Instruction, RoundFrees)> {
         let mut rounds = Vec::new();
-        walk_code(&function.body, &mut |node| {
-            let Node::Code(at) = node else { return };
-            let (condition, step, body) = match at {
-                Instruction::For(_, condition, step, body, _) => (condition, &step[..], body),
-                Instruction::ForEach(.., body) | Instruction::Loop(body, _) => {
-                    (&Guest::Int(0), &[][..], body)
-                }
-                _ => return,
-            };
+        walk_loops(&function.body, &mut |at, condition, step, body| {
             let frees = self.round_handles(program, function, condition, step, body);
             if frees.tables != 0 {
                 rounds.push((at, frees));
@@ -882,17 +961,7 @@ impl ArrayLifetimes {
     ) -> RoundFrees {
         let round = Region::new(program, self, function, Some((condition, step, body)));
         let stores = round.stores();
-        let objects = stores.objects.iter().filter_map(|local| {
-            let Some(Ty::Class(class)) = function.local_types.get(*local) else {
-                return None;
-            };
-            Some(KeptObject {
-                local: *local,
-                class: *class,
-                plain: program.plain_classes[*class]?,
-            })
-        });
-        let objects = objects.collect::<Vec<_>>();
+        let objects = kept_objects(program, function, &stores);
         let texts = stores.texts.len()
             + objects
                 .iter()

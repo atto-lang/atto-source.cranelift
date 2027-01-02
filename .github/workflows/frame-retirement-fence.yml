@@ -4,11 +4,7 @@ on:
     paths:
       - 'formal/FrameRetirementFence.smt2'
       - '.github/workflows/frame-retirement-fence.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'formal/FrameRetirementFence.smt2'
-      - '.github/workflows/frame-retirement-fence.yml'
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

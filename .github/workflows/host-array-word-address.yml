@@ -2,9 +2,6 @@ name: Host Array word address safety
 on:
   pull_request:
     paths: ['formal/HostArrayWordAddress.smt2','.github/workflows/host-array-word-address.yml']
-  push:
-    branches: [main]
-    paths: ['formal/HostArrayWordAddress.smt2','.github/workflows/host-array-word-address.yml']
   workflow_dispatch:
 permissions:
   contents: read

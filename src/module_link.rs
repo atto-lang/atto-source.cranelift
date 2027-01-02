@@ -770,6 +770,7 @@ fn parse_canonical_manifest(source: &str, directory: &Path) -> Result<PackageRoo
                 | "dependencies"
                 | "namespaces"
                 | "exports"
+                | "toolchain"
         )
     }) {
         return Err("E_LINK_MANIFEST_PROFILE_UNSUPPORTED".into());
@@ -780,6 +781,9 @@ fn parse_canonical_manifest(source: &str, directory: &Path) -> Result<PackageRoo
             .map(|value| value.as_table().ok_or(INVALID))
             .transpose()
     };
+    if let Some(toolchain) = read_table("toolchain")? {
+        check_toolchain(toolchain)?;
+    }
     let package = read_table("package")?;
     let project = read_table("project")?;
     match document.get("schema_version") {
@@ -1049,6 +1053,75 @@ fn valid_scoped_name(name: &str) -> bool {
         }
         count == 3
     })
+}
+
+/// Checks the form of `[toolchain]` (atto-spec toolchain-requirements-v1). The
+/// versions are not compared: `attoc` names another compiler than this one.
+fn check_toolchain(table: &toml::Table) -> Result<(), String> {
+    for (key, value) in table {
+        if !matches!(key.as_str(), "attoc" | "atto") {
+            return Err(format!(
+                "E_PACKAGE_MANIFEST: unknown [toolchain] key '{key}'; only attoc and atto are allowed"
+            ));
+        }
+        if !value.as_str().is_some_and(valid_tool_requirement) {
+            return Err(format!(
+                "E_PACKAGE_MANIFEST: [toolchain].{key} needs a version requirement, such as \"^0.2\", \">=0.2, <0.4\", \"1.26\" or \"0.2.5\""
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn valid_tool_requirement(text: &str) -> bool {
+    const SIGNS: [&str; 7] = [">=", "<=", ">", "<", "=", "~", "^"];
+    let text = text.trim();
+    matches!(text, "*" | "x" | "X" | "latest")
+        || text.split(',').count() <= 32
+            && text.split(',').all(|part| {
+                let part = part.trim_matches(' ');
+                let version = SIGNS.iter().find_map(|sign| part.strip_prefix(sign));
+                valid_tool_version(version.unwrap_or(part).trim_start_matches(' '))
+            })
+}
+
+/// One to three numbers, of which the last ones may be `*`. Only three numbers
+/// can have a prerelease and build metadata.
+fn valid_tool_version(text: &str) -> bool {
+    let is_number = |part: &str| {
+        part.bytes().all(|byte| byte.is_ascii_digit())
+            && (part.len() == 1 || !part.starts_with('0'))
+            && part.parse::<u64>().is_ok()
+    };
+    let is_word = |part: &str| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    };
+    // A number in a prerelease has no size limit, but no extra zero either.
+    let is_prerelease = |part: &str| {
+        is_word(part)
+            && (part.len() == 1
+                || !part.starts_with('0')
+                || part.bytes().any(|byte| !byte.is_ascii_digit()))
+    };
+    let (rest, build) = text
+        .split_once('+')
+        .map_or((text, None), |(rest, build)| (rest, Some(build)));
+    let (numbers, prerelease) = rest
+        .split_once('-')
+        .map_or((rest, None), |(rest, pre)| (rest, Some(pre)));
+    let parts = numbers.split('.').collect::<Vec<_>>();
+    let count = parts.iter().take_while(|part| is_number(part)).count();
+    (1..=3).contains(&count)
+        && parts.len() <= 3
+        && parts[count..]
+            .iter()
+            .all(|part| matches!(*part, "*" | "x" | "X"))
+        && (count == 3 || prerelease.is_none() && build.is_none())
+        && prerelease.is_none_or(|text| text.split('.').all(is_prerelease))
+        && build.is_none_or(|text| text.split('.').all(is_word))
 }
 
 fn valid_version(version: &str) -> bool {

@@ -4,11 +4,6 @@ on:
     paths:
       - 'formal/LoanFiniteIssuerAllocation.smt2'
       - '.github/workflows/loan-finite-issuer-allocation.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'formal/LoanFiniteIssuerAllocation.smt2'
-      - '.github/workflows/loan-finite-issuer-allocation.yml'
   workflow_dispatch:
 permissions:
   contents: read

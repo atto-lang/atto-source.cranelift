@@ -7,14 +7,6 @@ on:
       - 'formal/replay_checked_atomic_cas_rank.py'
       - 'docs/checked-atomic-cas-rank.md'
       - '.github/workflows/shared-queue-cas-reference.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'formal/bounded-queue-deferred-receipt-v1.*'
-      - 'formal/CheckedAtomicCasRetryRank.smt2'
-      - 'formal/replay_checked_atomic_cas_rank.py'
-      - 'docs/checked-atomic-cas-rank.md'
-      - '.github/workflows/shared-queue-cas-reference.yml'
   workflow_dispatch:
 permissions:
   contents: read

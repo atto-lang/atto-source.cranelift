@@ -13,17 +13,6 @@ on:
       - 'tests/support/nominal_guest.rs'
       - '.github/workflows/shared-parameter-order.yml'
       - '.github/workflows/nominal-native-guests.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'src/**'
-      - 'Cargo.*'
-      - 'scripts/compile-nominal-aot.sh'
-      - 'scripts/run-nominal-main.sh'
-      - 'tests/nominal_parameter_order.rs'
-      - 'tests/support/nominal_guest.rs'
-      - '.github/workflows/shared-parameter-order.yml'
-      - '.github/workflows/nominal-native-guests.yml'
   workflow_dispatch:
 permissions:
   contents: read

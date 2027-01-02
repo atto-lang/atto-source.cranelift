@@ -31,11 +31,23 @@ test('detects source mutation, forged hash, invented files and premature verific
 test('rejects receive lifecycle spoofing even with a re-pinned blob', async () => {
   const c = await load();
   const src = 'src/counter/receive.atto';
-  const forged = mutate(c, x => {
-    x.sourceUnits[src] = x.sourceUnits[src].replace('external mtd', 'pub mtd');
-    x.sourceUnitBlobs[src] = gitBlobSha(x.sourceUnits[src]);
-  });
-  assert.throws(() => verifyCorpus(forged), /lifecycle ABI/);
+  const plain = '\nmtd (Counter self) receive(';
+  assert.ok(c.sourceUnits[src].includes(plain));
+  for (const spelling of ['mtd', 'pub mtd', 'external mtd', 'define external mtd']) {
+    if (spelling !== 'mtd') {
+      const forged = mutate(c, x => {
+        x.sourceUnits[src] = x.sourceUnits[src].replace(plain, plain.replace('mtd', spelling));
+        x.sourceUnitBlobs[src] = gitBlobSha(x.sourceUnits[src]);
+      });
+      assert.throws(() => verifyCorpus(forged), /lifecycle ABI/, spelling);
+    }
+    // A second handler beside the plain one is refused in every spelling.
+    const doubled = mutate(c, x => {
+      x.sourceUnits[src] += spelling + ' (Counter self) receive(ActorMail<int> mail): void { return; }\n';
+      x.sourceUnitBlobs[src] = gitBlobSha(x.sourceUnits[src]);
+    });
+    assert.throws(() => verifyCorpus(doubled), /lifecycle ABI/, spelling);
+  }
 });
 
 test('rejects live critical-read sends even if source blob is re-pinned', async () => {

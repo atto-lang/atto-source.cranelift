@@ -917,9 +917,8 @@ struct ArrayFrame<'a> {
 }
 /// The low bits of a handle count its place, those above name the region.
 const REGION_SLOT_BITS: i64 = 17;
-fn text_fields(object: &KeptObject) -> impl Iterator<Item = usize> {
-    let plain = object.plain;
-    (0..plain.fields).filter(move |field| plain.text & (1 << field) != 0)
+fn fields_in(mask: u64) -> impl Iterator<Item = usize> {
+    (0..64).filter(move |field| mask & (1 << field) != 0)
 }
 /// The array slots that were in use at some point, and the list of free ones.
 #[derive(Clone, Copy)]
@@ -927,10 +926,23 @@ struct ArrayMark {
     count: Value,
     freed: Value,
 }
+/// How the end of a round knows the arrays that the loop made.
+#[derive(Clone)]
+enum RoundArrays {
+    /// Nothing stays, so they are all above the slots that were in use.
+    Above(ArrayMark),
+    /// Some stay, in slots that an earlier loop may have left free: these arrays
+    /// have at least the generation `first`, and no slot below `low`.
+    Younger {
+        first: Value,
+        low: Value,
+        kept: Vec<KeptObject>,
+    },
+}
 /// What was in use before a loop, for each table that its rounds can empty again.
 #[derive(Clone, Default)]
 struct Round {
-    arrays: Option<ArrayMark>,
+    arrays: Option<RoundArrays>,
     handles: [Option<Value>; 2],
     frees: RoundFrees,
 }
@@ -2491,35 +2503,138 @@ impl Lower<'_, '_> {
             .handles
             .round_handles(frame.program, function, condition, step, body);
         let handles = self.handle_marks(frees.tables);
-        let arrays = self.array_context.filter(|_| {
-            frame
-                .lifetimes
-                .round_frees(frame.program, frame.function, condition, step, body)
+        let arrays = self.array_context.and_then(|context| {
+            let kept = frame.lifetimes.round_frees(
+                frame.program,
+                frame.function,
+                condition,
+                step,
+                body,
+            )?;
+            Some(if kept.is_empty() {
+                RoundArrays::Above(array_mark(self.builder, context))
+            } else {
+                young_arrays(self.builder, context, kept)
+            })
         });
         Round {
-            arrays: arrays.map(|context| array_mark(self.builder, context)),
+            arrays,
             handles,
             frees,
         }
     }
     fn end_round(&mut self, round: Round) -> Result<(), String> {
-        if let Some(mark) = round.arrays {
-            let context = self.array_context.ok_or("E_NOMINAL_ARRAY_CONTEXT")?;
-            let arrays = self.imports.arrays.as_ref().ok_or("E_NOMINAL_ARRAY_ABI")?;
-            release_arrays_to(self.builder, arrays, context, mark);
+        // The objects that stay still have to be there for this.
+        if let Some(arrays) = &round.arrays {
+            self.free_round_arrays(arrays)?;
         }
         self.release_handles(round.handles, &round.frees)
     }
+    fn free_round_arrays(&mut self, round: &RoundArrays) -> Result<(), String> {
+        let context = self.array_context.ok_or("E_NOMINAL_ARRAY_CONTEXT")?;
+        let (first, low, objects) = match round {
+            RoundArrays::Above(mark) => {
+                let arrays = self.imports.arrays.as_ref().ok_or("E_NOMINAL_ARRAY_ABI")?;
+                release_arrays_to(self.builder, arrays, context, *mark);
+                return Ok(());
+            }
+            RoundArrays::Younger { first, low, kept } => (*first, *low, kept),
+        };
+        let mut kept = Vec::new();
+        for object in objects {
+            self.kept_slots(object, &mut kept)?;
+        }
+        let header = self.builder.create_block();
+        let slot = self.builder.append_block_param(header, I64);
+        let look = self.builder.create_block();
+        let free = self.builder.create_block();
+        let next = self.builder.create_block();
+        let done = self.builder.create_block();
+        self.builder.ins().jump(header, &[low.into()]);
+        self.builder.switch_to_block(header);
+        let count = MemFlagsData::new();
+        let count = self.builder.ins().load(I64, count, context, ARRAY_COUNT);
+        let more = self
+            .builder
+            .ins()
+            .icmp(IntCC::UnsignedLessThan, slot, count);
+        self.builder.ins().brif(more, look, &[], done, &[]);
+        self.builder.switch_to_block(look);
+        self.builder.seal_block(look);
+        let address = indexed_address(self.builder, context, ARRAY_TOKENS, slot);
+        let flags = MemFlagsData::new();
+        let token = self.builder.ins().load(I64, flags, address, 0);
+        let live = self.builder.ins().icmp_imm_s(IntCC::NotEqual, token, 0);
+        let address = indexed_address(self.builder, context, ARRAY_GENERATIONS, slot);
+        let flags = MemFlagsData::new();
+        let generation = self.builder.ins().load(I64, flags, address, 0);
+        let young = self
+            .builder
+            .ins()
+            .icmp(IntCC::UnsignedGreaterThanOrEqual, generation, first);
+        let mut goes = self.builder.ins().band(live, young);
+        let handle = self.builder.ins().iadd_imm_s(slot, 1);
+        for kept in kept {
+            let other = self.builder.ins().icmp(IntCC::NotEqual, handle, kept);
+            goes = self.builder.ins().band(goes, other);
+        }
+        self.builder.ins().brif(goes, free, &[], next, &[]);
+        self.builder.switch_to_block(free);
+        self.builder.seal_block(free);
+        let address = region_address(self.builder, context, slot);
+        let flags = MemFlagsData::new();
+        let region = self.builder.ins().load(I64, flags, address, 0);
+        self.drop_array(handle, region, token)?;
+        self.builder.ins().jump(next, &[]);
+        self.builder.switch_to_block(next);
+        self.builder.seal_block(next);
+        self.builder.ins().jump(header, &[handle.into()]);
+        self.builder.seal_block(header);
+        self.builder.switch_to_block(done);
+        self.builder.seal_block(done);
+        Ok(())
+    }
+    /// The low bits of each array that the object in a variable owns, or 0.
+    fn kept_slots(&mut self, object: &KeptObject, kept: &mut Vec<Value>) -> Result<(), String> {
+        let owner = self.load_local(object.local)?;
+        let read = self.builder.create_block();
+        let done = self.builder.create_block();
+        let zero = constant(self.builder, 0);
+        let mut none = Vec::new();
+        for _ in fields_in(object.plain.arrays) {
+            kept.push(self.builder.append_block_param(done, I64));
+            none.push(zero.into());
+        }
+        let set = self.builder.ins().icmp_imm_s(IntCC::NotEqual, owner, 0);
+        self.builder.ins().brif(set, read, &[], done, &none);
+        self.builder.switch_to_block(read);
+        self.builder.seal_block(read);
+        let schema = constant(self.builder, object.class as i64 + 1);
+        let status = call(self.builder, self.imports.check, &[owner, schema]);
+        zero_guard(self.builder, status, self.fail);
+        let mut slots = Vec::new();
+        for field in fields_in(object.plain.arrays) {
+            let index = constant(self.builder, field as i64);
+            let array = call(self.builder, self.imports.get, &[owner, schema, index]);
+            let slot = self.builder.ins().band_imm_s(array, ARRAY_SLOT_MASK);
+            slots.push(slot.into());
+        }
+        self.builder.ins().jump(done, &slots);
+        self.builder.switch_to_block(done);
+        self.builder.seal_block(done);
+        Ok(())
+    }
     /// After a loop, also one that a `break` left: nothing that a round made is
     /// reachable, and the slots that were free before can be used again.
-    fn leave_rounds(&mut self, arrays: Option<ArrayMark>) -> Result<(), String> {
-        let Some(mark) = arrays else {
+    fn leave_rounds(&mut self, arrays: Option<RoundArrays>) -> Result<(), String> {
+        let Some(round) = arrays else {
             return Ok(());
         };
         let context = self.array_context.ok_or("E_NOMINAL_ARRAY_CONTEXT")?;
-        let arrays = self.imports.arrays.as_ref().ok_or("E_NOMINAL_ARRAY_ABI")?;
-        release_arrays_to(self.builder, arrays, context, mark);
-        restore_freed(self.builder, context, mark.freed);
+        self.free_round_arrays(&round)?;
+        if let RoundArrays::Above(mark) = round {
+            restore_freed(self.builder, context, mark.freed);
+        }
         Ok(())
     }
     /// Marks the text and the objects of the region, for the tables in use.
@@ -2550,7 +2665,7 @@ impl Lower<'_, '_> {
                 kept.push(self.load_local(*local)?);
             }
             for (object, (.., fields)) in frees.objects.iter().zip(&objects) {
-                kept.extend(text_fields(object).map(|field| fields[field]));
+                kept.extend(fields_in(object.plain.text).map(|field| fields[field]));
             }
             let count = constant(self.builder, kept.len() as i64);
             if kept.is_empty() {
@@ -2578,7 +2693,7 @@ impl Lower<'_, '_> {
                     self.store_local(*local, value)?;
                 }
                 for (object, (.., fields)) in frees.objects.iter().zip(&mut objects) {
-                    for field in text_fields(object) {
+                    for field in fields_in(object.plain.text) {
                         fields[field] = moved(self);
                     }
                 }
@@ -2741,7 +2856,7 @@ impl Lower<'_, '_> {
                     } else {
                         Round::default()
                     };
-                    let marked = mark.arrays;
+                    let marked = mark.arrays.clone();
                     let header = self.builder.create_block();
                     let loop_body = self.builder.create_block();
                     let exit = self.builder.create_block();
@@ -2794,7 +2909,7 @@ impl Lower<'_, '_> {
                     let zero = constant(self.builder, 0);
                     self.store_local(*counter_index, zero)?;
                     let mark = self.round_mark(&Guest::Int(0), &[], body);
-                    let marked = mark.arrays;
+                    let marked = mark.arrays.clone();
                     let header = self.builder.create_block();
                     let loop_body = self.builder.create_block();
                     let exit = self.builder.create_block();
@@ -2836,7 +2951,7 @@ impl Lower<'_, '_> {
                     let mark = self.round_mark(&Guest::Int(1), &[], body);
                     let header = self.builder.create_block();
                     let exit = self.builder.create_block();
-                    let marked = mark.arrays;
+                    let marked = mark.arrays.clone();
                     let round_end = mark.frees().then(|| self.builder.create_block());
                     self.builder.ins().jump(header, &[]);
                     self.builder.switch_to_block(header);
@@ -3506,6 +3621,56 @@ fn restore_freed(builder: &mut FunctionBuilder<'_>, context: Value, freed: Value
     builder
         .ins()
         .store(MemFlagsData::new(), freed, context, ARRAY_FREED);
+}
+/// What the end of a round needs to find the arrays that the loop made. They take
+/// slots that are free already, so a loop that runs again and again needs no more.
+fn young_arrays(
+    builder: &mut FunctionBuilder<'_>,
+    context: Value,
+    kept: Vec<KeptObject>,
+) -> RoundArrays {
+    let flags = MemFlagsData::new;
+    let count = builder.ins().load(I64, flags(), context, ARRAY_COUNT);
+    let freed = builder.ins().load(I64, flags(), context, ARRAY_FREED);
+    let generation = builder.ins().load(I64, flags(), context, ARRAY_GENERATION);
+    // Without a generation left to hand out, the arrays stay until the end.
+    let first = builder.ins().iadd_imm_s(generation, 1);
+    let limit = constant(builder, ARRAY_GENERATION_LIMIT);
+    let next = lower_of(builder, first, limit);
+    builder
+        .ins()
+        .store(flags(), next, context, ARRAY_GENERATION);
+    // The lowest slot that is free now, or else the next new one.
+    let walk = builder.create_block();
+    let listed = builder.append_block_param(walk, I64);
+    let lowest = builder.append_block_param(walk, I64);
+    let look = builder.create_block();
+    let done = builder.create_block();
+    builder.ins().jump(walk, &[freed.into(), count.into()]);
+    builder.switch_to_block(walk);
+    let any = builder
+        .ins()
+        .icmp_imm_s(IntCC::SignedGreaterThan, listed, 0);
+    builder.ins().brif(any, look, &[], done, &[]);
+    builder.switch_to_block(look);
+    builder.seal_block(look);
+    let slot = builder.ins().iadd_imm_s(listed, -1);
+    let low = lower_of(builder, lowest, slot);
+    let address = indexed_address(builder, context, ARRAY_GENERATIONS, slot);
+    let rest = builder.ins().load(I64, flags(), address, 0);
+    builder.ins().jump(walk, &[rest.into(), low.into()]);
+    builder.seal_block(walk);
+    builder.switch_to_block(done);
+    builder.seal_block(done);
+    RoundArrays::Younger {
+        first,
+        low: lowest,
+        kept,
+    }
+}
+fn lower_of(builder: &mut FunctionBuilder<'_>, a: Value, b: Value) -> Value {
+    let less = builder.ins().icmp(IntCC::UnsignedLessThan, a, b);
+    builder.ins().select(less, a, b)
 }
 /// Frees every array made since the mark. The caller has shown that none can be
 /// reached any more. The next arrays get a new generation, so a handle that

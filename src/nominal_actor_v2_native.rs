@@ -1109,7 +1109,8 @@ fn callback(
             let call = lower.builder.ins().call(function, &[depth, arrays, mail]);
             let value = lower.builder.inst_results(call)[0];
             let status = lower.builder.inst_results(call)[1];
-            zero_guard(lower.builder, status, fail);
+            let panicked = lower.imports.cli.as_ref().map(|cli| cli.panicked);
+            generic_actor::receive_guard(lower.builder, panicked, status, value, fail);
             if actor.unary {
                 lower
                     .builder

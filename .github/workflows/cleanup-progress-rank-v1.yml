@@ -4,11 +4,7 @@ on:
     paths:
       - 'verification/formal/cleanup-progress-rank-v1.smt2'
       - '.github/workflows/cleanup-progress-rank-v1.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'verification/formal/cleanup-progress-rank-v1.smt2'
-      - '.github/workflows/cleanup-progress-rank-v1.yml'
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

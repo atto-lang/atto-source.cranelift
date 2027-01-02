@@ -2,9 +2,7 @@ name: Scalar MIR eager local symbolic proof
 on:
   pull_request:
     paths: ['formal/ScalarMirEagerLocalOrder.smt2', '.github/workflows/scalar-mir-eager-local-proof.yml']
-  push:
-    branches: [main]
-    paths: ['formal/ScalarMirEagerLocalOrder.smt2', '.github/workflows/scalar-mir-eager-local-proof.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

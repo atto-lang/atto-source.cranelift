@@ -2,9 +2,7 @@ name: Q15 machine-width finishing reference
 on:
   pull_request:
     paths: ['formal/q15-machine-finish/**','.github/workflows/q15-machine-finish.yml']
-  push:
-    branches: [main]
-    paths: ['formal/q15-machine-finish/**','.github/workflows/q15-machine-finish.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

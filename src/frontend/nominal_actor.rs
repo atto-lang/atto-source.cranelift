@@ -252,6 +252,8 @@ impl Declarations {
                     let parts = d.product_types.borrow()[id].clone();
                     (4, Declarations::product_schema(id), parts, 0)
                 }
+                // Who failed, the code and the message.
+                Ty::RequestError => (4, REQUEST_ERROR_SCHEMA, vec![Ty::Int, Ty::Int, Ty::Text], 0),
                 // Its class, which `Program::error_layouts` lists, is in the record.
                 Ty::Error | Ty::ErrorClass(_) if goes != Goes::Mail => {
                     (ERROR_VALUE, ERROR_SCHEMA, vec![], 0)
@@ -853,17 +855,15 @@ impl Checker<'_> {
                     .as_ref()
                     .ok_or_else(|| error("generic actor reference contract"))?;
                 match name {
-                    "request" | "ask" => {
+                    "send" => {
                         let (message, timeout) = match args {
                             [message] => (message, None),
-                            [message, Expr::NamedArg(label, value)]
-                                if name == "ask" && label == "timeout_ms" =>
-                            {
+                            [message, Expr::NamedArg(label, value)] if label == "timeout_ms" => {
                                 (message, Some(value))
                             }
                             _ => {
                                 return Err(error(
-                                    "expected message and optional timeout_ms on ask",
+                                    "expected message and optional timeout_ms on send",
                                 ));
                             }
                         };
@@ -908,9 +908,8 @@ impl Checker<'_> {
                         }
                         Ok(TypedValue::owned(Ty::DoneFuture, receiver.value))
                     }
-                    _ => Err(error(
-                        "ActorRef exposes request or get_done, no direct methods",
-                    )),
+                    "request" | "ask" => Err(error(mail::NO_REQUEST)),
+                    _ => Err(error("ActorRef exposes send and get_done only")),
                 }
             }
             Ty::GenericMail(_) | Ty::UnionMail(_) if matches!(name, "respond_with" | "reply") => {

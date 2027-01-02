@@ -2,9 +2,6 @@ name: Parametric concurrent STOP rank and bound
 on:
   pull_request:
     paths: ['formal/CarrierStopParametricRank.smt2', 'verification/carrier-stop-parametric-rank.mjs', 'formal/CarrierStopParametricRank.md', '.github/workflows/carrier-stop-parametric-rank.yml']
-  push:
-    branches: [main]
-    paths: ['formal/CarrierStopParametricRank.smt2', 'verification/carrier-stop-parametric-rank.mjs', 'formal/CarrierStopParametricRank.md', '.github/workflows/carrier-stop-parametric-rank.yml']
   workflow_dispatch:
 permissions:
   contents: read

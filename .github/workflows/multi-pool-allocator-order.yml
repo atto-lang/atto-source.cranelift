@@ -2,9 +2,7 @@ name: Scoped native allocator ordering
 on:
   pull_request:
     paths: ['src/multi_pool*','formal/ScopedArrayLifecycle.smt2','verification/multi_pool_allocator_order.rs','verification/multi_pool_scope_escape_compile_fail.rs','.github/workflows/multi-pool-allocator-order.yml']
-  push:
-    branches: [main]
-    paths: ['src/multi_pool*','formal/ScopedArrayLifecycle.smt2','verification/multi_pool_allocator_order.rs','verification/multi_pool_scope_escape_compile_fail.rs','.github/workflows/multi-pool-allocator-order.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

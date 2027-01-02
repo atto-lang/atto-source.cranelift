@@ -7,7 +7,7 @@ end
 define actor Client as
   susp receive(ActorMail<ActorRef<Adder>> mail): void {
     val adder = mail.value;
-    val got = await adder.request(new Add(1));
+    val got = await adder.send(new Add(1));
   }
 end
 pub susp fnc main(): int {

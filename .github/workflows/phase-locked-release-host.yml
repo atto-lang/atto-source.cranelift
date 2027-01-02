@@ -2,9 +2,7 @@ name: Phase-locked release arithmetic (HOST_ONLY)
 on:
   pull_request:
     paths: ['src/phase_locked_release.rs', 'src/lib.rs', '.github/workflows/phase-locked-release-host.yml']
-  push:
-    branches: [main]
-    paths: ['src/phase_locked_release.rs', 'src/lib.rs', '.github/workflows/phase-locked-release-host.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

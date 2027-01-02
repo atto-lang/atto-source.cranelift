@@ -2,9 +2,6 @@ name: STOP receipt CAS and physical reclaim reference
 on:
   pull_request:
     paths: ['formal/StopReceiptReclaimCAS.smt2', 'verification/stop-receipt-reclaim-cas.cpp', 'formal/StopReceiptReclaimCAS.md', '.github/workflows/stop-receipt-reclaim-cas.yml']
-  push:
-    branches: [main]
-    paths: ['formal/StopReceiptReclaimCAS.smt2', 'verification/stop-receipt-reclaim-cas.cpp', 'formal/StopReceiptReclaimCAS.md', '.github/workflows/stop-receipt-reclaim-cas.yml']
   workflow_dispatch:
 permissions:
   contents: read

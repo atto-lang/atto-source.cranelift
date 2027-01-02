@@ -6,13 +6,6 @@ on:
       - 'verification/issuer_external_anchor.py'
       - 'verification/issuer_sqlite_crash_recovery.py'
       - '.github/workflows/issuer-external-anchor.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'formal/LoanIssuerExternalAnchor.smt2'
-      - 'verification/issuer_external_anchor.py'
-      - 'verification/issuer_sqlite_crash_recovery.py'
-      - '.github/workflows/issuer-external-anchor.yml'
   workflow_dispatch:
 permissions:
   contents: read

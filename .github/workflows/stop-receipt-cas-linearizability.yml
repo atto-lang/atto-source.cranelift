@@ -2,9 +2,6 @@ name: STOP CAS concurrent history linearizability
 on:
   pull_request:
     paths: ['verification/stop-receipt-reclaim-cas.cpp', 'verification/stop-receipt-cas-linearizability.cpp', 'formal/StopReceiptCASLinearizability.md', '.github/workflows/stop-receipt-cas-linearizability.yml']
-  push:
-    branches: [main]
-    paths: ['verification/stop-receipt-reclaim-cas.cpp', 'verification/stop-receipt-cas-linearizability.cpp', 'formal/StopReceiptCASLinearizability.md', '.github/workflows/stop-receipt-cas-linearizability.yml']
   workflow_dispatch:
 permissions:
   contents: read
