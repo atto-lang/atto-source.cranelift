@@ -1535,7 +1535,7 @@ impl Compiler {
     }
     fn program(&mut self) -> R<String> {
         self.eat("pub");
-        if !self.eat("susp") {
+        if !self.eat("susp") && !self.eat("async") {
             self.need("suspends")?;
         }
         for word in ["fnc", "main", "(", ")", ":"] {
