@@ -2,8 +2,6 @@ name: General parallel-copy dependency progress
 on:
   pull_request:
     paths: ['formal/ScalarParallelCopyProgress.smt2', '.github/workflows/scalar-parallel-copy-progress.yml']
-  push:
-    paths: ['formal/ScalarParallelCopyProgress.smt2', '.github/workflows/scalar-parallel-copy-progress.yml']
   workflow_dispatch:
 permissions:
   contents: read

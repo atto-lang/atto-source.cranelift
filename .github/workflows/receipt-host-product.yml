@@ -2,9 +2,6 @@ name: Receipt host product differential
 on:
   pull_request:
     paths: ['verification/receipt-host-product/**', 'src/multi_pool_reservation_ledger_v1.rs', '.github/workflows/receipt-host-product.yml']
-  push:
-    branches: [main]
-    paths: ['verification/receipt-host-product/**', 'src/multi_pool_reservation_ledger_v1.rs', '.github/workflows/receipt-host-product.yml']
   workflow_dispatch:
 permissions:
   contents: read

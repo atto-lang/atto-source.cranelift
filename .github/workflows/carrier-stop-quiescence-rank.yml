@@ -2,9 +2,6 @@ name: Carrier STOP quiescence ranking
 on:
   pull_request:
     paths: ['formal/CarrierStopQuiescenceRank.smt2', 'formal/CarrierStopExactLength.smt2', 'verification/carrier_stop_rank_mutations.rs', 'verification/bounded_stop.rs', 'verification/carrier_stop_exact_length_mutations.rs', '.github/workflows/carrier-stop-quiescence-rank.yml']
-  push:
-    branches: [main]
-    paths: ['formal/CarrierStopQuiescenceRank.smt2', 'formal/CarrierStopExactLength.smt2', 'verification/carrier_stop_rank_mutations.rs', 'verification/bounded_stop.rs', 'verification/carrier_stop_exact_length_mutations.rs', '.github/workflows/carrier-stop-quiescence-rank.yml']
   workflow_dispatch:
 permissions:
   contents: read

@@ -1,7 +1,5 @@
 name: Physical exact-source integrity (source-free)
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
 permissions:

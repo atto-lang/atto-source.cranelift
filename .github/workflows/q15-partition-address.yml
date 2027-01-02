@@ -4,11 +4,7 @@ on:
     paths:
       - formal/q15-partition/**
       - .github/workflows/q15-partition-address.yml
-  push:
-    branches: [main]
-    paths:
-      - formal/q15-partition/**
-      - .github/workflows/q15-partition-address.yml
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

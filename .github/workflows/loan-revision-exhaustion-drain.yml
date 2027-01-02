@@ -4,11 +4,6 @@ on:
     paths:
       - 'formal/LoanRevisionExhaustionDrain.smt2'
       - '.github/workflows/loan-revision-exhaustion-drain.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'formal/LoanRevisionExhaustionDrain.smt2'
-      - '.github/workflows/loan-revision-exhaustion-drain.yml'
   workflow_dispatch:
 permissions:
   contents: read

@@ -2,9 +2,6 @@ name: Weighted checkpoint certificate Rust reference (not guest parity)
 on:
   pull_request:
     paths: ['verification/weighted_checkpoint_certificate_v1.rs', '.github/workflows/weighted-checkpoint-certificate-v1.yml']
-  push:
-    branches: [main]
-    paths: ['verification/weighted_checkpoint_certificate_v1.rs', '.github/workflows/weighted-checkpoint-certificate-v1.yml']
   workflow_dispatch:
 permissions:
   contents: read

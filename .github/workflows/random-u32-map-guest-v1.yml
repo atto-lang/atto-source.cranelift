@@ -1,16 +1,6 @@
 name: Actual shared RNG map Cranelift native guest
 # Runs nightly, and on a change to its own files. ci.yml and nominal-native-guests.yml test every change.
 on:
-  push:
-    branches:
-      - main
-      - test/random-u32-map-guest-v1
-    paths:
-      - .github/workflows/random-u32-map-guest-v1.yml
-      - tests/fixtures/philox-word-at-v1.atto
-      - tests/fixtures/random-u32-map-guest-v1.atto
-      - tests/shared_library_guests.rs
-      - tests/support/nominal_guest.rs
   pull_request:
     paths:
       - tests/fixtures/random-u32-map-guest-v1.atto

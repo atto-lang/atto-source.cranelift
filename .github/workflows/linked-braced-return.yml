@@ -1,10 +1,6 @@
 name: Linked Cranelift braced return guest qualification
 # Runs nightly, and on a change to its own files. ci.yml and nominal-native-guests.yml test every change.
 on:
-  push:
-    paths:
-      - .github/workflows/linked-braced-return.yml
-      - tests/linked-braced-return.mjs
   pull_request:
     paths:
       - .github/workflows/linked-braced-return.yml

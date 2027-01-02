@@ -2,9 +2,7 @@ name: Checked arithmetic sequence step proof
 on:
   pull_request:
     paths: ['formal/ScalarCheckedSequenceStep.smt2', '.github/workflows/checked-sequence-step.yml']
-  push:
-    branches: [main]
-    paths: ['formal/ScalarCheckedSequenceStep.smt2', '.github/workflows/checked-sequence-step.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

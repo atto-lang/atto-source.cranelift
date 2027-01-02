@@ -2,9 +2,7 @@ name: Finite lease and charge composition
 on:
   pull_request:
     paths: ['formal/LeaseChargeComposition.smt2', '.github/workflows/lease-charge-composition.yml']
-  push:
-    branches: [main]
-    paths: ['formal/LeaseChargeComposition.smt2', '.github/workflows/lease-charge-composition.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

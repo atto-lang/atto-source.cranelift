@@ -5,12 +5,7 @@ on:
       - 'src/physical_reservation_ledger_v1.rs'
       - 'verification/formal/ledger-accounting-induction.smt2'
       - '.github/workflows/ledger-accounting-induction.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'src/physical_reservation_ledger_v1.rs'
-      - 'verification/formal/ledger-accounting-induction.smt2'
-      - '.github/workflows/ledger-accounting-induction.yml'
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

@@ -2,9 +2,7 @@ name: Virtual timer queue (HOST_ONLY)
 on:
   pull_request:
     paths: ['src/virtual_timer_host.rs', 'tests/virtual_timer_host.rs', 'formal/virtual-timer-replay.mjs', '.github/workflows/virtual-timer-host.yml', 'src/phase_locked*.rs']
-  push:
-    branches: [main]
-    paths: ['src/virtual_timer_host.rs', 'tests/virtual_timer_host.rs', 'formal/virtual-timer-replay.mjs', '.github/workflows/virtual-timer-host.yml', 'src/phase_locked*.rs']
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

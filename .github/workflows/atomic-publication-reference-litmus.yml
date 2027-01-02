@@ -2,9 +2,6 @@ name: Atomic publication axiomatic reference and mutation replay
 on:
   pull_request:
     paths: ['formal/atomic_publication_litmus.smt2','formal/replay_atomic_publication_litmus_mutations.sh','.github/workflows/atomic-publication-reference-litmus.yml']
-  push:
-    branches: [main]
-    paths: ['formal/atomic_publication_litmus.smt2','formal/replay_atomic_publication_litmus_mutations.sh','.github/workflows/atomic-publication-reference-litmus.yml']
   workflow_dispatch:
 permissions:
   contents: read

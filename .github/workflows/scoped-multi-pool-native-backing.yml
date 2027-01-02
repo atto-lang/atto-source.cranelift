@@ -2,9 +2,7 @@ name: Scoped Rust multi-pool native backing
 on:
   pull_request:
     paths: ['src/multi_pool*','verification/multi_pool_scoped_allocation_v1.rs','.github/workflows/scoped-multi-pool-native-backing.yml']
-  push:
-    branches: [main]
-    paths: ['src/multi_pool*','verification/multi_pool_scoped_allocation_v1.rs','.github/workflows/scoped-multi-pool-native-backing.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

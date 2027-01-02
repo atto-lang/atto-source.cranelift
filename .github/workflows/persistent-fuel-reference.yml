@@ -4,11 +4,6 @@ on:
     paths:
       - 'verification/formal/persistent-fuel-runtime-v1.smt2'
       - '.github/workflows/persistent-fuel-reference.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'verification/formal/persistent-fuel-runtime-v1.smt2'
-      - '.github/workflows/persistent-fuel-reference.yml'
   workflow_dispatch:
 permissions:
   contents: read

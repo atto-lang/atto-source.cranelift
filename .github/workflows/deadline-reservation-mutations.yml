@@ -1,7 +1,5 @@
 name: Deadline reservation actual mutation replay
 on:
-  push:
-    paths: ['formal/DeadlineLosingReservationInduction.smt2', '.github/workflows/deadline-reservation-mutations.yml']
   pull_request:
     paths: ['formal/DeadlineLosingReservationInduction.smt2', '.github/workflows/deadline-reservation-mutations.yml']
   workflow_dispatch:

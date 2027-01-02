@@ -7,14 +7,6 @@ on:
       - 'verification/issuer_lost_response.py'
       - 'verification/issuer_sqlite_crash_recovery.py'
       - '.github/workflows/issuer-session-fence.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'formal/LoanIssuerSessionFence.smt2'
-      - 'verification/issuer_session_fence.py'
-      - 'verification/issuer_lost_response.py'
-      - 'verification/issuer_sqlite_crash_recovery.py'
-      - '.github/workflows/issuer-session-fence.yml'
   workflow_dispatch:
 permissions:
   contents: read

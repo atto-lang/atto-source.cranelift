@@ -4,11 +4,6 @@ on:
     paths:
       - 'formal/cleanup-mask-equivalence-v1.smt2'
       - '.github/workflows/cleanup-mask-equivalence-reference.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'formal/cleanup-mask-equivalence-v1.smt2'
-      - '.github/workflows/cleanup-mask-equivalence-reference.yml'
   workflow_dispatch:
 permissions:
   contents: read

@@ -6,13 +6,6 @@ on:
       - 'verification/issuer_ed25519_rotation.py'
       - 'verification/issuer_sqlite_crash_recovery.py'
       - '.github/workflows/issuer-ed25519-rotation.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'formal/LoanIssuerKeyRotation.smt2'
-      - 'verification/issuer_ed25519_rotation.py'
-      - 'verification/issuer_sqlite_crash_recovery.py'
-      - '.github/workflows/issuer-ed25519-rotation.yml'
   workflow_dispatch:
 permissions:
   contents: read

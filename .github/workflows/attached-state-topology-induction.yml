@@ -2,9 +2,6 @@ name: Attached state topology induction and mutation gate
 on:
   pull_request:
     paths: ['formal/AttachedStateTopologyInduction.smt2', '.github/workflows/attached-state-topology-induction.yml']
-  push:
-    branches: [main]
-    paths: ['formal/AttachedStateTopologyInduction.smt2', '.github/workflows/attached-state-topology-induction.yml']
   workflow_dispatch:
 permissions:
   contents: read

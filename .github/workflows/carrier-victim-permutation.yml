@@ -2,9 +2,7 @@ name: Carrier victim permutation arithmetic
 on:
   pull_request:
     paths: ['formal/CarrierVictimPermutation.smt2', 'formal/CarrierVictimMaxLanes.smt2', 'src/carrier_topology.rs', '.github/workflows/carrier-victim-permutation.yml']
-  push:
-    branches: [main]
-    paths: ['formal/CarrierVictimPermutation.smt2', 'formal/CarrierVictimMaxLanes.smt2', 'src/carrier_topology.rs', '.github/workflows/carrier-victim-permutation.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.
