@@ -1,0 +1,18 @@
+// exit 42
+pub fnc main(): int {
+  let int left = 5;
+  let int sum = 0;
+  val take_some = |int most| : int -> {
+    let int taken = 0;
+    while left > 0 && taken < most { left = left - 1; taken = taken + 1; }
+    for (let int i = 0; i < taken; i++) { sum = sum + 10; }
+    if left == 0 { sum = sum + 1; }
+    return sum;
+  };
+  val a = take_some(2);
+  val b = take_some(2);
+  val c = take_some(2);
+  val d = take_some(2);
+  if a == 20 && b == 40 && c == 51 && d == 52 { return 42; }
+  return d;
+}

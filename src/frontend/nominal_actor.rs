@@ -53,6 +53,11 @@ pub(crate) struct PipeActorSignature {
     pub(crate) init_layouts: Vec<ActorValueLayout>,
     pub(crate) init_actor_mask: u64,
 }
+fn no_control(name: &str, owner: &str) -> String {
+    error(format!(
+        "E_TASK_CONTROL_TARGET: a Future has no {name}; declare {owner} without a type, or as a TaskFuture"
+    ))
+}
 impl Declarations {
     pub(super) fn union_members(&self, ty: Ty) -> Vec<Ty> {
         if let Ty::Union(index) = ty {
@@ -256,10 +261,10 @@ impl Checker<'_> {
                     "E_SEALED: an ActorTargets field is only broadcast to",
                 ));
             }
-            if ty.owner() {
+            if self.declarations.state_cells(ty).is_none() {
                 return self.mail_state_array(index, ty, mutable);
             }
-            return Ok(self.mail_state_read(index, ty));
+            return self.mail_state_read(index, ty);
         }
         if self.state_taken.contains(&index) {
             return Err(error("state read after take"));
@@ -599,6 +604,9 @@ impl Checker<'_> {
                     .find(|(_, b)| b.index == place && b.access == Access::Own)
                     .map(|(name, _)| name.clone())
                     .ok_or_else(|| error("task control requires owned handle"))?;
+                if scope[&name_of_owner].task_as_future && name != "cancel" {
+                    return Err(no_control(name, &name_of_owner));
+                }
                 if !args.is_empty() {
                     return Err(error("task control arity"));
                 }
@@ -612,7 +620,7 @@ impl Checker<'_> {
                         self.record_exceptional_ownership(scope);
                         Ok(TypedValue::owned(Ty::TaskReady(payload), receiver.value))
                     }
-                    "cancel_task" => {
+                    "cancel" | "cancel_task" => {
                         // Cancellation is part of the recursive value runtime,
                         // even when this task's own result is a plain scalar.
                         self.uses_arrays = true;
@@ -620,6 +628,22 @@ impl Checker<'_> {
                     }
                     _ => Err(error("unknown task control method")),
                 }
+            }
+            // Where the Future comes from is known once every body is checked.
+            Ty::Future(_) => {
+                let owner = scope
+                    .iter()
+                    .find(|(_, b)| Some(b.index) == receiver.place && b.access == Access::Own)
+                    .map(|(name, _)| name.as_str())
+                    .ok_or_else(|| error("task control requires owned handle"))?;
+                if name != "cancel" {
+                    return Err(no_control(name, owner));
+                }
+                if !args.is_empty() {
+                    return Err(error("task control arity"));
+                }
+                self.uses_arrays = true;
+                Ok(self.cli_value(Ty::Void, CliOp::TaskCancel, vec![receiver.value]))
             }
             Ty::ActorRef(actor) if self.declarations.is_mail_actor(actor) => {
                 self.mail_method(scope, actor, receiver.value, name, args)
@@ -739,13 +763,17 @@ impl Checker<'_> {
     pub(super) fn generic_task(
         &mut self,
         scope: &mut Scope,
-        ty: &TypeSyntax,
+        result: Ty,
         body: &[Stmt],
     ) -> Result<TypedValue, String> {
-        if !self.can_suspend() || self.state_guard.is_some() {
+        // An ordinary function starts a task in the scope of its caller.
+        let ordinary = self.signature.actor.is_none()
+            && !self.signature.routine
+            && self.signature.constructor.is_none()
+            && self.member_suspends.is_none();
+        if !(self.can_suspend() || ordinary) || self.state_guard.is_some() {
             return Err(error("task admission requires suspendable owner scope"));
         }
-        let result = self.declarations.resolve_type(self.signature.unit, ty)?;
         let shape = self.declarations.actor_value_shape(result).ok();
         let layout = self.declarations.actor_value_layout(result)?;
         let signature = Signature {
@@ -759,6 +787,7 @@ impl Checker<'_> {
             routine: false,
             suspends: true,
             actor: None,
+            instance_receiver: false,
             implicit_receiver: false,
             params: vec![],
             result,
@@ -807,6 +836,7 @@ impl Checker<'_> {
             uses_channel_probe: false,
             uses_nio: false,
             uses_files: false,
+            uses_env: false,
             tail_initial_reads: 0,
             channel_reads: 0,
             tasks: Vec::new(),
@@ -817,6 +847,7 @@ impl Checker<'_> {
             task_base: self.task_base + self.tasks.len(),
             capture_limit: Some(self.locals),
             external_reads: HashSet::new(),
+            kept_variables: self.kept_variables.clone(),
             lends_lambda: false,
             uses_pop: false,
             uses_codepoints: false,
@@ -837,6 +868,7 @@ impl Checker<'_> {
             member_suspends: None,
             loop_edges: Vec::new(),
             exceptional_ownership: Vec::new(),
+            caught: Vec::new(),
             enclosing_loans: EnclosingLoans::default(),
             needs: Default::default(),
             arm_needs: Default::default(),
@@ -846,6 +878,8 @@ impl Checker<'_> {
             uses_cleanup: false,
             in_cleanup: false,
             loan_control_depth: 0,
+            task_blocks: 0,
+            moves_controls: false,
             temporary_loans: HashSet::new(),
             temporary_field_loans: HashSet::new(),
             temporary_exclusive: HashSet::new(),
@@ -926,6 +960,7 @@ impl Checker<'_> {
             routine: false,
             suspends: true,
             spawns_tasks,
+            gives_task: false,
             actor: None,
             result,
             parameters: 0,

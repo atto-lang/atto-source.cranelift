@@ -1,0 +1,26 @@
+// Shared AttoLang core source: stdlib/core/backoff.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+//
+// core/backoff: how long to wait before something is tried again. It reads no clock and
+// waits for nothing; std/timer and alloc/data_pool use the answer. The unit of time is up
+// to the caller.
+define module backoff as
+  // The wait after `failures` failed attempts: `first`, then twice as long each time, up to
+  // `longest`. -1: not valid.
+  pub fnc wait_after(int failures, int first, int longest): int {
+    if failures < 1 || first < 0 || longest < first do return -1; fi
+    let int wait = first;
+    for (let int i = 1; i < failures && wait > 0 && wait < longest; set i <- i + 1) {
+      if wait >= longest - wait do return longest; fi
+      set wait <- wait + wait;
+    }
+    return wait;
+  }
+
+  // The same wait, shortened by up to half, so that callers that failed together do not all
+  // come back together. `pick` is any number from 0, such as a clock reading.
+  pub fnc spread(int wait, int pick): int {
+    if wait < 2 || pick < 0 do return wait; fi
+    return wait - Integer.rem(pick, Integer.div_trunc(wait, 2) + 1);
+  }
+end

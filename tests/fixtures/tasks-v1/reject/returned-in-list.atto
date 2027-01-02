@@ -1,0 +1,6 @@
+// expect: E_TASK_OWNER: a task cannot be a part of another value yet
+fnc start(): Future<int> { return task { return 1; }; }
+pub susp fnc main(): int {
+  val all = Array.of(start(), start());
+  return 42;
+}

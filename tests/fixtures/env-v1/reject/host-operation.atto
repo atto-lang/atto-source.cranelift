@@ -1,0 +1,2 @@
+// expect: E_HOST_OPERATION
+pub fnc main(): int { return host_env.state("HOME"); }

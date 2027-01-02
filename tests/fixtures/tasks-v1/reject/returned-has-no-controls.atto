@@ -1,0 +1,7 @@
+// expect: E_TASK_CONTROL_TARGET: a Future has no cancel_task
+fnc start(): Future<int> { return task { return 1; }; }
+pub susp fnc main(): int {
+  val f = start();
+  f.cancel_task();
+  return 42;
+}

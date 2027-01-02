@@ -19,6 +19,36 @@ function emit(text,ok=true){
 }
 try{
   const object=emit(source);assert.deepEqual(object,emit(source));
+  const schema='define durable actor Counter as state { let int count: 0; let int limit: 1000; } end';
+  const previous='define durable actor Counter as state count: int = 0; state limit: int = 1000; end';
+  function codec(text,ok=true){
+    const input=join(dir,'schema.atto');
+    writeFileSync(input,text);
+    const r=run(cli,['emit-durable-scalar-object',input]);
+    assert.equal(r.status,ok?0:1,r.stderr);
+    if(!ok){assert.equal(r.stdout.length,0);assert.ok(r.stderr.toString().trim());}
+    return r.stdout;
+  }
+  assert.deepEqual(codec(schema),codec(previous));
+  for(const bad of [schema.replace('limit','count'),schema.replace('1000','9223372036854775808'),
+    schema.replace('}',''),schema.replace('1000','load()')])codec(bad,false);
+  const canonical=`define durable actor Counter as
+  state {
+    let int count: 0;
+  }
+  receive(ActorMail<int> mail): void using state.write {
+    self.handle_state(critical-write |s| -> { set s.count += mail.value; });
+  }
+end`;
+  const expanded=canonical.replace('+=','<- s.count +');
+  for(const text of [canonical,expanded])assert.deepEqual(object,emit(text));
+  for(const bad of [
+    canonical.replace(' using state.write',''),canonical.replace('state.write','state.read'),
+    canonical.replace('): void',') -> void'),canonical.replace('set ', ''),
+    canonical.replace('+=','+ ='),expanded.replace('<-','< -'),
+    canonical.replace('critical-write','critical-read'),canonical.replace('s.count','self.count'),
+    expanded.replace('s.count +','s.balance +'),canonical.replace('+=','= s.count +'),
+  ])emit(bad,false);
   assert.deepEqual(object,emit(source.replaceAll('mail','event')));
   assert.notDeepEqual(object,emit(source.replaceAll('count','balance')));
   const block=source.replace('state count: int = 0;', 'state { let int count = 0; }');

@@ -1,0 +1,6 @@
+// E_CAPTURE: a function value cannot set n, which is not declared with `let`
+pub fnc main(): int {
+  val int n = 1;
+  val f = || : int -> { n = n + 1; return n; };
+  return f();
+}

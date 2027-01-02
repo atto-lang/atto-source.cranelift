@@ -134,6 +134,8 @@ enum Place {
     /// The elements of the value go to the local, one after another.
     Elements(usize),
     Result,
+    /// A field of a record that exists already.
+    Field,
     Elsewhere,
 }
 type Visit<'a> = dyn FnMut(Place, &mut Value) -> Result<(), String> + 'a;
@@ -152,7 +154,7 @@ fn walk(code: &mut [Instruction], visit: &mut Visit) -> Result<(), String> {
             Instruction::Return(Some(value)) => walk_value(Place::Result, value, visit)?,
             Instruction::SetField(_, _, _, receiver, value, _) => {
                 walk_value(Place::Elsewhere, receiver, visit)?;
-                walk_value(Place::Elsewhere, value, visit)?;
+                walk_value(Place::Field, value, visit)?;
             }
             Instruction::For(init, condition, step, body, _) => {
                 walk(init, visit)?;
@@ -197,11 +199,88 @@ fn walk_value(place: Place, value: &mut Value, visit: &mut Visit) -> Result<(), 
     visit(place, value)
 }
 
+/// Reads what a function value keeps in `field` of its record.
+pub(super) fn record_field(record: usize, field: usize, ty: Ty) -> Value {
+    let receiver = Box::new(Value::Local(RECEIVER));
+    match ty {
+        Ty::Text => Value::TextField(record, field, receiver),
+        _ => Value::Field(record, field, receiver),
+    }
+}
+/// The values that are directly in `instruction`, and the code inside it.
+fn contents(instruction: &mut Instruction) -> (Vec<&mut Value>, Vec<&mut Vec<Instruction>>) {
+    match instruction {
+        Instruction::Let(_, value)
+        | Instruction::Set(_, value)
+        | Instruction::Eval(value)
+        | Instruction::DropArray(value)
+        | Instruction::Panic(value)
+        | Instruction::Throw(value)
+        | Instruction::Raise(value)
+        | Instruction::Return(Some(value)) => (vec![value], vec![]),
+        Instruction::SetField(_, _, _, receiver, value, _) => (vec![receiver, value], vec![]),
+        Instruction::For(init, condition, step, body, _) => {
+            (vec![condition], vec![init, step, body])
+        }
+        Instruction::ForEach(_, _, _, array, body) => (vec![array], vec![body]),
+        Instruction::Loop(body, _) => (vec![], vec![body]),
+        Instruction::Try(body, _, other) | Instruction::Protect(body, _, _, other, _) => {
+            (vec![], vec![body, other])
+        }
+        Instruction::If(condition, yes, no) => (vec![condition], vec![yes, no]),
+        Instruction::Break
+        | Instruction::Continue
+        | Instruction::Cover(_)
+        | Instruction::Return(None) => (vec![], vec![]),
+    }
+}
+/// Makes `code`, the body of a function value, read and set some of its locals in
+/// the record instead: those for which `place` gives the record, field and type.
+/// Each use goes there, so a call that starts during another one sees its changes.
+pub(super) fn keep_in_record(
+    code: &mut [Instruction],
+    place: &dyn Fn(usize) -> Option<(usize, usize, Ty)>,
+) {
+    for instruction in code {
+        let (values, blocks) = contents(instruction);
+        for value in values {
+            keep_value_in_record(value, place);
+        }
+        for block in blocks {
+            keep_in_record(block, place);
+        }
+        if let Instruction::Set(local, value) = instruction
+            && let Some((record, field, ty)) = place(*local)
+        {
+            let value = std::mem::replace(value, Value::Int(0));
+            let receiver = Value::Local(RECEIVER);
+            *instruction = Instruction::SetField(record, field, ty, receiver, value, false);
+        }
+    }
+}
+fn keep_value_in_record(value: &mut Value, place: &dyn Fn(usize) -> Option<(usize, usize, Ty)>) {
+    if let Value::Local(local) = value
+        && let Some((record, field, ty)) = place(*local)
+    {
+        *value = record_field(record, field, ty);
+        return;
+    }
+    let (code, operands) = parts(value);
+    if let Some(code) = code {
+        keep_in_record(code, place);
+    }
+    for operand in operands {
+        keep_value_in_record(operand, place);
+    }
+}
+
 /// Where a `Future` can come from.
 #[derive(Clone, Default, PartialEq)]
 struct Origin {
     held: BTreeSet<usize>,
-    /// A task, a response or another operation of the runtime.
+    /// A task that the program started.
+    task: bool,
+    /// A response or another operation of the runtime.
     runtime: bool,
     /// Read from a place this pass does not follow, such as a field.
     unknown: bool,
@@ -210,6 +289,7 @@ impl Origin {
     fn add(&mut self, other: &Origin) -> bool {
         let before = self.clone();
         self.held.extend(&other.held);
+        self.task |= other.task;
         self.runtime |= other.runtime;
         self.unknown |= other.unknown;
         *self != before
@@ -240,14 +320,19 @@ impl Origins {
             }
             Value::Await(_, call) => match &**call {
                 Value::SuspCall(function, _) => self.results[*function].clone(),
-                _ => unknown,
+                Value::HeldAwait(_, _, calls) => {
+                    self.results_of(calls.iter().map(|(_, function, _)| *function))
+                }
+                Value::Http(..) | Value::Cli(..) => unknown,
+                kept => {
+                    let kept = self.of(body, kept);
+                    let mut all = self.results_of(kept.held.iter().copied());
+                    all.unknown |= kept.unknown || kept.runtime || kept.task;
+                    all
+                }
             },
             Value::InterfaceCall(targets, _, _) => {
-                let mut all = Origin::default();
-                for (_, function) in targets.list() {
-                    all.add(&self.results[function]);
-                }
-                all
+                self.results_of(targets.list().into_iter().map(|(_, function)| function))
             }
             Value::Choose(_, yes, no) => {
                 let mut both = self.of(body, yes);
@@ -257,16 +342,23 @@ impl Origins {
             Value::Block(_, value) | Value::StateGuard(_, value) | Value::ActorInline(_, value) => {
                 self.of(body, value)
             }
-            Value::Http(..)
-            | Value::Cli(..)
-            | Value::TaskSpawn(..)
-            | Value::TaskSpawnV2(..)
-            | Value::TaskSpawnV3(..) => Origin {
+            Value::Http(..) | Value::Cli(..) => Origin {
                 runtime: true,
+                ..Origin::default()
+            },
+            Value::TaskSpawn(..) | Value::TaskSpawnV2(..) | Value::TaskSpawnV3(..) => Origin {
+                task: true,
                 ..Origin::default()
             },
             _ => unknown,
         }
+    }
+    fn results_of(&self, functions: impl Iterator<Item = usize>) -> Origin {
+        let mut all = Origin::default();
+        for function in functions {
+            all.add(&self.results[function]);
+        }
+        all
     }
     fn pass(&mut self, from: usize, to: usize, arguments: &[(usize, &Value)]) -> bool {
         let mut changed = false;
@@ -289,7 +381,7 @@ impl Origins {
         let goes_to = match place {
             Place::Local(local) => self.locals[body].get_mut(local),
             Place::Result => self.results.get_mut(body),
-            Place::Elements(_) | Place::Elsewhere => None,
+            Place::Elements(_) | Place::Field | Place::Elsewhere => None,
         };
         if let Some(known) = goes_to {
             changed |= known.add(&origin);
@@ -302,6 +394,12 @@ impl Origins {
             Value::CallOrdered(function, all, slots) => {
                 let all = slots.iter().copied().zip(all).collect::<Vec<_>>();
                 changed |= self.pass(body, *function, &all);
+            }
+            Value::HeldAwait(_, _, calls) => {
+                for (_, function, all) in calls {
+                    let all = all.iter().enumerate().collect::<Vec<_>>();
+                    changed |= self.pass(body, *function, &all);
+                }
             }
             Value::InterfaceCall(targets, receiver, all) => {
                 let all = std::iter::once(&**receiver)
@@ -332,11 +430,25 @@ pub(super) struct Needs {
     pub(super) awaits: bool,
     /// An `await` has to choose between functions.
     pub(super) dispatch: bool,
+    /// A task is awaited through a `Future`.
+    pub(super) awaits_task: bool,
+    /// A task that a call returned is not used.
+    pub(super) discards_task: bool,
+    pub(super) discards_response: bool,
 }
 pub(super) fn resolve(
     functions: &mut [Function],
     tasks: &mut [TaskSignature],
 ) -> Result<Needs, String> {
+    for body in functions
+        .iter_mut()
+        .chain(tasks.iter_mut().map(|task| &mut task.function))
+    {
+        walk(&mut body.body, &mut |_, value| {
+            call_suspending(value);
+            Ok(())
+        })?;
+    }
     let parameters = functions
         .iter()
         .map(|function| function.local_types[..function.parameters].to_vec())
@@ -349,20 +461,30 @@ pub(super) fn resolve(
         .collect::<Vec<_>>();
     let mut held = BTreeSet::new();
     let mut runtime = false;
+    let mut responses = false;
+    let mut spawns = false;
+    let mut cancels = false;
+    let mut needs = Needs::default();
     for function in &mut bodies {
         walk(&mut function.body, &mut |_, value| {
             held.extend(target(value));
-            // A task has a type of its own, so only a response is also a `Future`.
             runtime |= matches!(value, Value::Http(..));
+            let discards = matches!(value, Value::Http(HttpOp::FutureDiscard, _));
+            needs.discards_response |= discards;
+            responses |= matches!(value, Value::Http(..)) && !discards;
+            spawns |= matches!(
+                value,
+                Value::TaskSpawn(..) | Value::TaskSpawnV2(..) | Value::TaskSpawnV3(..)
+            );
+            cancels |= matches!(value, Value::Cli(CliOp::TaskCancel, _));
             Ok(())
         })?;
     }
-    if held.is_empty() {
-        return Ok(Needs {
-            awaits_runtime: true,
-            ..Needs::default()
-        });
+    if held.is_empty() && !spawns && !cancels {
+        needs.awaits_runtime = true;
+        return Ok(needs);
     }
+    needs.discards_response = false;
     let mut origins = Origins {
         locals: bodies
             .iter()
@@ -390,17 +512,53 @@ pub(super) fn resolve(
             })?;
         }
     }
-    let mut needs = Needs::default();
+    for (index, function) in bodies.iter_mut().enumerate().take(declared) {
+        let origin = &origins.results[index];
+        function.gives_task = origin.task;
+        if origin.task && !origin.held.is_empty() {
+            return Err(either("this function returns"));
+        }
+    }
     for (index, function) in bodies.iter_mut().enumerate() {
         let spare = function.locals;
         let mut used = None;
-        walk(&mut function.body, &mut |_, value| {
+        walk(&mut function.body, &mut |place, value| {
             let from = |value: &Value| origins.of(index, value);
+            if matches!(place, Place::Field) && from(value).task {
+                return Err(stored());
+            }
+            let kept: &[Value] = match value {
+                Value::New(_, _, all) | Value::ArrayNew(all) | Value::Product(_, all) => all,
+                Value::ArrayAdd(_, element, _)
+                | Value::FlatArrayAdd(_, _, element)
+                | Value::ArraySet(_, _, element, _)
+                | Value::FlatArraySet(_, _, _, element)
+                | Value::Sum(_, _, Some(element)) => std::slice::from_ref(&**element),
+                _ => &[],
+            };
+            if kept.iter().any(|value| from(value).task) {
+                return Err(stored());
+            }
             match value {
                 Value::Http(HttpOp::FutureDiscard, all) => {
                     let origin = from(&all[0]);
                     if !origin.held.is_empty() || origin.unknown && !runtime {
                         return Err(discarded());
+                    }
+                    if origin.task && !origin.runtime || spawns && !responses {
+                        needs.discards_task = true;
+                        *value = Value::Cli(CliOp::TaskDiscard, std::mem::take(all));
+                    } else {
+                        needs.discards_response = true;
+                    }
+                }
+                Value::Cli(CliOp::TaskCancel, all) => {
+                    let origin = from(&all[0]);
+                    if origin.runtime || origin.unknown || !origin.held.is_empty() || !spawns {
+                        return Err(error(
+                            "E_TASK_CANCEL_TARGET: only a Future that is known to come from a \
+                             task can be cancelled",
+                        ));
                     }
                 }
                 Value::Cli(op, all) if *op != CliOp::TaskAwait => started(all.iter().map(from))?,
@@ -412,6 +570,7 @@ pub(super) fn resolve(
                     started(all.iter().map(|(_, endpoint)| from(endpoint)))?;
                 }
                 Value::Await(ty, awaited) => {
+                    let direct = !matches!(**awaited, Value::Cli(..));
                     let future = match &mut **awaited {
                         Value::SuspCall(..) | Value::HeldAwait(..) => return Ok(()),
                         Value::Http(..) => {
@@ -430,14 +589,27 @@ pub(super) fn resolve(
                         origin.runtime |= runtime;
                     }
                     if origin.held.is_empty() {
-                        needs.awaits_runtime = true;
+                        if origin.task && origin.runtime && responses {
+                            return Err(error(
+                                "E_TASK_AWAIT: this await may get either a task or a response; \
+                                 await each of them on its own",
+                            ));
+                        }
+                        if !direct {
+                            return Ok(());
+                        }
+                        // Without a response in the program only a task is left.
+                        if origin.task || spawns && !responses {
+                            needs.awaits_task = true;
+                            let task = std::mem::replace(future, Value::Int(0));
+                            **awaited = Value::Cli(CliOp::TaskAwait, vec![task]);
+                        } else {
+                            needs.awaits_runtime = true;
+                        }
                         return Ok(());
                     }
-                    if origin.runtime {
-                        return Err(error(
-                            "E_HELD_CALL: this await may get either a call that has not \
-                             started or a running task; await each of them on its own",
-                        ));
+                    if origin.runtime || origin.task {
+                        return Err(either("this await may get"));
                     }
                     needs.awaits = true;
                     needs.dispatch |= origin.held.len() > 1;
@@ -468,6 +640,28 @@ pub(super) fn resolve(
         }
     }
     Ok(needs)
+}
+fn either(what: &str) -> String {
+    error(format!(
+        "E_HELD_CALL: {what} either a call that has not started or a running task; \
+         await each of them on its own",
+    ))
+}
+fn stored() -> String {
+    error(
+        "E_TASK_OWNER: a task cannot be a part of another value yet; \
+         await it, return it, or pass it to a call that is awaited at once",
+    )
+}
+/// A call of a `susp fnc` value becomes a call of the function behind its type.
+fn call_suspending(value: &mut Value) {
+    if let Value::InterfaceCall(targets, receiver, all) = value
+        && let Some(function) = targets.suspending()
+    {
+        let receiver = std::mem::replace(&mut **receiver, Value::Int(0));
+        let all = std::iter::once(receiver).chain(all.drain(..)).collect();
+        *value = Value::SuspCall(function, all);
+    }
 }
 /// A call that has not started belongs to the code that will await it.
 fn started(mut origins: impl Iterator<Item = Origin>) -> Result<(), String> {

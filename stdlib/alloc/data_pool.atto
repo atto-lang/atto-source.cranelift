@@ -7,6 +7,8 @@
 //
 // A lane says what a connection is used for: 1 ordinary requests, 2 a transaction,
 // 3 blocking requests, 4 a subscription, 5 control.
+import module backoff from "atto.core/backoff";
+
 define module data_pool as
   pub fnc valid_lane(int lane): bool { return lane >= 1 && lane <= 5; }
 
@@ -131,12 +133,7 @@ define module data_pool as
     // randomness and looks at the deadline. -1: no attempt is left.
     pub backoff_ms(int completed_attempt): int {
       if completed_attempt < 1 || completed_attempt >= self.max_attempts do return -1; fi
-      let int delay = self.base_delay_ms;
-      for (let int i = 1; i < completed_attempt; set i <- i + 1) {
-        if delay >= self.max_delay_ms - delay do return self.max_delay_ms; fi
-        set delay <- delay + delay;
-      }
-      return delay;
+      return backoff.wait_after(completed_attempt, self.base_delay_ms, self.max_delay_ms);
     }
   end
 

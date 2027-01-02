@@ -6,10 +6,10 @@ from check_lock_policy import validate, REGISTRY
 
 def fixture():
     manifest = {'package': {'name': 'candidate', 'version': '0.1.0'},
-                'dependencies': {'cranelift-codegen': '=0.137.0', 'serde': '=1.0.0'}}
+                'dependencies': {'cranelift-codegen': '=0.137.5', 'serde': '=1.0.0'}}
     lock = {'version': 4, 'package': [
         {'name': 'candidate', 'version': '0.1.0', 'dependencies': ['cranelift-codegen', 'serde']},
-        {'name': 'cranelift-codegen', 'version': '0.137.0', 'source': REGISTRY, 'checksum': 'a' * 64},
+        {'name': 'cranelift-codegen', 'version': '0.137.5', 'source': REGISTRY, 'checksum': 'a' * 64},
         {'name': 'serde', 'version': '1.0.0', 'source': REGISTRY, 'checksum': 'b' * 64},
     ]}
     return lock, manifest
@@ -20,7 +20,7 @@ class DirectPinWave28Tests(unittest.TestCase):
         validate(*fixture())
 
     def test_wildcard_and_implicit_version_declarations_fail(self):
-        for bad in ['0.137.0', '^0.137', '*', '>=0.137.0']:
+        for bad in ['0.137.5', '^0.137', '*', '>=0.137.5']:
             lock, manifest = fixture()
             manifest['dependencies']['cranelift-codegen'] = bad
             with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, 'not exactly pinned'):

@@ -1369,6 +1369,11 @@ impl RootLower<'_, '_, '_> {
                 .builder
                 .ins()
                 .store(MemFlagsData::new(), value, self.storage, result_offset);
+            if function.gives_task {
+                let hand_over = self.lower.imports.hand_over.ok_or("E_TASK_RUNTIME")?;
+                let status = call(self.lower.builder, hand_over, &[value]);
+                self.lower.cli_success(status);
+            }
             self.finish_task_scope(scope_offset)?;
             let done = self.lower.builder.create_block();
             self.lower.builder.ins().jump(done, &[]);
@@ -4427,6 +4432,20 @@ fn emit_actor<'a>(
     Ok(crate::http_actor_native::Descriptor {
         name: &actor.name,
         heap_slots: actor.fields.len() as u64,
+        state: actor
+            .fields
+            .iter()
+            .map(|field| {
+                let ty = match field.ty {
+                    Ty::Int => "int",
+                    Ty::Double => "double",
+                    Ty::Bool => "bool",
+                    Ty::Text => "String",
+                    _ => "?",
+                };
+                format!("{}:{ty};", field.name)
+            })
+            .collect(),
         isolated: actor.isolated,
         unary: actor.unary,
         serial: actor.serial,
@@ -5253,6 +5272,90 @@ mod tests {
                     > 1000
             );
         }
+    }
+
+    #[test]
+    fn proxy_data_path_operations_lower_and_keep_their_ownership_rules() {
+        use crate::functional_pipelines::{LinkedImportKind, LinkedUnit};
+        let imports = [LinkedUnit {
+            kind: LinkedImportKind::Module,
+            exported_name: "http".into(),
+            local_name: "client".into(),
+            expected_namespace: None,
+            compiler_owned: true,
+            source: "define pub module http as end".into(),
+            imports: vec![],
+            source_identity: None,
+            scope: None,
+            importer_scope: None,
+            package: None,
+            importer_package: None,
+        }];
+        let source = r#"
+            define actor Proxy as
+              susp receive(ActorMail<String> mail):void {
+                val request=http.claim(mail.value);
+                if request.method eq "CONNECT" do await request.tunnel(request.target,1000); return; fi
+                val opened=trap! await client.forward(borrow! request,request.method,"http://127.0.0.1:18081/",Array.of(Tuple.of("Via","1.1 atto")),65536);
+                if opened.is_err() do await request.respond(502,"text/plain","unavailable"); return; fi
+                val response=(take! opened).unwrap();
+                if request.target eq "/body" do
+                  val body=response.take_body();
+                  await request.relay(200,"text/plain",take! body,65536);
+                  await response.close();
+                  return;
+                fi
+                await request.relay_response(take! response,65536);
+              }
+            end
+            pub susp fnc main():void {
+              val server=http.listen_proxy("127.0.0.1",18080,16,65536,1000);
+              return;
+            }
+        "#;
+        let program = nominal_frontend::parse(source, &imports).expect("checked data path");
+        let object = super::super::emit(&program).expect("native data path");
+        for symbol in [
+            "ores_source_http_listen_proxy",
+            "ores_source_http_client_forward",
+            "ores_source_http_exchange_relay",
+            "ores_source_http_exchange_relay_response",
+            "ores_source_http_exchange_tunnel",
+        ] {
+            assert!(
+                object
+                    .windows(symbol.len())
+                    .any(|at| at == symbol.as_bytes()),
+                "{symbol}"
+            );
+        }
+        for (from, to) in [
+            // The runtime consumes the body and the response.
+            ("take! body,", "body,"),
+            ("take! response,", "response,"),
+            ("take! response,", "borrow! response,"),
+            (
+                "take! response,65536);",
+                "take! response,65536); await response.close();",
+            ),
+            // The exchange is lent, so the guest can still respond.
+            ("borrow! request,", "take! request,"),
+            ("borrow! request,", "request,"),
+            ("request.method,\"http", "1,\"http"),
+            ("request.target,1000", "request.target"),
+            ("http.listen_proxy(\"127.0.0.1\",", "http.listen_proxy("),
+        ] {
+            let wrong = source.replace(from, to);
+            assert_ne!(wrong, source, "{from}");
+            assert!(nominal_frontend::parse(&wrong, &imports).is_err(), "{to}");
+        }
+        // Only an actor that owns the exchange may hand its socket over.
+        let root = source.replace(
+            "return;\n            }\n        ",
+            "val request=await server.accept(); await request.tunnel(\"127.0.0.1:1\",1); return;\n            }\n        ",
+        );
+        assert_ne!(root, source);
+        assert!(nominal_frontend::parse(&root, &imports).is_err());
     }
 
     fn actor_source(effects: &str, state: &str, receive: &str) -> String {

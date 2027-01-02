@@ -5,11 +5,9 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Files that this compiler cannot compile yet.
-const UNSUPPORTED: [&str; 2] = [
+const UNSUPPORTED: [&str; 1] = [
     // Units of measure exist only in the scalar compiler.
     "core/measure",
-    // Reads the environment through a runtime function that is missing here.
-    "std/env",
 ];
 
 fn check(source: &str) -> Output {

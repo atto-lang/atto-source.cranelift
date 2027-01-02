@@ -11,6 +11,8 @@
 #   // never: text             no line contains this
 #   // threads: own:Busy=2     while it runs, so many of its threads have this
 #                              name (on Linux, where others can see the names)
+#   // env: NAME=value        a variable in its environment, where \xff is a byte; several
+#                              lines are several
 #   // before: command         runs in a new empty folder, in which the program then starts
 #   // after: command          has to succeed there when the program has ended
 #   // stop: text              it gets SIGTERM once it has printed this line
@@ -60,8 +62,12 @@ run_once() { # run_once NAME FILE BINARY RUN FLAGS
         fail "$name" 'its folder could not be made' "$log"
         return
     fi
+    local variables=()
+    while IFS= read -r want; do
+        if [[ -n "$want" ]]; then variables+=("$(printf '%b' "$want")"); fi
+    done <<< "$(said env "$file")"
     # shellcheck disable=SC2086
-    (cd "$folder" && exec "$3/native-cli" $flags) > "$log" 2>&1 &
+    (cd "$folder" && exec env ${variables[@]+"${variables[@]}"} "$3/native-cli" $flags) > "$log" 2>&1 &
     pid=$!
     end=$((SECONDS + 120))
     want="$(said threads "$file")"

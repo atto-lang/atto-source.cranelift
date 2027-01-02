@@ -1376,7 +1376,148 @@ default = "src/lib.atto"
 }
 
 #[test]
-fn package_graph_rejects_unused_cycles_before_import_execution() {
+fn a_library_may_import_a_namespace_that_the_program_shares() {
+    let project = Project::new();
+    let manifest = |name: &str, needs: &str, file: &str| {
+        format!(
+            "[package]\nname = \"@acme.demo.{name}\"\nversion = \"1.0.0\"\n[dependencies]\n\
+            \"@acme.demo.{needs}\" = {{ path = \"../{needs}\" }}\n[namespaces]\ndefault = \"{file}\"\n"
+        )
+    };
+    project.write("app/.atto.pkg.toml", &manifest("app", "lib", "api.atto"));
+    project.write("lib/.atto.pkg.toml", &manifest("lib", "app", "lib.atto"));
+    project.write(
+        "app/api.atto",
+        "pub fnc inc(int n): int { return n + 1; }\n",
+    );
+    let program = "import fnc twice from pkg \"@acme.demo.lib\";\n\
+        pub fnc main(): int { return twice(20); }\n\
+        pub fnc extra(int n): int { return n; }\n";
+    let path = project.write("app/main.atto", program);
+    // Another program and another user of the library, in the same namespace.
+    project.write("app/tool.atto", program);
+    project.write(
+        "app/report.atto",
+        "import fnc twice from pkg \"@acme.demo.lib\";\n\
+        pub fnc report(): int { return twice(1); }\n",
+    );
+    project.write("app/more.atto", "pub fnc more(int n): int { return n; }\n");
+    let library = project.write("lib/lib.atto", "");
+    let check = |parameter: &str, comment: &str, call: &str| {
+        fs::write(
+            &library,
+            format!(
+                "import default as app from pkg \"@acme.demo.app\";\n// {comment}\n\
+                pub fnc twice(int {parameter}): int {{ return {call}({parameter}) * 2; }}\n"
+            ),
+        )
+        .unwrap();
+        let outcome = invoke("check-nominal-source-v1", &path);
+        let stderr = String::from_utf8_lossy(&outcome.stderr).into_owned();
+        (outcome.status.success(), stderr)
+    };
+    // Only `app.name` uses a name of the namespace.
+    for (parameter, comment, call) in [
+        ("n", "used by the main program", "app.inc"),
+        ("n", "see app.report", "app.inc"),
+        ("report", "", "app.inc"),
+        ("main", "", "app /* main */ . inc"),
+        ("n", "", "app.more"),
+        ("n", "", "(app).more"),
+    ] {
+        let (accepted, stderr) = check(parameter, comment, call);
+        assert!(accepted, "{parameter} {comment} {call}: {stderr}");
+        assert_eq!(stderr.matches("W_PACKAGE_CYCLE").count(), 1, "{stderr}");
+    }
+    // Here the files really need each other.
+    for call in ["app.extra", "app.report"] {
+        let (accepted, stderr) = check("n", "", call);
+        assert!(!accepted, "{call}");
+        assert!(
+            stderr.contains("E_LINK_CYCLIC_IMPORT_UNSUPPORTED"),
+            "{call}: {stderr}"
+        );
+    }
+    // The program's own syntax error is not hidden by a cycle.
+    fs::write(&path, program.replace("return n;", "return ;;n")).unwrap();
+    let (accepted, stderr) = check("n", "", "app.inc");
+    assert!(!accepted && !stderr.contains("E_LINK"), "{stderr}");
+}
+
+#[test]
+fn a_namespace_keeps_its_dotted_name_and_all_its_files() {
+    let project = Project::new();
+    project.write(
+        "app/.atto.pkg.toml",
+        "[package]\nname = \"@acme.demo.app\"\nversion = \"1.0.0\"\n[dependencies]\n\
+        \"@acme.demo.lib\" = { path = \"../lib\" }\n",
+    );
+    project.write(
+        "lib/.atto.pkg.toml",
+        "[package]\nname = \"@acme.demo.lib\"\nversion = \"1.0.0\"\n[namespaces]\n\
+        \"net.http\" = \"one.atto\"\n",
+    );
+    for name in ["one", "two"] {
+        let source = format!("namespace net.http;\npub fnc {name}(): int {{ return 1; }}\n");
+        project.write(&format!("lib/{name}.atto"), &source);
+    }
+    for (at, import, call) in [
+        (0, "import net.http", "net.http.two()"),
+        (1, "import namespace net.http", "net.http.two()"),
+        (2, "import net.http as h", "h.two() + h.one()"),
+    ] {
+        let path = project.write(
+            &format!("app/main{at}.atto"),
+            &format!(
+                "{import} from pkg \"@acme.demo.lib\";\n\
+                pub fnc main(): int {{ return {call}; }}\n"
+            ),
+        );
+        let outcome = invoke("check-nominal-source-v1", &path);
+        let stderr = String::from_utf8_lossy(&outcome.stderr);
+        assert!(outcome.status.success(), "{import}: {stderr}");
+    }
+}
+
+#[test]
+fn a_ring_of_many_packages_links() {
+    // The language asks for 64 packages; 128 is the limit here.
+    for (count, accepted) in [(64, true), (128, true), (129, false)] {
+        let project = Project::new();
+        for at in 0..count {
+            let next = (at + 1) % count;
+            project.write(
+                &format!("p{at}/.atto.pkg.toml"),
+                &format!(
+                    "[package]\nname = \"@acme.demo.p{at}\"\nversion = \"1.0.0\"\n[dependencies]\n\
+                    \"@acme.demo.p{next}\" = {{ path = \"../p{next}\" }}\n\
+                    [namespaces]\nm = \"m.atto\"\n[exports]\nm = \"m\"\n"
+                ),
+            );
+        }
+        project.write(
+            "p1/m.atto",
+            "namespace m;\ndefine pub module m as\n  pub fnc n(): int { return 42; }\nend\n",
+        );
+        let path = project.write(
+            "p0/main.atto",
+            "import module m from pkg \"@acme.demo.p1/m\";\n\
+            pub fnc main(): int { return m.n(); }\n",
+        );
+        let outcome = invoke("run", &path);
+        let stderr = String::from_utf8_lossy(&outcome.stderr);
+        assert_eq!(outcome.status.success(), accepted, "{count}: {stderr}");
+        let code = if accepted {
+            "W_PACKAGE_CYCLE"
+        } else {
+            "E_PACKAGE_LIMIT"
+        };
+        assert_eq!(stderr.matches(code).count(), 1, "{count}: {stderr}");
+    }
+}
+
+#[test]
+fn packages_that_depend_on_each_other_run_with_one_warning() {
     let project = Project::new();
     project.write(
         "app/.atto.pkg.toml",
@@ -1385,19 +1526,92 @@ name = "@acme.demo.app"
 version = "1.0.0"
 [dependencies]
 "@acme.demo.provider" = { path = "../provider" }
+[namespaces]
+base = "src/base.atto"
+[exports]
+base = "base"
 "#,
     );
     project.write(
-        "provider/.atto.pkg.toml",
-        r#"[package]
+        "app/src/base.atto",
+        "namespace base;\n\
+        define pub module base as\n\
+          pub fnc one(int n): int { return n + 1; }\n\
+        end\n",
+    );
+    let provider = |path: &str| {
+        format!(
+            r#"[package]
 name = "@acme.demo.provider"
 version = "1.0.0"
 [dependencies]
-"@acme.demo.app" = { path = "../app" }
-"#,
+"@acme.demo.app" = {{ path = "../app" }}
+"@acme.demo.provider" = {{ path = "{path}" }}
+[namespaces]
+router = "src/router.atto"
+[exports]
+router = "router"
+"#
+        )
+    };
+    let itself = "\"@acme.demo.provider\" = { path = \"../provider\" }\n";
+    project.write(
+        "provider/.atto.pkg.toml",
+        &provider("../provider").replace(itself, ""),
     );
-    let path = project.write("app/main.atto", "import module router from pkg \"@acme.demo.provider/public/router\";\npub fnc main(): int { return 42; }\n");
-    reject_all(&path, "E_PACKAGE_CYCLE");
+    // The library imports a file of the app, and that file imports nothing. The
+    // library has a file with the same path, which must not take its place.
+    project.write(
+        "provider/src/base.atto",
+        "namespace base;\n\
+        define pub module base as\n\
+          pub fnc one(int n): int { return n + 900; }\n\
+        end\n",
+    );
+    project.write(
+        "provider/src/router.atto",
+        "namespace router;\n\
+        import module base as app from pkg \"@acme.demo.app/base\";\n\
+        define pub module router as\n\
+          pub fnc answer(int n): int { return app.one(n) * 2; }\n\
+        end\n",
+    );
+    let path = project.write(
+        "app/main.atto",
+        "import module router from pkg \"@acme.demo.provider/router\";\n\
+        pub fnc main(): int { return router.answer(20); }\n",
+    );
+    let outcome = invoke("run", &path);
+    let stderr = String::from_utf8_lossy(&outcome.stderr);
+    assert!(outcome.status.success(), "{stderr}");
+    assert_eq!(outcome.stdout, b"42\n");
+    assert_eq!(
+        stderr.matches("W_PACKAGE_CYCLE").count(),
+        1,
+        "one line for one cycle: {stderr}"
+    );
+    assert!(
+        stderr.contains("@acme.demo.app -> @acme.demo.provider -> @acme.demo.app;"),
+        "{stderr}"
+    );
+    // The same name in two folders stays an error inside a cycle, and a package
+    // that depends on itself is one too.
+    let manifest = project.base.join("provider/.atto.pkg.toml");
+    fs::write(
+        &manifest,
+        provider("../provider").replace("\"../app\"", "\"../other\""),
+    )
+    .expect("replace the manifest");
+    reject_all(&path, "E_PACKAGE_DUPLICATE");
+    fs::write(
+        &manifest,
+        provider("../provider").replace("\"@acme.demo.app\" = { path = \"../app\" }\n", ""),
+    )
+    .expect("replace the manifest");
+    reject_all(
+        &path,
+        "E_PACKAGE_CYCLE: '@acme.demo.provider' depends on itself",
+    );
 }
 
 #[test]

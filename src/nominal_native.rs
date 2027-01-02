@@ -34,7 +34,7 @@ mod cli;
 use cli::CliImports;
 #[path = "nominal_nio_native.rs"]
 mod nio;
-use nio::{FileImports, NioImports};
+use nio::{EnvImports, FileImports, NioImports};
 #[path = "nominal_actor_native.rs"]
 mod generic_actor;
 #[path = "nominal_thread_native.rs"]
@@ -236,10 +236,13 @@ struct Imports<T> {
     generic_actor: Option<GenericActorImports<T>>,
     task: Option<TaskImports<T>>,
     v2: Option<V2Imports<T>>,
+    /// Only for a program with a function that returns a task.
+    hand_over: Option<T>,
     pipe: Option<PipeImports<T>>,
     channel_probe: Option<ChannelProbeImports<T>>,
     nio: Option<NioImports<T>>,
     files: Option<FileImports<T>>,
+    env: Option<EnvImports<T>>,
     mail: Option<MailImports<T>>,
 }
 impl Imports<FuncId> {
@@ -323,6 +326,20 @@ impl Imports<FuncId> {
             || !program.threads.is_empty())
         .then(|| V2Imports::declare(module))
         .transpose()?;
+        let hand_over = program
+            .functions
+            .iter()
+            .any(|f| f.suspends && f.spawns_tasks && f.gives_task)
+            .then(|| {
+                declare(
+                    module,
+                    "ores_source_cli_task_hand_over",
+                    Linkage::Import,
+                    1,
+                    &[I32],
+                )
+            })
+            .transpose()?;
         let pipe = program
             .actors
             .iter()
@@ -340,6 +357,10 @@ impl Imports<FuncId> {
         let files = program
             .uses_files
             .then(|| FileImports::declare(module))
+            .transpose()?;
+        let env = program
+            .uses_env
+            .then(|| EnvImports::declare(module))
             .transpose()?;
         let mail = (!program.mail_actors.is_empty())
             .then(|| MailImports::declare(module, program))
@@ -472,10 +493,12 @@ impl Imports<FuncId> {
             generic_actor,
             task,
             v2,
+            hand_over,
             pipe,
             channel_probe,
             nio,
             files,
+            env,
             mail,
         })
     }
@@ -492,6 +515,9 @@ impl Imports<FuncId> {
             .map(|actor| actor.references(module, ctx));
         let task = self.task.as_ref().map(|task| task.references(module, ctx));
         let v2 = self.v2.as_ref().map(|v2| v2.references(module, ctx));
+        let hand_over = self
+            .hand_over
+            .map(|function| module.declare_func_in_func(function, &mut ctx.func));
         let pipe = self.pipe.as_ref().map(|pipe| pipe.references(module, ctx));
         let channel_probe = self
             .channel_probe
@@ -501,6 +527,7 @@ impl Imports<FuncId> {
             .files
             .as_ref()
             .map(|files| files.references(module, ctx));
+        let env = self.env.as_ref().map(|env| env.references(module, ctx));
         let mail = self.mail.map(|mail| mail.references(module, ctx));
         let mut reference = |id| module.declare_func_in_func(id, &mut ctx.func);
         Imports {
@@ -509,10 +536,12 @@ impl Imports<FuncId> {
             generic_actor,
             task,
             v2,
+            hand_over,
             pipe,
             channel_probe,
             nio,
             files,
+            env,
             mail,
             begin: reference(self.begin),
             end: reference(self.end),

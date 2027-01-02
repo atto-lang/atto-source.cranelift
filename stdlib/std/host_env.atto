@@ -1,0 +1,26 @@
+// What `env` means in the shared library file std/env.atto. The compiler adds
+// this module to that file and to no other.
+//
+// host_env is the runtime's. It never fails: `state` is 0 if the variable is
+// set, 1 if it is not, 2 if the program may not know, and 3 if that is no name.
+define pub module env as
+  fnc state(String name): int {
+    val int state = host_env.state(name);
+    if state == 2 do
+      throw! new Error("the program may not read the environment variable " + name + ": start it with --allow-env=" + name);
+    fi
+    if state == 3 do
+      throw! new Error("an environment variable has a name of letters, digits and _, and at most 128 of them");
+    fi
+    return state;
+  }
+
+  pub fnc get(String name): Option<String> {
+    if state(name) == 1 do return None; fi
+    return Some(host_env.text(name));
+  }
+
+  pub fnc has(String name): bool {
+    return state(name) == 0;
+  }
+end
