@@ -798,6 +798,23 @@ impl Checker<'_> {
         let mut delay = Value::Int(0);
         let mut payload = Value::Int(0);
         let (mode, ty) = match (method, args) {
+            // Fuse the directly subscribed sleep future into one mailbox wake.
+            // Keep source evaluation order (duration, success mail, failure mail).
+            ("pipe_to_self", [future, success, failure]) => {
+                let Expr::Call(callee, params) = future else {
+                    return Err(error("E_ACTOR_PIPE: expected process.sleep_async future"));
+                };
+                if scope.contains_key("process") || params.len() != 1
+                    || !matches!(callee.as_ref(), Expr::Member(root, method)
+                        if matches!(root.as_ref(), Expr::Name(name) if name == "process") && method == "sleep_async")
+                {
+                    return Err(error("E_ACTOR_PIPE: expected process.sleep_async future"));
+                }
+                key = self.expression(scope, &params[0])?.expect(Ty::Int, false)?;
+                delay = self.expression(scope, success)?.expect(Ty::Int, false)?;
+                payload = self.expression(scope, failure)?.expect(Ty::Int, false)?;
+                (7, Ty::Int)
+            }
             ("end", []) => (0, Ty::Void),
             ("cancel_timer", [target]) => {
                 let target = self.expression(scope, target)?;
