@@ -1,6 +1,6 @@
 // expect: E_UPGRADE_FIELD_UNSOURCED: downgrade to: field 'total' is neither assigned nor carried
 define serial actor Counter as
-  let int sum = 0;
+  state { let int sum = 0; }
 
   downgrade to (int total) as |cur, s| -> { drop! cur.sum; }
 

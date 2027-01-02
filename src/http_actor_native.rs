@@ -413,6 +413,9 @@ fn emit_metadata(
 pub(crate) struct Descriptor<'a> {
     pub(crate) name: &'a str,
     pub(crate) heap_slots: u64,
+    /// `name:type;` for every state field. An upgrade keeps the heap only if
+    /// both versions have the same text.
+    pub(crate) state: String,
     pub(crate) isolated: bool,
     pub(crate) unary: bool,
     pub(crate) serial: bool,
@@ -420,6 +423,50 @@ pub(crate) struct Descriptor<'a> {
     pub(crate) init: FuncId,
     pub(crate) receive: FuncId,
     pub(crate) resume: Option<FuncId>,
+}
+
+fn emit_state_table(
+    module: &mut impl Module,
+    descriptors: &[Descriptor<'_>],
+) -> Result<(), String> {
+    // AttoSourceHttpStateV1: a pointer and a length for each descriptor.
+    const ENTRY: usize = 16;
+    let mut bytes = vec![0; descriptors.len() * ENTRY];
+    let mut texts = Vec::new();
+    for (index, descriptor) in descriptors.iter().enumerate() {
+        let base = index * ENTRY;
+        let mut text = descriptor.state.as_bytes().to_vec();
+        bytes[base + 8..base + 16].copy_from_slice(&(text.len() as u64).to_le_bytes());
+        text.resize(text.len().max(1), 0);
+        let id = module
+            .declare_data(
+                &format!("atto_http_state_{index}"),
+                Linkage::Local,
+                false,
+                false,
+            )
+            .map_err(|e| e.to_string())?;
+        let mut data = DataDescription::new();
+        data.define(text.into_boxed_slice());
+        module.define_data(id, &data).map_err(|e| e.to_string())?;
+        texts.push((base, id));
+    }
+    let mut table = DataDescription::new();
+    table.define(bytes.into_boxed_slice());
+    table.set_align(8);
+    for (offset, id) in texts {
+        let text = module.declare_data_in_data(id, &mut table);
+        table.write_data_addr(offset as u32, text, 0);
+    }
+    let id = module
+        .declare_data(
+            "atto_source_http_state_table_v1",
+            Linkage::Export,
+            false,
+            false,
+        )
+        .map_err(|e| e.to_string())?;
+    module.define_data(id, &table).map_err(|e| e.to_string())
 }
 
 pub(crate) fn emit_descriptor_table(
@@ -451,6 +498,7 @@ pub(crate) fn emit_descriptor_table(
         .get_function_decl(id)
         .signature
         .clone();
+    emit_state_table(module, descriptors)?;
     let mut metadata = Vec::new();
     let mut names = BTreeSet::new();
     for (index, descriptor) in descriptors.iter().enumerate() {
@@ -602,6 +650,8 @@ pub(crate) fn emit(actor: &Actor, inventory: bool) -> Result<Vec<u8>, String> {
             &[Descriptor {
                 name: &actor.name,
                 heap_slots: actor.fields.len() as u64,
+                // This older profile does not say what its fields hold.
+                state: "?;".repeat(actor.fields.len()),
                 isolated: actor.isolated,
                 unary: actor.unary,
                 serial: actor.serial,

@@ -1,0 +1,16 @@
+// flags: --carriers 1
+// scheduled: yes
+// flags: --carriers 4
+// order: main goes on | rounds
+// rt cooperate lets the other tasks on its carrier run, in a task and in main.
+pub susp fnc main(): int {
+  val Channel<int> started = Channel.new<int>(1);
+  val Future<void> busy = task {
+    writech started, 1;
+    try { loop { rt cooperate; } }
+    finally { stdio.println("rounds"); }
+  };
+  while started.depth == 0 do rt cooperate; done
+  stdio.println("main goes on");
+  return 42;
+}

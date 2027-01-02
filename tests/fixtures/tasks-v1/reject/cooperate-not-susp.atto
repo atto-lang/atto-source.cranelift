@@ -1,0 +1,3 @@
+// expect: rt cooperate requires a function that can suspend
+fnc plain(): int { rt cooperate; return 1; }
+pub susp fnc main(): int { return plain(); }

@@ -1,0 +1,5 @@
+// expect: Channel.new needs its element type
+pub susp fnc main(): int {
+  val numbers = Channel.new(3);
+  return 42;
+}

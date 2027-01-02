@@ -14,7 +14,7 @@ fnc total(InvertedArray<Particle> ps): int {
   return sum;
 }
 define unary actor World receives Tick sends int as
-  let InvertedArray<Particle> ps;
+  state { let InvertedArray<Particle> ps; }
   init(int count): void using state.write {
     const mut fresh = new InvertedArray<Particle>();
     for (let int i = 0; i < count; i++) { fresh.push(new Particle(i, i + 1)); }

@@ -1,7 +1,13 @@
 use super::*;
 
-/// A general actor with `state` and `blocks`, and a program that starts it.
+/// A general actor with `state` (its fields, or a whole state block with hooks
+/// after it) and `blocks`, and a program that starts it.
 fn program(state: &str, blocks: &str) -> String {
+    let state = if state.starts_with("state {") {
+        state.to_owned()
+    } else {
+        format!("state {{ {state} }}")
+    };
     format!(
         r#"
         define enum Mode {{ Idle, Busy }}
@@ -101,7 +107,7 @@ fn a_downgrade_writes_the_header() {
 #[test]
 fn enum_state_moves_with_all_its_cells() {
     let program = accepted(
-        "let Mode mode = Mode.Idle; let Shape shape = Shape.Dot; let ActorRef<Sink> sink;
+        "state { let Mode mode = Mode.Idle; let Shape shape = Shape.Dot; let ActorRef<Sink> sink; }
          init(ActorRef<Sink> to): void using state.write {
            self.handle_state(critical-write |s| -> { s.sink = to; }); return;
          }",
@@ -145,7 +151,7 @@ fn an_actor_ref_moves_into_an_enum_and_between_enums() {
 fn a_literal_counts_only_while_no_start_hook_replaces_it() {
     let started = |body: &str| {
         format!(
-            "let int total = 0; let int origin = -7; let bool open = true; let String label = \"a\";
+            "state {{ let int total = 0; let int origin = -7; let bool open = true; let String label = \"a\"; }}
              on_start(): void using state.read, state.write {{ {body} return; }}
              private reset(): void using state.write {{
                self.handle_state(critical-write |s| -> {{ s.origin = 3; }}); return;
@@ -298,7 +304,7 @@ fn blocks_that_lose_invent_or_reuse_state_are_refused() {
 fn only_general_actors_take_blocks() {
     let source = r#"
         define actor Echo as
-          let int count = 0;
+          state { let int count = 0; }
           upgrade from (int old_count) as |old, s| -> { s.count = old.old_count; }
           susp receive(ActorMail<String> mail): void {
             val request = http.claim(mail.value);

@@ -7998,19 +7998,26 @@ pub fn durable_counter_descriptor(source: &str) -> Result<Vec<u8>, String> {
             Word("state"),
         ],
     )?;
+    // The typed state block and the original broker spelling share one ABI.
+    let block = p.take(Punct(b'{'))?;
+    if block {
+        expect(&mut p, &[Word("let"), Word("int")])?;
+    }
     let field = match p.current {
         Word(v @ ("count" | "balance")) => v,
         _ => return Err(deny()),
     };
+    expect(&mut p, &[Word(field)])?;
+    if !block {
+        expect(&mut p, &[Punct(b':'), Word("int")])?;
+    }
+    expect(&mut p, &[Punct(b'='), Number("0"), Punct(b';')])?;
+    if block {
+        expect(&mut p, &[Punct(b'}')])?;
+    }
     expect(
         &mut p,
         &[
-            Word(field),
-            Punct(b':'),
-            Word("int"),
-            Punct(b'='),
-            Number("0"),
-            Punct(b';'),
             Word("receive"),
             Punct(b'('),
             Word("ActorMail"),

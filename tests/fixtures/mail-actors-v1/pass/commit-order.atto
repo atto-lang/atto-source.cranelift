@@ -2,8 +2,7 @@
 // order the turns commit, so each number it logs is one more than the last.
 define enum Step { Go { n: int }, Check }
 define actor Sink receives Step as
-  let int last = 0;
-  let int bad = 0;
+  state { let int last = 0; let int bad = 0; }
   receive(ActorMail<Step> mail): void using state.read, state.write {
     do match mail.value over
       on Go { n } -> {

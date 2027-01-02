@@ -616,7 +616,9 @@ pub(super) fn walk_expr(expr: &mut Expr, visit: &mut Visit<'_>) -> Result<(), St
             walk_expr(value, visit)
         }
         Expr::Task(ty, body) => {
-            visit(Node::Type(ty))?;
+            if let Some(ty) = ty {
+                visit(Node::Type(ty))?;
+            }
             walk_body(body, visit)
         }
         Expr::List(values) => values

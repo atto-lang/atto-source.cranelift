@@ -1,7 +1,7 @@
 // A failed turn publishes neither its state nor its sends, and gives back the
 // mailbox room it reserved. The retried message then delivers exactly once.
 define actor Sink as
-  let int seen = 0;
+  state { let int seen = 0; }
   receive(ActorMail<int> mail): void using state.read, state.write {
     self.handle_state(critical-write |s| -> { set s.seen <- s.seen + 1; });
     if mail.value > 0 do stdio.println("sink got " + to_string(mail.value)); fi
@@ -9,8 +9,7 @@ define actor Sink as
   tear_down(): void using state.read { stdio.println("seen " + to_string(self.handle_state(critical-read |s| -> s.seen))); }
 end
 define serial actor Producer as
-  let int next = 5;
-  let ActorRef<Sink> sink;
+  state { let int next = 5; let ActorRef<Sink> sink; }
   init(ActorRef<Sink> sink): void using state.write { self.handle_state(critical-write |s| -> { set s.sink <- sink; }); }
   susp receive(ActorMail<int> mail): void using state.read, state.write {
     val int n = self.handle_state(critical-read |s| -> s.next);

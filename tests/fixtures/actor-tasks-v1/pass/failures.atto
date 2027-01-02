@@ -9,7 +9,7 @@ susp fnc fail(): int {
   throw! new Error("thrown");
 }
 define actor Worker as
-  let int kept = 0;
+  state { let int kept = 0; }
   susp receive(ActorMail<int> mail): void using state.write {
     val n = mail.value;
     val beside = task<int> { await process.sleep_async(5); return n; };

@@ -419,7 +419,7 @@ fn a_type_is_the_declared_one_by_every_path() {
 #[test]
 fn a_program_holds_only_what_it_uses() {
     let worker = "pub define actor Worker as
-        let int total = 0;
+        state { let int total = 0; }
         receive(ActorMail<int> mail): void using state.write {
           val int by = mail.value;
           self.handle_state(critical-write |s| -> { s.total = s.total + by; });
