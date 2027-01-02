@@ -668,6 +668,9 @@ fn binary_rank(op: &str) -> Option<u8> {
     })
 }
 struct Parser {
+    // Source positions in operator order. Dotted module normalization can
+    // collapse tokens before a parameter, but never joins a call operator.
+    operator_positions: Vec<(usize, usize)>,
     words: HashSet<String>,
     tokens: Vec<String>,
     at: usize,
@@ -735,7 +738,33 @@ impl Parser {
             .chain(members);
         let modules: Vec<String> = modules.collect();
         let modules = modules.iter().map(String::as_str);
-        let tokens = lex(source)?;
+        let (tokens, starts) = lex_at(source)?;
+        let mut operator_positions = Vec::new();
+        let (mut byte, mut line, mut column) = (0, 1, 1);
+        for (i, start) in starts.into_iter().enumerate() {
+            if signature_operator(&tokens[i], tokens.get(i + 1).map(String::as_str)).is_none() {
+                continue;
+            }
+            // Advance only to a marked token. Count UTF-16 units like the
+            // JVM and .NET lexers, with CRLF treated as a single newline.
+            while byte < start {
+                let width = crate::frontend::line_break_width(source.as_bytes(), byte);
+                if width != 0 {
+                    byte += if source[byte..].starts_with("\r\n") {
+                        2
+                    } else {
+                        width
+                    };
+                    line += 1;
+                    column = 1;
+                } else {
+                    let c = source[byte..].chars().next().unwrap();
+                    byte += c.len_utf8();
+                    column += c.len_utf16();
+                }
+            }
+            operator_positions.push((line, column));
+        }
         // Only a namespace import asks which of its names the file uses.
         let namespaces = imports
             .iter()
@@ -746,6 +775,7 @@ impl Parser {
             HashSet::new()
         };
         let mut parser = Self {
+            operator_positions,
             words,
             tokens: crate::module_names::normalize(tokens, modules).map_err(error)?,
             ..Self::empty()
@@ -755,6 +785,7 @@ impl Parser {
     }
     fn empty() -> Self {
         Self {
+            operator_positions: Vec::new(),
             words: HashSet::new(),
             tokens: Vec::new(),
             at: 0,
@@ -971,8 +1002,18 @@ impl Parser {
     fn reject_signature_operator(&self) -> Result<(), String> {
         let next = self.tokens.get(self.at + 1).map(String::as_str);
         if let Some((operator, instead)) = signature_operator(self.peek(), next) {
+            let ordinal = (0..self.at)
+                .filter(|&i| {
+                    signature_operator(&self.tokens[i], Some(&self.tokens[i + 1])).is_some()
+                })
+                .count();
+            let location = self
+                .operator_positions
+                .get(ordinal)
+                .map(|(line, column)| format!(" at {line}:{column}"))
+                .unwrap_or_default();
             return Err(error(format!(
-                "E_SIGNATURE: {operator} belongs at the call, not on a parameter; write {instead}"
+                "E_SIGNATURE: {operator} belongs at the call, not on a parameter; write {instead}{location}"
             )));
         }
         Ok(())
@@ -12166,6 +12207,16 @@ mod library_checks {
             let error = check(&source.replace("take! a", "borrow! a"), &[]).unwrap_err();
             assert!(error.contains("E_OWNERSHIP"), "{error}");
         }
+    }
+
+    #[test]
+    fn signature_locations_follow_real_tokens_across_module_normalization() {
+        let source = "// take! ignored\r\ndefine module foo.bar as\r\nfnc f(/*😀*/take! int x): int { return x; }\nend";
+        let failure = check(source, &[]).unwrap_err();
+        assert!(
+            failure.contains("E_SIGNATURE:") && failure.ends_with(" at 3:13"),
+            "{failure}"
+        );
     }
 
     #[test]
