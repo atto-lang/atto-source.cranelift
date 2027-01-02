@@ -210,7 +210,7 @@ fn request_scratch_opens_past_the_32_bit_generation_range() {
     builder.ins().return_(&[refused]);
     builder.finalize(module.target_config());
     module.define_function(probe, &mut context).unwrap();
-    let object = module.finish().emit().unwrap();
+    let object = module.finish().unwrap().emit().unwrap();
     let defines = [
         format!("-DGENERATION={}", ARRAY_GENERATION / 8),
         format!("-DACTIVE={}", ARRAY_SCRATCH_ACTIVE / 8),

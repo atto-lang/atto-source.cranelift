@@ -58,7 +58,7 @@ mod supervisor_stop;
 pub mod proxy_mailbox_ticket_v1;
 pub mod proxy_receipt_gate_v1;
 pub mod uhl1;
-use orescranelift::{isolate, sha256};
+use orescranelift::{isolate, parallel_object, pthreads, sha256};
 use std::io::{Read, Write};
 
 // Resolve source paths through openat directory descriptors with O_NOFOLLOW at
@@ -258,9 +258,8 @@ fn check_index(args: Vec<std::ffi::OsString>) -> Result<(), String> {
         Err(why) => stop(why),
     }
 }
-fn run() -> Result<(), String> {
-    let mut argv = std::env::args_os();
-    let _ = argv.next();
+fn run(args: Vec<std::ffi::OsString>) -> Result<(), String> {
+    let mut argv = args.into_iter();
     let mut mode = argv.next().ok_or(
         "usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-hosted-text-object-v1|emit-hosted-http-actor-object-v1|emit-hosted-http-actor-inventory-v1|emit-hosted-nominal-object-v1|emit-fuzz-nominal-object-v1|emit-race-nominal-object-v1|emit-fuzz-race-nominal-object-v1|check-nominal-source-v1|print-actor-code-v1|check-source-http-graph-v1|emit-object-i32|emit-object-static-i32|emit-object-static-i32-scale|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-contextual-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object|emit-sequence-object|emit-sequence-heap32-object-v1|emit-growing-array-object-v1 <file.atto|file.ores> [i64 args...] or hotload-capabilities",
     )?.into_string().map_err(|_| "invalid command mode encoding")?;
@@ -1525,7 +1524,14 @@ mod machine_v1;
 mod select_arms_v1;
 
 fn main() {
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let mut args: Vec<_> = std::env::args_os().skip(1).collect();
+    match pthreads::take(&mut args) {
+        Ok(threads) => pthreads::set(threads),
+        Err(error) => {
+            eprintln!("orescranelift: {error}");
+            std::process::exit(2);
+        }
+    }
     if args.first().is_some_and(|a| a == "--machine-v1") {
         std::process::exit(
             if machine_v1::run(&args) == std::process::ExitCode::SUCCESS {
@@ -1564,7 +1570,7 @@ fn main() {
         portable_args[0] = "--diagnostic-format=jsonl".into();
         std::process::exit(portable_jsonl(&portable_args));
     }
-    if let Err(e) = run() {
+    if let Err(e) = run(args) {
         eprintln!("orescranelift: {e}");
         std::process::exit(1);
     }

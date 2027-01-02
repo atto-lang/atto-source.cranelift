@@ -170,3 +170,9 @@ Pinned at atto-common-source `f3a44e2a`: 34 shared units, 63.9% of library code 
 For extensions, variants and the lock format, see
 [shared core, alloc and std source](https://github.com/atto-lang/atto-common-source/blob/main/docs/SHARED_STDLIB.md).
 <!-- shared-stdlib:end -->
+
+## Compiler threads
+
+`--pthreads=N` sets how many threads the compiler itself may use, from 1 to 256. The default is 4. It can stand anywhere before a `--`. The output is the same for every N, and a bad count stops with `E_PTHREADS` and exit status 2. It does not change how many threads the compiled program uses.
+
+Machine code for nominal programs, linked scalar modules, and HTTP and event-sourced actors is made by up to N threads, one function at a time each. Reading, checking and writing the object stay on one thread, as do the profiles that hold a single function. With `--pthreads=1` the compiler starts no threads.

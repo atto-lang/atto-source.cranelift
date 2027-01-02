@@ -35,7 +35,7 @@ struct Watch {
 }
 
 pub(super) struct ObjectModule {
-    inner: cranelift_object::ObjectModule,
+    inner: crate::parallel_object::ObjectModule,
     fuzz: Option<Fuzz>,
     watch: Option<Watch>,
     recorder: Option<Recorder>,
@@ -44,7 +44,7 @@ pub(super) struct ObjectModule {
 impl ObjectModule {
     pub(super) fn new(builder: cranelift_object::ObjectBuilder) -> Self {
         Self {
-            inner: cranelift_object::ObjectModule::new(builder),
+            inner: crate::parallel_object::ObjectModule::new(builder),
             fuzz: None,
             watch: None,
             recorder: None,
@@ -131,7 +131,8 @@ impl ObjectModule {
         Ok(())
     }
 
-    pub(super) fn finish(self) -> cranelift_object::ObjectProduct {
+    #[allow(clippy::result_large_err)] // `Module` fixes the error type.
+    pub(super) fn finish(self) -> ModuleResult<cranelift_object::ObjectProduct> {
         self.inner.finish()
     }
 

@@ -3752,7 +3752,8 @@ pub(crate) fn emit_hooked(
     })?;
     add(&mut module)?;
     module.close()?;
-    module.finish().emit().map_err(|e| e.to_string())
+    let object = module.finish().map_err(|e| e.to_string())?;
+    object.emit().map_err(|e| e.to_string())
 }
 
 /// The same object without its counters: exactly the bytes of the plain program.
@@ -3783,7 +3784,8 @@ fn emit_with<'a>(
     }
     let (mut module, _) = build(program, counters)?;
     module.close()?;
-    module.finish().emit().map_err(|e| e.to_string())
+    let object = module.finish().map_err(|e| e.to_string())?;
+    object.emit().map_err(|e| e.to_string())
 }
 
 fn build<'a>(

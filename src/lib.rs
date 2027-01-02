@@ -39,6 +39,10 @@ pub mod isolate;
 pub mod layout;
 /// Bounded lifetime host solver; not guest admission.
 pub mod lifetime_regions_v1;
+/// Object module that makes machine code on up to `--pthreads` threads.
+pub mod parallel_object;
+/// The `--pthreads=N` option of the compiler.
+pub mod pthreads;
 /// Trusted-host logical invocation admission, not guest scheduling.
 pub mod receive_admission_v1;
 pub mod sha256;

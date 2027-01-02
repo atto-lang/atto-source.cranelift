@@ -16,6 +16,7 @@ use crate::event_sourced_reader::event_sourced::{
 };
 use crate::functional_pipelines::LinkedUnit;
 use crate::module_link::load_source;
+use crate::parallel_object::ObjectModule;
 use cranelift_codegen::ir::{
     AbiParam, Block, BlockArg, InstBuilder, MemFlagsData, Signature, Value as Ssa,
     condcodes::IntCC,
@@ -24,7 +25,7 @@ use cranelift_codegen::ir::{
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch};
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module, default_libcall_names};
-use cranelift_object::{ObjectBuilder, ObjectModule};
+use cranelift_object::ObjectBuilder;
 use orescranelift::sha256;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -52,7 +53,7 @@ pub fn compile(source: &str) -> Result<Vec<u8>, String> {
         "",
         Linkage::Export,
     )?;
-    module.finish().emit().map_err(text)
+    module.finish().map_err(text)?.emit().map_err(text)
 }
 
 /// The files that define the event-sourced actors of a program. Its units have only what

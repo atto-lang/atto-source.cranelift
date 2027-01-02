@@ -29,7 +29,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           test "$(git hash-object src/actor_terminal_drain.rs)" = c1bd81748f7eb48a9cafff4e91dbeb9995fe5ef3
-          test "$(git hash-object src/lib.rs)" = 035336d999af6a93e842bc8e749e2c6aff801532
+          test "$(git hash-object src/lib.rs)" = 4a19f6d57161fcfa691944fedff9f5b824df54c0
           rustc --edition=2021 --test -D warnings -O src/actor_terminal_drain.rs -o "$RUNNER_TEMP/drain"
           "$RUNNER_TEMP/drain" --nocapture | tee "$RUNNER_TEMP/drain.txt"
           grep -Fxq 'PASS RUST_TERMINAL_DRAIN histories=279936 transitions=1959552 checks=7838208' "$RUNNER_TEMP/drain.txt"
