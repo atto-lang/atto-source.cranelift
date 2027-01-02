@@ -8046,8 +8046,13 @@ pub fn durable_counter_descriptor(source: &str) -> Result<Vec<u8>, String> {
         expect(
             &mut p,
             &[
-                Punct(b':'), Word("void"), Word("using"), Word("state"),
-                Punct(b'.'), Word("write"), Punct(b'{'),
+                Punct(b':'),
+                Word("void"),
+                Word("using"),
+                Word("state"),
+                Punct(b'.'),
+                Word("write"),
+                Punct(b'{'),
             ],
         )?;
     } else {
@@ -8106,7 +8111,10 @@ pub fn durable_counter_descriptor(source: &str) -> Result<Vec<u8>, String> {
         } else {
             expect(&mut p, &[Punct(b'=')])?;
         }
-        expect(&mut p, &[Word(guard), Punct(b'.'), Word(field), Punct(b'+')])?;
+        expect(
+            &mut p,
+            &[Word(guard), Punct(b'.'), Word(field), Punct(b'+')],
+        )?;
     }
     expect(
         &mut p,
@@ -8209,7 +8217,11 @@ pub fn durable_scalar_schema(source: &str) -> Result<(Vec<u8>, Vec<u8>), String>
     let mut payload = Vec::new();
     let state = p.take(Word("state"))?;
     let block = state && p.take(Punct(b'{'))?;
-    let mut another = if block { p.current != Punct(b'}') } else { state };
+    let mut another = if block {
+        p.current != Punct(b'}')
+    } else {
+        state
+    };
     while another {
         if tags.len() >= 256 {
             return Err(deny());
@@ -8273,7 +8285,11 @@ pub fn durable_scalar_schema(source: &str) -> Result<(Vec<u8>, Vec<u8>), String>
             payload.push(value);
         }
         take(&mut p, Punct(b';'))?;
-        another = if block { p.current != Punct(b'}') } else { p.take(Word("state"))? };
+        another = if block {
+            p.current != Punct(b'}')
+        } else {
+            p.take(Word("state"))?
+        };
     }
     if block {
         take(&mut p, Punct(b'}'))?;
