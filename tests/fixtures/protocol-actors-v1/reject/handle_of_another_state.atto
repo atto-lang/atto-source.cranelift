@@ -37,7 +37,7 @@ end
 fnc give_up(rebind ProtocolHandle<Counter, Counting, Idle> handle): void { handle.abort_protocol(); return; }
 susp fnc talk(): Result<int, RequestError> {
   val idle = await spawn Counter();
-  val (started, running) = (await idle.call(new Start(40)))?;
+  val (started, running) = (await idle.send(new Start(40)))?;
   give_up(take! running);
   return Ok(42);
 }

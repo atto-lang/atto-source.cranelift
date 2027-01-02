@@ -211,7 +211,7 @@ fn check(p: &mut Parser<'_>) -> Result<(), String> {
         }
         let owner = p.name()?;
         p.expect(P(b'.'))?;
-        p.expect(W("call"))?;
+        p.expect(W("send"))?;
         p.expect(P(b'('))?;
         let message = p.name()?;
         for t in [P(b'('), P(b')'), P(b')'), P(b';')] {

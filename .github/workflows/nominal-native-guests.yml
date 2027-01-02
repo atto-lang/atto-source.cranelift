@@ -194,7 +194,7 @@ jobs:
       - name: Replace the code of live actors, also with the atto-deploy command
         env:
           # Commits of atto-source.llvm, which holds the tests and the runtime, and of atto-deploy.rs.
-          RUNTIME_COMMIT: 64ec66114821b2a2c2d2ca078e68b4778eab4019
+          RUNTIME_COMMIT: 1fa748e752d81c5d57bfec7481b02f8c35419cf3
           DEPLOY_COMMIT: f83bc7f1c8c06377fa1e7043aaf1123ab4109a43
         run: |
           set -euo pipefail

@@ -35,8 +35,8 @@ fnc check(int number): int {
 }
 susp fnc talk(int base): Result<int, RequestError> {
   val idle = await spawn Counter();
-  val (started, running) = (await idle.call(new Start(base)))?;
-  val (text, ended) = (await running.call(new Finish(check(started))))?;
+  val (started, running) = (await idle.send(new Start(base)))?;
+  val (text, ended) = (await running.send(new Finish(check(started))))?;
   ended.complete_protocol();
   return Ok(text);
 }

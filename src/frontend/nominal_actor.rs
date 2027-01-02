@@ -853,17 +853,15 @@ impl Checker<'_> {
                     .as_ref()
                     .ok_or_else(|| error("generic actor reference contract"))?;
                 match name {
-                    "request" | "ask" => {
+                    "send" => {
                         let (message, timeout) = match args {
                             [message] => (message, None),
-                            [message, Expr::NamedArg(label, value)]
-                                if name == "ask" && label == "timeout_ms" =>
-                            {
+                            [message, Expr::NamedArg(label, value)] if label == "timeout_ms" => {
                                 (message, Some(value))
                             }
                             _ => {
                                 return Err(error(
-                                    "expected message and optional timeout_ms on ask",
+                                    "expected message and optional timeout_ms on send",
                                 ));
                             }
                         };
@@ -908,9 +906,8 @@ impl Checker<'_> {
                         }
                         Ok(TypedValue::owned(Ty::DoneFuture, receiver.value))
                     }
-                    _ => Err(error(
-                        "ActorRef exposes request or get_done, no direct methods",
-                    )),
+                    "request" | "ask" => Err(error(mail::NO_REQUEST)),
+                    _ => Err(error("ActorRef exposes send and get_done only")),
                 }
             }
             Ty::GenericMail(_) | Ty::UnionMail(_) if matches!(name, "respond_with" | "reply") => {
