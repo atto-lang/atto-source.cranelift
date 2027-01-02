@@ -847,7 +847,7 @@ impl Checker<'_> {
             names.iter().cloned().map(Expr::Name).collect(),
         );
         if suspends {
-            call = Expr::Prefix("await".into(), Box::new(call));
+            call = Expr::Prefix(FINISH.into(), Box::new(call));
         }
         let syntax = LambdaSyntax {
             suspends,
@@ -972,9 +972,9 @@ impl Checker<'_> {
             ));
         }
         let call = Expr::Call(Box::new(callee.clone()), args.to_vec());
-        self.expression(scope, &Expr::Prefix("await".into(), Box::new(call)))
+        self.expression(scope, &Expr::Prefix(FINISH.into(), Box::new(call)))
     }
-    /// Writes `await` at each call of a `Sendable` function that has a name, so
+    /// Marks each call of a `Sendable` function that has a name as a wait, so
     /// that the rules for a wait inside an expression apply to it.
     pub(super) fn await_workers(&self, scope: &Scope, value: &mut Expr) -> Result<(), String> {
         if !self.can_suspend() || !self.declarations.has_workers() {
@@ -987,7 +987,7 @@ impl Checker<'_> {
                 generics::Node::Close => depth -= 1,
                 generics::Node::Expr(expr) => {
                     let inside = std::mem::replace(&mut awaited, false);
-                    if matches!(expr, Expr::Prefix(op, _) if op == "await") {
+                    if matches!(expr, Expr::Prefix(op, _) if op == "await" || op == FINISH) {
                         awaited = true;
                     } else if depth == 0
                         && !inside
@@ -996,7 +996,7 @@ impl Checker<'_> {
                         && let Some(Ty::Worker(_)) = scope.get(name).map(|binding| binding.ty)
                     {
                         let call = std::mem::replace(expr, Expr::Int(0));
-                        *expr = Expr::Prefix("await".into(), Box::new(call));
+                        *expr = Expr::Prefix(FINISH.into(), Box::new(call));
                         awaited = true;
                     }
                 }
@@ -1359,14 +1359,12 @@ impl Checker<'_> {
         Ok(captures)
     }
     /// Calls `receiver`, which has a function type. The call only borrows it. When
-    /// the call may wait, that loan and those of the arguments last until it ends,
-    /// so it has to be awaited `at_once`.
+    /// the call may wait, that loan and those of the arguments last until it ends.
     pub(super) fn function_call(
         &mut self,
         scope: &mut Scope,
         receiver: TypedValue,
         args: &[Expr],
-        at_once: bool,
     ) -> Result<TypedValue, String> {
         let (Ty::Function(index) | Ty::Worker(index)) = receiver.ty else {
             return Err(error("unsupported callable expression"));
@@ -1380,13 +1378,8 @@ impl Checker<'_> {
             if self.state_guard.is_some() {
                 return Err(error("suspending helper in state guard"));
             }
-            if !at_once {
-                return Err(error(
-                    "E_BORROW_SUSP_CALL_REQUIRES_IMMEDIATE_AWAIT: a call of a susp fnc value borrows the value until it ends, so write `await` directly before it",
-                ));
-            }
             if !self.can_suspend() {
-                return Err(error("suspending call requires suspendable owner"));
+                return Err(error(NEEDS_SUSP));
             }
             stays_here(result)?;
         }

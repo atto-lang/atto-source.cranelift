@@ -1042,10 +1042,7 @@ impl Audit {
             || message.contains("loop-carried owner move")
         {
             "E_MOVED"
-        } else if message.contains("E_BORROW:")
-            || message.contains("conflicting")
-            || message.contains("E_BORROW_SUSP_CALL_REQUIRES_IMMEDIATE_AWAIT")
-        {
+        } else if message.contains("E_BORROW:") || message.contains("conflicting") {
             "E_BORROW"
         } else if message.contains("E_LIFETIME") {
             "E_LIFETIME"

@@ -12,9 +12,12 @@
 //! - `A$Opened` is the handle in the state `Opened`, a class that holds the
 //!   reference to the actor;
 //! - `A$start` spawns the actor and gives the first handle;
-//! - `A$Opened$Read` takes the handle and a message, awaits the answer, and
-//!   gives an `A$Opened$Read$step`: the answer and the next handle. A step
-//!   that fails gives no handle, so it stops the actor;
+//! - `A$Opened$Read` takes the handle and a message and sends the message. It
+//!   gives an `A$Opened$Read$sent`, the future of the step: the actor and its
+//!   answer that is still to come;
+//! - `A$Opened$Read$answer` awaits that answer, and gives an
+//!   `A$Opened$Read$step`: the answer and the next handle. A step that fails
+//!   gives no handle, so it stops the actor;
 //! - `A$Closed$$complete` and `A$Opened$$abort` take the last handle and stop
 //!   the actor.
 use super::*;
@@ -87,12 +90,15 @@ fn spelled(ty: &TypeSyntax) -> String {
 }
 
 impl Protocols {
-    /// The handle type that `ProtocolHandle<Actor, Protocol, State>` names.
-    fn handle(&self, args: &[TypeSyntax]) -> Result<TypeSyntax, String> {
-        let [actor, protocol, state] = args else {
-            return Err(error(
-                "E_TYPE: write ProtocolHandle<Actor, Protocol, State>",
-            ));
+    /// The type that `ProtocolHandle<Actor, Protocol, State>` names, or with a
+    /// message `ProtocolFuture<Actor, Protocol, State, Message>`.
+    fn handle(&self, name: &str, args: &[TypeSyntax]) -> Result<TypeSyntax, String> {
+        let (actor, protocol, state, message) = match (name, args) {
+            ("ProtocolHandle", [actor, protocol, state]) => (actor, protocol, state, None),
+            ("ProtocolFuture", [actor, protocol, state, message]) => {
+                (actor, protocol, state, Some(message))
+            }
+            _ => return Err(error(written(name))),
         };
         let simple = |ty: &TypeSyntax| match ty.name.as_slice() {
             [name] if ty.args.is_empty() => Some(name.clone()),
@@ -100,9 +106,7 @@ impl Protocols {
         };
         let named = (simple(actor), simple(protocol), simple(state));
         let (Some(actor), Some(protocol), Some(state)) = named else {
-            return Err(error(
-                "E_TYPE: write ProtocolHandle<Actor, Protocol, State>",
-            ));
+            return Err(error(written(name)));
         };
         let Some(known) = self.actors.get(&actor) else {
             return Err(error(format!(
@@ -121,7 +125,23 @@ impl Protocols {
                 format!("protocol {protocol} has no state {state}"),
             ));
         }
-        Ok(plain(&format!("{actor}${state}")))
+        let Some(message) = message else {
+            return Ok(plain(&format!("{actor}${state}")));
+        };
+        let step = simple(message).filter(|message| {
+            let mut steps = known.steps.iter();
+            steps.any(|step| step.from == state && step.message == *message)
+        });
+        match step {
+            Some(message) => Ok(plain(&format!("{actor}${state}${message}$sent"))),
+            None => Err(refuse(
+                "ILLEGAL_MESSAGE_STATE",
+                format!(
+                    "{} is not allowed in state {state} of {actor}",
+                    message.name.join(".")
+                ),
+            )),
+        }
     }
 }
 
@@ -278,10 +298,12 @@ impl Parser {
         }
     }
     pub(super) fn protocol_handle(&self, ty: TypeSyntax) -> Result<TypeSyntax, String> {
-        if ty.name.as_slice() == ["ProtocolHandle"] {
-            return self.protocols.handle(&ty.args);
+        match ty.name.as_slice() {
+            [name] if matches!(name.as_str(), "ProtocolHandle" | "ProtocolFuture") => {
+                self.protocols.handle(name, &ty.args)
+            }
+            _ => Ok(ty),
         }
-        Ok(ty)
     }
     /// The declarations that the protocols of the file stand for.
     pub(super) fn protocol_declarations(
@@ -318,6 +340,12 @@ impl Parser {
                     .find(|raw| raw.name == class)
                     .expect("generated step");
                 class.fields[ANSWER].ty = step.reply.clone();
+                let class = format!("{name}${}${}$sent", step.from, step.message);
+                let class = classes
+                    .iter_mut()
+                    .find(|raw| raw.name == class)
+                    .expect("generated future");
+                class.fields[REQUEST].ty.args = vec![step.reply.clone()];
             }
             if let Some((init, _)) = actor.init.as_ref().filter(|_| actor.init_written) {
                 let start = functions
@@ -360,6 +388,17 @@ fn with_arguments(body: &mut [Stmt], written: &[Expr]) {
 /// The fields of a step class: the answer and the next handle.
 const ANSWER: usize = 0;
 const NEXT: usize = 1;
+/// The request in the future of a step, after the actor.
+const REQUEST: usize = 1;
+/// The type of a request that was sent. Only generated fields have it.
+pub(super) const SENT_REQUEST: &str = "$Request";
+
+fn written(name: &str) -> &'static str {
+    match name {
+        "ProtocolFuture" => "E_TYPE: write ProtocolFuture<Actor, Protocol, State, Message>",
+        _ => "E_TYPE: write ProtocolHandle<Actor, Protocol, State>",
+    }
+}
 
 impl Protocol {
     fn check(&self, header: Option<(Vec<String>, Vec<String>)>) -> Result<(), String> {
@@ -478,10 +517,16 @@ impl Protocol {
             let step = format!("{a}${from}${message}");
             out += &format!(
                 "class {step}$step as pub let int $answer ; pub let {a}${to} $next ; end
-                 susp fnc {step} ( rebind {a}${from} $from , rebind {message} $message )
-                   : Result < {step}$step , RequestError > {{
+                 class {step}$sent as pub val ActorRef < {a} > $actor ;
+                   pub let {SENT_REQUEST} < int > $request ; end
+                 fnc {step} ( rebind {a}${from} $from , rebind {message} $message )
+                   : {step}$sent {{
                    val $actor = $from . $actor ;
-                   val $result = await $actor . send ( take! $message ) ;
+                   return new {step}$sent ( $actor , $actor . send ( take! $message ) ) ; }}
+                 susp fnc {step}$answer ( rebind {step}$sent $sent )
+                   : Result < {step}$step , RequestError > {{
+                   val $actor = $sent . $actor ;
+                   val $result = await ( take! $sent . $request ) ;
                    if $result . is_err ( ) do stop! $actor ; fi
                    val $answer = ( take! $result ) ? ;
                    return Ok ( new {step}$step ( take! $answer , new {a}${to} ( $actor ) ) ) ; }}\n"
@@ -506,7 +551,10 @@ pub(super) fn takes_every_error(handler: &[Stmt]) -> bool {
 /// A handle is a local value, a parameter or a result. Nothing else may keep
 /// it, because nothing else has to finish it.
 pub(super) fn kept(place: &str, args: &[TypeSyntax]) -> Result<(), String> {
-    if matches!(place, "Result" | "Option" | "Future" | "ProtocolHandle") {
+    if matches!(
+        place,
+        "Result" | "Option" | "Future" | "ProtocolHandle" | "ProtocolFuture"
+    ) {
         return Ok(());
     }
     fn handle(ty: &TypeSyntax) -> bool {
@@ -543,6 +591,27 @@ impl Declarations {
             _ => None,
         }
     }
+    /// The simplest kind of actor has its own kind of request. Which kind an
+    /// actor is depends on the whole program.
+    pub(super) fn settle_step_futures(&mut self) {
+        for id in 0..self.classes.len() {
+            if self.step_future(Ty::Class(id)).is_none() {
+                continue;
+            }
+            let [actor, request] = self.classes[id].fields.as_mut_slice() else {
+                unreachable!("fields of a future")
+            };
+            let Ty::ActorRef(actor) = actor.ty else {
+                unreachable!("actor of a future")
+            };
+            let simple = self.actors[actor].generic.as_ref();
+            if simple.is_some_and(|contract| !contract.v2)
+                && let Ty::RequestFutureV2(result) = request.ty
+            {
+                request.ty = Ty::RequestFuture(result);
+            }
+        }
+    }
     /// No object keeps a handle, also not through a type parameter or a name
     /// for its type.
     pub(super) fn refuse_kept_handles(&self) -> Result<(), String> {
@@ -574,8 +643,20 @@ impl Declarations {
             (_, _, None) => {
                 "E_PROTOCOL_TERMINAL_INCOMPLETE: a conversation must be completed or aborted"
             }
+            _ if self.step_future(ty).is_some() => {
+                "E_PROTOCOL_REPLY_REQUIRED: the future of a step must be awaited"
+            }
             (..) => "E_PROTOCOL_REPLY_REQUIRED: the answer and the next handle must be bound",
         })
+    }
+    /// The step whose future this is. It names the function that sends the
+    /// message, and with `$answer` the one that awaits it.
+    pub(super) fn step_future(&self, ty: Ty) -> Option<&str> {
+        self.protocol_class(ty)?;
+        match ty {
+            Ty::Class(id) => self.classes[id].name.strip_suffix("$sent"),
+            _ => None,
+        }
     }
 }
 
@@ -586,9 +667,32 @@ impl Checker<'_> {
         let unused = self.declarations.must_use(ty)?;
         let finishes = parts(&self.signature.name).is_some_and(|(actor, state, step)| {
             let handle = self.declarations.protocol_class(ty);
-            step.is_some() && handle == Some((actor, state, None))
+            step.is_some()
+                && (handle == Some((actor, state, None)) || handle == Some((actor, state, step)))
         });
         (!finishes).then_some(unused)
+    }
+    /// `await` of the future of a step: the answer and the next handle.
+    pub(super) fn await_step(
+        &mut self,
+        scope: &mut Scope,
+        sent: TypedValue,
+    ) -> Result<TypedValue, String> {
+        let step = self.declarations.step_future(sent.ty).expect("step");
+        let answer = format!("{step}$answer");
+        let Ty::Class(class) = sent.ty else {
+            unreachable!("class of a future")
+        };
+        let unit = self.declarations.classes[class].unit;
+        let key = (unit, answer, 1);
+        let index = self.declarations.function_names[&key];
+        let given = vec![sent.expect(Ty::Class(class), true)?];
+        let loans = (
+            self.temporary_loans.clone(),
+            self.temporary_field_loans.clone(),
+            self.temporary_exclusive.clone(),
+        );
+        self.direct_call(scope, index, (given, &[]), loans, true)
     }
     /// An exception may leave a thread handle behind, but not a conversation.
     /// What the code after a catch can still see may be finished there. No
@@ -624,19 +728,6 @@ impl Checker<'_> {
                     formal.name
                 )))
             }
-            _ => Ok(()),
-        }
-    }
-    /// A kept call that nobody awaits never runs, and its arguments are lost.
-    pub(super) fn require_awaited(&self, called: &Signature, result: Ty) -> Result<(), String> {
-        let lost = called.params.iter().find_map(|formal| {
-            let unused = self.declarations.must_use(formal.ty)?;
-            (formal.loan == Loan::Take).then_some((unused, &formal.name))
-        });
-        match lost {
-            Some((unused, name)) if self.declarations.must_use(result).is_none() => Err(error(
-                format!("{unused}: await the call that takes parameter {name} where it is made"),
-            )),
             _ => Ok(()),
         }
     }
@@ -755,6 +846,12 @@ impl Checker<'_> {
         step: TypedValue,
         flavor: BindingFlavor,
     ) -> Result<Vec<Instruction>, String> {
+        if self.declarations.step_future(step.ty).is_some() {
+            return Err(refuse(
+                "REPLY_REQUIRED",
+                "await the future of a step: `val (answer, next) = (await ...)?`",
+            ));
+        }
         let Ty::Class(class) = step.ty else {
             unreachable!("step class")
         };

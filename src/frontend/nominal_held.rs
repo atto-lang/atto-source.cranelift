@@ -1,54 +1,9 @@
-//! A suspending call that is kept instead of awaited at once.
+//! Where each `Future` in the checked program comes from.
 //!
-//! `val p = later(take! a);` evaluates the arguments and runs nothing. The
-//! checker builds a record with one field for each argument, whose schema names
-//! the function. This pass runs on checked code. It finds which functions each
-//! awaited `Future` can hold, and turns that `await` into the calls themselves.
-//! A future that is never awaited never runs its body. A program that keeps no
-//! call is left unchanged.
+//! A task belongs to a scope, and its `await` is not that of a server's
+//! response. Both have the type `Future<T>`, so this pass follows the values and
+//! chooses the operation. It also gives a call of a `susp fnc` value its target.
 use super::*;
-
-/// Schemas of held calls, clear of every other record schema.
-const SCHEMAS: std::ops::Range<i64> = (1 << 23)..(1 << 24);
-/// The fields the runtime gives one record.
-const MAX_ARGUMENTS: usize = 16;
-
-fn schema(function: usize) -> i64 {
-    SCHEMAS.start + function as i64
-}
-/// A call of `function` that has its arguments and has not started.
-pub(super) fn call(function: usize, arguments: Vec<Value>) -> Result<Value, String> {
-    if arguments.len() > MAX_ARGUMENTS {
-        return Err(error(format!(
-            "E_HELD_CALL: a suspending call that is not awaited at once takes at most \
-             {MAX_ARGUMENTS} arguments",
-        )));
-    }
-    Ok(Value::New(schema(function) as usize - 1, 0, arguments))
-}
-/// The function a held call names, when `value` builds one.
-pub(super) fn target(value: &Value) -> Option<usize> {
-    let Value::New(class, _, _) = value else {
-        return None;
-    };
-    let schema = *class as i64 + 1;
-    SCHEMAS
-        .contains(&schema)
-        .then(|| (schema - SCHEMAS.start) as usize)
-}
-pub(super) fn discarded() -> String {
-    error(
-        "E_UNUSED: a suspending call that is not awaited never runs; \
-         await it, or keep or return the Future",
-    )
-}
-
-pub(super) fn not_awaited() -> String {
-    error(
-        "E_AWAIT: type mismatch: a suspending call gives a Future until it is awaited; \
-         write `await` before it, in a susp function",
-    )
-}
 
 /// The code inside `value`, which runs first, and its direct operands.
 pub(super) fn parts(value: &mut Value) -> (Option<&mut Vec<Instruction>>, Vec<&mut Value>) {
@@ -280,7 +235,6 @@ fn keep_value_in_record(value: &mut Value, place: &dyn Fn(usize) -> Option<(usiz
 /// Where a `Future` can come from.
 #[derive(Clone, Default, PartialEq)]
 struct Origin {
-    held: BTreeSet<usize>,
     /// A task that the program started, or an operation on a channel. Both belong
     /// to a scope, and a function that returns one hands it to its caller.
     task: bool,
@@ -294,7 +248,6 @@ struct Origin {
 impl Origin {
     fn add(&mut self, other: &Origin) -> bool {
         let before = self.clone();
-        self.held.extend(&other.held);
         self.task |= other.task;
         self.channel |= other.channel;
         self.runtime |= other.runtime;
@@ -316,12 +269,6 @@ impl Origins {
             unknown: true,
             ..Origin::default()
         };
-        if let Some(function) = target(value) {
-            return Origin {
-                held: BTreeSet::from([function]),
-                ..Origin::default()
-            };
-        }
         match value {
             Value::Local(local) => self.locals[body].get(*local).cloned().unwrap_or(unknown),
             Value::Call(function, _) | Value::CallOrdered(function, _, _) => {
@@ -332,13 +279,7 @@ impl Origins {
                 Value::HeldAwait(_, _, calls) => {
                     self.results_of(calls.iter().map(|(_, function, _)| *function))
                 }
-                Value::Http(..) | Value::Cli(..) => unknown,
-                kept => {
-                    let kept = self.of(body, kept);
-                    let mut all = self.results_of(kept.held.iter().copied());
-                    all.unknown |= kept.unknown || kept.runtime || kept.task;
-                    all
-                }
+                _ => unknown,
             },
             Value::InterfaceCall(targets, _, _) => {
                 self.results_of(targets.list().into_iter().map(|(_, function)| function))
@@ -440,12 +381,6 @@ impl Origins {
                     changed |= self.pass(body, function, &all);
                 }
             }
-            Value::New(_, _, all) => {
-                if let Some(function) = target(value) {
-                    let all = all.iter().enumerate().collect::<Vec<_>>();
-                    changed |= self.pass(body, function, &all);
-                }
-            }
             _ => {}
         }
         changed
@@ -478,15 +413,11 @@ pub(super) fn settle_layouts(
     }
     Ok(())
 }
-/// What the program has to support because of the calls it keeps.
+/// What the program has to support because of the Futures it uses.
 #[derive(Default)]
 pub(super) struct Needs {
     /// A future of the runtime is awaited.
     pub(super) awaits_runtime: bool,
-    /// A kept call is awaited.
-    pub(super) awaits: bool,
-    /// An `await` has to choose between functions.
-    pub(super) dispatch: bool,
     /// A task is awaited through a `Future`.
     pub(super) awaits_task: bool,
     /// A task becomes a part of another value.
@@ -494,16 +425,6 @@ pub(super) struct Needs {
     /// A task that a call returned is not used.
     pub(super) discards_task: bool,
     pub(super) discards_response: bool,
-    /// The functions whose calls are kept.
-    pub(super) held: BTreeSet<usize>,
-}
-/// What an awaited `Future` can name, for whoever has to keep one.
-pub(super) fn record(function: usize, callee: &Function, of: Ty) -> Record {
-    Record {
-        of,
-        class: schema(function) as usize - 1,
-        fields: callee.local_types[..callee.parameters].to_vec(),
-    }
 }
 pub(super) fn resolve(
     functions: &mut [Function],
@@ -518,17 +439,11 @@ pub(super) fn resolve(
             Ok(())
         })?;
     }
-    let parameters = functions
-        .iter()
-        .map(|function| function.local_types[..function.parameters].to_vec())
-        .collect::<Vec<_>>();
-    let results = functions.iter().map(|f| f.result).collect::<Vec<_>>();
     let declared = functions.len();
     let mut bodies = functions
         .iter_mut()
         .chain(tasks.iter_mut().map(|task| &mut task.function))
         .collect::<Vec<_>>();
-    let mut held = BTreeSet::new();
     let mut runtime = false;
     let mut responses = false;
     let mut spawns = false;
@@ -536,7 +451,6 @@ pub(super) fn resolve(
     let mut needs = Needs::default();
     for function in &mut bodies {
         walk(&mut function.body, &mut |_, value| {
-            held.extend(target(value));
             runtime |= matches!(value, Value::Http(..));
             let discards = matches!(value, Value::Http(HttpOp::FutureDiscard, _));
             needs.discards_response |= discards;
@@ -550,12 +464,11 @@ pub(super) fn resolve(
             Ok(())
         })?;
     }
-    if held.is_empty() && !spawns && !cancels {
+    if !spawns && !cancels {
         needs.awaits_runtime = true;
         return Ok(needs);
     }
     needs.discards_response = false;
-    needs.held.clone_from(&held);
     let mut origins = Origins {
         locals: bodies
             .iter()
@@ -587,13 +500,8 @@ pub(super) fn resolve(
     for (index, function) in bodies.iter_mut().enumerate().take(declared) {
         let origin = &origins.results[index];
         function.gives_task = origin.task;
-        if origin.task && !origin.held.is_empty() {
-            return Err(either("this function returns"));
-        }
     }
     for (index, function) in bodies.iter_mut().enumerate() {
-        let spare = function.locals;
-        let mut used = None;
         walk(&mut function.body, &mut |place, value| {
             let from = |value: &Value| origins.used(index, value);
             for part in stores_mut(value) {
@@ -610,9 +518,6 @@ pub(super) fn resolve(
             match value {
                 Value::Http(HttpOp::FutureDiscard, all) => {
                     let origin = from(&all[0]);
-                    if !origin.held.is_empty() || origin.unknown && !runtime && !origin.task {
-                        return Err(discarded());
-                    }
                     if origin.task && !origin.runtime || spawns && !responses {
                         needs.discards_task = true;
                         *value = Value::Cli(CliOp::TaskDiscard, std::mem::take(all));
@@ -622,10 +527,7 @@ pub(super) fn resolve(
                 }
                 Value::Cli(CliOp::TaskCancel(known), all) => {
                     let origin = from(&all[0]);
-                    let other = origin.channel
-                        || origin.runtime
-                        || origin.unknown && !origin.task
-                        || !origin.held.is_empty();
+                    let other = origin.channel || origin.runtime || origin.unknown && !origin.task;
                     if other && !*known || !spawns {
                         return Err(error(
                             "E_TASK_CANCEL_TARGET: only a Future that is known to come from a \
@@ -633,15 +535,7 @@ pub(super) fn resolve(
                         ));
                     }
                 }
-                Value::Cli(op, all) if *op != CliOp::TaskAwait => started(all.iter().map(from))?,
-                Value::Http(_, all)
-                | Value::TaskSpawn(_, _, _, _, all)
-                | Value::TaskSpawnV2(_, _, _, _, _, all)
-                | Value::TaskSpawnV3(_, _, _, _, _, _, all) => started(all.iter().map(from))?,
-                Value::CliMixedSelect(all, _, _, _) => {
-                    started(all.iter().map(|(_, endpoint)| from(endpoint)))?;
-                }
-                Value::Await(ty, awaited) => {
+                Value::Await(_, awaited) => {
                     let direct = !matches!(**awaited, Value::Cli(..));
                     let future = match &mut **awaited {
                         Value::SuspCall(..) | Value::HeldAwait(..) | Value::StreamSink(..) => {
@@ -657,69 +551,32 @@ pub(super) fn resolve(
                     };
                     let mut origin = from(future);
                     if origin.unknown {
-                        origin
-                            .held
-                            .extend(held.iter().filter(|f| results[**f] == *ty));
                         origin.runtime |= runtime;
                     }
-                    if origin.held.is_empty() {
-                        if origin.task && origin.runtime && responses {
-                            return Err(error(
-                                "E_TASK_AWAIT: this await may get either a task or a response; \
-                                 await each of them on its own",
-                            ));
-                        }
-                        if !direct {
-                            return Ok(());
-                        }
-                        // Without a response in the program only a task is left.
-                        if origin.task || spawns && !responses {
-                            needs.awaits_task = true;
-                            let task = std::mem::replace(future, Value::Int(0));
-                            **awaited = Value::Cli(CliOp::TaskAwait, vec![task]);
-                        } else {
-                            needs.awaits_runtime = true;
-                        }
+                    if origin.task && origin.runtime && responses {
+                        return Err(error(
+                            "E_TASK_AWAIT: this await may get either a task or a response; \
+                             await each of them on its own",
+                        ));
+                    }
+                    if !direct {
                         return Ok(());
                     }
-                    if origin.runtime || origin.task {
-                        return Err(either("this await may get"));
+                    // Without a response in the program only a task is left.
+                    if origin.task || spawns && !responses {
+                        needs.awaits_task = true;
+                        let task = std::mem::replace(future, Value::Int(0));
+                        **awaited = Value::Cli(CliOp::TaskAwait, vec![task]);
+                    } else {
+                        needs.awaits_runtime = true;
                     }
-                    needs.awaits = true;
-                    needs.dispatch |= origin.held.len() > 1;
-                    used = Some(());
-                    let future = std::mem::replace(future, Value::Int(0));
-                    let calls = origin.held.iter().map(|callee| {
-                        let class = schema(*callee) as usize - 1;
-                        let record = || Box::new(Value::Local(spare));
-                        let arguments = parameters[*callee].iter().enumerate();
-                        let arguments = arguments.map(|(field, ty)| match ty {
-                            Ty::Text => Value::TextField(class, field, record()),
-                            _ => Value::Field(class, field, record()),
-                        });
-                        (schema(*callee), *callee, arguments.collect())
-                    });
-                    **awaited = Value::HeldAwait(Box::new(future), spare, calls.collect());
                 }
                 _ => {}
             }
             Ok(())
         })?;
-        if used.is_some() {
-            if function.locals >= MAX_LOCALS {
-                return Err(error("held call local limit"));
-            }
-            function.locals += 1;
-            function.local_types.push(Ty::Future(0));
-        }
     }
     Ok(needs)
-}
-fn either(what: &str) -> String {
-    error(format!(
-        "E_HELD_CALL: {what} either a call that has not started or a running task; \
-         await each of them on its own",
-    ))
 }
 /// The parts of a new or changed value that come from elsewhere.
 fn stores(value: &Value) -> &[Value] {
@@ -758,14 +615,4 @@ fn call_suspending(value: &mut Value) {
         let all = std::iter::once(receiver).chain(all.drain(..)).collect();
         *value = Value::SuspCall(function, all);
     }
-}
-/// A call that has not started belongs to the code that will await it.
-fn started(mut origins: impl Iterator<Item = Origin>) -> Result<(), String> {
-    if origins.any(|origin| !origin.held.is_empty()) {
-        return Err(error(
-            "E_HELD_CALL: a suspending call that has not started cannot be sent, \
-             given to a task or selected; await it first",
-        ));
-    }
-    Ok(())
 }

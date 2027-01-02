@@ -217,9 +217,6 @@ impl<'a> Effects<'a> {
                 self.value(replacement);
             }
             Value::New(_, _, fields) | Value::ArrayNew(fields) | Value::Product(_, fields) => {
-                if let Some(function) = held::target(value) {
-                    self.placed.push((self.site, Reach::Suspending(function)));
-                }
                 self.values(fields);
             }
             Value::Call(function, args) | Value::CallOrdered(function, args, _) => {

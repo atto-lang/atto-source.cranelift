@@ -23,11 +23,11 @@ susp fnc handle(int n): TaskFuture<int> {
 }
 susp fnc twice_removed(int n): Future<int> {
   val unused = task<int> { await process.sleep_async(600000); return 1; };
-  return await later(n);
+  return later(n);
 }
 susp fnc deep(int depth, int n): Future<int> {
-  if depth == 0 do return await named(n); fi
-  val inner = await deep(depth - 1, n + 1);
+  if depth == 0 do return named(n); fi
+  val inner = deep(depth - 1, n + 1);
   return inner;
 }
 fnc start(int n): Future<int> {
@@ -45,15 +45,15 @@ susp fnc one_of(bool first): Future<int> {
   return start(1);
 }
 pub susp fnc main(): int {
-  val a = await later(1);
+  val a = later(1);
   if await a != 14 do return 1; fi
-  val b = await named(2);
+  val b = named(2);
   if await b != 4 do return 2; fi
-  val c = await handle(3);
+  val c = handle(3);
   if await c != 6 do return 3; fi
-  val d = await twice_removed(4);
+  val d = twice_removed(4);
   if await d != 20 do return 4; fi
-  val e = await deep(5, 1);
+  val e = deep(5, 1);
   if await e != 12 do return 5; fi
   val f = start(6);
   if await f != 12 do return 6; fi
@@ -66,8 +66,8 @@ pub susp fnc main(): int {
   if await i != 16 do return 9; fi
   val j = await wait_for(start(9));
   if j != 18 do return 10; fi
-  val k = await one_of(true);
-  val l = await one_of(false);
+  val k = one_of(true);
+  val l = one_of(false);
   if await k != 1 do return 11; fi
   if await l != 2 do return 12; fi
   // Both run at the same time, and the second one may be awaited first.

@@ -1,0 +1,22 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// order: 5 | 5 | ended
+// A receive waits for a call without `await`, and opens one Future.
+susp fnc plain(): int { await process.sleep_async(1); return 5; }
+susp fnc next(): Future<int> { await process.sleep_async(1); return task { await process.sleep_async(1); return 5; }; }
+define serial actor Worker as
+  susp receive(ActorMail<int> mail): void {
+    val a = plain();
+    stdio.println(to_string(a));
+    val b = await next();
+    stdio.println(to_string(b));
+  }
+  tear_down(): void { stdio.println("ended"); }
+end
+pub susp fnc main(): int {
+  val w = await spawn Worker();
+  w.send(1);
+  stop! w;
+  await w.get_done();
+  return 42;
+}

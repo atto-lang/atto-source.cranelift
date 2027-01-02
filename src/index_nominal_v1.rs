@@ -335,10 +335,9 @@ fn facts(
         nominal::Place::Result => Some(format!("{function}#return")),
         field => names.field(field).map(|field| format!("field:{field}")),
     };
-    // What each call reaches, by the tokens it is written in, and if they give its
-    // result. The call of a suspending function does that with its `await`, and is
-    // a future of the result without it.
-    let mut whole: BTreeMap<nominal::Range, (Vec<String>, bool)> = BTreeMap::new();
+    // What each call reaches, by the tokens it is written in. They give its result,
+    // with or without the `await` of a suspending function.
+    let mut whole: BTreeMap<nominal::Range, Vec<String>> = BTreeMap::new();
     let builtins: Vec<_> = (reached.iter())
         .map(|one| {
             let builtin = one.builtin.as_ref().filter(|one| one.fields.is_none());
@@ -372,7 +371,7 @@ fn facts(
             let keys = keys.map(|key| callee(header, key)).collect();
             let waits = targets.waits && call.awaited;
             let tokens = (call.tokens.0 - usize::from(waits), call.tokens.1);
-            whole.insert(tokens, (keys, targets.waits == waits));
+            whole.insert(tokens, keys);
         }
         calls
             .entry(&call.function)
@@ -382,11 +381,9 @@ fn facts(
     // The results that a larger value is computed from.
     let results = |value: nominal::Range| -> Vec<String> {
         let inside = whole.range((value.0, 0)..(value.1, 0));
-        let inside = inside.filter(|(call, (_, result))| {
-            (**call != value || !result) && names.counts(value, **call)
-        });
+        let inside = inside.filter(|(call, _)| **call != value && names.counts(value, **call));
         let mut found: Vec<_> = inside
-            .flat_map(|(_, (targets, _))| targets.iter().map(|target| format!("{target}#return")))
+            .flat_map(|(_, targets)| targets.iter().map(|target| format!("{target}#return")))
             .collect();
         found.sort_unstable();
         found.dedup();
@@ -563,7 +560,7 @@ fn facts(
         // What a value that is stored in one place comes from, and how.
         let origins = |from: nominal::Range, how| -> Vec<(String, &str)> {
             match whole.get(&from) {
-                Some((targets, true)) => {
+                Some(targets) => {
                     let results = targets.iter().map(|target| format!("{target}#return"));
                     results.map(|from| (from, "RETURNED_FROM")).collect()
                 }
@@ -622,7 +619,7 @@ fn facts(
                 let how = if direct { Passed::Name } else { Passed::Part };
                 let mut sources: Vec<_> = reads.iter().map(|from| (from.clone(), how)).collect();
                 match whole.get(tokens) {
-                    Some((targets, true)) => sources.extend(
+                    Some(targets) => sources.extend(
                         (targets.iter()).map(|one| (format!("{one}#return"), Passed::Result)),
                     ),
                     _ => sources.extend(parts(*tokens).into_iter().map(|one| (one, Passed::Part))),

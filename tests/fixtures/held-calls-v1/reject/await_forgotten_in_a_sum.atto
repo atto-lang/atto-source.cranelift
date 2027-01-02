@@ -1,5 +1,0 @@
-// E_AWAIT: type mismatch
-susp fnc plain(int x): int { return x; }
-pub susp fnc main(): int {
-  return plain(40) + 2;
-}
