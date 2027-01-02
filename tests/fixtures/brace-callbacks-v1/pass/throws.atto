@@ -1,0 +1,14 @@
+// order: value | caught bad value
+// never: error callback
+// An error in a callback does not go to the error callback. A task scope around it gets it.
+pub susp fnc main(): int {
+  val Channel<int> ch = Channel<int>.bounded(1);
+  writech ch, 1;
+  let int r = 0;
+  try {
+    task scope {
+      do readch ch, { err -> stdio.println("error callback"); }, { val -> stdio.println("value"); throw new Error("bad value"); };
+    }
+  } catch (e) { stdio.println("caught " + e.message); set r <- 42; }
+  return r;
+}

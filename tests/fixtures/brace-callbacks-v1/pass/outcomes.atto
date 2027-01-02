@@ -2,13 +2,13 @@
 // A callback runs after the code behind its statement, and one of the two runs.
 pub susp fnc main(): int {
   val Channel<int> ch = Channel<int>.bounded(8);
-  do readch ch, { err -> stdio.println("no"); }, { val -> stdio.println("read ${val}"); }
-  do readch ch, { err -> stdio.println("no"); } { val -> stdio.println("read ${val}"); };
-  do readch ch, { |err|: void -> stdio.println("no"); }, { |int val|: void -> stdio.println("read ${val}"); };
-  do readch ch, { err -> void :: stdio.println("no"); }, { val -> void :: stdio.println("read ${val}"); };
-  do readch ch, { err -> <void> :: stdio.println("no"); }, { val -> <void> :: stdio.println("read ${val}"); };
-  do readch ch, { err -> stdio.println("no"); } as Fnc<(void)>, { val -> stdio.println("read ${val}"); } as Fnc<void, (int)>;
-  do readch ch, |err|: void -> { stdio.println("no"); }, |val|: void -> { stdio.println("pipe ${val}"); };
+  do readch ch, { err -> stdio.println("no"); }, { val -> stdio.println("read " + to_string(val)); }
+  do readch ch, { err -> stdio.println("no"); } { val -> stdio.println("read " + to_string(val)); };
+  do readch ch, { |err|: void -> stdio.println("no"); }, { |int val|: void -> stdio.println("read " + to_string(val)); };
+  do readch ch, { err -> void :: stdio.println("no"); }, { val -> void :: stdio.println("read " + to_string(val)); };
+  do readch ch, { err -> <void> :: stdio.println("no"); }, { val -> <void> :: stdio.println("read " + to_string(val)); };
+  do readch ch, { err -> stdio.println("no"); } as Fnc<(void)>, { val -> stdio.println("read " + to_string(val)); } as Fnc<void, (int)>;
+  do readch ch, |err|: void -> { stdio.println("no"); }, |val|: void -> { stdio.println("pipe " + to_string(val)); };
   stdio.println("after");
   for (let int i = 1; i <= 7; set i++) { writech ch, i; }
   await process.sleep_async(20);

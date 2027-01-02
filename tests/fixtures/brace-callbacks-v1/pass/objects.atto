@@ -1,14 +1,28 @@
-// An object that is read moves into the callback.
+// order: box 20 | still 20 | saved closed
+// An object that is read belongs to the callback, which may keep it while it waits.
 define class Box as
   pub let int n;
   pub constructor(int n) { self.n = n; }
 end
+susp fnc show(Box b): void { await process.sleep_async(1); stdio.println("box " + to_string(b.n)); }
+susp fnc save(Error e): void { await process.sleep_async(1); stdio.println("saved closed"); }
 pub susp fnc main(): int {
   val Channel<Box> ch = Channel<Box>.bounded(2);
   val Channel<int> out = Channel<int>.bounded(2);
-  do readch ch, { err -> stdio.println("no"); }, susp { box -> writech out, box.n; };
+  do readch ch, { err -> stdio.println("no"); }, susp { box ->
+    await show(box);
+    stdio.println("still " + to_string(box.n));
+    writech out, box.n;
+  };
   do readch ch, { err -> stdio.println("no"); }, susp { |Box box|: void -> writech out, box.n; };
+  do readch ch, { err -> stdio.println("no"); }, { |Box _| -> };
   writech ch, new Box(20);
+  val int a = readch out;
   writech ch, new Box(22);
-  return readch out + readch out;
+  val int b = readch out;
+  writech ch, new Box(1);
+  ch.close();
+  do readch ch, susp { err -> await save(err); writech out, 1; };
+  val int last = readch out;
+  return a + b;
 }

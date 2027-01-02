@@ -5,7 +5,7 @@ pub susp fnc main(): int {
   val Channel<int> target = Channel<int>.bounded(1);
   do readch source, { err -> stdio.println("no"); }, { val ->
     if val < 0 do ^; fi
-    do writech target, val, { err -> stdio.println("no"); }, { _ -> stdio.println("moved ${val}"); };
+    do writech target, val, { err -> stdio.println("no"); }, { _ -> stdio.println("moved " + to_string(val)); };
   };
   stdio.println("after");
   writech source, 42;
