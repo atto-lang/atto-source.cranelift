@@ -215,6 +215,41 @@ fn the_proxy_client_keeps_its_rules() {
     );
 }
 
+/// The import also brings in `get`, which waits as a command-line program does. A server that
+/// does not call it is still a server.
+#[test]
+fn servers_that_import_the_proxy_client_compile() {
+    let server = |answer: &str| {
+        format!(
+            "import namespace http as client from std.http;\n\
+             define actor Proxy as\n  susp receive(ActorMail<String> mail): void {{\n    \
+             val request = http.claim(mail.value);\n    {answer}\n    return;\n  }}\nend\n\
+             pub susp fnc main(): void {{\n  \
+             val pool = client.configure_pool(\"http://127.0.0.1:18181\", 1, 1, 1000, 1000, 1000);\n  \
+             val server = http.listen(\"127.0.0.1\", 18180, 16, 1024, 1000);\n  \
+             val handler = http.handler(\"Proxy\").pooled(4);\n  \
+             loop {{ val request = await server.accept(); handler.dispatch(take! request); }}\n}}\n"
+        )
+    };
+    emits(&server(
+        "val headers = Array.of(Tuple.of(\"Via\", \"1.1 atto\"));\n    \
+         val opened = trap! await client.forward(borrow! request, request.method, \"http://127.0.0.1:18181/\", headers, 1024);\n    \
+         if opened.is_err() do return; fi\n    \
+         val response = (take! opened).unwrap();\n    \
+         val sent = trap! await request.relay_response(take! response, 1024);",
+    ));
+    for page in [
+        "val page = trap! await client.get(\"http://127.0.0.1:1/\");",
+        "val susp (String) -> client.HttpResponse f = client.get;\n    \
+         val page = trap! await f(\"http://127.0.0.1:1/\");",
+    ] {
+        let output = compile("emit-hosted-nominal-object-v1", &server(page));
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "a server got a web client");
+        assert!(errors.contains("E_CLI_HTTP_CAPABILITY_PROFILE"), "{errors}");
+    }
+}
+
 #[test]
 fn write_lines_compiles_beside_tasks_and_library_streams() {
     let program = |other: &str| {
