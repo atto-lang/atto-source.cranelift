@@ -1,0 +1,45 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// order: started | susp is cleaned up | ordinary is cleaned up | control is cleaned up | left is cleaned up | back in main
+// never: late
+// The caller may cancel a task that it got, and a caller that ends without
+// waiting for the task cancels it, as if it had started the task itself.
+susp fnc endless(String name): int {
+  try { await process.sleep_async(600000); stdio.println("late"); }
+  finally { stdio.println(name + " is cleaned up"); }
+  return 1;
+}
+susp fnc later(): Future<int> {
+  return task { return await endless("susp"); };
+}
+fnc start(String name): Future<int> {
+  return task { return await endless(name); };
+}
+fnc control(): TaskFuture<int> {
+  return task { return await endless("control"); };
+}
+susp fnc leaves(): int {
+  val left = start("left");
+  await process.sleep_async(20);
+  return 1;
+}
+pub susp fnc main(): int {
+  val a = await later();
+  stdio.println("started");
+  await process.sleep_async(20);
+  a.cancel();
+  await process.sleep_async(20);
+  val b = start("ordinary");
+  await process.sleep_async(20);
+  b.cancel();
+  await process.sleep_async(20);
+  val c = control();
+  await process.sleep_async(20);
+  c.cancel_task();
+  await process.sleep_async(20);
+  val n = await leaves();
+  stdio.println("back in main");
+  val Future<int> d = task { return await endless("direct"); };
+  d.cancel();
+  return 42;
+}

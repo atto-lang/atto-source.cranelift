@@ -24,7 +24,7 @@ jobs:
       - name: Run emitted guests against the pinned native record and array runtime
         env:
           # A commit of atto-source.llvm main. Compiled code calls its array views, error and loop round functions.
-          RUNTIME_COMMIT: b63efcfd356ed76c67323b714953172ec4dc2486
+          RUNTIME_COMMIT: 04ec7d85514f9d7cffc09c35f24886f1a54be0ff
         run: |
           set -euo pipefail
           git init -q "$RUNNER_TEMP/native"
@@ -48,7 +48,7 @@ jobs:
           # Commits of atto-common-source and atto-source.llvm. Move COMMON_COMMIT when
           # contracts/stdlib-guests-v1/results/cranelift.tsv is recorded again.
           COMMON_COMMIT: 967e030f37d881b569a9276b15203401e5cc9522
-          RUNTIME_COMMIT: b63efcfd356ed76c67323b714953172ec4dc2486
+          RUNTIME_COMMIT: 04ec7d85514f9d7cffc09c35f24886f1a54be0ff
         run: |
           set -euo pipefail
           fetch() {
@@ -83,7 +83,7 @@ jobs:
       - name: Run the programs with threads, tasks and isolated actors
         env:
           # A commit of atto-source.llvm, which holds the runtime.
-          RUNTIME_COMMIT: 548078ec67c1816d9ddac7ba40613f568c69533a
+          RUNTIME_COMMIT: c98b72bac4c831ab94f4eb9c42ae024741efc94e
           SANITIZE: ${{ matrix.sanitize }}
         run: |
           set -euo pipefail
@@ -111,7 +111,7 @@ jobs:
       - name: Run the programs with general actors
         env:
           # A commit of atto-source.llvm, which holds the runtime.
-          RUNTIME_COMMIT: b63efcfd356ed76c67323b714953172ec4dc2486
+          RUNTIME_COMMIT: 04ec7d85514f9d7cffc09c35f24886f1a54be0ff
         run: |
           set -euo pipefail
           git init -q "$RUNNER_TEMP/native"
@@ -137,7 +137,7 @@ jobs:
       - name: Compare what ended actors release with the recorded results
         env:
           # A commit of atto-source.llvm, which holds the runtime, the test and the results.
-          RUNTIME_COMMIT: 548078ec67c1816d9ddac7ba40613f568c69533a
+          RUNTIME_COMMIT: 04ec7d85514f9d7cffc09c35f24886f1a54be0ff
         run: |
           set -euo pipefail
           git init -q "$RUNNER_TEMP/native"
@@ -167,7 +167,7 @@ jobs:
       - name: Run loops that make more text and objects than one call may hold
         env:
           # The test and the runtime are in atto-source.llvm.
-          RUNTIME_COMMIT: 548078ec67c1816d9ddac7ba40613f568c69533a
+          RUNTIME_COMMIT: 04ec7d85514f9d7cffc09c35f24886f1a54be0ff
           SANITIZE: ${{ matrix.sanitize }}
         run: |
           set -euo pipefail
@@ -190,7 +190,7 @@ jobs:
       - name: Replace the code of live actors, also with the atto-deploy command
         env:
           # Commits of atto-source.llvm, which holds the tests and the runtime, and of atto-deploy.rs.
-          RUNTIME_COMMIT: 548078ec67c1816d9ddac7ba40613f568c69533a
+          RUNTIME_COMMIT: 04ec7d85514f9d7cffc09c35f24886f1a54be0ff
           DEPLOY_COMMIT: 956821a4dd594d230001462f5848f9e359135c19
         run: |
           set -euo pipefail

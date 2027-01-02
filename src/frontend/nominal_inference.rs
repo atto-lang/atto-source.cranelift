@@ -130,6 +130,7 @@ impl Declarations {
                 ("Result", vec![success, failure])
             }
             Ty::Future(at) => ("Future", vec![self.future_types.borrow()[at]]),
+            Ty::TaskFuture(at) => ("TaskFuture", vec![self.future_types.borrow()[at]]),
             Ty::Channel(at) => ("Channel", vec![self.channel_types.borrow()[at]]),
             Ty::Shared(class) => ("Shared", vec![Ty::Class(class)]),
             Ty::Product(at) => {

@@ -13,6 +13,7 @@ const HOST: &str = r#"
 #include <stdlib.h>
 int64_t ores_record_region_begin(void) { return 0; }
 int64_t ores_record_region_end(void) { return 0; }
+int64_t atto_native_stack_limit_v1(void) { return 0; }
 int64_t ores_record_new(void) { abort(); }
 int64_t ores_record_new_mutable(void) { abort(); }
 int64_t ores_record_check(void) { abort(); }

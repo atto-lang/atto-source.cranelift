@@ -1,0 +1,18 @@
+// expect: inside critical code
+fnc start(): int {
+  val f = task<int> { return 1; };
+  return 1;
+}
+define actor Counter as
+  state { let int n = 0; }
+  susp receive(ActorMail<int> mail): void using state.write {
+    self.handle_state(critical-write |s| -> { set s.n <- start(); });
+  }
+end
+pub susp fnc main(): int {
+  val c = await spawn Counter();
+  c.send(1);
+  stop! c;
+  await c.get_done();
+  return 42;
+}

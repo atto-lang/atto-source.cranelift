@@ -57,6 +57,7 @@ const RESERVED: &[&str] = &[
     "Option",
     "Result",
     "Shared",
+    "TaskFuture",
     "TryWriteResult",
 ];
 

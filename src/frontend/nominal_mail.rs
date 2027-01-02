@@ -1017,6 +1017,7 @@ impl Checker<'_> {
                 routine: false,
                 suspends: true,
                 spawns_tasks: false,
+                gives_task: false,
                 actor: Some(actor),
                 result: Ty::Void,
                 parameters: 0,

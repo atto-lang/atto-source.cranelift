@@ -921,7 +921,7 @@ fn callback(
     one_guard(&mut b, storage, fail);
     let arrays = b.ins().iadd_imm_s(storage, array_offset);
     let state = b.ins().iadd_imm_s(storage, state_offset);
-    let depth = constant(&mut b, control::IN_ACTOR);
+    let depth = control::entry_depth(&mut b, &refs, control::IN_ACTOR);
     let mut lower = Lower {
         builder: &mut b,
         imports: refs,

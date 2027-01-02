@@ -214,6 +214,8 @@ struct ProcessImports<T> {
 struct Imports<T> {
     begin: T,
     end: T,
+    /// The lowest stack address that guest code may reach on this thread.
+    stack_limit: T,
     rounds: Option<RoundImports<T>>,
     new: T,
     new_mutable: T,
@@ -234,6 +236,8 @@ struct Imports<T> {
     generic_actor: Option<GenericActorImports<T>>,
     task: Option<TaskImports<T>>,
     v2: Option<V2Imports<T>>,
+    /// Only for a program with a function that returns a task.
+    hand_over: Option<T>,
     pipe: Option<PipeImports<T>>,
     channel_probe: Option<ChannelProbeImports<T>>,
     nio: Option<NioImports<T>>,
@@ -322,6 +326,20 @@ impl Imports<FuncId> {
             || !program.threads.is_empty())
         .then(|| V2Imports::declare(module))
         .transpose()?;
+        let hand_over = program
+            .functions
+            .iter()
+            .any(|f| f.suspends && f.spawns_tasks && f.gives_task)
+            .then(|| {
+                declare(
+                    module,
+                    "ores_source_cli_task_hand_over",
+                    Linkage::Import,
+                    1,
+                    &[I32],
+                )
+            })
+            .transpose()?;
         let pipe = program
             .actors
             .iter()
@@ -448,6 +466,7 @@ impl Imports<FuncId> {
             from_double,
             begin: import("ores_record_region_begin", 0, I64)?,
             end: import("ores_record_region_end", 0, I64)?,
+            stack_limit: import("atto_native_stack_limit_v1", 0, I64)?,
             rounds: if rounds & array_lifetime::RECORDS != 0 {
                 Some(RoundImports {
                     mark: import("ores_record_region_mark", 0, I64)?,
@@ -474,6 +493,7 @@ impl Imports<FuncId> {
             generic_actor,
             task,
             v2,
+            hand_over,
             pipe,
             channel_probe,
             nio,
@@ -495,6 +515,9 @@ impl Imports<FuncId> {
             .map(|actor| actor.references(module, ctx));
         let task = self.task.as_ref().map(|task| task.references(module, ctx));
         let v2 = self.v2.as_ref().map(|v2| v2.references(module, ctx));
+        let hand_over = self
+            .hand_over
+            .map(|function| module.declare_func_in_func(function, &mut ctx.func));
         let pipe = self.pipe.as_ref().map(|pipe| pipe.references(module, ctx));
         let channel_probe = self
             .channel_probe
@@ -513,6 +536,7 @@ impl Imports<FuncId> {
             generic_actor,
             task,
             v2,
+            hand_over,
             pipe,
             channel_probe,
             nio,
@@ -521,6 +545,7 @@ impl Imports<FuncId> {
             mail,
             begin: reference(self.begin),
             end: reference(self.end),
+            stack_limit: reference(self.stack_limit),
             rounds: self.rounds.map(|rounds| RoundImports {
                 mark: reference(rounds.mark),
                 release: reference(rounds.release),
@@ -1305,6 +1330,7 @@ impl Lower<'_, '_> {
                      bound to a local before it is used in a larger expression"
             )
         })?;
+        self.check_stack();
         let emitted = self.builder.ins().call(function, &args);
         let value = self.builder.inst_results(emitted)[0];
         let status = self.builder.inst_results(emitted)[1];
@@ -1578,6 +1604,7 @@ impl Lower<'_, '_> {
                         }
                         let function =
                             self.functions[*function].ok_or("E_NOMINAL_DYNAMIC_CALL_TARGET")?;
+                        self.check_stack();
                         let emitted = self.builder.ins().call(function, &actuals);
                         let value = self.builder.inst_results(emitted)[0];
                         let status = self.builder.inst_results(emitted)[1];
@@ -2709,8 +2736,8 @@ fn emit_function(
         None
     };
     let parameters = parameters.collect::<Vec<_>>();
-    let bounded = Lower::bounded_depth(&mut builder, depth);
-    // A call past the depth limit never enters the function.
+    let (bounded, frame_check) = Lower::bounded_depth(&mut builder, depth);
+    // A call past the limit never enters the function.
     let refused = match counters {
         Counters::Calls(..) => builder.create_block(),
         _ => fail,
@@ -2815,6 +2842,7 @@ fn emit_function(
         let status = builder.ins().iconst(I32, status);
         builder.ins().return_(&[error, status]);
     }
+    frame_check.complete(builder.func);
     builder.finalize(module.target_config());
     module
         .define_function(function_id, &mut ctx)
@@ -3041,7 +3069,7 @@ fn emit_wrapper(
     } else {
         None
     };
-    let depth = constant(&mut builder, 0);
+    let depth = control::entry_depth(&mut builder, &refs, 0);
     let mut args = vec![depth];
     args.extend(array_context);
     let invocation = builder.ins().call(guest, &args);

@@ -1,0 +1,7 @@
+// expect: E_TASK_CANCEL_TARGET
+susp fnc later(int n): int { return n; }
+pub susp fnc main(): int {
+  val f = later(1);
+  f.cancel();
+  return 42;
+}

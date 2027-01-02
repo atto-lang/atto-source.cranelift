@@ -1,0 +1,8 @@
+// expect: E_TASK_OWNER: a `task scope` waits for its tasks
+susp fnc later(): Future<int> {
+  task scope { return task { return 1; }; }
+}
+pub susp fnc main(): int {
+  val f = await later();
+  return await f;
+}

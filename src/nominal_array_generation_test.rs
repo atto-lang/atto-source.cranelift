@@ -45,6 +45,7 @@ void oreslang_int_array_drop(int64_t region, int64_t token) {
 }
 int64_t ores_record_region_begin(void) { return 0; }
 int64_t ores_record_region_end(void) { return 0; }
+int64_t atto_native_stack_limit_v1(void) { return 0; }
 int64_t ores_record_region_mark(void) { return record_count; }
 int32_t ores_record_region_release(int64_t mark) {
     /* A released handle stays refused. */

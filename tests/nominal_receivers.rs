@@ -22,6 +22,7 @@ static struct record *find(int64_t handle) {
 }
 int64_t ores_record_region_begin(void) { return 0; }
 int64_t ores_record_region_end(void) { return 0; }
+int64_t atto_native_stack_limit_v1(void) { return 0; }
 int64_t ores_record_new_mutable(int64_t schema, int64_t count, const int64_t *values, int64_t mask) {
     if (used == 256 || count < 0 || count > 64) abort();
     struct record *made = &records[used++];
