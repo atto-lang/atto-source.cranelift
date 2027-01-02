@@ -481,10 +481,12 @@ impl Checker<'_> {
                     audit.take_task_result(binding);
                 }
                 let owner = scope.get_mut(name).unwrap();
-                if owner.task_result_consumed || owner.access != Access::Own {
-                    return Err(error("task result already consumed"));
+                if owner.task.result_consumed || owner.access != Access::Own {
+                    return Err(error(
+                        "E_TASK_RESULT_CONSUMED: task result already consumed",
+                    ));
                 }
-                owner.task_result_consumed = true;
+                owner.task.result_consumed = true;
                 let index = owner.index;
                 self.record_exceptional_ownership(scope);
                 TypedValue::owned(Ty::TaskReady(payload), Value::Local(index))
@@ -505,6 +507,26 @@ impl Checker<'_> {
             }
         };
         self.expire_local_loans(scope)?;
+        // A moved expression such as `await (take! t)` has no destination
+        // binding on which to check the split result right.
+        if matches!(value.ty, Ty::TaskFuture(_))
+            && task_rights(scope, &value.value)?.result_consumed
+        {
+            return Err(error(
+                "E_TASK_RESULT_CONSUMED: task result already consumed",
+            ));
+        }
+        if matches!(
+            value.ty,
+            Ty::TaskReady(_) | Ty::TaskFuture(_) | Ty::Future(_)
+        ) && let Some(origin) = task_origin(scope, &value.value)
+        {
+            for owner in scope.values_mut() {
+                if matches!(owner.ty, Ty::TaskFuture(_)) && owner.task.origin == Some(origin) {
+                    owner.task.joined = true;
+                }
+            }
+        }
         if matches!(value.ty, Ty::NioFuture(_)) {
             return self.nio_await(value);
         }

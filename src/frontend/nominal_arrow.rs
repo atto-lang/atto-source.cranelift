@@ -189,7 +189,7 @@ impl Binding {
         self.loan_state() != after.loan_state()
             || self.moved != after.moved
             || self.moved_fields != after.moved_fields
-            || self.task_result_consumed != after.task_result_consumed
+            || self.task != after.task
     }
     /// End the loans of locals that are not among `outside`.
     pub(super) fn end_lost_loans(&mut self, outside: &HashSet<usize>) {
@@ -201,7 +201,7 @@ impl Binding {
     fn join(&mut self, other: &Binding) {
         self.moved |= other.moved;
         self.moved_fields.extend(other.moved_fields.iter().copied());
-        self.task_result_consumed |= other.task_result_consumed;
+        self.task.merge(other.task);
         self.join_loans(other);
     }
 }
@@ -332,7 +332,7 @@ impl Checker<'_> {
         };
         binding.moved = false;
         binding.moved_fields.clear();
-        binding.task_result_consumed = false;
+        binding.task = TaskRights::default();
         binding.loan_expired = false;
         binding.named_loan = root.is_some();
         binding.loan_ended = false;
