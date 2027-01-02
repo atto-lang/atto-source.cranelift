@@ -12,6 +12,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   ownership:
-    uses: atto-lang/atto-platform-conformance/.github/workflows/compiler-ownership.yml@80bf7280e2b4d9cdb665263e9c158f81adbc1b12
+    uses: atto-lang/atto-platform-conformance/.github/workflows/compiler-ownership.yml@c5b1f53748bc04392e5fc4cfae1586ca190bc875
     with:
       backend: cranelift
