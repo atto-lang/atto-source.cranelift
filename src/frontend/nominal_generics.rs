@@ -300,6 +300,8 @@ pub(super) enum Node<'a> {
     /// A block starts, a local gets its name, and the block ends.
     Open,
     Bind(&'a str),
+    /// Initializer of the preceding non-rebindable local.
+    Fixed(&'a Expr),
     Close,
 }
 pub(super) type Visit<'a> = dyn FnMut(Node<'_>) -> Result<(), String> + 'a;
@@ -432,12 +434,16 @@ fn walk_statements(body: &mut [Stmt], visit: &mut Visit<'_>) -> Result<(), Strin
 }
 fn walk_statement(statement: &mut Stmt, visit: &mut Visit<'_>) -> Result<(), String> {
     match statement {
-        Stmt::Let(name, ty, value, _) => {
+        Stmt::Let(name, ty, value, flavor) => {
             if let Some(ty) = ty {
                 visit(Node::Type(ty))?;
             }
             walk_expr(value, visit)?;
-            visit(Node::Bind(name))
+            visit(Node::Bind(name))?;
+            if !flavor.rebinds() {
+                visit(Node::Fixed(value))?;
+            }
+            Ok(())
         }
         Stmt::TupleLet(names, value, _) => {
             walk_expr(value, visit)?;

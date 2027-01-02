@@ -30,6 +30,24 @@ POSITIVES = {
         }
     """,
 }
+# Exercise the same checked binding and evaluation plan without delimiters.
+POSITIVES["line-effect-order"] = POSITIVES["named-effect-order"].replace(
+    "combine(second: step(borrow! c, 2), first = step(borrow! c, 0));",
+    "combine second: step(borrow! c, 2) first=step(borrow! c, 0)",
+)
+for name, call in {
+    "line-explicit": 'connect host: "api.com" port: 443',
+    "line-equals": 'connect host="api.com" port=443',
+    "line-mixed": 'connect :host port: 443',
+    "line-puns": 'connect :port :host',
+}.items():
+    POSITIVES[name] = f"""
+        fnc connect(string host, int port): int {{ return port - 401; }}
+        pub fnc main(): int {{
+            val host = "api.com"; val port = 443;
+            return {call}
+        }}
+    """
 NEGATIVES = {
     "named-move-then-read": (BOX + """
         fnc inspect(Box first, rebind Box second): int {
@@ -59,6 +77,11 @@ NEGATIVES = {
         }
     """, "E_BORROW"),
 }
+NEGATIVES["line-move-then-read"] = (
+    NEGATIVES["named-move-then-read"][0].replace(
+        "inspect(second: take! x, first: x);", "inspect second: take! x first=x"
+    ), "E_MOVED",
+)
 BRIDGE = """#include <stdint.h>
 extern int32_t oreslang_nominal_entry_v1(int64_t*);
 int main(void) {

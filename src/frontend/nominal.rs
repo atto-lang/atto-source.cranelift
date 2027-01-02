@@ -116,6 +116,18 @@ fn lex(source: &str) -> Result<Vec<String>, String> {
 }
 /// The tokens and the byte each one starts at.
 fn lex_at(source: &str) -> Result<(Vec<String>, Vec<usize>), String> {
+    lex_spaced(source, &mut Vec::new())
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Gap {
+    Attached,
+    Space,
+    Line,
+    Comment,
+}
+
+fn lex_spaced(source: &str, gaps: &mut Vec<Gap>) -> Result<(Vec<String>, Vec<usize>), String> {
     use crate::frontend::{
         line_break_width, primitive_spelling::canonical_after, quoted_source, skip_block_comment,
     };
@@ -127,6 +139,7 @@ fn lex_at(source: &str) -> Result<(Vec<String>, Vec<usize>), String> {
     let mut tokens = Vec::new();
     let mut starts = Vec::new();
     let mut at = 0;
+    let mut end = 0;
     while at < bytes.len() {
         let newline = line_break_width(bytes, at);
         if newline != 0 {
@@ -150,6 +163,16 @@ fn lex_at(source: &str) -> Result<(Vec<String>, Vec<usize>), String> {
         if tokens.len() == MAX_TOKENS {
             return Err(error("token limit"));
         }
+        // Preserve trivia boundaries before spelling normalization discards widths.
+        gaps.push(if at == end {
+            Gap::Attached
+        } else if bytes[end..at].iter().all(|b| matches!(b, b' ' | b'\t')) {
+            Gap::Space
+        } else if (end..at).any(|i| line_break_width(bytes, i) != 0) {
+            Gap::Line
+        } else {
+            Gap::Comment
+        });
         let begin = at;
         if matches!(bytes[at], b'\'' | b'"') {
             at = quoted_source::scan_quoted(source, at)
@@ -226,16 +249,19 @@ fn lex_at(source: &str) -> Result<(Vec<String>, Vec<usize>), String> {
         }
         let word = &source[begin..at];
         starts.push(begin);
+        end = at;
         if word == "else"
             && let Some(marker) = else_do(&bytes[at..])
         {
             at += marker;
+            end = at;
             tokens.push("else do".into());
             continue;
         }
         let word = canonical_after(tokens.last().map(String::as_str), word);
         tokens.push(word.to_owned());
     }
+    gaps.push(Gap::Line);
     tokens.push("<eof>".into());
     starts.push(source.len());
     Ok((tokens, starts))
@@ -663,6 +689,9 @@ fn binary_rank(op: &str) -> Option<u8> {
     })
 }
 struct Parser {
+    gaps: Vec<Gap>,
+    named_line_end: Option<usize>,
+    has_puns: bool,
     words: HashSet<String>,
     tokens: Vec<String>,
     at: usize,
@@ -730,7 +759,8 @@ impl Parser {
             .chain(members);
         let modules: Vec<String> = modules.collect();
         let modules = modules.iter().map(String::as_str);
-        let tokens = lex(source)?;
+        let mut gaps = Vec::new();
+        let (tokens, _) = lex_spaced(source, &mut gaps)?;
         // Only a namespace import asks which of its names the file uses.
         let namespaces = imports
             .iter()
@@ -740,9 +770,23 @@ impl Parser {
         } else {
             HashSet::new()
         };
+        let tokens = crate::module_names::normalize(tokens, modules).map_err(error)?;
+        if tokens.len() != gaps.len() {
+            // Each collapsed module path replaces one token per component and dot.
+            let mut original = 0;
+            for (i, token) in tokens.iter().enumerate() {
+                gaps[i] = gaps[original];
+                original += 1;
+                if crate::module_names::valid(token) {
+                    original += 2 * token.matches('.').count();
+                }
+            }
+            gaps.truncate(tokens.len());
+        }
         let mut parser = Self {
             words,
-            tokens: crate::module_names::normalize(tokens, modules).map_err(error)?,
+            tokens,
+            gaps,
             ..Self::empty()
         };
         parser.find_protocols()?;
@@ -750,6 +794,9 @@ impl Parser {
     }
     fn empty() -> Self {
         Self {
+            gaps: Vec::new(),
+            named_line_end: None,
+            has_puns: false,
             words: HashSet::new(),
             tokens: Vec::new(),
             at: 0,
@@ -1035,31 +1082,7 @@ impl Parser {
         let mut args = Vec::new();
         if self.peek() != ")" {
             loop {
-                if self
-                    .tokens
-                    .get(self.at + 1)
-                    .is_some_and(|token| token == ":" || token == "=")
-                {
-                    let name = self.name()?;
-                    if !self.eat(":") {
-                        self.need("=")?;
-                    }
-                    args.push(Expr::NamedArg(name, Box::new(self.expr(0, depth + 1)?)));
-                } else {
-                    args.push(self.expr(0, depth + 1)?);
-                }
-                let actual = match args.last().expect("parsed argument") {
-                    Expr::NamedArg(_, value) => value.as_ref(),
-                    other => other,
-                };
-                if matches!(actual, Expr::Prefix(op, _) if op == "mut") {
-                    return Err(error(
-                        "E_CALLSITE_MUT_REQUIRES_BORROW: use borrow! for a mutable formal",
-                    ));
-                }
-                if args.len() > MAX_ARGUMENTS {
-                    return Err(error("argument limit"));
-                }
+                self.push_argument(&mut args, depth)?;
                 if !self.eat(",") {
                     break;
                 }
@@ -1068,6 +1091,99 @@ impl Parser {
         self.need(")")?;
         Ok(args)
     }
+
+    fn push_argument(&mut self, args: &mut Vec<Expr>, depth: usize) -> Result<(), String> {
+        if args.len() >= MAX_ARGUMENTS {
+            return Err(error("argument limit"));
+        }
+        let arg = if self.eat(":") {
+            let name = self.name()?;
+            self.has_puns = true;
+            // Keep the colon until lexical Pair keys have been resolved.
+            Expr::NamedArg(format!(":{name}"), Box::new(Expr::Name(name)))
+        } else if self
+            .tokens
+            .get(self.at + 1)
+            .is_some_and(|t| t == ":" || t == "=")
+        {
+            let name = self.name()?;
+            self.at += 1;
+            Expr::NamedArg(name, Box::new(self.expr(0, depth + 1)?))
+        } else {
+            self.expr(0, depth + 1)?
+        };
+        let actual = match &arg {
+            Expr::NamedArg(_, value) => value.as_ref(),
+            other => other,
+        };
+        if matches!(actual, Expr::Prefix(op, _) if op == "mut") {
+            return Err(error(
+                "E_CALLSITE_MUT_REQUIRES_BORROW: use borrow! for a mutable formal",
+            ));
+        }
+        args.push(arg);
+        Ok(())
+    }
+
+    fn line_item(&self, i: usize) -> bool {
+        if self.gaps.get(i) != Some(&Gap::Space) {
+            return false;
+        }
+        let word = |n| self.tokens.get(n).map_or("", String::as_str);
+        let attached = self.gaps.get(i + 1) == Some(&Gap::Attached);
+        if word(i) == ":" {
+            return attached && crate::module_names::valid(word(i + 1));
+        }
+        crate::module_names::valid(word(i))
+            && (word(i + 1) == "=" || (word(i + 1) == ":" && attached))
+    }
+
+    // Only statement roots and explicit grouping own a whitespace-separated list.
+    fn root_expr(&mut self, depth: usize, grouped: bool) -> Result<Expr, String> {
+        if !self.line_item(self.at + 1)
+            || !crate::module_names::valid(self.peek())
+            || matches!(
+                self.peek(),
+                "if" | "new" | "await" | "match" | "mut" | "throw"
+            )
+        {
+            return self.expr(0, depth);
+        }
+        if depth > MAX_DEPTH {
+            return Err(error("expression nesting limit"));
+        }
+        let root = self.at;
+        let name = self.name()?;
+        let mut args = Vec::new();
+        while self.line_item(self.at) {
+            self.push_argument(&mut args, depth)?;
+        }
+        if self.gaps[root + 1..self.at].contains(&Gap::Line) {
+            return Err(error("named call must stay on one line"));
+        }
+        if grouped {
+            if self.peek() != ")" {
+                return Err(error("expected ')' after grouped named call"));
+            }
+        } else if self.peek() != ";" {
+            if self.gaps.get(self.at) != Some(&Gap::Line) {
+                return Err(error("expected named argument or end of line"));
+            }
+            self.named_line_end = Some(self.at);
+        }
+        self.root = root;
+        self.cover_call(root, format!("{name}/{}", args.len()), args.len());
+        Ok(Expr::Call(Box::new(Expr::Name(name)), args))
+    }
+
+    fn finish_root(&mut self) -> Result<(), String> {
+        if self.named_line_end.take() == Some(self.at) {
+            Ok(())
+        } else {
+            self.need(";")
+        }
+    }
+
     fn at_tokens(&self, expected: &[&str]) -> bool {
         self.tokens
             .get(self.at..self.at + expected.len())
@@ -1233,7 +1349,7 @@ impl Parser {
             }
             Expr::List(values)
         } else if self.eat("(") {
-            let first = self.expr(0, depth + 1)?;
+            let first = self.root_expr(depth + 1, true)?;
             if self.peek() == "," {
                 // `(a, b)` is `tuple(a, b)`.
                 let mut values = vec![first];
@@ -1811,7 +1927,7 @@ impl Parser {
             return Ok(Stmt::Let(name, ty, arrow::source(value), flavor));
         }
         self.need("=")?;
-        let value = self.expr(0, 0)?;
+        let value = self.root_expr(0, false)?;
         Ok(Stmt::Let(name, ty, value, flavor))
     }
     fn set_statement(&mut self) -> Result<Stmt, String> {
@@ -1885,7 +2001,7 @@ impl Parser {
             body.extend(self.cover_statement(head));
             let statement = if matches!(self.peek(), "val" | "const" | "let") {
                 let stmt = self.binding_decl()?;
-                self.need(";")?;
+                self.finish_root()?;
                 stmt
             } else if let Some(assignment) = self.guard_assignment()? {
                 assignment
@@ -2041,10 +2157,11 @@ impl Parser {
                 let value = if void || self.peek() == ";" {
                     None
                 } else {
-                    Some(self.expr(0, 0)?)
+                    Some(self.root_expr(0, false)?)
                 };
                 // `return match ... end` is closed by its own `end`.
-                if !self.eat(";")
+                if self.named_line_end.take() != Some(self.at)
+                    && !self.eat(";")
                     && !matches!(value, Some(Expr::Match(..)))
                     && !(void && terminators.contains(&self.peek()))
                 {
@@ -2056,9 +2173,9 @@ impl Parser {
             } else if self.eat("guard") {
                 self.guard_statement(depth)?
             } else {
-                let expr = self.expr(0, 0)?;
+                let expr = self.root_expr(0, false)?;
                 self.cover_expression(head);
-                self.need(";")?;
+                self.finish_root()?;
                 Stmt::Eval(expr)
             };
             body.push(statement);
@@ -3189,6 +3306,9 @@ impl Parser {
             provider: None,
             library: None,
         };
+        if self.has_puns {
+            pair::resolve_puns(&mut unit)?;
+        }
         unit.apply(&exports)?;
         extension::check_names(&unit.functions)?;
         // A file holding one module and nothing else is that module's library.
@@ -12603,6 +12723,60 @@ mod library_checks {
                 check(&source(body), &[]).unwrap_err().contains("E_BORROW"),
                 "{body}"
             );
+        }
+    }
+
+    #[test]
+    fn single_line_named_calls() {
+        let check = |body: &str| {
+            parse(
+                &format!(
+                    r#"
+                fnc connect(string host, int port): int {{ return port; }}
+                fnc f(int a, int b): int {{ return a * 10 + b; }}
+                pub fnc main(): int {{
+                    val host = "api.com"; val port = 443; val a = 4; val b = 2;
+                    {body}
+                }}"#
+                ),
+                &[],
+            )
+        };
+        for body in [
+            r#"return connect host: "api.com" port: 443"#,
+            r#"return connect host="api.com" port=443"#,
+            "return connect :host port=443",
+            "return connect :host :port",
+            "return connect(:host, :port);",
+            "return f b = 2 a: 4;",
+            "const y = a := 4; const x = b := 2; return f :y :x",
+            "const y = a := 4; return f(:y, b: 2);",
+            "val n = f :b :a\nreturn n;",
+            "return (f a: f(0, 1) + 3 :b) + 1;",
+            "return f a=4 :b // trailing comment",
+        ] {
+            if let Err(e) = check(body) {
+                panic!("{body}: {e}");
+            }
+        }
+        for body in [
+            "return f :a 4 :b",
+            "return f :a b:",
+            "return f :a a=2 :b",
+            "return f :a :b c=1",
+            "return f :a :missing",
+            "return f a: 4 2",
+            "return f a: 4:b",
+            "return f :a :",
+            "return f :a, :b",
+            "return f a: 4 a=2 :b",
+            "return f :a b=",
+            "return f :a b==2",
+            "return f a:\n4 b: 2",
+            "return f a: 4\nb: 2",
+            "return f :a :b }",
+        ] {
+            assert!(check(body).is_err(), "{body}");
         }
     }
 
