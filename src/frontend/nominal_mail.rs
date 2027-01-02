@@ -785,6 +785,46 @@ impl Declarations {
 }
 impl Checker<'_> {
     /// The function behind `name(...)` or `self.name(...)` in a general actor.
+    pub(super) fn mail_timer(&mut self, scope: &mut Scope, method: &str, args: &[Expr]) -> Result<TypedValue, String> {
+        let id = self.signature.actor.ok_or_else(|| error("E_ACTOR_TIMER: no actor"))?;
+        let actor = &self.declarations.actors[id];
+        if !actor.serial || actor.isolated || self.state_guard.is_some()
+            || self.signature.name != format!("$actor_{id}")
+            || self.mail_actor().unwrap().messages.as_slice() != [Ty::Int]
+        {
+            return Err(error("E_ACTOR_TIMER: requires a serial int mail receive outside state guards"));
+        }
+        let mut key = Value::Int(0);
+        let mut delay = Value::Int(0);
+        let mut payload = Value::Int(0);
+        let (mode, ty) = match (method, args) {
+            ("end", []) => (0, Ty::Void),
+            ("cancel_timer", [target]) => {
+                let target = self.expression(scope, target)?;
+                let mode = match target.ty {
+                    Ty::Int => 4,
+                    Ty::Text => 5,
+                    _ => return Err(error("E_ACTOR_TIMER: expected name or handle")),
+                };
+                key = target.value;
+                (mode, Ty::Bool)
+            }
+            ("set_timer", [name, ms, message]) => {
+                key = self.expression(scope, name)?.expect(Ty::Text, false)?;
+                delay = self.expression(scope, ms)?.expect(Ty::Int, false)?;
+                payload = self.expression(scope, message)?.expect(Ty::Int, false)?;
+                (3, Ty::Int)
+            }
+            ("send_after" | "send_every" | "set_receive_timeout", [ms, message]) => {
+                delay = self.expression(scope, ms)?.expect(Ty::Int, false)?;
+                payload = self.expression(scope, message)?.expect(Ty::Int, false)?;
+                (match method { "send_after" => 1, "send_every" => 2, _ => 6 }, Ty::Int)
+            }
+            _ => return Err(error("E_ACTOR_TIMER: incorrect arguments")),
+        };
+        Ok(self.cli_value(ty, CliOp::MailTimer(mode), vec![key, delay, payload]))
+    }
+
     pub(super) fn mail_method_callee(
         &self,
         callee: &Expr,
