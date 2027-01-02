@@ -794,6 +794,18 @@ impl Checker<'_> {
         {
             return Err(error("E_ACTOR_TIMER: requires a serial int mail receive outside state guards"));
         }
+        if matches!(method, "become" | "is_behavior") {
+            let [mode] = args else { return Err(error("E_ACTOR_BEHAVIOR: expected one enum value")); };
+            let mode = self.expression(scope, mode)?;
+            let Ty::Enum(family) = mode.ty else {
+                return Err(error("E_ACTOR_BEHAVIOR: expected a fieldless enum"));
+            };
+            if *self.behavior_enum.get_or_insert(family) != family {
+                return Err(error("E_ACTOR_BEHAVIOR: use one fieldless enum per actor"));
+            }
+            let set = method == "become";
+            return Ok(self.cli_value(if set { Ty::Void } else { Ty::Bool }, CliOp::MailBehavior(set), vec![mode.value]));
+        }
         let mut key = Value::Int(0);
         let mut delay = Value::Int(0);
         let mut payload = Value::Int(0);

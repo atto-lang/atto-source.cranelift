@@ -845,6 +845,7 @@ impl Checker<'_> {
             state_taken: HashSet::new(),
             in_init: false,
             state_arrays: BTreeMap::new(),
+            behavior_enum: None,
             state_guard: None,
             migration_source: None,
             actor_member_stack: vec![],
