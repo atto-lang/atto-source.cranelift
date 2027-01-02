@@ -27,13 +27,13 @@ fn a_line_and_its_end_are_one_write() {
 }
 
 #[test]
-fn print_takes_one_plain_value() {
+fn print_takes_one_value_with_a_text() {
     for (call, expected) in [
         ("stdio.print()", "stdio output arity"),
         ("stdio.print(1, 2)", "stdio output arity"),
         (
-            "stdio.print(new Array<int>())",
-            "unsupported stdio output value",
+            "stdio.print(|int x| : int -> x)",
+            "E_DISPLAY: cannot write a function",
         ),
     ] {
         let error =

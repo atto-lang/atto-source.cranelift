@@ -1,0 +1,28 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// order: Full{message=full, room=4, place=hall, mood=Mood.Bad} | Full{message=full, room=4, place=hall, mood=Mood.Bad} | full | Empty{message=gone} | Err(Full{message=full, room=4, place=hall, mood=Mood.Bad}) | Err(#cancelled) | Ok([1, 2])
+define enum Mood as Good, Bad end
+define class Full extends Error as
+  pub val int room;
+  pub val String place;
+  pub val Mood mood;
+end
+define class Empty extends Error as end
+fnc fail(int n): int {
+  if n == 1 do throw! new Full("full", 4, "hall", Mood.Bad); fi
+  if n == 2 do throw! new Empty("gone"); fi
+  return n;
+}
+pub susp fnc main(): int {
+  try { val int v = fail(1); } catch (Full e) { stdio.println(e); }
+  // The class is the one it was made with, whatever the clause says.
+  try { val int v = fail(1); } catch (Error e) { stdio.println(e); stdio.println(e.message); }
+  try { val int v = fail(2); } catch (Error e) { stdio.println(e); }
+  val failed = task<int> { return fail(1); };
+  stdio.stdout.write_line(trap! await failed);
+  val Result<int, Error> stopped = Err(#cancelled);
+  stdio.stdout.write_line(stopped);
+  val made = task<Array<int>> { val Array<int> both = [1, 2]; return both; };
+  stdio.stdout.write_line(trap! await made);
+  return 42;
+}

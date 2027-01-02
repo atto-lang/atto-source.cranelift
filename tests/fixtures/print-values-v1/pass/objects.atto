@@ -1,0 +1,69 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// order: Box{n=7, name=x} | Some(Box{n=8, name=y}) | [Box{n=1, name=a}, Box{n=2, name=b}] | Room{box=Box{n=3, name=c}, open=true} | <hall> | [<hall>, <attic>] | (<hall>, 2) | Shelf{place=<hall>, free=4} | <hall> | Holder{item=5} | Holder{item=[1, 2]} | a named <hall> | Plate{size=9} | Pair(k, 4) | me: <yard> | text: Box{n=7, name=x} [1, 2] <hall> | 7
+define class Box as
+  pub val int n;
+  val String name;
+end
+define class Room as
+  pub val Box box;
+  pub val bool open;
+end
+define interface Named as
+  to_string(): String;
+end
+define interface Thing as
+  size(): int;
+end
+define class Place implements Named as
+  pub val String name;
+  // What the class says itself is used everywhere, also inside other values.
+  pub to_string(): String { return "<" + self.name + ">"; }
+  pub show(): void { stdio.print("me: "); stdio.println(self); return; }
+end
+define class Shelf as
+  pub val Place place;
+  pub val int free;
+end
+define class Plate implements Thing as
+  pub val int width;
+  pub size(): int { return self.width; }
+  pub to_string(): String { return "Plate{size=" + self.size().to_string() + "}"; }
+end
+define class Holder<T> as
+  pub val T item;
+end
+fnc named(Named it): void { stdio.print("a named "); stdio.println(it); return; }
+fnc thing(Thing it): void { stdio.println(it); return; }
+pub susp fnc main(): int {
+  val Box b = new Box(7, "x");
+  stdio.println(b);
+  val Option<Box> some = Some(new Box(8, "y"));
+  stdio.println(some);
+  let mut List<Box> all = [];
+  all.push(new Box(1, "a"));
+  all.push(new Box(2, "b"));
+  stdio.println(all);
+  val Room room = new Room(new Box(3, "c"), true);
+  stdio.stdout.write_line(room);
+  val Place hall = new Place("hall");
+  stdio.println(hall);
+  let mut List<Place> places = [];
+  places.push(new Place("hall"));
+  places.push(new Place("attic"));
+  stdio.println(places);
+  stdio.println((new Place("hall"), 2));
+  stdio.println(new Shelf(new Place("hall"), 4));
+  stdio.println(hall);
+  stdio.println(new Holder<int>(5));
+  stdio.println(new Holder<Array<int>>([1, 2]));
+  named(hall);
+  thing(new Plate(9));
+  stdio.println("k" := 4);
+  new Place("yard").show();
+  // Every value has a to_string().
+  val Array<int> numbers = [1, 2];
+  stdio.println("text: " + b.to_string() + " " + numbers.to_string() + " " + to_string(hall));
+  stdio.println(b.n);
+  return 42;
+}

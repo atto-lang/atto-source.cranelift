@@ -152,7 +152,7 @@ impl Declarations {
         })
     }
     /// The place of a class, an interface or an enum.
-    fn declared(&self, ty: Ty) -> Option<(usize, String)> {
+    pub(super) fn declared(&self, ty: Ty) -> Option<(usize, String)> {
         let named = |names: &HashMap<(usize, String), usize>, at| {
             names
                 .iter()

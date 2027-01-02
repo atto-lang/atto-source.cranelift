@@ -1,0 +1,6 @@
+// expect: E_DISPLAY: cannot write nothing
+fnc f(): void { return; }
+pub susp fnc main(): int {
+  stdio.stdout.write(f());
+  return 42;
+}

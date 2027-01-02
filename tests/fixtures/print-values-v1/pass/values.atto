@@ -1,0 +1,54 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// order: 7 | 2.5 | true | [1, 2, 3] | [] | [[1], [], [2, 3]] | [x, , y, z] | Some(4) | None | Some(None) | (1, a b, true, 2.5) | (1, (10, true)) | Ok((1, x)) | Ok(3) | Err(Error{message=odd 3}) | [Ok(0), Err(Error{message=odd 3})] | Ok() | Colour.Blue | [Colour.Red, Colour.Green] | made [1, 2] | Some(1) | [1, 2, 3] | again: [1, 2, 3] 3
+define enum Colour as Red, Green, Blue end
+fnc less(int x): Result<int, Error> {
+  if x == 3 do return Err(new Error("odd " + to_string(x))); fi
+  return Ok(x - 1);
+}
+fnc show(Array<int> numbers): void { stdio.println(Some(numbers[0])); stdio.println(numbers); return; }
+fnc make(): Array<int> { stdio.print("made "); return [1, 2]; }
+pub susp fnc main(): int {
+  stdio.stdout.write_line(7);
+  stdio.out.write(2.5);
+  stdio.stdout.write("\n");
+  stdio.stdout.write_line(true);
+  val Array<int> numbers = [1, 2, 3];
+  stdio.stdout.write_line(numbers);
+  val Array<int> none = [];
+  stdio.println(none);
+  val Array<Array<int>> deep = [[1], [], [2, 3]];
+  stdio.println(deep);
+  val Array<string> words = ["x", "", "y, z"];
+  stdio.log(words);
+  val Option<int> some = Some(4);
+  stdio.println(some);
+  val Option<string> nothing = None;
+  stdio.println(nothing);
+  val Option<Option<int>> inner = Some(None);
+  stdio.println(inner);
+  stdio.println((1, "a b", true, 2.5));
+  val (int, (int, bool)) pair = (1, (10, true));
+  stdio.println(pair);
+  val Result<(int, string), Error> both = Ok((1, "x"));
+  stdio.println(both);
+  stdio.stdout.write_line(less(4));
+  stdio.stdout.write_line(less(3));
+  let mut List<Result<int, Error>> all = [];
+  all.push(less(1));
+  all.push(less(3));
+  stdio.println(all);
+  val ended = task<void> { return; };
+  stdio.println(trap! await ended);
+  stdio.println(Colour.Blue);
+  val Array<Colour> colours = [Colour.Red, Colour.Green];
+  stdio.println(colours);
+  // The value is made once.
+  stdio.println(make());
+  show(numbers);
+  // Writing a value leaves it with its owner.
+  stdio.print("again: ");
+  stdio.print(numbers);
+  stdio.println(" " + to_string(numbers.size));
+  return 42;
+}

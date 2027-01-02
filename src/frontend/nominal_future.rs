@@ -5,7 +5,7 @@ use super::*;
 
 /// The code of the error that `#cancelled` stands for. No program can give an error a
 /// code, so only `std/future_with` makes one.
-const CANCELLED: i64 = 0x7fff_0001;
+pub(super) const CANCELLED: i64 = 0x7fff_0001;
 const SYMBOL: &str = "cancelled";
 /// The functions that `Future.` has besides the methods.
 const STATIC: [&str; 2] = ["all", "settle"];

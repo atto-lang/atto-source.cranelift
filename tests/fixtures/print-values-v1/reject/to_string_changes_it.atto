@@ -1,0 +1,6 @@
+// expect: E_DISPLAY: Box.to_string() changes the object
+define class Box as
+  pub let int n;
+  pub to_string(): String { set self.n <- self.n + 1; return "box"; }
+end
+pub susp fnc main(): int { val Box b = new Box(1); stdio.println(b); return 42; }

@@ -1,0 +1,6 @@
+// expect: E_DISPLAY: cannot write a channel
+pub susp fnc main(): int {
+  val Channel<int> c = Channel.new<int>(1);
+  stdio.stdout.write(Some(c));
+  return 42;
+}

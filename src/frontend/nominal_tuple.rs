@@ -19,7 +19,7 @@ impl Declarations {
         Ok(self.product_type(parts))
     }
     /// One part of `tuple`.
-    fn tuple_part(&self, product: usize, tuple: Value, at: usize) -> Value {
+    pub(super) fn tuple_part(&self, product: usize, tuple: Value, at: usize) -> Value {
         Value::ProductIndex(
             Self::product_schema(product),
             self.product_types.borrow()[product].len(),

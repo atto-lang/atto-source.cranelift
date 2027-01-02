@@ -1,0 +1,10 @@
+// expect: E_NON_SERIALIZABLE: cannot write Key, which is marked NonSerializable
+define interface Thing as
+  size(): int;
+end
+define class Key implements Thing, NonSerializable as
+  val int n;
+  pub size(): int { return 1; }
+end
+fnc show(Thing it): void { stdio.println(it); return; }
+pub susp fnc main(): int { show(new Key(1)); return 42; }

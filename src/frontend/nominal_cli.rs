@@ -657,11 +657,14 @@ impl Checker<'_> {
                 "write" => false,
                 _ => return Err(error("output endpoint operation")),
             };
-            let args = self.cli_args(scope, args, &[Ty::Text])?;
+            let [arg] = args else {
+                return Err(error("provider operation arity"));
+            };
+            let text = self.displayed(scope, arg)?;
             return Ok(Some(self.cli_value(
                 Ty::Void,
                 CliOp::Write(channel, newline),
-                args,
+                vec![text],
             )));
         }
         Ok(None)

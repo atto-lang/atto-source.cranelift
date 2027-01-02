@@ -1,0 +1,6 @@
+// expect: E_DISPLAY: cannot write a Future; write `await` before it
+pub susp fnc main(): int {
+  val t = task<int> { return 1; };
+  stdio.println(t);
+  return await t;
+}

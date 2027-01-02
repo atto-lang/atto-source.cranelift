@@ -1,0 +1,25 @@
+// flags: --carriers 1
+// order: Count.Nothing | Count.Many(4) | [Count.Many(1), Count.Nothing] | Work.Rest | Work.Say({n=1, who=me}) | Tree.Node({left=Tree.Leaf(1), right=Tree.Node({left=Tree.Leaf(2), right=Tree.Leaf(3)})}) | Some(Count.Many(4))
+define enum Count as
+  Nothing,
+  Many: int
+end
+define enum Work { Rest, Say { n: int, who: String } }
+define enum Tree as
+  Leaf: int,
+  Node { left: Tree, right: Tree }
+end
+pub susp fnc main(): int {
+  stdio.println(Count.Nothing);
+  val Count many = Count.Many(4);
+  stdio.println(many);
+  val Array<Count> all = [Count.Many(1), Count.Nothing];
+  stdio.println(all);
+  val Work rest = Work.Rest;
+  stdio.println(rest);
+  stdio.println(Work.Say { n: 1, who: "me" });
+  val Tree tree = Tree.Node { left: Tree.Leaf(1), right: Tree.Node { left: Tree.Leaf(2), right: Tree.Leaf(3) } };
+  stdio.println(tree);
+  stdio.println(Some(many));
+  return 42;
+}

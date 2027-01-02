@@ -1,0 +1,6 @@
+// expect: E_DISPLAY: Box.to_string() does not return a String
+define class Box as
+  pub val int n;
+  pub to_string(): int { return 1; }
+end
+pub susp fnc main(): int { stdio.println(new Box(1)); return 42; }

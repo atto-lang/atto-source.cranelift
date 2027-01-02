@@ -1,0 +1,20 @@
+// says: 2998, 2999]
+// order: 120000
+fnc count(int n): List<int> {
+  let mut List<int> many = [];
+  for (let int i = 0; i < n; set i <- i + 1) { many.push(i); }
+  return many;
+}
+pub susp fnc main(): int {
+  val many = count(3000);
+  stdio.println(many);
+  // Writing one list again and again does not use up memory.
+  val few = count(100);
+  let int written = 0;
+  for (let int i = 0; i < 1200; set i <- i + 1) {
+    stdio.println(few);
+    set written <- written + few.size;
+  }
+  stdio.println(written);
+  return 42;
+}

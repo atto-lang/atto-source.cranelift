@@ -15,7 +15,7 @@ use super::*;
 
 /// Built-in names that a declaration cannot take over.
 pub(super) fn reserved(name: &str) -> Result<(), String> {
-    if name == "Error" || capability(name).is_some() {
+    if name == "Error" || name == display::UNWRITTEN || capability(name).is_some() {
         return Err(error(format!("E_RESERVED: {name} is a built-in type")));
     }
     Ok(())
@@ -95,6 +95,13 @@ pub(super) struct ErrorClass {
     capabilities: Vec<Capability>,
     /// The inherited fields first.
     fields: Vec<ErrorField>,
+}
+pub(super) struct ErrorText {
+    pub(super) identity: i64,
+    pub(super) name: String,
+    pub(super) message: bool,
+    /// The name and type of each field, and where the record keeps it.
+    pub(super) fields: Vec<(String, Ty, usize)>,
 }
 #[derive(Clone)]
 struct ErrorField {
@@ -392,6 +399,22 @@ impl Declarations {
             ((ERROR_SCHEMA - 1) as usize, cells)
         };
         self.errors.iter().map(cells).collect()
+    }
+    /// What an error of each class is written as.
+    pub(super) fn error_texts(&self) -> Vec<ErrorText> {
+        let text = |class: usize| {
+            let declared = &self.errors[class];
+            let fields = declared.fields.iter().enumerate();
+            ErrorText {
+                identity: self.error_identity(class),
+                name: declared.name.clone(),
+                message: self.extends_error(class),
+                fields: fields
+                    .map(|(at, field)| (field.name.clone(), field.ty, FIRST_FIELD + at))
+                    .collect(),
+            }
+        };
+        (0..self.errors.len()).map(text).collect()
     }
     fn error_identity(&self, class: usize) -> i64 {
         let fields = if self.errors[class].fields.is_empty() {
