@@ -886,6 +886,8 @@ impl Parser {
         })
     }
     fn single_ty(&mut self, depth: usize) -> Result<TypeSyntax, String> {
+        // Named formals, callback types and typed lambda inputs all pass here.
+        self.reject_signature_operator()?;
         if depth > MAX_DEPTH {
             return Err(error("type nesting limit"));
         }
@@ -961,6 +963,16 @@ impl Parser {
         }
         Ok((ty, self.name()?))
     }
+    fn reject_signature_operator(&self) -> Result<(), String> {
+        let next = self.tokens.get(self.at + 1).map(String::as_str);
+        if let Some((operator, instead)) = signature_operator(self.peek(), next) {
+            return Err(error(format!(
+                "E_SIGNATURE: {operator} belongs at the call, not on a parameter; write {instead}"
+            )));
+        }
+        Ok(())
+    }
+
     /// The receiver may have its own list, `(mut this)(int n)`, where it can
     /// take any name, or lead the argument list as `(mut self, int n)`. There
     /// only `self` is a receiver, because another name would be a parameter
@@ -999,14 +1011,7 @@ impl Parser {
                     && token(self, 1) != Some(":")
                     && !matches!(token(self, 2), Some("," | ")") | None);
                 self.at += usize::from(rebind);
-                // `take! T x`, `take! x: T` and `x: take! T`.
-                let typed = 2 * usize::from(token(self, 1) == Some(":"));
-                let at = token(self, typed).unwrap_or_default();
-                if let Some((operator, instead)) = signature_operator(at, token(self, typed + 1)) {
-                    return Err(error(format!(
-                        "E_SIGNATURE: {operator} belongs at the call, not on a parameter; write {instead}"
-                    )));
-                }
+                self.reject_signature_operator()?;
                 let loan = if self.eat("mut") {
                     Loan::BorrowMut
                 } else {
@@ -11984,6 +11989,26 @@ fn checked_units(
 #[cfg(test)]
 mod library_checks {
     use super::*;
+
+    #[test]
+    fn call_operators_cannot_declare_callable_inputs() {
+        for operator in ["borrow!", "borrow! mut", "take!", "move!", "share!", "copy!", "copy!!"] {
+            for declaration in [
+                "fnc read(item: OP Item): int { return 1; }",
+                "fnc read(mut OP Item item): int { return 1; }",
+                "fnc read(fnc(int, OP Item) => int cb): int { return 1; }",
+                "fnc read(): int { val f = |OP Item item| -> 1; return 1; }",
+                "fnc read(): int { val f = |item: OP Item| -> 1; return 1; }",
+            ] {
+                let source = format!(
+                    "define class Item as pub let int x; end\n{}\npub fnc main(): int {{ return 0; }}",
+                    declaration.replace("OP", operator)
+                );
+                let message = check(&source, &[]).unwrap_err();
+                assert!(message.contains("E_SIGNATURE:"), "{source}: {message}");
+            }
+        }
+    }
 
     const ACTOR: &str = r#"define actor Echo as
       susp receive(ActorMail<String> mail): void {
