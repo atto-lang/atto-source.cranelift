@@ -268,8 +268,9 @@ fn async_is_susp(tokens: &mut [String]) -> Result<(), String> {
     for at in 0..tokens.len().saturating_sub(1) {
         let next = tokens[at + 1].as_str();
         let modifies = next.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-            || matches!(next, "|" | "||");
-        if tokens[at] == "async" && modifies && (at == 0 || tokens[at - 1] != ".") {
+            || matches!(next, "|" | "||" | "(");
+        let named = at > 0 && matches!(tokens[at - 1].as_str(), "." | "fnc" | "mtd");
+        if tokens[at] == "async" && modifies && !named {
             tokens[at] = "susp".into();
         }
         if at > 0 && tokens[at] == "susp" && tokens[at - 1] == "susp" {

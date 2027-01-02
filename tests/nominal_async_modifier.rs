@@ -5,10 +5,11 @@
 mod nominal_guest;
 use nominal_guest::compile;
 
-const PROGRAMS: [&str; 4] = [
+const PROGRAMS: [&str; 5] = [
     include_str!("fixtures/actor-tasks-v1/pass/values.atto"),
     include_str!("fixtures/actor-tasks-v1/pass/scopes.atto"),
     include_str!("fixtures/actor-tasks-v1/pass/nested.atto"),
+    include_str!("fixtures/susp-function-values-v1/pass/spellings.atto"),
     "define class Box as
        pub int kept;
        pub constructor(int kept) { self.kept = kept; }
