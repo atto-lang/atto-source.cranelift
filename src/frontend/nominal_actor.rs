@@ -791,7 +791,7 @@ impl Checker<'_> {
     pub(super) fn generic_task(
         &mut self,
         scope: &mut Scope,
-        result: Ty,
+        requested: Option<Ty>,
         body: &[Stmt],
     ) -> Result<TypedValue, String> {
         // An ordinary function starts a task in the scope of its caller.
@@ -802,8 +802,6 @@ impl Checker<'_> {
         if !(self.can_suspend() || ordinary) || self.state_guard.is_some() {
             return Err(error("task admission requires suspendable owner scope"));
         }
-        let shape = self.declarations.actor_value_shape(result).ok();
-        let layout = self.declarations.actor_value_layout(result)?;
         let signature = Signature {
             checked_on_call: false,
             copy: false,
@@ -817,7 +815,7 @@ impl Checker<'_> {
             actor: None,
             implicit_receiver: false,
             params: vec![],
-            result,
+            result: requested.unwrap_or(Ty::Void),
             named_lifetime: None,
             body: vec![],
         };
@@ -873,6 +871,7 @@ impl Checker<'_> {
             pipe_plans: vec![],
             task_base: self.task_base + self.tasks.len(),
             capture_limit: Some(self.locals),
+            return_type: requested,
             external_reads: Vec::new(),
             lends_lambda: false,
             uses_pop: false,
@@ -917,9 +916,12 @@ impl Checker<'_> {
             site: self.site,
         };
         let (mut instructions, returned) = inner.statements(&mut task_scope, body)?;
+        let result = inner.return_type.unwrap_or(Ty::Void);
+        let shape = self.declarations.actor_value_shape(result).ok();
+        let layout = self.declarations.actor_value_layout(result)?;
         if !returned {
             if result != Ty::Void {
-                return Err(error("task has no return on all paths"));
+                return Err(error("E_TASK_RETURN_TYPE: task has no return on all paths"));
             }
             instructions.push(Instruction::Return(None));
         }

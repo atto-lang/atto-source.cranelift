@@ -553,22 +553,6 @@ fn fresh_task_as_future(value: &TypedValue, expected: Ty) -> bool {
             Value::TaskSpawn(..) | Value::TaskSpawnV2(..) | Value::TaskSpawnV3(..)
         )
 }
-/// Whether a block returns a value. Tasks and lambdas inside it return their own.
-fn returns_value(body: &[Stmt]) -> bool {
-    body.iter().any(|statement| match statement {
-        Stmt::Return(value) => value.is_some(),
-        Stmt::If(_, yes, no) | Stmt::Try(yes, _, no) => returns_value(yes) || returns_value(no),
-        Stmt::For(_, _, _, body)
-        | Stmt::ForEach(_, _, _, body)
-        | Stmt::Loop(body)
-        | Stmt::Protect(body, _)
-        | Stmt::TaskScope(body) => returns_value(body),
-        Stmt::ActorMatch(_, arms) => arms.iter().any(|arm| returns_value(&arm.2)),
-        Stmt::TryWriteMatch(_, arms) => arms.iter().any(|arm| returns_value(&arm.2)),
-        Stmt::EnumMatch(_, arms) => arms.iter().any(|arm| returns_value(&arm.1)),
-        _ => false,
-    })
-}
 /// Whether a statement can leave the block by failing, which is not a guard exit.
 fn fails(statement: &Stmt) -> bool {
     match statement {
@@ -6445,6 +6429,8 @@ struct Checker<'a> {
     pipe_plans: Vec<Option<stream::PipePlan>>,
     task_base: usize,
     capture_limit: Option<usize>,
+    // None only until an unconstrained task has its first checked return.
+    return_type: Option<Ty>,
     // First use determines the order in which captures are evaluated.
     external_reads: Vec<usize>,
     /// The lambda that is checked next is only lent to a call.
@@ -6576,6 +6562,7 @@ impl<'d> Checker<'d> {
             pipe_plans: vec![],
             task_base: 0,
             capture_limit: None,
+            return_type: Some(signature.result),
             external_reads: Vec::new(),
             lends_lambda: false,
             uses_pop: false,
@@ -7718,7 +7705,7 @@ impl<'d> Checker<'d> {
             (expr, expected)
         {
             let result = self.declarations.future_types.borrow()[at];
-            return self.generic_task(scope, result, body);
+            return self.generic_task(scope, Some(result), body);
         }
         if matches!(expr, Expr::Name(name) if name == "None") {
             let Some(ty @ Ty::Option(_)) = expected else {
@@ -7819,12 +7806,7 @@ impl<'d> Checker<'d> {
         let immediate = self.can_suspend()
             && matches!(expr, Expr::Call(..))
             && expected.is_some_and(|ty| !matches!(ty, Ty::Future(_) | Ty::TaskFuture(_)));
-        let mut value = self.expression_context(scope, expr, immediate)?;
-        if immediate && matches!(value.ty, Ty::CallFuture(_)) {
-            self.require_suspendable_cleanup()?;
-            self.expire_local_loans(scope)?;
-            value = self.generic_await(value)?;
-        }
+        let value = self.result_value(scope, expr, immediate)?;
         if let Some(expected) = expected {
             // A row stands for its object as long as it is only borrowed.
             if let (Ty::Row(row), Ty::Class(class)) = (value.ty, expected)
@@ -7836,6 +7818,20 @@ impl<'d> Checker<'d> {
         } else {
             Ok(value)
         }
+    }
+    fn result_value(
+        &mut self,
+        scope: &mut Scope,
+        expr: &Expr,
+        immediate: bool,
+    ) -> Result<TypedValue, String> {
+        let value = self.expression_context(scope, expr, immediate)?;
+        if immediate && matches!(value.ty, Ty::CallFuture(_)) {
+            self.require_suspendable_cleanup()?;
+            self.expire_local_loans(scope)?;
+            return self.generic_await(value);
+        }
+        Ok(value)
     }
     /// The arm's bindings end with the arm, so its value may not borrow from them.
     fn value_arm_block(
@@ -8421,16 +8417,9 @@ impl<'d> Checker<'d> {
             }
             Expr::Task(Some(ty), body) => {
                 let result = self.declarations.resolve_type(self.signature.unit, ty)?;
-                return self.generic_task(scope, result, body);
+                return self.generic_task(scope, Some(result), body);
             }
-            Expr::Task(None, body) => {
-                if returns_value(body) {
-                    return Err(error(
-                        "E_TASK_RETURN_TYPE: write the result type of this task, as in task<int> { … }, or give it to a Future<T>",
-                    ));
-                }
-                return self.generic_task(scope, Ty::Void, body);
-            }
+            Expr::Task(None, body) => return self.generic_task(scope, None, body),
             Expr::ChannelNew(ty, capacity) => return self.cli_channel_new(scope, ty, capacity),
             Expr::TryChannelWrite(channel, value) => {
                 return self.cli_try_channel_write(scope, channel, value);
@@ -8583,6 +8572,7 @@ impl<'d> Checker<'d> {
                 let receiver = if let Some(binding) = &direct
                     && !binding.moved_fields.is_empty()
                 {
+                    self.note_capture(binding.index);
                     let root = binding.loan_root.unwrap_or(binding.index);
                     if self.temporary_exclusive.contains(&root)
                         || scope.values().any(|other| {
@@ -11143,8 +11133,8 @@ impl<'d> Checker<'d> {
                         LoopScratch::Tail
                     } else if self.channel_reads != channel_reads_before
                         && matches!(
-                            self.signature.result,
-                            Ty::Void | Ty::Int | Ty::Double | Ty::Bool
+                            self.return_type,
+                            Some(Ty::Void | Ty::Int | Ty::Double | Ty::Bool)
                         )
                         && self.can_scope_channel_loop(
                             &before,
@@ -11290,8 +11280,8 @@ impl<'d> Checker<'d> {
                     returned = statement_index + 1 == statement_count && !loop_can_exit(&body);
                     let scoped = self.channel_reads != channel_reads_before
                         && matches!(
-                            self.signature.result,
-                            Ty::Void | Ty::Int | Ty::Double | Ty::Bool
+                            self.return_type,
+                            Some(Ty::Void | Ty::Int | Ty::Double | Ty::Bool)
                         )
                         && self.can_scope_channel_loop(
                             scope,
@@ -11452,23 +11442,23 @@ impl<'d> Checker<'d> {
                             Some(self.named_lifetime_return(scope, value, contract)?)
                         }
                         Some(value) => {
-                            let value = self.expression_expected(
-                                scope,
-                                &self.returned(scope, value),
-                                Some(self.signature.result),
-                            )?;
+                            let expr = self.returned(scope, value);
+                            let value =
+                                if self.return_type.is_none() && matches!(expr, Expr::Call(..)) {
+                                    self.result_value(scope, &expr, true)?
+                                } else {
+                                    self.expression_expected(scope, &expr, self.return_type)?
+                                };
+                            let expected = *self.return_type.get_or_insert(value.ty);
                             if self.task_blocks > 0
                                 && matches!(value.ty, Ty::Future(_) | Ty::TaskFuture(_))
                                 && held::target(&value.value).is_none()
                             {
                                 return Err(error(IN_TASK_SCOPE));
                             }
-                            Some(
-                                self.share_copy_sum(value)
-                                    .expect(self.signature.result, true)?,
-                            )
+                            Some(self.share_copy_sum(value).expect(expected, true)?)
                         }
-                        None if self.signature.result == Ty::Void => None,
+                        None if *self.return_type.get_or_insert(Ty::Void) == Ty::Void => None,
                         None => return Err(error("missing return value")),
                     };
                     let expression = expression
@@ -11478,11 +11468,12 @@ impl<'d> Checker<'d> {
                     self.drop_slots(scope, 0, &mut leave);
                     let expression = match expression {
                         Some(value) if !leave.is_empty() => {
+                            let ty = self.return_type.expect("checked return");
                             let local = self.bind(
                                 &mut Scope::new(),
                                 format!("$leave{}", self.locals),
-                                self.signature.result,
-                                if self.signature.result.owner() {
+                                ty,
+                                if ty.owner() {
                                     Access::Own
                                 } else {
                                     Access::Copy

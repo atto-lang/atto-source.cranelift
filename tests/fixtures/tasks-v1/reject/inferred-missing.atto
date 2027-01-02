@@ -1,0 +1,5 @@
+// expect: E_TASK_RETURN_TYPE
+pub susp fnc main(): int {
+  val child = task { if true do return 42; fi };
+  return await child;
+}

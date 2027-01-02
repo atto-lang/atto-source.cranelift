@@ -1,0 +1,9 @@
+// expect: E_BORROW
+define class Item as pub val int x; end
+define class Packet as pub val Item item; pub val int code; end
+pub susp fnc main(): int {
+  val packet = new Packet(new Item(42), 4);
+  val item = take! packet.item;
+  val t = task { return packet.code; };
+  return await t;
+}

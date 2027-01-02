@@ -1,0 +1,26 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// order: first | passed
+// Inferred and declared payloads obey the same ownership and suspension rules.
+define class Number as pub val int n; end
+susp fnc add_one(rebind Number value): int {
+  await process.sleep_async(2);
+  return value.n + 1;
+}
+pub susp fnc main(): int {
+  val original = new Number(40);
+  val first = task {
+    stdio.println("first");
+    return add_one(take! original);
+  };
+  val n = await first;
+  val item = new Number(n + 1);
+  val next = task {
+    if item.n > 0 do return item.n; fi
+    return 0;
+  };
+  val passed = task { return "passed"; };
+  val status = await passed;
+  stdio.println(status);
+  return await next;
+}
