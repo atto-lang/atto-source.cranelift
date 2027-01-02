@@ -498,7 +498,7 @@ impl Checker<'_> {
         // The payload is evaluated once, before the first admission.
         let once = self.hidden_local(message)?;
         let count = self.declarations.enum_cells(ty).map_or(0, <[Ty]>::len);
-        let targets = self.mail_state_read(index, ty).value;
+        let targets = self.mail_state_read(index, ty)?.value;
         let list = self.hidden_local(ty)?;
         let entries = enums::cell_of(ty, count, Value::Local(list), 1);
         let sent = self

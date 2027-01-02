@@ -1,0 +1,11 @@
+// exit 42
+pub fnc main(): int {
+  let int n = 0;
+  val f = || : int -> {
+    n = n + 1;
+    val g = |int x| -> x * 10 + n;
+    n = n + 1;
+    return g(1);
+  };
+  return f() + f() + f() + 3;
+}

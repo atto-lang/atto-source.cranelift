@@ -1,0 +1,7 @@
+// expect: E_STATE
+// An Option field holds a value in its cells, so not an array yet.
+define actor Box as
+  state { let Option<Array<int>> rows = None; }
+  receive(ActorMail<int> mail): void { val int n = mail.value; stdio.println(n); }
+end
+pub fnc main(): int { val box = spawn Box(); box.send(1); return 0; }

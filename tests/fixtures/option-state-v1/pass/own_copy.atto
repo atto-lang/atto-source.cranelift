@@ -1,0 +1,20 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// exit: 0
+// order: taken kept | still kept | still kept | gone
+// Every read gives an Option of its own: taking it apart leaves the field as it is.
+define actor Box as
+  state { let Option<String> text = Some("kept"); }
+  receive(ActorMail<bool> mail): void using state.read, state.write {
+    val first = self.handle_state(critical-read |s| -> s.text);
+    do match first over on Some(t) -> { stdio.println("taken " + t); } on None -> { stdio.println("gone"); } end
+    if mail.value do self.again(); self.again(); self.handle_state(critical-write |s| -> { s.text = None; }); fi
+  }
+  again(): void using state.read {
+    do match self.handle_state(critical-read |s| -> s.text) over
+      on Some(t) -> { stdio.println("still " + t); }
+      on None -> { stdio.println("gone"); }
+    end
+  }
+end
+pub fnc main(): int { val box = spawn Box(); box.send(true); box.send(false); return 0; }

@@ -147,6 +147,36 @@ fn an_actor_ref_moves_into_an_enum_and_between_enums() {
     assert_eq!(cells(&program), [&[(3, None)], carried.as_slice()].concat());
 }
 
+/// An `Option` is carried as it is, made from a value, and taken apart.
+#[test]
+fn an_option_moves_with_the_cells_of_its_value() {
+    let held =
+        "let Option<int> held = None; let Option<ActorRef<Sink>> sink = None; let int total = 0;";
+    let program = accepted(
+        held,
+        r#"upgrade from (int total, Option<ActorRef<Sink>> sink, int count) as |old, s| -> { s.held = Some(old.count); }"#,
+    );
+    let all = cells(&program);
+    // `held` is written in cells 0 and 1; the other fields are carried.
+    assert_eq!(
+        &all[all.len() - 3..],
+        &[(2, Some(1)), (3, Some(2)), (4, Some(0))]
+    );
+    accepted(
+        held,
+        r#"upgrade from (Option<int> held, ActorRef<Sink> sink) as |old, s| -> {
+             s.held = None;
+             s.sink = Some(old.sink);
+             s.total = match old.held over on Some(v) -> v, on None -> 0 end;
+           }"#,
+    );
+    refused(
+        held,
+        "upgrade from (int count) as |old, s| -> { s.held = Some(later(old.count)); s.sink = None; }",
+        "E_UPGRADE_MIGRATE_IMPURE",
+    );
+}
+
 #[test]
 fn a_literal_counts_only_while_no_start_hook_replaces_it() {
     let started = |body: &str| {

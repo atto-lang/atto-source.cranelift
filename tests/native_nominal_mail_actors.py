@@ -12,6 +12,8 @@ import tempfile
 
 PROGRAMS = Path(__file__).resolve().parent / "fixtures/mail-actors-v1"
 LONG = "abcdefghijklmnopqrstuvwxyz0123456789-é"
+OPTIONS_SET = ("number 7", "no name", "busy 3 work", "nested none", "true", "0.5")
+OPTIONS_OTHER = ("no number", "name second", "calm", "nested 9", "false", "no ratio")
 # name: (exit code, lines in order, or a tuple in any order when actors may interleave)
 EXPECTED = {
     "receive-frames": (0, ["all kept their locals"]),
@@ -56,6 +58,10 @@ EXPECTED = {
     "serial-receives": (0, ["start 300", "end 300 done 1", "start 150", "end 150 done 2", "start 20", "end 20 done 3"]),
     "spawn-inside-actor": (0, ["true"]),
     "start-hooks-and-methods": (0, ["ready", "spawned", "small -1", "tens 121", "large 178"]),
+    "option-actor-state": (0, ("nowhere to write", "2", "nowhere to write")),
+    "option-state": (0, [line for state in (
+        ("no number", "name first", "no mood", "no nested", "no flag", "no ratio"), OPTIONS_SET, OPTIONS_OTHER,
+        OPTIONS_OTHER, OPTIONS_SET) for line in state]),
     "supervised-children": (0, ("started", "360")),
     "take-mail": (0, ("odd 11", "loop 129", "even+ 1023")),
     "text-state": (0, ["ab", LONG, LONG]),
@@ -93,7 +99,7 @@ REJECTED = {
     "critical-state-escape": "unbound name s", "critical-suspension": "outside a critical state loan",
     "direct-state-in-mtd": "unbound name self", "direct-state-in-receive": ("constructor-only", "unbound name self"),
     "immutable-critical-write": "lacks the declared effect", "mtd-duplicate": "E_DUPLICATE",
-    "nested-critical": "cannot nest", "state-never-initialized": "E_INIT",
+    "nested-critical": "cannot nest", "option-array-state": "E_STATE", "state-never-initialized": "E_INIT",
     "state-without-using": "lacks the declared effect", "unlinked-forward": "E_UNLINKED",
     "enum-guard-not-exhaustive": "E_EXHAUSTIVE", "enum-missing-variant": "E_EXHAUSTIVE",
     "init-assigns-twice": "assigned twice", "init-sends": "init cannot send",
