@@ -728,8 +728,12 @@ impl Checker<'_> {
         ty: &TypeSyntax,
         body: &[Stmt],
     ) -> Result<TypedValue, String> {
-        if !self.can_suspend() || self.state_guard.is_some() {
-            return Err(error("task admission requires suspendable owner scope"));
+        if self.state_guard.is_some()
+            || (!self.can_suspend() && !matches!(self.signature.result, Ty::Future(_)))
+        {
+            return Err(error(
+                "task admission requires suspendable owner scope or a Future result",
+            ));
         }
         let result = self.declarations.resolve_type(self.signature.unit, ty)?;
         let shape = self.declarations.actor_value_shape(result).ok();
@@ -763,7 +767,7 @@ impl Checker<'_> {
                             | Ty::Text
                             | Ty::ActorRef(_)
                             | Ty::Channel(_)
-                    ) || (binding.ty.nio_capability()
+                    ) || ((binding.ty.nio_capability() || matches!(binding.ty, Ty::Class(_)))
                         && binding.access == Access::Own
                         && binding.loan_root.is_none()))
             })
@@ -866,10 +870,56 @@ impl Checker<'_> {
                 "task body/owner captures outside bounded scalar task ownership observation",
             );
         }
-        let captures = indexes
-            .iter()
-            .map(|index| (*index, self.local_types[*index]))
-            .collect::<Vec<_>>();
+        // Each child has its own record region. Move the parent binding once,
+        // send scalar fields by value and rebuild the record before the child runs.
+        let mut captures = Vec::new();
+        let mut arguments = Vec::new();
+        let mut initialize = Vec::new();
+        for index in indexes {
+            let ty = self.local_types[index];
+            if let Ty::Class(class) = ty {
+                let (name, _) = scope
+                    .iter()
+                    .find(|(_, b)| b.index == index)
+                    .ok_or_else(|| error("E_OWNERSHIP: task capture must have an owner"))?;
+                if !task_scope.get(name).is_some_and(|b| b.moved) {
+                    return Err(error("E_OWNERSHIP: use take! to move a record into a task"));
+                }
+                self.consume(scope, &name.clone())?;
+                let mut mask = 0u64;
+                let mut values = Vec::new();
+                for (field, member) in self.declarations.classes[class].fields.iter().enumerate() {
+                    if !matches!(member.ty, Ty::Int | Ty::Bool | Ty::Double | Ty::Text) {
+                        return Err(error(
+                            "E_CAPTURE: task records require scalar or text fields",
+                        ));
+                    }
+                    if member.mutable {
+                        mask |= 1u64 << field;
+                    }
+                    let local = inner.bind(
+                        &mut Scope::new(),
+                        format!("$capture{index}_{field}"),
+                        member.ty,
+                        Access::Copy,
+                        BindingFlavor::Read,
+                        None,
+                    )?;
+                    captures.push((local, member.ty));
+                    arguments.push(Value::Field(class, field, Box::new(Value::Local(index))));
+                    values.push(Value::Local(local));
+                }
+                initialize.push(Instruction::Let(index, Value::New(class, mask, values)));
+            } else {
+                captures.push((index, ty));
+                arguments.push(Value::Local(index));
+            }
+        }
+        if captures.len() > 64 {
+            return Err(error("task capture limit"));
+        }
+        initialize.append(&mut instructions);
+        instructions = initialize;
         let mut actor_mask = 0u64;
         let mut text_mask = 0u64;
         let mut channel_mask = 0u64;
@@ -946,7 +996,7 @@ impl Checker<'_> {
                     text_mask,
                     channel_mask,
                     nio_masks,
-                    indexes.into_iter().map(Value::Local).collect(),
+                    arguments,
                 )
             } else if v2 {
                 Value::TaskSpawnV2(
@@ -955,16 +1005,10 @@ impl Checker<'_> {
                     actor_mask,
                     text_mask,
                     channel_mask,
-                    indexes.into_iter().map(Value::Local).collect(),
+                    arguments,
                 )
             } else {
-                Value::TaskSpawn(
-                    index,
-                    shape.unwrap(),
-                    actor_mask,
-                    text_mask,
-                    indexes.into_iter().map(Value::Local).collect(),
-                )
+                Value::TaskSpawn(index, shape.unwrap(), actor_mask, text_mask, arguments)
             },
         ))
     }

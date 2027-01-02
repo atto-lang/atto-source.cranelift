@@ -337,6 +337,9 @@ pub(super) fn resolve(
     functions: &mut [Function],
     tasks: &mut [TaskSignature],
 ) -> Result<Needs, String> {
+    // A helper returning Future<T> erases the task-specific type. Once all
+    // bodies are known, classify these awaits as task operations in CLI code.
+    let has_tasks = !tasks.is_empty();
     let parameters = functions
         .iter()
         .map(|function| function.local_types[..function.parameters].to_vec())
@@ -357,9 +360,30 @@ pub(super) fn resolve(
             Ok(())
         })?;
     }
+    let task_runtime = has_tasks && !runtime;
+    if task_runtime {
+        for body in &mut bodies {
+            walk(&mut body.body, &mut |_, value| {
+                if let Value::Await(_, pending) = value {
+                    match &**pending {
+                        Value::Cli(..)
+                        | Value::Http(..)
+                        | Value::SuspCall(..)
+                        | Value::HeldAwait(..) => {}
+                        _ => {
+                            let handle = std::mem::replace(&mut **pending, Value::Int(0));
+                            **pending = Value::Cli(CliOp::TaskAwait, vec![handle]);
+                        }
+                    }
+                }
+                Ok(())
+            })?;
+        }
+        runtime = true;
+    }
     if held.is_empty() {
         return Ok(Needs {
-            awaits_runtime: true,
+            awaits_runtime: !task_runtime,
             ..Needs::default()
         });
     }
@@ -415,7 +439,7 @@ pub(super) fn resolve(
                     let future = match &mut **awaited {
                         Value::SuspCall(..) | Value::HeldAwait(..) => return Ok(()),
                         Value::Http(..) => {
-                            needs.awaits_runtime = true;
+                            needs.awaits_runtime = !task_runtime;
                             return Ok(());
                         }
                         Value::Cli(CliOp::TaskAwait, all) => &mut all[0],
@@ -430,7 +454,7 @@ pub(super) fn resolve(
                         origin.runtime |= runtime;
                     }
                     if origin.held.is_empty() {
-                        needs.awaits_runtime = true;
+                        needs.awaits_runtime = !task_runtime;
                         return Ok(());
                     }
                     if origin.runtime {

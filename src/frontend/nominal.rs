@@ -6551,7 +6551,8 @@ impl<'d> Checker<'d> {
         if value.ty == expected {
             return Ok(value);
         }
-        if let (Ty::TaskReady(payload), Ty::Future(expected_payload)) = (value.ty, expected)
+        if let (Ty::TaskReady(payload) | Ty::TaskFuture(payload), Ty::Future(expected_payload)) =
+            (value.ty, expected)
             && payload == expected_payload
             && value.access == Access::Own
         {
@@ -7371,8 +7372,13 @@ impl<'d> Checker<'d> {
                     .values()
                     .any(|binding| binding.index == place && binding.access == Access::Read)
             }) {
-                if value.place.is_some_and(|index| index < self.signature.params.len()) {
-                    return Err(error("E_MUTABILITY: parameter does not grant write permission"));
+                if value
+                    .place
+                    .is_some_and(|index| index < self.signature.params.len())
+                {
+                    return Err(error(
+                        "E_MUTABILITY: parameter does not grant write permission",
+                    ));
                 }
                 return Err(error(
                     "E_BORROW: a readonly loan cannot acquire exclusive authority",
@@ -10793,7 +10799,9 @@ impl<'d> Checker<'d> {
                             continue;
                         }
                         if !binding.flavor.rebinds() || binding.ty.owner() {
-                            return Err(error("E_IMMUTABLE_REBIND: set requires a rebindable scalar or owner"));
+                            return Err(error(
+                                "E_IMMUTABLE_REBIND: set requires a rebindable scalar or owner",
+                            ));
                         }
                         let value = self.expression(scope, value)?.expect(binding.ty, false)?;
                         let value = self.hoist_numeric_continuations(value, &mut result)?;
@@ -11244,11 +11252,22 @@ impl<'d> Checker<'d> {
                             Some(self.named_lifetime_return(scope, value, contract)?)
                         }
                         Some(value) => {
-                            let value = self.expression_expected(
-                                scope,
-                                &self.returned(scope, value),
-                                Some(self.signature.result),
-                            )?;
+                            let value = if self.signature.name == "$task"
+                                && matches!(value, Expr::Call(..))
+                            {
+                                let call = self.expression_context(scope, value, true)?;
+                                if matches!(call.ty, Ty::CallFuture(_)) {
+                                    self.generic_await(call)?
+                                } else {
+                                    self.coerce(call, self.signature.result)?
+                                }
+                            } else {
+                                self.expression_expected(
+                                    scope,
+                                    &self.returned(scope, value),
+                                    Some(self.signature.result),
+                                )?
+                            };
                             Some(
                                 self.share_copy_sum(value)
                                     .expect(self.signature.result, true)?,
@@ -12047,7 +12066,15 @@ mod library_checks {
 
     #[test]
     fn call_operators_cannot_declare_callable_inputs() {
-        for operator in ["borrow!", "borrow! mut", "take!", "move!", "share!", "copy!", "copy!!"] {
+        for operator in [
+            "borrow!",
+            "borrow! mut",
+            "take!",
+            "move!",
+            "share!",
+            "copy!",
+            "copy!!",
+        ] {
             for declaration in [
                 "fnc read(item: OP Item): int { return 1; }",
                 "fnc read(mut OP Item item): int { return 1; }",
@@ -12906,6 +12933,44 @@ mod library_checks {
         );
         let failure = check(&unsupported_storage, &[]).unwrap_err();
         assert!(failure.contains("E_LIFETIME"), "{failure}");
+    }
+
+    #[test]
+    fn task_moves_record_fields_before_the_creator_returns() {
+        let src = r#"
+            define class Item as pub let int x; pub let int y; end
+            susp fnc later(rebind Item item): int { await process.sleep_async(5); return item.x + item.y; }
+            fnc start(): Future<int> {
+                let mut Item a = new Item(40, 2);
+                return task<int> { return later(take! a); };
+            }
+            pub susp fnc main(): int { val int n = await start(); return n; }
+        "#;
+        check(src, &[]).unwrap();
+        let stale = src
+            .replace("return task<int>", "val Future<int> result = task<int>")
+            .replace("a); };", "a); }; val stale = a.x; return result;");
+        let failure = check(&stale, &[]).unwrap_err();
+        assert!(failure.contains("E_MOVED"), "{failure}");
+        let loan = src.replace("later(take! a)", "a.x + a.y");
+        let failure = check(&loan, &[]).unwrap_err();
+        assert!(failure.contains("E_OWNERSHIP"), "{failure}");
+    }
+
+    #[test]
+    fn returned_callback_keeps_its_record() {
+        let src = r#"
+            define class Item as pub let int x; end
+            fnc save(rebind Item p): (fnc(int) => int) { return |int n| -> p.x + n; }
+            pub fnc main(): int {
+                let mut Item a = new Item(20);
+                val f = save(take! a);
+                return f(1) + f(1);
+            }
+        "#;
+        check(src, &[]).unwrap();
+        let failure = check(&src.replace("take! a", "borrow! a"), &[]).unwrap_err();
+        assert!(failure.contains("E_OWNERSHIP"), "{failure}");
     }
 
     #[test]
