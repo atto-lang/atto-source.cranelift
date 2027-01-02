@@ -356,3 +356,20 @@ fn arrays_have_one_cell_per_column_and_no_blocks_yet() {
     let failure = check(&(item.to_string() + &program(state, block)), &[]).unwrap_err();
     assert!(failure.contains("'open' is an array"), "{failure}");
 }
+
+#[test]
+fn isolated_http_handler_keeps_its_dedicated_carrier() {
+    let source = r#"
+        define isolated actor Echo as
+          susp receive(ActorMail<String> mail): void {
+            val request = http.claim(mail.value);
+            await request.respond(200, "text/plain", "echo");
+            return;
+          }
+        end
+        pub fnc main(): int { return 0; }"#;
+    let program = parse(source, &[]).unwrap();
+    assert!(program.actors[0].isolated);
+    let invalid = source.replace("ActorMail<String>", "String");
+    assert!(check(&invalid, &[]).unwrap_err().contains("only a general actor"));
+}
