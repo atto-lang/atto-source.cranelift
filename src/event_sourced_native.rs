@@ -12,6 +12,7 @@
 use crate::event_sourced_reader::event_sourced::{
     self, Actor, Arm, Case, Expr, Op, Scalar, Shape, Stmt, TypeId,
 };
+use crate::parallel_object::ObjectModule;
 use cranelift_codegen::ir::{
     AbiParam, Block, BlockArg, InstBuilder, MemFlagsData, Signature, Value as Ssa,
     condcodes::IntCC,
@@ -20,7 +21,7 @@ use cranelift_codegen::ir::{
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch};
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module, default_libcall_names};
-use cranelift_object::{ObjectBuilder, ObjectModule};
+use cranelift_object::ObjectBuilder;
 use orescranelift::sha256;
 
 /// Names this compiler in the replay rules. Change it if the same source would ever
@@ -134,7 +135,7 @@ fn emit(actor: &Actor) -> Result<Vec<u8>, String> {
         )
         .map_err(text)?;
     module.define_data(id, &program).map_err(text)?;
-    module.finish().emit().map_err(text)
+    module.finish().map_err(text)?.emit().map_err(text)
 }
 
 fn signature(module: &ObjectModule, parameters: &[cranelift_codegen::ir::Type]) -> Signature {

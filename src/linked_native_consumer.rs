@@ -1,9 +1,10 @@
 //! Closed native object emission for checked linked scalar graphs.
 //! No JIT allocation, cache activation, external linker or source fallback.
 use super::*;
+use crate::parallel_object::ObjectModule;
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_module::{Linkage, default_libcall_names};
-use cranelift_object::{ObjectBuilder, ObjectModule};
+use cranelift_object::ObjectBuilder;
 
 // Explicit zero-argument provider calls use the existing checked linked scalar
 // graph. Signature-only synthetic functions are never emitted as definitions.
@@ -238,7 +239,8 @@ fn emit_consumer_impl(
     module
         .define_function(main, &mut ctx)
         .map_err(|e| e.to_string())?;
-    let bytes = module.finish().emit().map_err(|e| e.to_string())?;
+    let object = module.finish().map_err(|e| e.to_string())?;
+    let bytes = object.emit().map_err(|e| e.to_string())?;
     if bytes.is_empty() || bytes.len() > 1024 * 1024 {
         return Err(deny("object budget"));
     }

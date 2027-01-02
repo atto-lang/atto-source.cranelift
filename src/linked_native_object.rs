@@ -1,9 +1,10 @@
 //! Closed native object emission for checked linked scalar graphs.
 //! No JIT allocation, cache activation, external linker or source fallback.
 use super::*;
+use crate::parallel_object::ObjectModule;
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_module::{DataDescription, Linkage, default_libcall_names};
-use cranelift_object::{ObjectBuilder, ObjectModule};
+use cranelift_object::ObjectBuilder;
 
 pub(crate) fn emit_closed_object(program: &[ScalarFn]) -> Result<Vec<u8>, String> {
     emit_closed_object_with_arity(program, crate::functional_pipelines::LINKED_MAX_ARITY)
@@ -118,7 +119,10 @@ fn emit_object(program: &[ScalarFn], cap: usize, sites: usize) -> Result<Vec<u8>
             .map_err(|e| format!("E_LINK_AOT_DEFINE {e}"))?;
         module.clear_context(&mut ctx);
     }
-    let bytes = module.finish().emit().map_err(|e| e.to_string())?;
+    let object = module
+        .finish()
+        .map_err(|e| format!("E_LINK_AOT_DEFINE {e}"))?;
+    let bytes = object.emit().map_err(|e| e.to_string())?;
     if bytes.is_empty() || bytes.len() > 1024 * 1024 {
         return Err("E_LINK_AOT_OBJECT_BUDGET".into());
     }

@@ -3180,7 +3180,8 @@ fn emit_with<'a>(
 ) -> Result<Vec<u8>, String> {
     let (mut module, _) = build(program, counters)?;
     module.close()?;
-    module.finish().emit().map_err(|e| e.to_string())
+    let object = module.finish().map_err(|e| e.to_string())?;
+    object.emit().map_err(|e| e.to_string())
 }
 
 fn build<'a>(

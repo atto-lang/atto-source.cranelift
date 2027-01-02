@@ -2,9 +2,10 @@
 //! The entry wrapper creates, seeds, and retires a synchronous invocation
 //! region. All helper/status lowering is the existing checked native graph.
 use super::*;
+use crate::parallel_object::ObjectModule;
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_module::{DataDescription, Linkage, default_libcall_names};
-use cranelift_object::{ObjectBuilder, ObjectModule};
+use cranelift_object::ObjectBuilder;
 
 pub(crate) fn emit_hosted_text_object(program: &[ScalarFn]) -> Result<Vec<u8>, String> {
     let (_, uses_text) = validate_linked_graph(
@@ -193,7 +194,10 @@ pub(crate) fn emit_hosted_text_object(program: &[ScalarFn]) -> Result<Vec<u8>, S
     module
         .define_function(wrapper, &mut context)
         .map_err(|e| e.to_string())?;
-    let bytes = module.finish().emit().map_err(|e| e.to_string())?;
+    let object = module
+        .finish()
+        .map_err(|e| format!("E_LINK_AOT_DEFINE {e}"))?;
+    let bytes = object.emit().map_err(|e| e.to_string())?;
     if bytes.is_empty() || bytes.len() > 1024 * 1024 {
         return Err("E_LINK_AOT_OBJECT_BUDGET".into());
     }

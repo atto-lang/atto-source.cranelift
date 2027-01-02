@@ -2,6 +2,7 @@
 //! Runtime calls authenticate DATA, hold the actor's heap and String region,
 //! and stage a response until the scheduler resumes its physical write WAKE.
 use crate::frontend::http_actor::{Action, Actor, Text};
+use crate::parallel_object::ObjectModule;
 use cranelift_codegen::ir::{
     AbiParam, Block, FuncRef, GlobalValue, InstBuilder, MemFlagsData, StackSlotData, StackSlotKind,
     Value, condcodes::IntCC, types,
@@ -9,7 +10,7 @@ use cranelift_codegen::ir::{
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{DataDescription, FuncId, Linkage, Module, default_libcall_names};
-use cranelift_object::{ObjectBuilder, ObjectModule};
+use cranelift_object::ObjectBuilder;
 use std::collections::{BTreeMap, BTreeSet};
 
 const I32: cranelift_codegen::ir::Type = types::I32;
@@ -662,5 +663,6 @@ pub(crate) fn emit(actor: &Actor, inventory: bool) -> Result<Vec<u8>, String> {
             }],
         )?;
     }
-    module.finish().emit().map_err(|e| e.to_string())
+    let object = module.finish().map_err(|e| e.to_string())?;
+    object.emit().map_err(|e| e.to_string())
 }
