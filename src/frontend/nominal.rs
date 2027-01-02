@@ -5718,8 +5718,10 @@ impl Declarations {
                         "actor {qualified}: only a general actor, whose receive takes ActorMail<T>, can migrate its state yet"
                     )));
                 }
-                if actor.isolated {
-                    // Never run it on the shared carriers instead.
+                // HTTP reserves ActorMail<String> for request handlers. Their
+                // descriptor carries the isolation bit to the HTTP runtime.
+                // Other non-mail actors cannot promise a dedicated carrier.
+                if actor.isolated && !(http_graph && actor.is_mail(false)) {
                     return Err(error(format!(
                         "actor {qualified}: only a general actor, whose receive takes ActorMail<T>, can be isolated yet"
                     )));
