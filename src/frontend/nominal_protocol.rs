@@ -491,6 +491,18 @@ impl Protocol {
     }
 }
 
+/// Whether one of the catch clauses, as `Parser::catches` writes them, takes
+/// every `Error`.
+pub(super) fn takes_every_error(handler: &[Stmt]) -> bool {
+    match handler {
+        [Stmt::If(Expr::IsError(_, ty), _, others)] => {
+            ty.name.as_slice() == ["Error"] || takes_every_error(others)
+        }
+        [Stmt::Throw(Expr::Name(hidden))] => !hidden.starts_with("$failure"),
+        _ => true,
+    }
+}
+
 /// A handle is a local value, a parameter or a result. Nothing else may keep
 /// it, because nothing else has to finish it.
 pub(super) fn kept(place: &str, args: &[TypeSyntax]) -> Result<(), String> {
@@ -579,11 +591,18 @@ impl Checker<'_> {
         (!finishes).then_some(unused)
     }
     /// An exception may leave a thread handle behind, but not a conversation.
-    /// What the catch block can still see may be finished there.
-    pub(super) fn require_finished(&self, scope: &Scope) -> Result<(), String> {
-        let kept = self.exceptional_ownership.last();
+    /// What the code after a catch can still see may be finished there. No
+    /// catch stops a `raise!`.
+    pub(super) fn require_finished(&self, scope: &Scope, leaves: &Stmt) -> Result<(), String> {
+        let kept = match leaves {
+            // No clause took the error, as if a called function had thrown it.
+            Stmt::Throw(Expr::Name(hidden)) if hidden.starts_with("$failure") => return Ok(()),
+            Stmt::Throw(_) => self.caught.last(),
+            Stmt::Raise(_) => None,
+            _ => return Ok(()),
+        };
         let left = scope.iter().filter(|(name, binding)| {
-            kept.is_none_or(|kept| !kept.contains_key(*name))
+            kept.is_none_or(|kept| !kept.contains(*name))
                 && binding.access == Access::Own
                 && !binding.moved
         });

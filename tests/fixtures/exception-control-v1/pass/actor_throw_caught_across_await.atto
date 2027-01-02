@@ -4,7 +4,7 @@
 // out: done 2
 // exit: 0
 define actor A as
-  let int n = 0;
+  state { let int n = 0; }
   susp receive(ActorMail<int> mail): void using state.read, state.write {
     val int v = mail.value;
     try {

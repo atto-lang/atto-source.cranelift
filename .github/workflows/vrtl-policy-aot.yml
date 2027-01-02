@@ -1,15 +1,18 @@
 name: Canonical virtual hardware scalar AOT and DSP formal parity
+# Runs nightly, and on a change to its own files. ci.yml and nominal-native-guests.yml test every change.
 on:
   pull_request:
     paths:
-      - 'src/**'
-      - 'tests/fixtures/vrtl_admission.atto'
-      - 'tests/vrtl-policy/**'
-      - 'tests/vrtl-ordered-bindings/**'
-      - 'tests/vrtl-bounded-dsp/**'
-      - 'verification/formal/**'
-      - '.github/workflows/vrtl-policy-aot.yml'
+      - tests/fixtures/vrtl_admission.atto
+      - tests/vrtl-policy/**
+      - tests/vrtl-ordered-bindings/**
+      - tests/vrtl-bounded-dsp/**
+      - verification/formal/**
+      - .github/workflows/vrtl-policy-aot.yml
+  schedule:
+    - cron: 8 13 * * *
   workflow_dispatch:
+
 permissions: {contents: read}
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.
 concurrency:

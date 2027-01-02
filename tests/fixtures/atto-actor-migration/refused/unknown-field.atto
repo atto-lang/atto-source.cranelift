@@ -1,6 +1,6 @@
 // expect: unknown actor field 'nope'
 define serial actor Counter as
-  let int sum = 0;
+  state { let int sum = 0; }
 
   upgrade from (int total) as |old, s| -> { s.sum = old.nope; drop! old.total; }
 

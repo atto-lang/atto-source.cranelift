@@ -188,7 +188,7 @@ pub fnc main(): int { val w = spawn Worker(); w.send(1); return 0; }
 #[test]
 fn suspending_and_failing_actors_have_facts() {
     let source = "define actor Worker as
-  let int total = 0;
+  state { let int total = 0; }
   on_start(): void using state.write { self.handle_state(critical-write |s| -> { s.total = 1; }); }
   susp receive(ActorMail<bool> mail): void {
     if mail.value { panic! new Error(\"stop\"); }
@@ -775,8 +775,8 @@ pub fnc main(): int {
 #[test]
 fn actor_state_is_listed_by_field() {
     let facts = facts("state", "define actor Worker as
-  let int total = 0;
-  let int seen = 0;
+  state { let int total = 0;
+  let int seen = 0; }
   on_start(): void using state.write { self.handle_state(critical-write |s| -> { s.total = 1; }); }
   receive(ActorMail<int> mail): void using state.read, state.write {
     val n = mail.value;

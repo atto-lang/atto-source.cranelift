@@ -397,7 +397,7 @@ fn a_function_value_has_one_owner() {
         ),
         (
             "actor state with a function inside",
-            "define actor Worker as let Option<fnc(int) => int> f = None; receive(ActorMail<int> mail): void { } end",
+            "define actor Worker as state { let Option<fnc(int) => int> f = None; } receive(ActorMail<int> mail): void { } end",
             "return 1;".into(),
             "E_",
         ),

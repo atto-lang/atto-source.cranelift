@@ -1,6 +1,6 @@
 // expect: two blocks name the same fields
 define serial actor Counter as
-  let int sum = 0;
+  state { let int sum = 0; }
 
   upgrade from (int a, int b) as |old, s| -> { s.sum = old.a + old.b; }
   upgrade from (int b, int a) as |old, s| -> { s.sum = old.a - old.b; }

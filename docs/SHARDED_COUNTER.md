@@ -1,7 +1,7 @@
 # Hosted counter programs
 
 Use the exact selectors `atto.std/sharded_counter` and
-`atto.core/counter_math`. The [shared source and contract](https://github.com/atto-lang/atto-common-source/blob/117434497c7410db6d7dd420029e76ea0de691b3/docs/SHARDED_COUNTER.md)
+`atto.core/counter_math`. The [shared source and contract](https://github.com/atto-lang/atto-common-source/blob/861797ce8a8cb601ed900cada35753dc75625cd1/docs/SHARDED_COUNTER.md)
 define the Atto API, admission limits and concurrency semantics.
 The build verifies the embedded module and frontend bytes. Local guest files
 cannot replace either module.

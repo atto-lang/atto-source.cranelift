@@ -1,6 +1,6 @@
 // expect: these are the actor's own fields
 define serial actor Counter as
-  let int sum = 0;
+  state { let int sum = 0; }
 
   upgrade from (int sum) as |old, s| -> { s.sum = old.sum; }
 

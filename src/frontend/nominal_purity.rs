@@ -285,7 +285,7 @@ impl<'a> Effects<'a> {
                     self.outside.get_or_insert(operation);
                 }
                 match op {
-                    CliOp::MailSpawn(actor, _, site) => {
+                    CliOp::MailSpawn(actor, _, site, _) => {
                         self.mail.push((self.site, *site));
                         self.placed.push((self.site, Reach::Spawn(*actor)));
                         self.mailed.starts.insert(*actor);

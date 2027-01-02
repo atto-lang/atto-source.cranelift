@@ -3,8 +3,7 @@ define class Job as
   pub val String name;
 end
 define actor Boss as
-  let ActorRef<Printer> out;
-  let int left = 3;
+  state { let ActorRef<Printer> out; let int left = 3; }
   init(ActorRef<Printer> printer): void using state.write {
     self.handle_state(critical-write |s| -> { s.out = printer; });
   }

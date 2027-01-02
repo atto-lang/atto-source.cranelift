@@ -1,8 +1,8 @@
 {
   "version": 1,
   "upstream": {
-    "commit": "117434497c7410db6d7dd420029e76ea0de691b3",
-    "tree": "1dac406ac8a5f493edef3d4365802792cd8b4446"
+    "commit": "861797ce8a8cb601ed900cada35753dc75625cd1",
+    "tree": "66ac0ed1f06f829c20c80c88078e25c1ebac3540"
   },
   "units": [
     {
@@ -354,6 +354,12 @@
       "output_sha256": "fd7064cc89f408de31b01c69d34ca860e151849a175bb95194d359590d343575"
     },
     {
+      "source": "stdlib/core/backoff.atto",
+      "output": "stdlib/core/backoff.atto",
+      "output_sha256": "e147254ea35432556bbe9ce70517483d5a75097e4098c56900f0c5c8c3158f53",
+      "source_sha256": "e147254ea35432556bbe9ce70517483d5a75097e4098c56900f0c5c8c3158f53"
+    },
+    {
       "source": "stdlib/core/bits.atto",
       "output": "stdlib/core/bits.atto",
       "source_sha256": "b3b0483284d72421651b7a2303fa76fce1dde2d02da8a13a5d05fc02ad96e8e3",
@@ -470,8 +476,8 @@
     {
       "source": "stdlib/core/distributed/delivery.atto",
       "output": "stdlib/core/distributed/delivery.atto",
-      "source_sha256": "55ea068691fb017a0323bd35f507d3fec72f6f1e510a76ceee472f260ec1eaaf",
-      "output_sha256": "55ea068691fb017a0323bd35f507d3fec72f6f1e510a76ceee472f260ec1eaaf"
+      "source_sha256": "e6f91dc618c898bc7e96e420b698b7506bb559702be75269fb0c8336bae6c4ec",
+      "output_sha256": "e6f91dc618c898bc7e96e420b698b7506bb559702be75269fb0c8336bae6c4ec"
     },
     {
       "source": "stdlib/core/error.atto",
