@@ -2300,6 +2300,300 @@ pub fnc main(): int {
   val int s25 = (s22 + s24);
   return s25;
 }
+=== semicolon-fi
+--- result 57
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 5;
+  const int r = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do ^ x fi; ^ 7; }; };
+  b << 7;
+  const int q = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do ^ x fi; ^ 7; }; };
+  return r * 10 + q;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 5;
+  val int s1 = s0;
+  val int s2 = 7;
+  val int s3 = 7;
+  return ((s1 * 10) + s3);
+}
+=== semicolon-else
+--- result 57
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 5;
+  const int r = await select<int> { when<any>(a >> val x, b >> val y) -> {
+    if selected(x) do ^ x
+    else do ^ 7; fi
+  }; };
+  b << 7;
+  const int q = await select<int> { when<any>(a >> val x, b >> val y) -> {
+    if selected(x) do ^ x
+    else do ^ 7; fi
+  }; };
+  return r * 10 + q;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 5;
+  val int s1 = s0;
+  val int s2 = 7;
+  val int s3 = 7;
+  return ((s1 * 10) + s3);
+}
+=== semicolon-else-fi
+--- result 57
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 5;
+  const int r = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do ^ x else ^ 7 fi }; };
+  b << 7;
+  const int q = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do ^ x else ^ 7 fi }; };
+  return r * 10 + q;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 5;
+  val int s1 = s0;
+  val int s2 = 7;
+  val int s3 = 7;
+  return ((s1 * 10) + s3);
+}
+=== semicolon-both-fi
+--- result 57
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 5;
+  const int r = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do ^ x; else do ^ 7; fi; }; };
+  b << 7;
+  const int q = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do ^ x; else do ^ 7; fi; }; };
+  return r * 10 + q;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 5;
+  val int s1 = s0;
+  val int s2 = 7;
+  val int s3 = 7;
+  return ((s1 * 10) + s3);
+}
+=== semicolon-return
+--- result 57
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 5;
+  const int r = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do return x fi; return 7 }; };
+  b << 7;
+  const int q = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do return x fi; return 7 }; };
+  return r * 10 + q;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 5;
+  val int s1 = s0;
+  val int s2 = 7;
+  val int s3 = 7;
+  return ((s1 * 10) + s3);
+}
+=== semicolon-then
+--- result 57
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 5;
+  const int r = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) then ^ x fi; ^ 7 }; };
+  b << 7;
+  const int q = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) then ^ x fi; ^ 7 }; };
+  return r * 10 + q;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 5;
+  val int s1 = s0;
+  val int s2 = 7;
+  val int s3 = 7;
+  return ((s1 * 10) + s3);
+}
+=== semicolon-prefixed
+--- result 57
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 5;
+  const int r = await select<int> { when<any>(a >> val x, b >> val y) -> { do if selected(x) then ^ x fi; ^ 7; }; };
+  b << 7;
+  const int q = await select<int> { when<any>(a >> val x, b >> val y) -> { do if selected(x) then ^ x fi; ^ 7; }; };
+  return r * 10 + q;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 5;
+  val int s1 = s0;
+  val int s2 = 7;
+  val int s3 = 7;
+  return ((s1 * 10) + s3);
+}
+=== semicolon-nested
+--- result 57
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 5;
+  const int r = await select<int> { when<any>(a >> val x, b >> val y) -> { if !selected(x) do if selected(y) do ^ y fi; ^ 0 else ^ x fi; }; };
+  b << 7;
+  const int q = await select<int> { when<any>(a >> val x, b >> val y) -> { if !selected(x) do if selected(y) do ^ y fi; ^ 0 else ^ x fi; }; };
+  return r * 10 + q;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 5;
+  val int s1 = s0;
+  val int s2 = 7;
+  val int s3 = s2;
+  return ((s1 * 10) + s3);
+}
+=== semicolon-value
+--- result 57
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 5;
+  const int r = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do ^ if x > 0 then x else 0 fi else ^ 7 fi }; };
+  b << 7;
+  const int q = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do ^ if x > 0 then x else 0 fi else ^ 7 fi }; };
+  return r * 10 + q;
+}
+--- output
+fnc h0(int s0): int {
+  if s0 > 0 do return s0; fi
+  return 0;
+}
+fnc h1(): int {
+  if 0 > 0 do return 0; fi
+  return 0;
+}
+pub fnc main(): int {
+  val int s0 = 5;
+  val int s1 = h0(s0);
+  val int s2 = 7;
+  val int s3 = 7;
+  return ((s1 * 10) + s3);
+}
+=== semicolon-break-fi
+--- result 3
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  for i in 0..9 { if i == 3 do break fi; set total += await select<int> { default: -> 1; }; }
+  return total;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 0;
+  val int s1 = 0;
+  val int s2 = 1;
+  val int s3 = (s0 + s2);
+  val int s4 = 1;
+  val int s5 = 1;
+  val int s6 = (s3 + s5);
+  val int s7 = 2;
+  val int s8 = 1;
+  val int s9 = (s6 + s8);
+  val int s10 = 3;
+  return s9;
+}
+=== semicolon-break-no-end
+--- result 3
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  for i in 0..9 { if i == 3 do break fi set total += await select<int> { default: -> 1; }; }
+  return total;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 0;
+  val int s1 = 0;
+  val int s2 = 1;
+  val int s3 = (s0 + s2);
+  val int s4 = 1;
+  val int s5 = 1;
+  val int s6 = (s3 + s5);
+  val int s7 = 2;
+  val int s8 = 1;
+  val int s9 = (s6 + s8);
+  val int s10 = 3;
+  return s9;
+}
+=== semicolon-break-brace
+--- result 3
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  for i in 0..9 { if i == 3 { break } set total += await select<int> { default: -> 1; }; }
+  return total;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 0;
+  val int s1 = 0;
+  val int s2 = 1;
+  val int s3 = (s0 + s2);
+  val int s4 = 1;
+  val int s5 = 1;
+  val int s6 = (s3 + s5);
+  val int s7 = 2;
+  val int s8 = 1;
+  val int s9 = (s6 + s8);
+  val int s10 = 3;
+  return s9;
+}
+=== semicolon-break-then
+--- result 3
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  for i in 0..9 { if i == 3 then break fi; set total += await select<int> { default: -> 1; }; }
+  return total;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 0;
+  val int s1 = 0;
+  val int s2 = 1;
+  val int s3 = (s0 + s2);
+  val int s4 = 1;
+  val int s5 = 1;
+  val int s6 = (s3 + s5);
+  val int s7 = 2;
+  val int s8 = 1;
+  val int s9 = (s6 + s8);
+  val int s10 = 3;
+  return s9;
+}
 === overflow-add
 --- fault overflow
 pub susp fnc main(): int {
@@ -4077,3 +4371,99 @@ pub susp fnc main(): int {
 }
 --- output
 E_SELECT_ARMS_UNSUPPORTED: a statement if can only break or continue in this profile at 7:32
+=== reject-semicolon-twice-at-end
+--- reject SYNTAX
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 5;
+  const int r = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do ^ x fi; ^ 7;; }; };
+  b << 7;
+  const int q = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do ^ x fi; ^ 7;; }; };
+  return r * 10 + q;
+}
+--- output
+E_SELECT_ARMS_SYNTAX: expected } at 6:106
+=== reject-semicolon-missing
+--- reject SYNTAX
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 5;
+  const int r = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do ^ x fi ^ 7 ^ 8; }; };
+  b << 7;
+  const int q = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do ^ x fi ^ 7 ^ 8; }; };
+  return r * 10 + q;
+}
+--- output
+E_SELECT_ARMS_SYNTAX: expected ; at 6:105
+=== reject-semicolon-twice
+--- reject SYNTAX
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 5;
+  const int r = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do ^ x;; fi ^ 7; }; };
+  b << 7;
+  const int q = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do ^ x;; fi ^ 7; }; };
+  return r * 10 + q;
+}
+--- output
+E_SELECT_ARMS_SYNTAX: expected fi at 6:98
+=== reject-semicolon-twice-after-fi
+--- reject SYNTAX
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 5;
+  const int r = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do ^ x fi;; ^ 7; }; };
+  b << 7;
+  const int q = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do ^ x fi;; ^ 7; }; };
+  return r * 10 + q;
+}
+--- output
+E_SELECT_ARMS_SYNTAX: arm block must end every path with ^ value or return value at 6:101
+=== reject-semicolon-after-do
+--- reject SYNTAX
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 5;
+  const int r = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do; ^ x fi; ^ 7; }; };
+  b << 7;
+  const int q = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do; ^ x fi; ^ 7; }; };
+  return r * 10 + q;
+}
+--- output
+E_SELECT_ARMS_SYNTAX: arm block must end every path with ^ value or return value at 6:93
+=== reject-semicolon-before-nothing
+--- reject SYNTAX
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 5;
+  const int r = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do ^ x fi; }; };
+  b << 7;
+  const int q = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do ^ x fi; }; };
+  return r * 10 + q;
+}
+--- output
+E_SELECT_ARMS_SYNTAX: arm block must end every path with ^ value or return value at 6:102
+=== reject-semicolon-loop-break
+--- reject SYNTAX
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  loop { await select<int> { default: -> 1; }; break }
+  return total;
+}
+--- output
+E_SELECT_ARMS_SYNTAX: expected ; at 6:54

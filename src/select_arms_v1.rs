@@ -601,12 +601,24 @@ impl Compiler {
         self.at += 1;
         Ok(())
     }
+    // The last `;` of a body, which is optional before `else`, `fi` or `}`.
+    fn last_semicolon(&mut self) -> R<()> {
+        if self.is("else") || self.is("fi") || self.is("}") {
+            return Ok(());
+        }
+        self.need(";")
+    }
+    fn end_if(&mut self) -> R<()> {
+        self.need("fi")?;
+        self.eat(";");
+        Ok(())
+    }
     // Statements of a braced arm body. Every path must return a value.
     fn block(&mut self) -> R<Expr> {
         self.enter()?;
         let e = if self.eat("return") || self.eat("^") {
             let e = self.expr()?;
-            self.need(";")?;
+            self.last_semicolon()?;
             e
         } else if self.is("if") || self.prefixed() {
             let prefixed = self.eat("do");
@@ -620,7 +632,7 @@ impl Compiler {
             if has_else {
                 self.else_do(marked)?;
             } else {
-                self.need("fi")?;
+                self.end_if()?;
             }
             let saved = self.assume(&cond, false);
             let from = self.at;
@@ -628,7 +640,7 @@ impl Compiler {
             self.restore(saved);
             self.expect_type(from, type_of(&no), type_of(&yes))?;
             if has_else {
-                self.need("fi")?;
+                self.end_if()?;
             }
             Expr::If(Box::new(cond), Box::new(yes), Box::new(no))
         } else {
@@ -1422,13 +1434,17 @@ impl Compiler {
         Ok(exit != Exit::Break)
     }
     // `break;` or `continue;`, when this pass takes it.
-    fn exit(&mut self, taken: bool) -> R<Exit> {
+    fn exit(&mut self, taken: bool, in_if: bool) -> R<Exit> {
         let exit = if self.is("break") { Exit::Break } else { Exit::Continue };
         let Some(from) = self.loops.last().map(|home| home.from) else {
             return self.fail("SYNTAX", &format!("{} outside a loop", self.peek().text));
         };
         self.at += 1;
-        self.need(";")?;
+        if in_if {
+            self.last_semicolon()?;
+        } else {
+            self.need(";")?;
+        }
         self.settled(from)?;
         Ok(if taken && !self.dry { exit } else { Exit::None })
     }
@@ -1442,7 +1458,7 @@ impl Compiler {
             return Ok(Exit::None);
         }
         if self.is("break") || self.is("continue") {
-            return self.exit(true);
+            return self.exit(true, false);
         }
         if self.is("if") || (self.is("do") && self.next_is(1, "if")) {
             let prefixed = self.eat("do");
@@ -1457,7 +1473,7 @@ impl Compiler {
                 return self.fail("UNSUPPORTED", "a statement if can only break or continue in this profile");
             }
             let taken = self.decide(from, &cond, LOOP)? != 0;
-            let exit = self.exit(taken)?;
+            let exit = self.exit(taken, true)?;
             self.need(close)?;
             self.eat(";");
             return Ok(exit);
