@@ -4,11 +4,7 @@ on:
     paths:
       - 'formal/checked_division_phi.smt2'
       - '.github/workflows/checked-division-phi.yml'
-  push:
-    branches: [main, formal/checked-division-phi-20261213]
-    paths:
-      - 'formal/checked_division_phi.smt2'
-      - '.github/workflows/checked-division-phi.yml'
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

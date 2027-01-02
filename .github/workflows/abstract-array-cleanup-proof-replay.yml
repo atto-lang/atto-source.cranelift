@@ -2,9 +2,6 @@ name: Abstract array and cleanup proof replay
 on:
   pull_request:
     paths: ['formal/cleanup-ordinal-transition-v1.smt2','formal/growing-array-copy-invariant-v1.smt2','formal/growing-array-frame-layout-v1.smt2','.github/workflows/abstract-array-cleanup-proof-replay.yml']
-  push:
-    branches: [main]
-    paths: ['formal/cleanup-ordinal-transition-v1.smt2','formal/growing-array-copy-invariant-v1.smt2','formal/growing-array-frame-layout-v1.smt2','.github/workflows/abstract-array-cleanup-proof-replay.yml']
   workflow_dispatch:
 permissions:
   contents: read

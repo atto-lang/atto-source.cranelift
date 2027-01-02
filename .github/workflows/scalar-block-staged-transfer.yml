@@ -2,9 +2,6 @@ name: Scalar block staged transfer induction
 on:
   pull_request:
     paths: ['formal/ScalarBlockStagedTransfer.smt2', '.github/workflows/scalar-block-staged-transfer.yml']
-  push:
-    branches: [main]
-    paths: ['formal/ScalarBlockStagedTransfer.smt2', '.github/workflows/scalar-block-staged-transfer.yml']
   workflow_dispatch:
 permissions:
   contents: read

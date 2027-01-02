@@ -4,11 +4,6 @@ on:
     paths:
       - 'verification/formal/signed-i64-division-reference.smt2'
       - '.github/workflows/signed-i64-division-reference.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'verification/formal/signed-i64-division-reference.smt2'
-      - '.github/workflows/signed-i64-division-reference.yml'
   workflow_dispatch:
 permissions:
   contents: read

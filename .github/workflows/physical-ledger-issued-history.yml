@@ -2,9 +2,7 @@ name: Affine issued history refinement (HOST_ONLY)
 on:
   pull_request:
     paths: ['src/physical_reservation_ledger_v1.rs','verification/standalone/physical_ledger_issued_history.rs','.github/workflows/physical-ledger-issued-history.yml']
-  push:
-    branches: [main]
-    paths: ['src/physical_reservation_ledger_v1.rs','verification/standalone/physical_ledger_issued_history.rs','.github/workflows/physical-ledger-issued-history.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

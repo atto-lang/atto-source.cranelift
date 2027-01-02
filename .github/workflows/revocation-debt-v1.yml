@@ -2,9 +2,6 @@ name: Abstract revocation debt induction
 on:
   pull_request:
     paths: ['verification/formal/revocation-debt-v1.smt2', '.github/workflows/revocation-debt-v1.yml']
-  push:
-    branches: [main]
-    paths: ['verification/formal/revocation-debt-v1.smt2', '.github/workflows/revocation-debt-v1.yml']
   workflow_dispatch:
 permissions:
   contents: read

@@ -6,13 +6,6 @@ on:
       - 'formal/RunCheckedScalarStack*'
       - 'formal/GenerateCheckedScalarStackDotnet.mjs'
       - '.github/workflows/shared-checked-scalar-reference.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'formal/CheckedScalar*'
-      - 'formal/RunCheckedScalarStack*'
-      - 'formal/GenerateCheckedScalarStackDotnet.mjs'
-      - '.github/workflows/shared-checked-scalar-reference.yml'
   workflow_dispatch:
 permissions:
   contents: read

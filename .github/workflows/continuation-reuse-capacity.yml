@@ -5,12 +5,7 @@ on:
       - 'formal/ContinuationGenerationReuse.smt2'
       - 'formal/ContinuationReuseCapacity.smt2'
       - '.github/workflows/continuation-reuse-capacity.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'formal/ContinuationGenerationReuse.smt2'
-      - 'formal/ContinuationReuseCapacity.smt2'
-      - '.github/workflows/continuation-reuse-capacity.yml'
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

@@ -2,9 +2,6 @@ name: Host-backed Array shared native oracle
 on:
   pull_request:
     paths: ['src/frontend.rs','src/frontend/sequence_native.rs','src/sequence_native.rs','src/main.rs','tests/growing-array*.mjs','.github/workflows/host-array-shared-oracle.yml']
-  push:
-    branches: [main]
-    paths: ['src/frontend.rs','src/frontend/sequence_native.rs','src/sequence_native.rs','src/main.rs','tests/growing-array*.mjs','.github/workflows/host-array-shared-oracle.yml']
   workflow_dispatch:
 permissions:
   contents: read

@@ -6,13 +6,6 @@ on:
       - 'formal/cleanup-mask-equivalence-v1.smt2'
       - 'formal/cleanup-ordinal-transition-v1.smt2'
       - '.github/workflows/cleanup-ordinal-mask-refinement.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'src/cleanup_capture_map.rs'
-      - 'formal/cleanup-mask-equivalence-v1.smt2'
-      - 'formal/cleanup-ordinal-transition-v1.smt2'
-      - '.github/workflows/cleanup-ordinal-mask-refinement.yml'
   workflow_dispatch:
 permissions:
   contents: read

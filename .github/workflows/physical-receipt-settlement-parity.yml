@@ -2,9 +2,7 @@ name: Physical receipt identity and settlement parity
 on:
   pull_request:
     paths: ['formal/PhysicalReceiptSettlement*.smt2','formal/check-physical-receipt-settlement.mjs','.github/workflows/physical-receipt-settlement-parity.yml']
-  push:
-    branches: [main]
-    paths: ['formal/PhysicalReceiptSettlement*.smt2','formal/check-physical-receipt-settlement.mjs','.github/workflows/physical-receipt-settlement-parity.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

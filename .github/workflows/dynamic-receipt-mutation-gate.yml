@@ -2,9 +2,6 @@ name: Dynamic receipt mutation gate
 on:
   pull_request:
     paths: ['formal/ReceiptAdmissionRetirementInduction.smt2','formal/PhysicalReceiptDiagnosticBitvectors.smt2','formal/verify_dynamic_receipt_mutations.rs','.github/workflows/dynamic-receipt-mutation-gate.yml']
-  push:
-    branches: [main]
-    paths: ['formal/ReceiptAdmissionRetirementInduction.smt2','formal/PhysicalReceiptDiagnosticBitvectors.smt2','formal/verify_dynamic_receipt_mutations.rs','.github/workflows/dynamic-receipt-mutation-gate.yml']
   workflow_dispatch:
 permissions:
   contents: read

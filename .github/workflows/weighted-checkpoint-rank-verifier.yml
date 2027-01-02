@@ -2,9 +2,6 @@ name: Independent weighted rank certificate verifier
 on:
   pull_request:
     paths: ['verification/weighted_checkpoint_certificate_v1.rs', '.github/workflows/weighted-checkpoint-rank-verifier.yml']
-  push:
-    branches: [main]
-    paths: ['verification/weighted_checkpoint_certificate_v1.rs', '.github/workflows/weighted-checkpoint-rank-verifier.yml']
   workflow_dispatch:
 permissions:
   contents: read

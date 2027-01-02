@@ -6,13 +6,6 @@ on:
       - 'verification/issuer_lost_response.py'
       - 'verification/issuer_sqlite_crash_recovery.py'
       - '.github/workflows/issuer-lost-response.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'formal/LoanIssuerLostResponse.smt2'
-      - 'verification/issuer_lost_response.py'
-      - 'verification/issuer_sqlite_crash_recovery.py'
-      - '.github/workflows/issuer-lost-response.yml'
   workflow_dispatch:
 permissions:
   contents: read

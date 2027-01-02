@@ -2,9 +2,7 @@ name: Checked i64 distributivity and eager elimination guard
 on:
   pull_request:
     paths: ['formal/CheckedI64Distributivity.smt2', '.github/workflows/checked-i64-distributivity.yml']
-  push:
-    branches: [main]
-    paths: ['formal/CheckedI64Distributivity.smt2', '.github/workflows/checked-i64-distributivity.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

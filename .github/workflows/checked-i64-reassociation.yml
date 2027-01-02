@@ -2,9 +2,7 @@ name: Checked i64 reassociation guard
 on:
   pull_request:
     paths: ['formal/CheckedI64Reassociation.smt2', 'verification/checked_i64_reassociation_reference.cpp', '.github/workflows/checked-i64-reassociation.yml']
-  push:
-    branches: [main]
-    paths: ['formal/CheckedI64Reassociation.smt2', 'verification/checked_i64_reassociation_reference.cpp', '.github/workflows/checked-i64-reassociation.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

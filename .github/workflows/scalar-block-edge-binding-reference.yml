@@ -2,9 +2,6 @@ name: Scalar block edge binding reference
 on:
   pull_request:
     paths: ['formal/ScalarBlockEdgeBindingReference.mjs', '.github/workflows/scalar-block-edge-binding-reference.yml']
-  push:
-    branches: [main]
-    paths: ['formal/ScalarBlockEdgeBindingReference.mjs', '.github/workflows/scalar-block-edge-binding-reference.yml']
   workflow_dispatch:
 permissions:
   contents: read

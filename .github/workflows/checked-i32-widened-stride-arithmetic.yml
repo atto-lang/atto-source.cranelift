@@ -2,9 +2,6 @@ name: Checked i32 widened stride arithmetic
 on:
   pull_request:
     paths: ['formal/CheckedI32WidenedStrideArithmetic.smt2', '.github/workflows/checked-i32-widened-stride-arithmetic.yml']
-  push:
-    branches: [main]
-    paths: ['formal/CheckedI32WidenedStrideArithmetic.smt2', '.github/workflows/checked-i32-widened-stride-arithmetic.yml']
   workflow_dispatch:
 permissions:
   contents: read

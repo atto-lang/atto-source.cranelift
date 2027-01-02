@@ -4,11 +4,6 @@ on:
     paths:
       - 'formal/LoanScanRevisionInduction.smt2'
       - '.github/workflows/loan-scan-revision-induction.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'formal/LoanScanRevisionInduction.smt2'
-      - '.github/workflows/loan-scan-revision-induction.yml'
   workflow_dispatch:
 permissions:
   contents: read

@@ -2,9 +2,7 @@ name: Dual-budget accounting induction (MODEL_ONLY)
 on:
   pull_request:
     paths: ['formal/dual-budget-accounting-induction-v1.*','.github/workflows/dual-budget-accounting-induction-v1.yml']
-  push:
-    branches: [main]
-    paths: ['formal/dual-budget-accounting-induction-v1.*','.github/workflows/dual-budget-accounting-induction-v1.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

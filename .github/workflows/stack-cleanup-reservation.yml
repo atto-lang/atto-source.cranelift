@@ -4,11 +4,7 @@ on:
     paths:
       - formal/StackCleanupReservation.smt2
       - .github/workflows/stack-cleanup-reservation.yml
-  push:
-    branches: [main]
-    paths:
-      - formal/StackCleanupReservation.smt2
-      - .github/workflows/stack-cleanup-reservation.yml
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

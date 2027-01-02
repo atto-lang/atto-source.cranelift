@@ -2,9 +2,6 @@ name: Parametric revocation debt cardinality induction
 on:
   pull_request:
     paths: ['verification/formal/revocation-debt-v3-counts.smt2', '.github/workflows/revocation-debt-v3-counts.yml']
-  push:
-    branches: [main]
-    paths: ['verification/formal/revocation-debt-v3-counts.smt2', '.github/workflows/revocation-debt-v3-counts.yml']
   workflow_dispatch:
 permissions:
   contents: read

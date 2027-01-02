@@ -4,11 +4,6 @@ on:
     paths:
       - 'formal/LoanReleaseAccountingInduction.smt2'
       - '.github/workflows/loan-release-accounting-induction.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'formal/LoanReleaseAccountingInduction.smt2'
-      - '.github/workflows/loan-release-accounting-induction.yml'
   workflow_dispatch:
 permissions:
   contents: read

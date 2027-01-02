@@ -2,9 +2,7 @@ name: Owned left-right Rust probe (host only)
 on:
   pull_request:
     paths: ['experiments/owned_left_right_probe.rs', '.github/workflows/owned-left-right-rust.yml']
-  push:
-    branches: [main]
-    paths: ['experiments/owned_left_right_probe.rs', '.github/workflows/owned-left-right-rust.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.
