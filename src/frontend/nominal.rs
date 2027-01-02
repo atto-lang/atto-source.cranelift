@@ -13789,6 +13789,31 @@ mod library_checks {
     }
 
     #[test]
+    fn a_request_error_has_a_code_and_a_message() {
+        let source = r#"
+            define class Add implements UnaryRequest<int> as pub val int n; end
+            define serial actor Calc receives Add sends int as
+                receive(ActorMail<Add> mail): void { mail.respond_with(mail.value.n + 1).unwrap(); }
+            end
+            fnc show(Result<int, RequestError> got): String {
+                return match got over on Ok(n) -> to_string(n), on Err(e) -> to_string(e.code) + e.message end;
+            }
+            pub susp fnc main(): int {
+                val target = await spawn Calc();
+                val asked = task<Result<int, RequestError>> { return await target.send(new Add(41)); };
+                stdio.println(show(await asked));
+                stop! target;
+                await target.get_done();
+                return 0;
+            }
+        "#;
+        assert_eq!(check(source, &[]), Ok(()));
+        for (from, to) in [("e.message", "e.phase"), ("to_string(e.code)", "e.code")] {
+            assert!(check(&source.replace(from, to), &[]).is_err(), "{to}");
+        }
+    }
+
+    #[test]
     fn actor_requests_cannot_be_abandoned() {
         let source = |body: &str| {
             format!(
