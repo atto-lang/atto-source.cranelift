@@ -1053,6 +1053,7 @@ impl Checker<'_> {
                     | Ty::IoError
                     | Ty::DbError
                     | Ty::SendError
+                    | Ty::RequestError
             )
         );
         let found = built_in.then(|| Builtin {

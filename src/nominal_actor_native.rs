@@ -219,7 +219,8 @@ fn receive_wrapper(
     if let (Some(arrays), Some(context)) = (&refs.arrays, arrays) {
         close_arrays(&mut b, arrays, context);
     }
-    zero_guard(&mut b, status, fail);
+    let panicked = refs.cli.as_ref().map(|cli| cli.panicked);
+    receive_guard(&mut b, panicked, status, result, fail);
     if signature.unary {
         b.ins().store(MemFlagsData::new(), result, args[3], 0);
     }
@@ -234,6 +235,32 @@ fn receive_wrapper(
         .define_function(id, &mut ctx)
         .map_err(|e| e.to_string())?;
     Ok(id)
+}
+/// As `zero_guard(status, fail)`. An error that the receive threw is told first:
+/// the caller of a request gets its text. Zero and less are not errors of the program.
+pub(super) fn receive_guard(
+    b: &mut FunctionBuilder<'_>,
+    panicked: Option<FuncRef>,
+    status: Value,
+    error: Value,
+    fail: Block,
+) {
+    let Some(panicked) = panicked else {
+        return zero_guard(b, status, fail);
+    };
+    let (failed, tell, done) = (b.create_block(), b.create_block(), b.create_block());
+    let ok = b.ins().icmp_imm_s(IntCC::Equal, status, 0);
+    b.ins().brif(ok, done, &[], failed, &[]);
+    b.switch_to_block(failed);
+    b.seal_block(failed);
+    let given = b.ins().icmp_imm_s(IntCC::SignedGreaterThan, error, 0);
+    b.ins().brif(given, tell, &[], fail, &[]);
+    b.switch_to_block(tell);
+    b.seal_block(tell);
+    call(b, panicked, &[error]);
+    b.ins().jump(fail, &[]);
+    b.switch_to_block(done);
+    b.seal_block(done);
 }
 fn store_shape(b: &mut FunctionBuilder<'_>, out: Value, offset: i32, shape: ActorValueShape) {
     for (field, value) in [
