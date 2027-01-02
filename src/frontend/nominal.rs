@@ -1928,12 +1928,21 @@ impl Parser {
                 let start = self.at;
                 let condition = self.expr(0, 0)?;
                 self.cover_guard("while", self.cover_condition(start), start);
-                if !self.block_do()? {
-                    self.need("do")?;
-                }
-                let body = self.statements(&["done"], depth + 1)?;
+                let body = if self.eat("{") {
+                    let body = self.statements(&["}"], depth + 1)?;
+                    self.need("}")?;
+                    body
+                } else {
+                    if !self.block_do()? {
+                        self.need("do")?;
+                    }
+                    let body = self.statements(&["done", "end"], depth + 1)?;
+                    if !self.eat("done") {
+                        self.need("end")?;
+                    }
+                    body
+                };
                 self.cover_close();
-                self.need("done")?;
                 let mut loop_body = vec![Stmt::If(
                     Expr::Prefix("!".into(), Box::new(condition)),
                     vec![Stmt::Break],
@@ -7362,6 +7371,9 @@ impl<'d> Checker<'d> {
                     .values()
                     .any(|binding| binding.index == place && binding.access == Access::Read)
             }) {
+                if value.place.is_some_and(|index| index < self.signature.params.len()) {
+                    return Err(error("E_MUTABILITY: parameter does not grant write permission"));
+                }
                 return Err(error(
                     "E_BORROW: a readonly loan cannot acquire exclusive authority",
                 ));
@@ -10781,7 +10793,7 @@ impl<'d> Checker<'d> {
                             continue;
                         }
                         if !binding.flavor.rebinds() || binding.ty.owner() {
-                            return Err(error("set requires a rebindable scalar"));
+                            return Err(error("E_IMMUTABLE_REBIND: set requires a rebindable scalar or owner"));
                         }
                         let value = self.expression(scope, value)?.expect(binding.ty, false)?;
                         let value = self.hoist_numeric_continuations(value, &mut result)?;
@@ -11989,6 +12001,49 @@ fn checked_units(
 #[cfg(test)]
 mod library_checks {
     use super::*;
+
+    #[test]
+    fn nominal_parameter_permissions_and_loop_paths() {
+        for (modifier, rebind, writes) in [
+            ("", false, false),
+            ("mut ", false, true),
+            ("rebind ", true, false),
+            ("rebind mut ", true, true),
+        ] {
+            let argument = if modifier.is_empty() { "a" } else { "take! a" };
+            for (action, allowed, code) in [
+                ("set p <- new Item(42);", rebind, "E_IMMUTABLE_REBIND"),
+                ("set p.x <- 42;", writes, "E_MUTABILITY"),
+            ] {
+                let source = format!(
+                    "define class Item as pub let int x; end
+                     fnc use_item({modifier}Item p): int {{ {action} return p.x; }}
+                     pub fnc main(): int {{ let mut Item a = new Item(41); return use_item({argument}); }}"
+                );
+                let result = check(&source, &[]);
+                if allowed {
+                    result.unwrap();
+                } else {
+                    let error = result.unwrap_err();
+                    assert!(error.contains(code), "{source}: {error}");
+                }
+            }
+        }
+        for (open, close) in [("{", "}"), ("do", "done"), ("do", "end")] {
+            let source = format!(
+                "define class Item as pub let int x; end
+                 fnc keep(rebind Item p): int {{
+                   let int n = 0;
+                   while (n < 1) {open} val saved = take! p; return saved.x; {close}
+                   return 0;
+                 }}
+                 pub fnc main(): int {{ let mut Item a = new Item(41); return keep(take! a); }}"
+            );
+            check(&source, &[]).unwrap();
+            let error = check(&source.replace("take! a", "borrow! a"), &[]).unwrap_err();
+            assert!(error.contains("E_OWNERSHIP"), "{error}");
+        }
+    }
 
     #[test]
     fn call_operators_cannot_declare_callable_inputs() {
