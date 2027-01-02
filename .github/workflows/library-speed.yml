@@ -1,0 +1,63 @@
+name: Speed of library code
+# Runs nightly, and on a change to its own file. It compares main with main of a week ago on the
+# same machine. A slower result stays red for a week, until both sides have it.
+on:
+  pull_request:
+    paths: ['.github/workflows/library-speed.yml']
+  schedule:
+    - cron: 20 9 * * *
+  workflow_dispatch:
+permissions:
+  contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: library-speed-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - name: Measure the benchmarks of the shared library with both compilers
+        env:
+          # Commits of atto-common-source, which holds the benchmarks and the tool, and of
+          # atto-source.llvm, which holds the runtime. Both compilers use the same runtime.
+          COMMON_COMMIT: 768430843007336dccec062e951b2781bb6d68fe
+          RUNTIME_COMMIT: 435c16b1c0ee64691bb07139dba3778722f37a9f
+          # Compilers before this commit do not run all benchmarks.
+          FIRST_COMMIT: b7999e953d44d4283567a323ba0d176294654738
+        run: |
+          set -euo pipefail
+          fetch() {
+            git init -q "$RUNNER_TEMP/$1"
+            GIT_TERMINAL_PROMPT=0 git -C "$RUNNER_TEMP/$1" -c credential.helper= fetch --depth=1 --no-tags "https://github.com/atto-lang/$2.git" "$3"
+            test "$(git -C "$RUNNER_TEMP/$1" rev-parse FETCH_HEAD)" = "$3"
+            git -C "$RUNNER_TEMP/$1" checkout -q FETCH_HEAD
+          }
+          fetch common atto-common-source "$COMMON_COMMIT"
+          fetch native atto-source.llvm "$RUNTIME_COMMIT"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libsqlite3-dev
+          older="$(git rev-list -1 --first-parent --before='7 days ago' HEAD)"
+          if git merge-base --is-ancestor "$older" "$FIRST_COMMIT"; then older="$FIRST_COMMIT"; fi
+          git worktree add -q --detach "$RUNNER_TEMP/older" "$older"
+          git log -1 --format='older: %h %cd %s' "$older"
+          git log -1 --format='newer: %h %cd %s'
+          # Installs the toolchain of each side. Two builds at once cannot install the same one.
+          (cd "$RUNNER_TEMP/older" && cargo --version)
+          cargo --version
+          (cd "$RUNNER_TEMP/older" && cargo build --locked --bin orescranelift) & before=$!
+          cargo build --locked --bin orescranelift
+          wait "$before"
+          export ATTO_RUNTIME_OBJECTS="$RUNNER_TEMP/objects"
+          link="env ATTO_NATIVE_RUNTIME=$RUNNER_TEMP/native/src/main/cpp/oreslang/runtime sh $PWD/scripts/compile-nominal-aot.sh"
+          newer="$PWD/target/debug/orescranelift"
+          cd "$RUNNER_TEMP/common"
+          cargo run --release --locked --manifest-path tools/atto-guests/Cargo.toml --target-dir "$RUNNER_TEMP/guests" -- \
+            bench --backend cranelift --compiler "$link $newer" --against "$link $RUNNER_TEMP/older/target/debug/orescranelift"
