@@ -33,7 +33,7 @@ jobs:
       FORWARD: 3cc9148e1bbf16db030e93d5f34b5c270fad2454
       PINGORA: 213308330031647a84908980ca868a19efeed8e6
       # A commit of atto-source.llvm, which holds the HTTP runtime.
-      RUNTIME: 5e4233cde615681e3b023e3ce5f65897681a0bb0
+      RUNTIME: 73629ab4cd5c1a6907a092a53ccd324722a916ab
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
