@@ -73,6 +73,33 @@ impl<'a> Blocks<'a> {
         (word(0) == "{" && word(arrow) == "->").then_some((open + arrow, size != 0))
     }
 
+    /// Refuses a second name for the `b` of a describe. An inner describe hides the outer `b`,
+    /// and a copy of it would still reach the outer one. So only `b.member` is allowed, and in
+    /// the statements of a describe not inside a callback, which could be stored.
+    fn keeps_context(&self, from: usize, to: usize, setup: bool) -> Result<(), String> {
+        let mut level = 0;
+        let mut callback = false;
+        for i in from..to {
+            match self.word(i) {
+                "(" | "[" | "{" => level += 1,
+                ")" | "]" => level -= 1,
+                "}" => {
+                    level -= 1;
+                    callback &= level != 0;
+                }
+                ";" if level == 0 => callback = false,
+                "->" | "=>" => callback = true,
+                "b" if self.word(i - 1) != "."
+                    && (self.word(i + 1) != "." || setup && callback) =>
+                {
+                    return Err(error("E_DESCRIBE_ESCAPE: the b of a describe cannot be stored, passed on, captured or declared again, use only its members"));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     /// Reads the block whose first word is at `i`. Returns the place of its closing brace.
     /// `around` has the describes that it is in, and `before` the line breaks that follow the
     /// setup of the innermost one.
@@ -109,7 +136,11 @@ impl<'a> Blocks<'a> {
             }
         }
         let body = self.offsets[arrow] + 2;
+        let has_context = around.iter().any(|level| level.bound);
         if !describes {
+            if has_context {
+                self.keeps_context(arrow + 1, end, false)?;
+            }
             let path: Vec<_> = around
                 .iter()
                 .map(|l| l.name.as_str())
@@ -154,6 +185,9 @@ impl<'a> Blocks<'a> {
                 _ => {}
             }
             first += 1;
+        }
+        if has_context || bound {
+            self.keeps_context(arrow + 1, first, true)?;
         }
         if first == end && end != arrow + 1 {
             return Err(error(
@@ -420,6 +454,45 @@ pub fnc last(): void { return; }"#;
             .map(|part| program.find(part).expect(part))
             .collect();
         assert!(places.is_sorted(), "{program}");
+    }
+
+    #[test]
+    fn the_context_of_a_describe_has_no_second_name() {
+        let inner = r#"describe "inner" { b -> test "a" { -> } }"#;
+        for bad in [
+            "set x <- b;",
+            "val x = b;",
+            "x = b;",
+            "keep(b);",
+            "val x = [b];",
+            "val x = yes ? b : c;",
+            "val int b = 1;",
+            "val x = { -> return b.name; };",
+            "val x = || -> b.name;",
+            "keep(1, { -> b.name });",
+        ] {
+            let source = format!(r#"describe "outer" {{ b -> {bad} {inner} }}"#);
+            let why = test_blocks(&source, None).expect_err(bad);
+            assert!(why.contains("E_DESCRIBE_ESCAPE"), "{bad}: {why}");
+        }
+        // The outer b is still there in an inner describe without one, and in a test.
+        for bad in [
+            r#"describe "o" { b -> describe "i" { -> val x = b; test "a" { -> } } }"#,
+            r#"describe "o" { b -> test "a" { -> val x = b; } }"#,
+            r#"describe "o" { b -> describe "i" { -> test "a" { -> keep(b); } } }"#,
+        ] {
+            let why = test_blocks(bad, None).expect_err(bad);
+            assert!(why.contains("E_DESCRIBE_ESCAPE"), "{bad}: {why}");
+        }
+        for good in [
+            r#"describe "o" { b -> val x = b.name; each list { n -> use(n); } val y = b.name; test "a" { -> } }"#,
+            r#"describe "o" { b -> val x = y.b; test "a" { -> check({ -> b.name }); } }"#,
+            // Without the parameter, b is an ordinary name.
+            r#"describe "o" { -> val b = 1; val x = b; test "a" { -> val f = { |int a, int b| -> a + b }; } }"#,
+            r#"test "a" { t -> val b = 1; val x = b; }"#,
+        ] {
+            assert!(test_blocks(good, None).is_ok(), "{good}");
+        }
     }
 
     #[test]
