@@ -16,6 +16,16 @@
 //
 //   for await (const n of odd) { stdio.stdout.write(n); }
 //
+// An actor can be any step of a stream. Each item is one request, and the next one
+// is made only when there is room, so a slow actor slows down whoever feeds it:
+//
+//   val orders = stream.from_worker<int>(susp || : Option<int> -> (await shop.ask(new Next(0))).unwrap());
+//   val prices = stream.map_limit<int, int>(take! orders, 4, susp |int id| : int -> (await till.ask(new Price(id))).unwrap());
+//
+// The unwrap fails the stream when the actor fails, has stopped, or takes longer
+// than an ask with timeout_ms allows. To go on without that item, use .ok() there
+// and a stream of Option. A plain send does not wait for room in the mailbox.
+//
 // Several readers of one channel share its items; this is not a broadcast. A
 // next() that is cancelled takes nothing from the channel.
 //
@@ -447,6 +457,36 @@ define module stream as
           if own; do rings.close(); fi
         }
       }
+    });
+  }
+
+  // A source that may wait for each item, such as one that asks an actor. Every
+  // item is one call of `worker`, and the first None ends the stream. There is one
+  // call at a time, and none before next() asks for an item.
+  //
+  // Unlike from_pull it can say that it has nothing ready, so merge and map_limit
+  // go on with other work while a call waits. When a next() is cancelled the call
+  // goes on, and a later next() delivers its item. `worker` follows the rules of
+  // map_limit, which makes the calls.
+  pub fnc from_worker<T: Sendable>(Sendable<fnc() -> Option<T>> worker): Stream<T> {
+    val Stream<int> calls = new Stream<int>(susp |int due_ns, Option<Channel<int>> bell| : Step<int> -> yielded<int>(0));
+    let mut Stream<Option<T>> answers = map_limit<int, Option<T>>(take! calls, 1, susp |int call| : Option<T> -> worker());
+    let mut bool finished = false;
+    return new Stream<T>(susp |int due_ns, Option<Channel<int>> bell| : Step<T> -> {
+      if finished; do return ended<T>(); fi
+      let mut Step<Option<T>> step = await answers.next_for(due_ns, bell);
+      if step.late; do return late_until<T>(step.again_ns); fi
+      match take! step.item over
+        on Some(answer) -> {
+          match take! answer over
+            on Some(value) -> { return yielded<T>(take! value); }
+            on None -> { }
+          end
+        }
+        on None -> { }
+      end
+      set finished <- true;
+      return ended<T>();
     });
   }
 
