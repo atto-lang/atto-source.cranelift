@@ -146,6 +146,7 @@ for name, call, diagnostic in [
     ("unknown", "f a=4 c:2", "E_NAMED_UNKNOWN: unknown named argument c at argument 2"),
     ("duplicate", "f 4 a:2", "E_NAMED_DUPLICATE: duplicate or excessive call argument for a at argument 2"),
     ("missing", "f a:4", "E_NAMED_MISSING: missing call argument b"),
+    ("line-order", "f a: 4, 2;", "E_NAMED_ORDER: expected named argument or end of line before comma at argument 2"),
     ("order", "f(a:4,2);", "E_NAMED_ORDER: positional argument follows named argument at argument 2"),
 ]:
     NEGATIVES[name] = (
