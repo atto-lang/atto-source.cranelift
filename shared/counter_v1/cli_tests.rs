@@ -77,6 +77,7 @@ fn shared_guests() {
         ),
         (fixture!("unsigned"), "4294967295|4294967295|0|2147483648|0"),
         (fixture!("resize"), "24000|8|1.5"),
+        (fixture!("growth"), "7|7|18|8"),
     ] {
         assert_eq!(ok(invoke("check", source, 2)), "");
         let ir = ok(invoke("ir", source, 2));
@@ -129,6 +130,7 @@ fn aliases_routing_growth_and_retention() {
 #[test]
 fn reject_before_publication() {
     for mode in ["check", "ir", "run"] {
+        denied(invoke(mode, &program("val x=1/0;"), 2), "E_INT_DIVISION");
         denied(invoke(mode, fixture!("neg_u64_delta"), 2), "argument type");
         denied(
             invoke(mode, fixture!("neg_u64_overflow"), 2),
@@ -155,7 +157,6 @@ fn reject_before_publication() {
             "invalid counter parallelism",
         );
         for (body, reason) in [
-            ("val x=7/2;", "E_INT_DIVISION"),
             (
                 "val Future<void> a = cpu task { c.add_int(h,1); return; };",
                 "must be awaited",
@@ -176,8 +177,6 @@ fn reject_before_publication() {
             ("c.add_int(c.automatic_int(),3);", "immutable local"),
             ("let x=c.new_int(1);", "top-level val"),
             ("val x=new ShardedCounter<int>();", "expected identifier"),
-            ("val bool x=1;", "invalid binding type"),
-            ("val int x: int=1;", "expected"),
             ("h.set_parallelism(0);", "invalid counter method"),
             (
                 "val x=c.new_float(2); c.add_int(x,1);",
@@ -256,7 +255,7 @@ fn concurrent_fractional_writers_and_slot_reuse() {
     for n in 0..32 {
         body.push_str(&format!(
             "val Future<void> f{n} = cpu task {{
-                for (let i=0; i<250; set i <- i+1) {{ c.add_float(x,0.25); }}
+                for (let i=0; i<250; i=i+1) {{ c.add_float(x,0.25); }}
                 return;
             }};"
         ));

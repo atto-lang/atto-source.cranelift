@@ -47,7 +47,7 @@ define pub module fs as
   pub susp fnc write_text(String path, String text): void {
     val written = trap! await host_fs.write_text(path, text);
     do match written over
-      on Ok(finished) -> { return; }
+      on Ok(_) -> { return; }
       on Err(error) -> { throw! fs_error("write_text", path, error.message); }
     end
   }

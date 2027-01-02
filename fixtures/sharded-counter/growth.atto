@@ -1,0 +1,26 @@
+// expect-exit: 0
+// expect-stdout-json: "7|7|18|8"
+import module sharded_counter as c from "atto.std/sharded_counter";
+import module counter_math as math from "atto.core/counter_math";
+pub async fnc main(): void {
+  val h = c.new_int(1);
+  h.add(7);
+  if math.valid_parallelism(0) || c.resize_int(h, 0) do stdio.stdout.write("accepted zero"); fi
+  stdio.stdout.write(c.value_int(h));
+  stdio.stdout.write("|");
+  if h.retained_shards() != 1 do stdio.stdout.write("changed layout"); fi
+  if !math.valid_parallelism(8) || !c.resize_int(h, 8) do stdio.stdout.write("growth failed"); fi
+  stdio.stdout.write(c.value_int(h));
+  stdio.stdout.write("|");
+  val Future<void> worker = cpu task {
+    h.add(11);
+    return;
+  };
+  await worker;
+  if math.valid_parallelism(4097) || c.resize_int(h, 4097) do stdio.stdout.write("accepted overflow"); fi
+  if !c.resize_int(h, 1) do stdio.stdout.write("shrink failed"); fi
+  stdio.stdout.write(c.value_int(h));
+  stdio.stdout.write("|");
+  stdio.stdout.write(h.retained_shards());
+  return;
+}
