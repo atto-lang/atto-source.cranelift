@@ -1,8 +1,8 @@
 {
   "version": 1,
   "upstream": {
-    "commit": "126e079ff634f2f312c1483abc54b64e29d5da60",
-    "tree": "8a6d8c7a1ec1ef27f8a647668a2a1e937ef8ff9f"
+    "commit": "861797ce8a8cb601ed900cada35753dc75625cd1",
+    "tree": "66ac0ed1f06f829c20c80c88078e25c1ebac3540"
   },
   "units": [
     {
@@ -1048,6 +1048,12 @@
       "output": "stdlib/std/reflect.atto",
       "source_sha256": "5ad6693f42544e955ad40916f26a07c99764f22c5e05c3748e03f15210912ac2",
       "output_sha256": "5ad6693f42544e955ad40916f26a07c99764f22c5e05c3748e03f15210912ac2"
+    },
+    {
+      "source": "stdlib/std/sharded_counter.atto",
+      "output": "stdlib/std/sharded_counter.atto",
+      "source_sha256": "4d421ffcb13b456e9973a148467cdf57622062c134007bfad9543451f58b96eb",
+      "output_sha256": "4d421ffcb13b456e9973a148467cdf57622062c134007bfad9543451f58b96eb"
     },
     {
       "source": "stdlib/std/string_builder.atto",

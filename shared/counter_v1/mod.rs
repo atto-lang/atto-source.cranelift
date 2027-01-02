@@ -425,7 +425,7 @@ impl<'a, 'p> Parser<'a, 'p> {
         let number = t.number()?;
         Ok(match (member, a.as_slice()) {
             ("add", [Value(t, x)]) if *t == number => self.host(Void, Host::Add, h, *x),
-            ("load_shard", [Value(Int, i)]) => self.host(number, Host::Load, h, *i),
+            ("load_cell" | "load_shard", [Value(Int, i)]) => self.host(number, Host::Load, h, *i),
             ("retained_shards", []) => self.host(Int, Host::Width, h, 0),
             ("set_parallelism", [Value(Int, n)]) if self.library => {
                 self.host(Void, Host::Resize, h, *n)

@@ -16,11 +16,11 @@ fn verify_counter_sources() {
         ),
         (
             "stdlib/std/sharded_counter.atto",
-            "59a520a87bd3b376e2d8faa85f287409e77e1d04818b61f64a903c04e8be1f0e",
+            "4d421ffcb13b456e9973a148467cdf57622062c134007bfad9543451f58b96eb",
         ),
         (
             "shared/counter_v1/mod.rs",
-            "e79d56c86170f095b4fbbb1e2226f33b98d80cc2a56141db97599c5e27abf3e4",
+            "6ac3eb6ecfc1766a57292ab1f25de381154959eecff19bb720c1d1a298d42e7b",
         ),
         (
             "shared/counter_v1/runtime.rs",
