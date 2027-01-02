@@ -16,9 +16,10 @@ end
 "#;
 
 const BLOCK_CONTEXT: &str = r#"
-pub define class AttoBlockContext as
-  pub val String name;
-  pub constructor(String label) { self.name = label; }
+@CallOnly pub define class AttoBlockContext as
+  val String label;
+  pub constructor(String label) { self.label = label; }
+  pub name(): String { return self.label; }
 end
 "#;
 
@@ -73,10 +74,11 @@ impl<'a> Blocks<'a> {
         (word(0) == "{" && word(arrow) == "->").then_some((open + arrow, size != 0))
     }
 
-    /// Refuses a second name for the `b` of a describe. An inner describe hides the outer `b`,
-    /// and a copy of it would still reach the outer one. So only `b.member` is allowed, and in
-    /// the statements of a describe not inside a callback, which could be stored.
-    fn keeps_context(&self, from: usize, to: usize, setup: bool) -> Result<(), String> {
+    /// Refuses every use of the `b` of a describe but `b.method(...)` in the statements of
+    /// that describe, which is when `own` is set. An inner describe hides the outer `b`, and a
+    /// copy, a part or a stored callback could still reach the outer one. The type checker has
+    /// the same rule for `@CallOnly`, but it sees the describes around a test as one block.
+    fn keeps_context(&self, from: usize, to: usize, own: bool) -> Result<(), String> {
         let mut level = 0;
         let mut callback = false;
         for i in from..to {
@@ -90,9 +92,11 @@ impl<'a> Blocks<'a> {
                 ";" if level == 0 => callback = false,
                 "->" | "=>" => callback = true,
                 "b" if self.word(i - 1) != "."
-                    && (self.word(i + 1) != "." || setup && callback) =>
+                    && (!own || callback || self.word(i + 1) != "." || self.word(i + 3) != "(") =>
                 {
-                    return Err(error("E_DESCRIBE_ESCAPE: the b of a describe cannot be stored, passed on, captured or declared again, use only its members"));
+                    return Err(error(
+                        "E_DESCRIBE_ESCAPE: the b of a describe can only be called, as in b.name(), and only in the statements of that describe",
+                    ));
                 }
                 _ => {}
             }
@@ -177,17 +181,17 @@ impl<'a> Blocks<'a> {
                 "}" => level -= 1,
                 // It would end every case before its test, and the case would pass.
                 "return" if level == 0 => {
-                    return Err(error("E_DESCRIBE_BODY: a describe cannot return"))
+                    return Err(error("E_DESCRIBE_BODY: a describe cannot return"));
                 }
                 "^" if level == 0 && self.word(first + 1) == ";" => {
-                    return Err(error("E_DESCRIBE_BODY: a describe cannot return"))
+                    return Err(error("E_DESCRIBE_BODY: a describe cannot return"));
                 }
                 _ => {}
             }
             first += 1;
         }
         if has_context || bound {
-            self.keeps_context(arrow + 1, first, true)?;
+            self.keeps_context(arrow + 1, first, bound)?;
         }
         if first == end && end != arrow + 1 {
             return Err(error(
@@ -441,13 +445,13 @@ pub fnc last(): void { return; }"#;
 
     #[test]
     fn nested_describes_each_have_their_own_context() {
-        let source = r#"describe "a" { b -> one(b.name); describe "c" { b -> two(b.name); test "d" { -> } } }"#;
+        let source = r#"describe "a" { b -> one(b.name()); describe "c" { b -> two(b.name()); test "d" { -> } } }"#;
         let program = select(source, "a/c/d");
         let order = [
             "let mut b = new AttoBlockContext(\"a\");",
-            "one(b.name)",
+            "one(b.name())",
             "set b <- new AttoBlockContext(\"c\");",
-            "two(b.name)",
+            "two(b.name())",
         ];
         let places: Vec<_> = order
             .iter()
@@ -467,9 +471,12 @@ pub fnc last(): void { return; }"#;
             "val x = [b];",
             "val x = yes ? b : c;",
             "val int b = 1;",
-            "val x = { -> return b.name; };",
-            "val x = || -> b.name;",
-            "keep(1, { -> b.name });",
+            "val x = b.name;",
+            "val x = b.name::ref;",
+            "check(b.name == 1);",
+            "val x = { -> return b.name(); };",
+            "val x = || -> b.name();",
+            "keep(1, { -> b.name() });",
         ] {
             let source = format!(r#"describe "outer" {{ b -> {bad} {inner} }}"#);
             let why = test_blocks(&source, None).expect_err(bad);
@@ -480,13 +487,16 @@ pub fnc last(): void { return; }"#;
             r#"describe "o" { b -> describe "i" { -> val x = b; test "a" { -> } } }"#,
             r#"describe "o" { b -> test "a" { -> val x = b; } }"#,
             r#"describe "o" { b -> describe "i" { -> test "a" { -> keep(b); } } }"#,
+            // A call would reach the outer block too.
+            r#"describe "o" { b -> describe "i" { -> b.name(); test "a" { -> } } }"#,
+            r#"describe "o" { b -> test "a" { -> b.name(); } }"#,
         ] {
             let why = test_blocks(bad, None).expect_err(bad);
             assert!(why.contains("E_DESCRIBE_ESCAPE"), "{bad}: {why}");
         }
         for good in [
-            r#"describe "o" { b -> val x = b.name; each list { n -> use(n); } val y = b.name; test "a" { -> } }"#,
-            r#"describe "o" { b -> val x = y.b; test "a" { -> check({ -> b.name }); } }"#,
+            r#"describe "o" { b -> val x = b.name(); each list { n -> use(n); } val y = b.name(); test "a" { -> } }"#,
+            r#"describe "o" { b -> val x = y.b; test "a" { -> val z = y.b; } }"#,
             // Without the parameter, b is an ordinary name.
             r#"describe "o" { -> val b = 1; val x = b; test "a" { -> val f = { |int a, int b| -> a + b }; } }"#,
             r#"test "a" { t -> val b = 1; val x = b; }"#,
