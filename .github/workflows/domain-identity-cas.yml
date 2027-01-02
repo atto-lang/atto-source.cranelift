@@ -1,7 +1,6 @@
 name: Domain identity CAS safety
 on:
-  push:
-    paths: ['formal/DomainIdentityCas.smt2', '.github/workflows/domain-identity-cas.yml']
+  workflow_dispatch:
   pull_request:
     paths: ['formal/DomainIdentityCas.smt2', '.github/workflows/domain-identity-cas.yml']
 permissions:

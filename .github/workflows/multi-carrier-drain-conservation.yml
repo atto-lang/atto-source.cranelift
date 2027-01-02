@@ -2,9 +2,6 @@ name: Multi-carrier drain conservation reference
 on:
   pull_request:
     paths: ['formal/multi-carrier-drain-conservation.mjs', '.github/workflows/multi-carrier-drain-conservation.yml']
-  push:
-    branches: [main]
-    paths: ['formal/multi-carrier-drain-conservation.mjs', '.github/workflows/multi-carrier-drain-conservation.yml']
   workflow_dispatch:
 permissions:
   contents: read

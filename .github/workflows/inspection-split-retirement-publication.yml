@@ -2,9 +2,6 @@ name: Inspection split retirement publication
 on:
   pull_request:
     paths: ['formal/inspection-split-retirement-publication.mjs', '.github/workflows/inspection-split-retirement-publication.yml']
-  push:
-    branches: [main]
-    paths: ['formal/inspection-split-retirement-publication.mjs', '.github/workflows/inspection-split-retirement-publication.yml']
   workflow_dispatch:
 permissions:
   contents: read

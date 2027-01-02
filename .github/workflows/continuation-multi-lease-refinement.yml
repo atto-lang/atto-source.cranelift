@@ -2,8 +2,7 @@ name: Cranelift continuation multi-lease refinement
 on:
   pull_request:
     paths: ['verification/continuation_multi_lease_refinement.rs', 'src/select_continuation_fence.rs', '.github/workflows/continuation-multi-lease-refinement.yml']
-  push:
-    paths: ['verification/continuation_multi_lease_refinement.rs', 'src/select_continuation_fence.rs', '.github/workflows/continuation-multi-lease-refinement.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

@@ -2,9 +2,7 @@ name: Checked i64 multiplication reassociation guard
 on:
   pull_request:
     paths: ['formal/CheckedI64MulReassociation.smt2', '.github/workflows/checked-i64-mul-reassociation.yml']
-  push:
-    branches: [main]
-    paths: ['formal/CheckedI64MulReassociation.smt2', '.github/workflows/checked-i64-mul-reassociation.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

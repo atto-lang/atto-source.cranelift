@@ -2,9 +2,6 @@ name: Bounded actor mailbox settlement reference
 on:
   pull_request:
     paths: ['verification/formal/scalar-actor-mailbox-conservation-v1.smt2', '.github/workflows/scalar-actor-mailbox-reference.yml']
-  push:
-    branches: [main]
-    paths: ['verification/formal/scalar-actor-mailbox-conservation-v1.smt2', '.github/workflows/scalar-actor-mailbox-reference.yml']
   workflow_dispatch:
 permissions:
   contents: read

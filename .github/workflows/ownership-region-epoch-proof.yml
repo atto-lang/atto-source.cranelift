@@ -2,9 +2,6 @@ name: Shared ownership region and epoch proofs (MODEL ONLY)
 on:
   pull_request:
     paths: ['.github/workflows/ownership-region-epoch-proof.yml']
-  push:
-    branches: [main, formal/ownership-region-proof-parity-20261205]
-    paths: ['.github/workflows/ownership-region-epoch-proof.yml']
   workflow_dispatch:
 permissions:
   contents: read

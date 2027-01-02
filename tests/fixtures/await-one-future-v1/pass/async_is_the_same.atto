@@ -1,0 +1,13 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// `async` is another spelling of `susp`, so it adds no Future to the result either.
+async fnc plain(): int { await process.sleep_async(1); return 5; }
+async fnc next(): Future<int> { await process.sleep_async(1); return task { return 6; }; }
+pub async fnc main(): int {
+  val int a = plain();
+  val int b = await plain();
+  val int c = await next();
+  val Future<int> f = next();
+  val int d = await f;
+  return a + b + c + d == 22 ? 42 : 1;
+}

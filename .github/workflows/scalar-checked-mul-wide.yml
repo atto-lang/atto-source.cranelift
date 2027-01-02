@@ -2,9 +2,7 @@ name: Scalar checked i64 multiply wide reference
 on:
   pull_request:
     paths: ['formal/ScalarCheckedMulWide.smt2', 'formal/ScalarCheckedMulOracle.c', '.github/workflows/scalar-checked-mul-wide.yml']
-  push:
-    branches: [main]
-    paths: ['formal/ScalarCheckedMulWide.smt2', 'formal/ScalarCheckedMulOracle.c', '.github/workflows/scalar-checked-mul-wide.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

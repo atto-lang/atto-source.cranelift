@@ -2,9 +2,6 @@ name: Checked scalar initializer sequence induction
 on:
   pull_request:
     paths: ['formal/CheckedScalarInitializerSequence.smt2', 'verification/checked_scalar_initializer_mutations.py', '.github/workflows/checked-scalar-initializer-sequence.yml']
-  push:
-    branches: [main]
-    paths: ['formal/CheckedScalarInitializerSequence.smt2', 'verification/checked_scalar_initializer_mutations.py', '.github/workflows/checked-scalar-initializer-sequence.yml']
   workflow_dispatch:
 permissions:
   contents: read

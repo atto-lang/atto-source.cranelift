@@ -4,11 +4,6 @@ on:
     paths:
       - 'formal/LoanScanCommitFence.smt2'
       - '.github/workflows/loan-scan-commit-fence.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'formal/LoanScanCommitFence.smt2'
-      - '.github/workflows/loan-scan-commit-fence.yml'
   workflow_dispatch:
 permissions:
   contents: read

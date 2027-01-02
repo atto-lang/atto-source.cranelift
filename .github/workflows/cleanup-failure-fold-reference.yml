@@ -4,11 +4,6 @@ on:
     paths:
       - 'formal/CleanupFailureFold.smt2'
       - '.github/workflows/cleanup-failure-fold-reference.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'formal/CleanupFailureFold.smt2'
-      - '.github/workflows/cleanup-failure-fold-reference.yml'
   workflow_dispatch:
 permissions:
   contents: read

@@ -2,9 +2,7 @@ name: Replay ring alias exclusion reference
 on:
   pull_request:
     paths: ['formal/ReplayRingAlias.smt2','.github/workflows/replay-ring-alias.yml']
-  push:
-    branches: [main]
-    paths: ['formal/ReplayRingAlias.smt2','.github/workflows/replay-ring-alias.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

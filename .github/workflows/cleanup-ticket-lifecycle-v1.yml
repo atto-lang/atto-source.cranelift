@@ -5,12 +5,6 @@ on:
       - 'verification/formal/cleanup-ticket-lifecycle-v1.smt2'
       - 'verification/formal/cleanup-receipt-drain-composition-v1.smt2'
       - '.github/workflows/cleanup-ticket-lifecycle-v1.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'verification/formal/cleanup-ticket-lifecycle-v1.smt2'
-      - 'verification/formal/cleanup-receipt-drain-composition-v1.smt2'
-      - '.github/workflows/cleanup-ticket-lifecycle-v1.yml'
   workflow_dispatch:
 permissions:
   contents: read

@@ -4,11 +4,7 @@ on:
     paths:
       - formal/FrameRetirementObligations.smt2
       - .github/workflows/frame-retirement-obligations.yml
-  push:
-    branches: [main]
-    paths:
-      - formal/FrameRetirementObligations.smt2
-      - .github/workflows/frame-retirement-obligations.yml
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

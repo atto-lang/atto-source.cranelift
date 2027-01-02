@@ -2,9 +2,6 @@ name: Parametric authenticated revocation ticket map
 on:
   pull_request:
     paths: ['verification/formal/revocation-ticket-map-v4.smt2', '.github/workflows/revocation-ticket-map-v4.yml']
-  push:
-    branches: [main]
-    paths: ['verification/formal/revocation-ticket-map-v4.smt2', '.github/workflows/revocation-ticket-map-v4.yml']
   workflow_dispatch:
 permissions:
   contents: read

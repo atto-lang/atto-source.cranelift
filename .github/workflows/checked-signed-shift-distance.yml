@@ -2,9 +2,6 @@ name: Checked signed shift distance reference
 on:
   pull_request:
     paths: ['formal/CheckedSignedShiftDistance.smt2', '.github/workflows/checked-signed-shift-distance.yml']
-  push:
-    branches: [main]
-    paths: ['formal/CheckedSignedShiftDistance.smt2', '.github/workflows/checked-signed-shift-distance.yml']
   workflow_dispatch:
 permissions:
   contents: read

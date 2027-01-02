@@ -2,9 +2,7 @@ name: Revocation ticket prefix coupling v5 reference
 on:
   pull_request:
     paths: ['verification/formal/revocation-ticket-prefix-v5.smt2', '.github/workflows/revocation-prefix-v5.yml']
-  push:
-    branches: [main]
-    paths: ['verification/formal/revocation-ticket-prefix-v5.smt2', '.github/workflows/revocation-prefix-v5.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

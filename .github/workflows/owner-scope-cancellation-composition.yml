@@ -2,9 +2,6 @@ name: Abstract owner scope cancellation composition
 on:
   pull_request:
     paths: ['formal/OwnerScopeCancellationComposition.smt2','formal/owner-scope-cancellation-explore.py','.github/workflows/owner-scope-cancellation-composition.yml']
-  push:
-    branches: [main]
-    paths: ['formal/OwnerScopeCancellationComposition.smt2','formal/owner-scope-cancellation-explore.py','.github/workflows/owner-scope-cancellation-composition.yml']
   workflow_dispatch:
 permissions:
   contents: read

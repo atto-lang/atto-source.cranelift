@@ -2,9 +2,6 @@ name: Physical receipt diagnostic machine-width proof
 on:
   pull_request:
     paths: ['formal/PhysicalReceiptDiagnosticBitvectors.smt2', '.github/workflows/physical-receipt-diagnostic-bitvectors.yml']
-  push:
-    branches: [main]
-    paths: ['formal/PhysicalReceiptDiagnosticBitvectors.smt2', '.github/workflows/physical-receipt-diagnostic-bitvectors.yml']
   workflow_dispatch:
 permissions:
   contents: read
