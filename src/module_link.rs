@@ -287,15 +287,7 @@ fn parse_import_line(line: &str) -> Result<NamedImport, String> {
     let raw = literal
         .strip_prefix('"')
         .and_then(|p| p.strip_suffix('"'))
-        .or_else(|| {
-            if package || namespace || file_namespace {
-                literal
-                    .strip_prefix('\'')
-                    .and_then(|p| p.strip_suffix('\''))
-            } else {
-                None
-            }
-        })
+        .or_else(|| literal.strip_prefix('\'')?.strip_suffix('\''))
         .or_else(|| (namespace || !package && library_path(literal).is_some()).then_some(literal))
         .ok_or("E_LINK_IMPORT_SYNTAX")?;
     let canonical;
@@ -2213,6 +2205,16 @@ mod tests {
             assert_eq!(
                 split_entry(scanned).err().as_deref(),
                 Some("E_LINK_IMPORT_ORDER")
+            );
+        }
+    }
+
+    #[test]
+    fn local_imports_require_matching_path_quotes() {
+        for path in ["'./dep\"", "\"./dep'", "'./dep", "'./d'ep'", "./dep"] {
+            assert!(
+                parse_import_line(&format!("import fnc value from {path};")).is_err(),
+                "accepted invalid local import path {path}"
             );
         }
     }
