@@ -6777,8 +6777,7 @@ impl<'d> Checker<'d> {
         if value.ty == expected {
             return Ok(value);
         }
-        if let (Ty::TaskReady(payload) | Ty::TaskFuture(payload), Ty::Future(expected_payload)) =
-            (value.ty, expected)
+        if let (Ty::TaskReady(payload), Ty::Future(expected_payload)) = (value.ty, expected)
             && payload == expected_payload
             && value.access == Access::Own
         {
@@ -11557,22 +11556,11 @@ impl<'d> Checker<'d> {
                             Some(self.named_lifetime_return(scope, value, contract)?)
                         }
                         Some(value) => {
-                            let value = if self.signature.name == "$task"
-                                && matches!(value, Expr::Call(..))
-                            {
-                                let call = self.expression_context(scope, value, true)?;
-                                if matches!(call.ty, Ty::CallFuture(_)) {
-                                    self.generic_await(call)?
-                                } else {
-                                    self.coerce(call, self.signature.result)?
-                                }
-                            } else {
-                                self.expression_expected(
-                                    scope,
-                                    &self.returned(scope, value),
-                                    Some(self.signature.result),
-                                )?
-                            };
+                            let value = self.expression_expected(
+                                scope,
+                                &self.returned(scope, value),
+                                Some(self.signature.result),
+                            )?;
                             Some(
                                 self.share_copy_sum(value)
                                     .expect(self.signature.result, true)?,
@@ -13277,22 +13265,12 @@ mod library_checks {
 
     #[test]
     fn task_moves_record_fields_before_the_creator_returns() {
-        let src = r#"
-            define class Item as pub let int x; pub let int y; end
-            susp fnc later(rebind Item item): int { await process.sleep_async(5); return item.x + item.y; }
-            fnc start(): Future<int> {
-                let mut Item a = new Item(40, 2);
-                return task<int> { return later(take! a); };
-            }
-            pub susp fnc main(): int { val int n = await start(); return n; }
-        "#;
+        let src = include_str!("../../tests/fixtures/task-record-capture.atto");
         check(src, &[]).unwrap();
-        let stale = src
-            .replace("return task<int>", "val Future<int> result = task<int>")
-            .replace("a); };", "a); }; val stale = a.x; return result;");
+        let stale = src.replace("return await work;", "val stale = a.x; return await work;");
         let failure = check(&stale, &[]).unwrap_err();
         assert!(failure.contains("E_MOVED"), "{failure}");
-        let loan = src.replace("later(take! a)", "a.x + a.y");
+        let loan = src.replace("await later(take! a)", "a.x + a.y");
         let failure = check(&loan, &[]).unwrap_err();
         assert!(failure.contains("E_OWNERSHIP"), "{failure}");
     }

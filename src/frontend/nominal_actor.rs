@@ -747,12 +747,8 @@ impl Checker<'_> {
         result: Ty,
         body: &[Stmt],
     ) -> Result<TypedValue, String> {
-        if self.state_guard.is_some()
-            || (!self.can_suspend() && !matches!(self.signature.result, Ty::Future(_)))
-        {
-            return Err(error(
-                "task admission requires suspendable owner scope or a Future result",
-            ));
+        if !self.can_suspend() || self.state_guard.is_some() {
+            return Err(error("task admission requires suspendable owner scope"));
         }
         let shape = self.declarations.actor_value_shape(result).ok();
         let layout = self.declarations.actor_value_layout(result)?;
