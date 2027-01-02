@@ -258,7 +258,28 @@ fn lex_at(source: &str) -> Result<(Vec<String>, Vec<usize>), String> {
     }
     tokens.push("<eof>".into());
     starts.push(source.len());
+    async_is_susp(&mut tokens)?;
     Ok((tokens, starts))
+}
+
+/// `async` is another spelling of `susp` (atto-spec decision 2026-12-31). Only the
+/// modifier changes, so an error still shows a misplaced `async` as it was written.
+fn async_is_susp(tokens: &mut [String]) -> Result<(), String> {
+    for at in 0..tokens.len().saturating_sub(1) {
+        let next = tokens[at + 1].as_str();
+        let modifies = next.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            || matches!(next, "|" | "||" | "(");
+        let named = at > 0 && matches!(tokens[at - 1].as_str(), "." | "fnc" | "mtd");
+        if tokens[at] == "async" && modifies && !named {
+            tokens[at] = "susp".into();
+        }
+        if at > 0 && tokens[at] == "susp" && tokens[at - 1] == "susp" {
+            return Err(error(
+                "E_CALLABLE_MODIFIERS: async and susp are one modifier; write it once",
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The length of a `do` that belongs to the `else` before it (atto-spec 27): on the
@@ -13196,6 +13217,9 @@ fn checked_units(
     let mut uses_nio = false;
     let mut uses_files = false;
     let mut uses_http_get = false;
+    // What the library's `http` file uses, apart from what the program itself uses.
+    let mut web_client = BTreeSet::new();
+    let (mut web_cli, mut web_get) = (false, false);
     let mut uses_durable_calls = false;
     let mut uses_env = false;
     let mut uses_cleanup = false;
@@ -13268,13 +13292,20 @@ fn checked_units(
         uses_process |= checker.uses_process;
         uses_http |= checker.uses_http;
         awaits_future |= checker.awaits_future;
-        uses_cli |= checker.uses_cli;
+        let unit = &declarations.units[signature.unit];
+        if unit.library.is_some() && unit.provider == Some(cli::Provider::HttpClient) {
+            web_client.insert(function_index);
+            web_cli |= checker.uses_cli;
+            web_get |= checker.uses_http_get;
+        } else {
+            uses_cli |= checker.uses_cli;
+            uses_http_get |= checker.uses_http_get;
+        }
         uses_channel_probe |= checker.uses_channel_probe;
         starts_channels |= checker.starts_channels;
         uses_futures |= checker.uses_futures;
         uses_nio |= checker.uses_nio;
         uses_files |= checker.uses_files;
-        uses_http_get |= checker.uses_http_get;
         uses_durable_calls |= checker.uses_durable_calls;
         uses_env |= checker.uses_env;
         uses_cleanup |= checker.uses_cleanup;
@@ -13306,6 +13337,16 @@ fn checked_units(
     uses_nio |= kept.discards_task;
     uses_http |= awaits_future && kept.awaits_runtime || kept.discards_response;
     uses_dispatch |= kept.dispatch;
+    // A server imports the same file for its proxy client. The functions that wait as
+    // a command-line program does are part of it only if the server can reach one.
+    if uses_http && !purity::reaches(&functions, &tasks, &web_client) {
+        for index in web_client {
+            functions[index] = declarations.functions[index].never_called();
+        }
+    } else {
+        uses_cli |= web_cli;
+        uses_http_get |= web_get;
+    }
     purity::task_scopes(&declarations, &mut functions, &mut tasks, entry)?;
     purity::check(&declarations, &functions, &tasks)?;
     // A suspending main without HTTP is a CLI root even if nothing in it
@@ -13710,7 +13751,7 @@ mod library_checks {
     }
 
     #[test]
-    fn actor_ask_keeps_reply_ownership_and_type_checks() {
+    fn actor_send_keeps_reply_ownership_and_type_checks() {
         let source = r#"
             define class Add implements UnaryRequest<int> as pub val int n; end
             define serial actor Calc receives Add sends int as
@@ -13718,7 +13759,7 @@ mod library_checks {
             end
             pub susp fnc main(): int {
                 val target = await spawn Calc();
-                val answer = await target.ask(new Add(41));
+                val answer = await target.send(new Add(41));
                 stop! target;
                 await target.get_done();
                 return answer.unwrap();
@@ -13730,12 +13771,13 @@ mod library_checks {
         for invalid in [
             timed.replace("timeout_ms: 5000", "5000"),
             timed.replace("timeout_ms: 5000", "timeout_ms: false"),
-            timed.replace("target.ask", "target.request"),
+            timed.replace("target.send", "target.ask"),
+            source.replace("target.send", "target.request"),
             source.replace("mail.value.n + 1", "false"),
             source.replace("new Add(41)", "41"),
             source.replace("mail.reply", "mail.respond_with(1).unwrap(); mail.reply"),
             source
-                .replace("val answer = await target.ask", "target.ask")
+                .replace("val answer = await target.send", "target.send")
                 .replace("return answer.unwrap()", "return 0"),
         ] {
             assert!(check(&invalid, &[]).is_err(), "{invalid}");
@@ -13762,21 +13804,21 @@ mod library_checks {
             )
         };
         for body in [
-            "val reply = await child.request(new Ask(1));",
-            "val pending = child.request(new Ask(1)); val reply = await pending;",
+            "val reply = await child.send(new Ask(1));",
+            "val pending = child.send(new Ask(1)); val reply = await pending;",
         ] {
             assert_eq!(check(&source(body), &[]), Ok(()), "{body}");
         }
         for body in [
-            "child.request(new Ask(1));",
-            "val pending = child.request(new Ask(1));",
-            "val pending = child.request(new Ask(1)); if process.unix_ms() > 0 do val reply = await pending; fi",
-            "for (let int i = 0; i < 300; set i <- i + 1) { child.request(new Ask(i)); }",
-            "for (let int i = 0; i < 300; set i <- i + 1) { val pending = child.request(new Ask(i)); if i > 1 do break; fi val reply = await pending; }",
+            "child.send(new Ask(1));",
+            "val pending = child.send(new Ask(1));",
+            "val pending = child.send(new Ask(1)); if process.unix_ms() > 0 do val reply = await pending; fi",
+            "for (let int i = 0; i < 300; set i <- i + 1) { child.send(new Ask(i)); }",
+            "for (let int i = 0; i < 300; set i <- i + 1) { val pending = child.send(new Ask(i)); if i > 1 do break; fi val reply = await pending; }",
         ] {
             let failure = check(&source(body), &[]).unwrap_err();
             assert!(
-                failure.contains("unawaited actor request"),
+                failure.contains("the answer of an actor must be awaited"),
                 "{body}: {failure}"
             );
         }
@@ -14868,8 +14910,8 @@ define serial actor Reader receives Ping | Probe sends int | bool as
 end
 pub susp fnc main() -> int {
   val reader = await spawn Reader();
-  val first = await reader.request(new Ping(42));
-  val second = await reader.request(new Probe(true));
+  val first = await reader.send(new Ping(42));
+  val second = await reader.send(new Probe(true));
   stop! reader;
   await reader.get_done();
   if !second.unwrap() do return 1; fi

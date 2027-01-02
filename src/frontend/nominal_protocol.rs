@@ -481,7 +481,7 @@ impl Protocol {
                  susp fnc {step} ( rebind {a}${from} $from , rebind {message} $message )
                    : Result < {step}$step , RequestError > {{
                    val $actor = $from . $actor ;
-                   val $result = await $actor . request ( take! $message ) ;
+                   val $result = await $actor . send ( take! $message ) ;
                    if $result . is_err ( ) do stop! $actor ; fi
                    val $answer = ( take! $result ) ? ;
                    return Ok ( new {step}$step ( take! $answer , new {a}${to} ( $actor ) ) ) ; }}\n"
@@ -662,7 +662,7 @@ impl Checker<'_> {
         }
         Ok(())
     }
-    /// `h.call(M(...))`, `h.complete_protocol()` and `h.abort_protocol()` as
+    /// `h.send(M(...))`, `h.complete_protocol()` and `h.abort_protocol()` as
     /// calls of the generated functions.
     pub(super) fn protocol_call(
         &self,
@@ -690,10 +690,10 @@ impl Checker<'_> {
         };
         let handle = Expr::Prefix("take!".into(), receiver.clone());
         match (method.as_str(), args) {
-            ("call", [message]) => {
+            ("send", [message]) => {
                 let Some(class) = self.message_class(scope, message) else {
                     return Err(error(
-                        "E_TYPE: `call` takes a new message or a local one that it may move",
+                        "E_TYPE: `send` takes a new message or a local one that it may move",
                     ));
                 };
                 let step = format!("{actor}${state}${class}");
@@ -728,7 +728,7 @@ impl Checker<'_> {
                 Ok(Some((Expr::Name(abort), vec![handle])))
             }
             _ => Err(error(
-                "E_TYPE: a protocol handle has call(message), complete_protocol() and abort_protocol()",
+                "E_TYPE: a protocol handle has send(message), complete_protocol() and abort_protocol()",
             )),
         }
     }

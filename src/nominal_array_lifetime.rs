@@ -368,9 +368,12 @@ fn copies_its_values(op: CliOp) -> bool {
             | CliOp::StreamNext(..)
             | CliOp::EnvText
             | CliOp::Write(..)
+            | CliOp::MailSpawn(..)
             | CliOp::MailSend(..)
             | CliOp::MailRequest(..)
             | CliOp::MailReply(..)
+            | CliOp::ActorStop
+            | CliOp::ActorAwaitDone
             | CliOp::MailRestarted
             | CliOp::MailOutput(_)
             | CliOp::MailStateGet(_)

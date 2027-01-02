@@ -14,9 +14,9 @@ define actor Front receives Twice sends int as
   susp receive(ActorMail<Twice> mail): void using state.read {
     val n = mail.value.n;
     val adder = self.handle_state(critical-read |s| -> s.adder);
-    val once = await adder.request(new Add(n));
+    val once = await adder.send(new Add(n));
     val more = once.unwrap();
-    val again = await adder.request(new Add(more));
+    val again = await adder.send(new Add(more));
     mail.respond_with(again.unwrap()).unwrap();
   }
 end
@@ -25,14 +25,14 @@ define actor Client as
   on_start(ActorRef<Front> front): void using state.write { self.handle_state(critical-write |s| -> { s.front = front; }); }
   susp receive(ActorMail<int> mail): void using state.read {
     val front = self.handle_state(critical-read |s| -> s.front);
-    val n = await front.request(new Twice(mail.value));
+    val n = await front.send(new Twice(mail.value));
     stdio.println(to_string(n.unwrap()));
   }
 end
 pub susp fnc main(): int {
   val adder = await spawn Adder();
   val front = await spawn Front(adder);
-  val n = await front.request(new Twice(5));
+  val n = await front.send(new Twice(5));
   if n.unwrap() != 7 do return 1; fi
   val client = await spawn Client(front);
   client.send(40);

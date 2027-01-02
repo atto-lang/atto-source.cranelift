@@ -597,3 +597,82 @@ fn constants_are_members_of_their_namespace() {
         assert!(message.contains(reason), "{main}: {message}");
     }
 }
+
+/// The cases of `[toolchain]` in the specification, unchanged.
+const TOOLCHAIN: &str = include_str!("fixtures/toolchain-requirements-v1.json");
+
+fn toml(value: &Json) -> String {
+    match value {
+        Json::Text(text) => format!("\"{text}\""),
+        Json::Word => "2".to_owned(),
+        Json::List(items) => {
+            let items: Vec<_> = items.iter().map(toml).collect();
+            format!("[{}]", items.join(", "))
+        }
+        Json::Map(map) => {
+            let items: Vec<_> = map
+                .iter()
+                .map(|(key, value)| format!("{key} = {}", toml(value)))
+                .collect();
+            format!("{{ {} }}", items.join(", "))
+        }
+    }
+}
+
+/// Uses the table in the package that is built, and then in its dependency.
+fn with_toolchain(table: &str) -> [Result<Vec<u8>, String>; 2] {
+    let package = "[package]\nname = \"@acme.bar.baz\"\nversion = \"1.0.0\"\n[namespaces]\ndefault = \"lib.atto\"\n";
+    let source =
+        "import default as x from pkg '@acme.bar.baz';\npub fnc main(): int { return x.one(); }";
+    [(table, ""), ("", table)].map(|(app, dependency)| {
+        compile_package(
+            source,
+            &[
+                (".atto.pkg.toml", &format!("{app}{APP}")),
+                ("baz/.atto.pkg.toml", &format!("{dependency}{package}")),
+                ("baz/lib.atto", "pub fnc one(): int { return 1; }"),
+            ],
+        )
+    })
+}
+
+/// The form is checked. The versions are not compared, since `attoc` is another compiler.
+#[test]
+fn toolchain_tables_follow_the_specification() {
+    let all = Json::read(&mut TOOLCHAIN.chars().peekable());
+    let list = |key: &str| match all.get(key) {
+        Some(Json::List(items)) => items,
+        other => panic!("{key}: {other:?}"),
+    };
+    for requirement in list("requirements") {
+        let text = requirement.text("text");
+        let table = format!("[toolchain]\nattoc = \"{text}\"\natto = '{text}'\n");
+        for built in with_toolchain(&table) {
+            built.unwrap_or_else(|error| panic!("'{text}': {error}"));
+        }
+    }
+    for built in with_toolchain("[toolchain]\n") {
+        built.expect("an empty table");
+    }
+    let bad_texts = list("invalidRequirements").iter().map(|text| {
+        let key = format!("attoc = {}", toml(text));
+        format!("[toolchain]\n{key}\n")
+    });
+    let bad_tables = list("invalidTables")
+        .iter()
+        .map(|case| format!("toolchain = {}\n", toml(case.get("toolchain").unwrap())));
+    let bad: Vec<_> = bad_texts.chain(bad_tables).collect();
+    assert_eq!(bad.len(), 41);
+    for table in bad {
+        for built in with_toolchain(&table) {
+            let error = built.expect_err(&table);
+            let no_table = ["toolchain = \"", "toolchain = ["];
+            let code = if no_table.iter().any(|start| table.starts_with(start)) {
+                "E_LINK_INVALID_MANIFEST"
+            } else {
+                "E_PACKAGE_MANIFEST: "
+            };
+            assert!(error.contains(code), "{table}{error}");
+        }
+    }
+}
