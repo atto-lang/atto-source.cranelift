@@ -40,13 +40,15 @@ jobs:
           try {
             for(const field of ['count','balance']){
               const source=`define durable actor Counter as
-                state ${field}: int = 0;
-                receive(ActorMail<int> mail) -> void {
-                  self.${field} = self.${field} + mail.value;
+                state {
+                  let int ${field}: 0;
+                }
+                receive(ActorMail<int> mail): void using state.write {
+                  self.handle_state(critical-write |s| -> { set s.${field} += mail.value; });
                 }
               end`;
               writeFileSync(join(dir,field+'.atto'),source);
-              writeFileSync(join(dir,field+'.invalid.atto'),source.replace('+','-'));
+              writeFileSync(join(dir,field+'.invalid.atto'),source.replace('+=','-='));
             }
             build(dir);
             for(const field of ['count','balance']){
