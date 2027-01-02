@@ -24,7 +24,7 @@ fn model(name: &str, source: &str) -> Result<String, String> {
 fn whole_programs() {
     let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/actor-models");
     let read = |name: &str| fs::read_to_string(base.join(name)).unwrap();
-    for name in ["till", "workshop", "broken"] {
+    for name in ["till", "workshop", "broken", "family"] {
         let printed = model(name, &read(&format!("{name}.atto"))).unwrap();
         let expected = read(&format!("{name}.actors"));
         assert_eq!(printed, expected, "the model of {name}.atto");

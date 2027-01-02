@@ -214,6 +214,7 @@ define actor Leaf as
     val int id = self.handle_state(critical-read |s| -> s.id);
     stdio.println("leaf " + to_string(id) + ": " + to_string(Integer.div_trunc(4, mail.value - id)));
   }
+  tear_down(): void { stdio.println("leaf ends"); }
 end
 "#;
 

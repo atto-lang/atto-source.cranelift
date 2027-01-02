@@ -1313,10 +1313,13 @@ impl Writer<'_> {
             self.line("label __quiet");
         }
         for line in [
-            "await drain",
             "label __left",
-            "await rest",
-            "stop-newest __left",
+            "await drain",
+            "stop-newest __last",
+            "if __last >= 0",
+            "await done @__last",
+            "goto __left",
+            "end",
         ] {
             self.line(line);
         }

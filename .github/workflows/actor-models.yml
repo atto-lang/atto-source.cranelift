@@ -24,8 +24,8 @@ jobs:
       - name: Compare random actor programs with their models
         env:
           # Commits of atto-source.llvm, which holds the runtime, and of atto-model-checker.rs.
-          RUNTIME_COMMIT: b63efcfd356ed76c67323b714953172ec4dc2486
-          CHECKER_COMMIT: 8ef863baf94e6850117d8cfd347f46713d2a8966
+          RUNTIME_COMMIT: c98b72bac4c831ab94f4eb9c42ae024741efc94e
+          CHECKER_COMMIT: db38f8aba7b70aea8260a3fcc3464a74fb35561f
         run: |
           set -euo pipefail
           fetch() {

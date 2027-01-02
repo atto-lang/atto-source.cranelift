@@ -1,0 +1,39 @@
+// A parent starts two children. When it ends, here after its fourth failure or
+// because `main` stops it, its children are told to stop. They handle the mail
+// they have first. A restart keeps them.
+define serial actor Child as
+  state { let int id = 0; }
+  init(int id): void using state.write { self.handle_state(critical-write |s| -> { s.id = id; }); }
+  susp receive(ActorMail<int> mail): void using state.read {
+    val int id = self.handle_state(critical-read |s| -> s.id);
+    stdio.println("child " + to_string(id) + " got " + to_string(mail.value));
+  }
+  tear_down(): void using state.read {
+    val int id = self.handle_state(critical-read |s| -> s.id);
+    stdio.println("child " + to_string(id) + " ends");
+  }
+end
+define serial actor Parent as
+  state { let ActorRef<Child> first; let int mails = 0; }
+  init(): void using state.write {
+    val first = spawn Child(1);
+    self.handle_state(critical-write |s| -> { s.first = first; });
+  }
+  susp receive(ActorMail<int> mail): void using state.read, state.write {
+    val first = self.handle_state(critical-read |s| -> s.first);
+    if mail.value eq 0 do panic! new Error("planned"); fi
+    first.send(mail.value);
+    val second = await spawn Child(2);
+    second.send(mail.value);
+  }
+  tear_down(): void { stdio.println("parent ends"); }
+end
+pub susp fnc main(): int {
+  val parent = await spawn Parent();
+  parent.send(7);
+  for (let int i = 0; i < 4; i++) { parent.send(0); }
+  stop! parent;
+  await parent.get_done();
+  stdio.println("parent is gone");
+  return 0;
+}

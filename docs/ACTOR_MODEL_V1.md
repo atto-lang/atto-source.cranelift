@@ -9,7 +9,7 @@ orescranelift print-actor-model-v1 till.atto | atto-model-checker --actors
 ```
 
 ```text
-HOLDS in every schedule of this model: 488 states
+HOLDS in every schedule of this model: 476 states
 6 different outputs:
   "cake: 6\nclosing: 6\nlast: closing\nclosed\n"
   "tea #1: 7\ncake: 3\nclosing: 3\nlast: closing\nclosed\n"
@@ -37,8 +37,8 @@ A String is a number in a table, and an actor reference is the number of the act
   objects that do not change, `Option`, `Result`, and Arrays of these
 - each `await` commits state and mail, and other receives may run there. The same
   holds for an `await` of the program's own suspending functions
-- tasks: results, errors, panics, `cancel_task()`, and what happens to tasks that are
-  left when their receive or function ends
+- tasks: results, errors, panics, `cancel_task()`, tasks that a function returns, and
+  what happens to tasks that are left when their receive or function ends
 - `throw!`, `try`, `catch`, `trap!`, `defer` and `finally`, also after a cancellation
 - actors that are started anywhere, in a loop or by another actor, with `init`,
   `on_start` and a mailbox of a given size
@@ -48,7 +48,8 @@ A String is a number in a table, and an actor reference is the number of the act
 
 ### Supervision
 
-`tests/fixtures/actor-models/broken.atto` shows it. The runtime supervises each actor:
+`broken.atto` and `family.atto` in `tests/fixtures/actor-models` show it. The runtime
+supervises each actor:
 
 - After a panic, everything goes back to the last commit, suspended receives are
   dropped and no cleanup runs. After an error, the other receives and the tasks run
@@ -58,11 +59,13 @@ A String is a number in a table, and an actor reference is the number of the act
 - The cleanup before a restart has a time limit. The model has both here too: the
   cleanup ends in time, or what still waits is dropped.
 - A failing `init`, `on_start` or `tear_down` ends the actor.
+- When an actor ends, in any way, the actors that it started are told to stop. They
+  handle the mail they have, run `tear_down`, and then stop the actors that they
+  started. A restart keeps them. Actors that `main` started are independent.
 
-This compiler has no supervisor with a strategy or children of its own in the source
-language. `under workers` has the same rules as above. Supervision trees with
-strategies have a model of their own in atto-model-checker (`--supervision`,
-[atto-model-checker.rs#9](https://github.com/atto-lang/atto-model-checker.rs/pull/9)).
+This compiler has no supervisor with a strategy in the source language. `under workers`
+has the same rules as above. Supervision trees with strategies have a model of their own
+in atto-model-checker (`--supervision`, [atto-model-checker.rs#9](https://github.com/atto-lang/atto-model-checker.rs/pull/9)).
 
 ## What is not modelled
 

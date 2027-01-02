@@ -556,8 +556,7 @@ impl Writer<'_> {
             let name = self.fresh("c");
             captures.push((*local, self.store(&name, item)?));
         }
-        let scopes = |region: &&Region| matches!(region.kind, Around::Scope);
-        let scope = self.regions.iter().rev().find(scopes).map_or(0, |r| r.id);
+        let scope = self.scope();
         let name = self.fresh("j");
         self.line(format!("task {name} {scope}"));
         let outside = std::mem::take(&mut self.regions);
@@ -574,6 +573,11 @@ impl Writer<'_> {
         self.regions = outside;
         self.cleaning = cleaning;
         Ok(Item::Task(task, Number::named(name)))
+    }
+    /// The scope of a task that starts here.
+    fn scope(&self) -> usize {
+        let scopes = |region: &&Region| matches!(region.kind, Around::Scope);
+        self.regions.iter().rev().find(scopes).map_or(0, |r| r.id)
     }
     /// Ends the tasks of a function that returns or fails.
     fn end_scope(&mut self, id: usize) {
@@ -596,6 +600,7 @@ impl Writer<'_> {
         let program = self.program;
         let function = &program.functions[index];
         let arguments = arguments.into_iter().enumerate().collect();
+        // A function that does not suspend leaves its tasks to its caller.
         let scoped = function.suspends && function.spawns_tasks;
         let result = self.body(node, function, arguments, scoped);
         self.stack.pop();
@@ -654,6 +659,12 @@ impl Writer<'_> {
         if let Some(scope) = scope {
             self.regions.pop();
             self.handler();
+            if let Item::Task(_, number) = &item {
+                // The caller gets the task that the function returns.
+                let (number, around) = (number.clone(), self.scope());
+                let number = self.single(number);
+                self.line(format!("hand {number} {around}"));
+            }
             self.end_scope(scope);
             let (error, raised, all) = self.kept_error(scope)?;
             self.line(format!("hear {scope} else __lost{scope} {all}"));

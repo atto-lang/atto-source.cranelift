@@ -98,10 +98,13 @@ receive __start
   stop @__1_0
   await done @__1_0
   print "closed\n"
-  await drain
   label __left
-  await rest
-  stop-newest __left
+  await drain
+  stop-newest __last
+  if __last >= 0
+    await done @__last
+    goto __left
+  end
 end
 
 mail main 0

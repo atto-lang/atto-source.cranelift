@@ -1,0 +1,92 @@
+actors 1
+outputs
+restarts 3
+cleanup limit
+fewer states
+
+actor Parent serial started
+var first 0
+var mails 0
+starting __again
+  if __again
+  else
+    set mails 0
+    spawn __a11 Child 1
+    let __2_0 __a11
+    set first __2_0
+    goto __end9
+  end
+  goto __end9
+  label __end9
+end
+receive __m0
+  let __3_0 __m0
+  let __3_3 first
+  if (__3_0 == 0)
+    fail
+  else
+  end
+  send Child@__3_3 __3_0
+  spawn __a14 Child 2
+  await ready @__a14
+  let __3_4 __a14
+  send Child@__3_4 __3_0
+end
+stopping
+  print "parent ends\n"
+end
+
+actor Child serial started
+var id 0
+starting __again __a_0
+  let __5_0 __a_0
+  if __again
+  else
+    set id 0
+    set id __5_0
+    goto __end16
+  end
+  goto __end16
+  label __end16
+end
+receive __m0
+  let __6_0 __m0
+  let __6_3 id
+  print "child ", __6_3, " got ", __6_0, "\n"
+end
+stopping
+  let __7_0 id
+  print "child ", __7_0, " ends\n"
+end
+text 0 ""
+
+actor main serial program
+receive __start
+  spawn __a1 Parent 
+  await ready @__a1
+  let __1_0 __a1
+  send Parent@__1_0 7
+  let __1_1_0 0
+  label __top2
+  if (__1_1_0 < 4)
+  else
+    goto __done4
+  end
+  send Parent@__1_0 0
+  label __next3
+  let __1_1_0 (__1_1_0 + 1)
+  goto __top2
+  label __done4
+  stop @__1_0
+  await done @__1_0
+  print "parent is gone\n"
+  label __left
+  await drain
+  stop-newest __last
+  if __last >= 0
+    await done @__last
+    goto __left
+  end
+end
+
+mail main 0
