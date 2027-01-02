@@ -10329,6 +10329,12 @@ impl<'d> Checker<'d> {
                             _ => None,
                         };
                         if let Some(success) = success {
+                            // Nobody else has it, so what it holds is lost after the look.
+                            if receiver.access == Access::Own
+                                && let Some(unused) = self.unfinished(receiver.ty)
+                            {
+                                return Err(error(format!("{unused}, and {name} only looks at it")));
+                            }
                             return Ok(TypedValue::plain(
                                 Ty::Bool,
                                 Value::SumTest(
