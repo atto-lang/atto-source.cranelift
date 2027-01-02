@@ -6,7 +6,7 @@
 //!
 //! ```text
 //! define [serial] actor T as
-//!   [init { int seed; ... }]             // JIT only, requires a leading take in on_start
+//!   [init { int seed; ... }]             // requires a leading take in on_start
 //!   state { let int f [= <int literal>]; ... } // 1..=3 int fields
 //!   [on_start(): void { [const data = self.take_init();] <write guard> ... return; }]
 //!   receive(ActorMail<int> mail): void {
@@ -37,8 +37,8 @@
 //! objects and a manifest. The program links them, or loads them as a module
 //! linked beforehand (atto-spec ch. 24, governed precompiled modules), and
 //! [`ActorGenerationV1::from_image`] runs them without any compiler. The JIT
-//! path also accepts typed integer startup data. The v1 image format cannot
-//! represent a startup schema, so its emitters reject actors declaring init.
+//! path also accepts typed integer startup data. Linked objects use a v2 manifest for typed
+//! inputs. The fixed native container remains v1 and refuses typed startup.
 //!
 //! [`emit_native_image`] compiles the same actor to the native code image LLVM
 //! emits, for a host built on the LLVM runtime instead of this one.
@@ -90,6 +90,7 @@ enum Handler {
     /// Checked JIT startup expression with named projection slots. The
     /// linked image v1 has no representation for these arguments.
     Startup(Box<Compiled>, Vec<usize>),
+    Projected(Box<Handler>, Vec<usize>),
     /// Code compiled ahead of time, from an image the caller keeps mapped.
     Linked {
         entry: ScalarEntry,
@@ -221,6 +222,7 @@ pub fn fnv1a64(canonical: &str) -> u64 {
     h
 }
 
+const INPUT_FORMAT: &str = "atto.cranelift.actor.image.v2";
 const IMAGE_FORMAT: &str = "atto.cranelift.actor.image.v1";
 
 /// One actor version compiled ahead of time: relocatable objects to link into
@@ -240,7 +242,7 @@ fn handler_symbol(image_id: &str, index: usize) -> String {
 
 /// Compile one actor source to position-independent objects. No JIT is used.
 pub fn emit_image(source: &str) -> Result<ActorImageV1, String> {
-    emit_declaration(source, parse_actor(source)?)
+    emit_declaration(source, parse_actor_profile(source, true)?)
 }
 
 /// [`emit_image`], but only if a live actor of an older version can be upgraded
@@ -251,9 +253,12 @@ pub fn emit_image(source: &str) -> Result<ActorImageV1, String> {
 /// Rebuilding the deployed version itself is accepted, so a repeated build does
 /// not fail. The live upgrade refuses that image, because it is installed.
 pub fn emit_upgrade_image(source: &str, older_manifest: &str) -> Result<ActorImageV1, String> {
-    let decl = parse_actor(source)?;
+    let decl = parse_actor_profile(source, true)?;
     let older = parse_manifest(older_manifest)
         .map_err(|why| format!("E_UPGRADE_MANIFEST_INVALID: {why}"))?;
+    if decl.inputs != older.inputs {
+        return Err(deny("E_UPGRADE_INIT_SCHEMA"));
+    }
     let name = &older.actor_type;
     if decl.actor_type != *name {
         return Err(format!(
@@ -293,11 +298,19 @@ pub fn emit_upgrade_image(source: &str, older_manifest: &str) -> Result<ActorIma
 fn emit_declaration(source: &str, decl: ActorDecl) -> Result<ActorImageV1, String> {
     let image_id = crate::sha256::hex_digest(source.as_bytes());
     let params: Vec<String> = decl.fields.iter().map(|f| f.name.clone()).collect();
+    let version = if decl.inputs.is_empty() {
+        IMAGE_FORMAT
+    } else {
+        INPUT_FORMAT
+    };
     let mut manifest = format!(
-        "{IMAGE_FORMAT}\ntarget\t{}\nimage\t{image_id}\nactor\t{}\n",
+        "{version}\ntarget\t{}\nimage\t{image_id}\nactor\t{}\n",
         target(),
         decl.actor_type
     );
+    for name in &decl.inputs {
+        manifest.push_str(&format!("input\t{name}\n"));
+    }
     for f in &decl.fields {
         let init = f.constant_init.map_or("-".to_owned(), |v| v.to_string());
         manifest.push_str(&format!(
@@ -319,7 +332,16 @@ fn emit_declaration(source: &str, decl: ActorDecl) -> Result<ActorImageV1, Strin
     let mut objects = Vec::new();
     for (index, (role, field, expr)) in handlers.enumerate() {
         let symbol = handler_symbol(&image_id, index);
-        let object = backend::emit_qualified_provider(&handler_program(&params, expr)?, &symbol)?;
+        let (program, slots) = assignment_program(&params, expr)?;
+        if !slots.is_empty() {
+            let args = slots
+                .iter()
+                .map(usize::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
+            manifest.push_str(&format!("project\t{args}\n"));
+        }
+        let object = backend::emit_qualified_provider(&program, &symbol)?;
         manifest.push_str(&format!(
             "handler\t{role}\t{field}\t{}\n",
             crate::sha256::hex_digest(&object)
@@ -367,6 +389,7 @@ impl ActorGenerationV1 {
         image: Rc<dyn Any>,
     ) -> Result<Rc<Self>, String> {
         let ManifestV1 {
+            inputs,
             actor_type,
             fields,
             image_id,
@@ -374,7 +397,7 @@ impl ActorGenerationV1 {
             migrations,
         } = parse_manifest(manifest)?;
         let mut generation = ActorGenerationV1 {
-            inputs: vec![],
+            inputs,
             actor_type,
             fields,
             start: Vec::new(),
@@ -398,7 +421,14 @@ impl ActorGenerationV1 {
         for (index, role) in handlers.into_iter().enumerate() {
             let handler = linked(&generation, index)?;
             match role {
-                Role::Start(field) => generation.start.push(Assignment { field, handler }),
+                Role::Start(field, slots) => {
+                    let handler = if slots.is_empty() {
+                        handler
+                    } else {
+                        Handler::Projected(Box::new(handler), slots)
+                    };
+                    generation.start.push(Assignment { field, handler });
+                }
                 Role::Receive(field) => generation.receive.push(Assignment { field, handler }),
                 Role::Send => generation.send = Some(handler),
             }
@@ -416,13 +446,14 @@ impl ActorGenerationV1 {
 
 /// What a handler's result is for.
 enum Role {
-    Start(usize),
+    Start(usize, Vec<usize>),
     Receive(usize),
     Send,
 }
 
 /// A checked image manifest, before any code is resolved.
 struct ManifestV1 {
+    inputs: Vec<String>,
     actor_type: String,
     fields: Vec<FieldDecl>,
     image_id: String,
@@ -447,7 +478,8 @@ fn parse_manifest(manifest: &str) -> Result<ManifestV1, String> {
             .map(str::to_owned)
             .ok_or_else(|| bad(&format!("expected `{}`", key.trim_end())))
     };
-    if !header(IMAGE_FORMAT)?.is_empty() {
+    let typed = manifest.starts_with(INPUT_FORMAT);
+    if !header(if typed { INPUT_FORMAT } else { IMAGE_FORMAT })?.is_empty() {
         return Err(bad("unknown format"));
     }
     let built_for = header("target\t")?;
@@ -476,9 +508,33 @@ fn parse_manifest(manifest: &str) -> Result<ManifestV1, String> {
     let mut fields: Vec<FieldDecl> = Vec::new();
     let mut handlers = Vec::new();
     let mut migrations: Vec<Block<()>> = Vec::new();
+    let mut inputs: Vec<String> = Vec::new();
+    let mut projection = Vec::new();
     for line in lines {
+        if !projection.is_empty() && !line.starts_with("handler\tstart\t") {
+            return Err(bad("projection must immediately precede startup"));
+        }
         let columns: Vec<&str> = line.split('\t').collect();
         match columns[..] {
+            ["input", name] if typed && fields.is_empty() && migrations.is_empty() => {
+                if inputs.len() >= 256 || !ident(name) || inputs.iter().any(|n| n == name) {
+                    return Err(bad("invalid startup field"));
+                }
+                inputs.push(name.to_owned());
+            }
+            ["project", args] if typed && !fields.is_empty() && migrations.is_empty() => {
+                for raw in args.split(',') {
+                    let k: usize = raw.parse().map_err(|_| bad("invalid projection"))?;
+                    if projection.len() >= 4
+                        || k >= inputs.len()
+                        || projection.contains(&k)
+                        || k.to_string() != raw
+                    {
+                        return Err(bad("invalid projection slot"));
+                    }
+                    projection.push(k);
+                }
+            }
             ["field", name, mutability, init] if handlers.is_empty() => {
                 if !ident(name) || fields.iter().any(|f| f.name == name) {
                     return Err(bad("malformed or repeated field"));
@@ -550,15 +606,17 @@ fn parse_manifest(manifest: &str) -> Result<ManifestV1, String> {
                         .ok_or_else(|| bad("handler names an unknown field"))
                 };
                 handlers.push(match (role, handlers.last()) {
-                    ("start", None | Some(Role::Start(_))) => Role::Start(index()?),
-                    ("receive", None | Some(Role::Start(_) | Role::Receive(_))) => {
+                    ("start", None | Some(Role::Start(..))) => {
+                        Role::Start(index()?, std::mem::take(&mut projection))
+                    }
+                    ("receive", None | Some(Role::Start(..) | Role::Receive(_))) => {
                         let field = index()?;
                         if !fields[field].mutable {
                             return Err(bad("receive assigns a val field"));
                         }
                         Role::Receive(field)
                     }
-                    ("send", None | Some(Role::Start(_) | Role::Receive(_))) if field == "-" => {
+                    ("send", None | Some(Role::Start(..) | Role::Receive(_))) if field == "-" => {
                         Role::Send
                     }
                     _ => return Err(bad("handler out of order")),
@@ -566,6 +624,9 @@ fn parse_manifest(manifest: &str) -> Result<ManifestV1, String> {
             }
             _ => return Err(bad("unknown line")),
         }
+    }
+    if !projection.is_empty() || (typed && inputs.is_empty()) {
+        return Err(bad("incomplete startup schema"));
     }
     if fields.is_empty() || fields.len() > MAX_FIELDS {
         return Err(bad("an actor needs 1..=3 fields"));
@@ -581,6 +642,7 @@ fn parse_manifest(manifest: &str) -> Result<ManifestV1, String> {
         return Err(bad("incomplete migration"));
     }
     Ok(ManifestV1 {
+        inputs,
         actor_type,
         fields,
         image_id,
@@ -667,6 +729,13 @@ impl ScalarActorV1 {
             .collect();
         for assignment in &generation.start {
             words[assignment.field] = match &assignment.handler {
+                Handler::Projected(handler, slots) => {
+                    let args: Vec<_> = slots.iter().map(|&k| values[k]).collect();
+                    let (last, prefix) = args
+                        .split_last()
+                        .ok_or_else(|| bad_manifest("empty projection"))?;
+                    run_handler(handler, prefix, *last)?
+                }
                 Handler::Startup(code, projections) => {
                     let args: Vec<_> = projections.iter().map(|&k| values[k]).collect();
                     code.run(&args)?
@@ -988,7 +1057,7 @@ fn plan_migration(
 
 fn run_handler(handler: &Handler, state: &[i64], value: i64) -> Result<i64, String> {
     match handler {
-        Handler::Startup(..) => Err(deny("E_INIT_TAKE")),
+        Handler::Startup(..) | Handler::Projected(..) => Err(deny("E_INIT_TAKE")),
         Handler::Jit(code) => {
             let mut args = state.to_vec();
             args.push(value);
@@ -1032,6 +1101,19 @@ fn compile_blocks<Code>(
 }
 
 fn jit_assignment(params: &[String], expr: &[Tok]) -> Result<Handler, String> {
+    let (program, slots) = assignment_program(params, expr)?;
+    let code = Box::new(backend::compile(&program)?);
+    Ok(if slots.is_empty() {
+        Handler::Jit(code)
+    } else {
+        Handler::Startup(code, slots)
+    })
+}
+
+fn assignment_program(
+    params: &[String],
+    expr: &[Tok],
+) -> Result<(frontend::Program, Vec<usize>), String> {
     let mut projections = Vec::new();
     for t in expr {
         if let Tok::Input(slot) = t {
@@ -1041,7 +1123,7 @@ fn jit_assignment(params: &[String], expr: &[Tok]) -> Result<Handler, String> {
         }
     }
     if projections.is_empty() {
-        return jit_handler(params, expr);
+        return Ok((handler_program(params, expr)?, Vec::new()));
     }
     // The scalar JIT accepts at most four arguments. Never bind arbitrary
     // user identifiers to these generated names or confuse them with fields.
@@ -1066,8 +1148,7 @@ fn jit_assignment(params: &[String], expr: &[Tok]) -> Result<Handler, String> {
         text.push(' ');
     }
     text.push_str(";}");
-    let code = backend::compile(&frontend::parse(&text)?)?;
-    Ok(Handler::Startup(Box::new(code), projections))
+    Ok((frontend::parse(&text)?, projections))
 }
 
 fn jit_handler(params: &[String], expr: &[Tok]) -> Result<Handler, String> {
@@ -1302,7 +1383,7 @@ fn parse_actor_profile(source: &str, jit: bool) -> Result<ActorDecl, String> {
     if c.word("init") {
         if !jit {
             return Err(deny(
-                "E_INIT_UNSUPPORTED_IMAGE: typed startup requires the JIT",
+                "E_INIT_UNSUPPORTED_IMAGE: typed startup requires a linked v2 image or JIT",
             ));
         }
         c.expect_punct(b'{')?;

@@ -946,8 +946,33 @@ fn runtime_startup_snapshot_is_typed_and_private() {
         assert_eq!(child.take_output(), Some(n));
     }
     assert!(ScalarActorV1::spawn(code.clone()).is_err());
-    // Linked images do not carry the JIT's startup schema.
-    assert!(emit_image(src).is_err());
+    let image = emit_image(src).unwrap();
+    let library = link(&image);
+    let linked = load(&image.manifest, &library).unwrap();
+    assert!(ScalarActorV1::spawn(linked.clone()).is_err());
+    let mut worker = ScalarActorV1::spawn_with_init(linked, &args).unwrap();
+    worker.send(1).unwrap();
+    assert!(worker.dispatch_next().unwrap());
+    assert_eq!(worker.take_output(), Some(50));
+    for bad in ["1,1", "2", "0,1,2,3,4", "bad", ""] {
+        assert!(
+            load(
+                &image
+                    .manifest
+                    .replace("project\t0,1", &format!("project\t{bad}")),
+                &library
+            )
+            .is_err()
+        );
+    }
+    assert!(
+        load(
+            &image.manifest.replace("input\tdelta", "input\tseed"),
+            &library
+        )
+        .is_err()
+    );
+    assert!(emit_upgrade_image(&src.replace("delta", "other"), &image.manifest).is_err());
     let renamed = ActorGenerationV1::compile_jit(&src.replace("delta", "other")).unwrap();
     assert_eq!(a.upgrade(renamed).unwrap_err().0, UpgradeStatus::Identity);
     for key in ["extra", "seed"] {
