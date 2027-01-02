@@ -1,0 +1,74 @@
+name: Real proxies v1
+# Builds the reverse proxy, the forward proxy and the Pingora clone of atto-poc
+# and checks them on the wire. Small fixtures did not notice when these stopped compiling.
+on:
+  pull_request:
+    paths:
+      - src/nominal_http*.rs
+      - src/frontend/nominal*.rs
+      - Cargo.lock
+      - .github/workflows/real-proxies-v1.yml
+  push:
+    branches: [main]
+    paths:
+      - src/nominal_http*.rs
+      - src/frontend/nominal*.rs
+      - Cargo.lock
+      - .github/workflows/real-proxies-v1.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: real-proxies-v1-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref != 'refs/heads/main' && github.ref || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  proxies:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # Commits on main of public repositories. Move them together with a run of this workflow.
+      CONFORMANCE: 0c863c76a8625a7e1f6c769f6171b14cbb80f65d
+      REVERSE: 36145b2a986c5abc3a239dd0249e2d1e44ef6010
+      FORWARD: 3cc9148e1bbf16db030e93d5f34b5c270fad2454
+      PINGORA: 213308330031647a84908980ca868a19efeed8e6
+      # A commit of atto-source.llvm, which holds the HTTP runtime.
+      RUNTIME: 73629ab4cd5c1a6907a092a53ccd324722a916ab
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch the proxies and the test tool
+        run: |
+          set -euo pipefail
+          get() {
+            git init -q "$RUNNER_TEMP/$2"
+            GIT_TERMINAL_PROMPT=0 git -C "$RUNNER_TEMP/$2" -c credential.helper= fetch -q --depth=1 --no-tags "https://github.com/$1.git" "$3"
+            test "$(git -C "$RUNNER_TEMP/$2" rev-parse FETCH_HEAD)" = "$3"
+            git -C "$RUNNER_TEMP/$2" checkout -q FETCH_HEAD
+          }
+          get atto-lang/atto-platform-conformance conformance "$CONFORMANCE"
+          get atto-poc/atto-reverse-proxy-demo.atto guests/reverse "$REVERSE"
+          get atto-poc/atto-forward-proxy-demo.atto guests/forward "$FORWARD"
+          get atto-poc/atto-pingora-clone.atto guests/pingora "$PINGORA"
+          get atto-lang/atto-source.llvm llvm "$RUNTIME"
+      - name: Build the proxies and the test tool
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang
+          lab="$RUNNER_TEMP/conformance/tools/proxy-lab"
+          LLVM_CHECKOUT="$RUNNER_TEMP/llvm" "$lab/build-atto.sh" cranelift "$GITHUB_WORKSPACE" "$RUNNER_TEMP/guests" "$RUNNER_TEMP/out"
+          cargo build --release --locked --manifest-path "$lab/Cargo.toml"
+      # MALLOC_PERTURB_ fills fresh memory with junk, as a busy server would.
+      - name: Check every proxy on the wire
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/conformance/tools/proxy-lab"
+          failed=0
+          for proxy in reverse:18180 forward:18190 pingora:18185; do
+            kind="${proxy%:*}"
+            echo "== $kind"
+            MALLOC_PERTURB_=165 target/release/proxy-lab wire "$kind" --proxy "127.0.0.1:${proxy#*:}" -- "$RUNNER_TEMP/out/$kind" || failed=1
+          done
+          exit "$failed"
