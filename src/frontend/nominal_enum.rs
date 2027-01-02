@@ -209,7 +209,9 @@ impl Parser {
             variants,
         })
     }
+    /// Its names stay until `names_end`.
     pub(super) fn pattern(&mut self) -> Result<Pattern, String> {
+        let arm = self.at;
         self.need("on")?;
         let literal = match self.peek() {
             "true" | "false" => Some(Literal::Bool(self.peek() == "true")),
@@ -259,6 +261,12 @@ impl Parser {
         } else {
             None
         };
+        let names = match &payload {
+            PatternPayload::None => &[][..],
+            PatternPayload::Single(name) => std::slice::from_ref(name),
+            PatternPayload::Named(names) => names,
+        };
+        self.names_pattern(arm, names.iter().chain(&alias).map(String::as_str));
         let guard = if self.eat("when") || self.eat("if") {
             Some(self.expr(0, 0)?)
         } else {
@@ -277,9 +285,11 @@ impl Parser {
     pub(super) fn enum_arms(&mut self, depth: usize) -> Result<Vec<Arm<Vec<Stmt>>>, String> {
         let mut arms = Vec::new();
         while !self.eat("end") {
+            let names = self.names_begin();
             let pattern = self.pattern()?;
             self.need("{")?;
             let body = self.statements(&["}"], depth + 1)?;
+            self.names_end(names);
             self.need("}")?;
             self.eat(",");
             arms.push((pattern, body));
@@ -308,8 +318,10 @@ impl Parser {
         let mut arms = Vec::new();
         while !self.eat("end") {
             let at = self.at;
+            let names = self.names_begin();
             let pattern = self.pattern()?;
             let value = self.cover_value(at, |parser| parser.expr(0, depth + 1))?;
+            self.names_end(names);
             self.eat(",");
             arms.push((pattern, value));
             if arms.len() > MAX_FIELDS {

@@ -127,14 +127,18 @@ impl Parser {
             op @ ("+" | "-" | "*" | "/") if token(self.at + 4) == "=" => Some(op.to_owned()),
             _ => return Ok(None),
         };
+        let head = self.at;
         let binding = self.name()?;
         self.need(".")?;
-        let target = Expr::Member(Box::new(Expr::Name(binding)), self.name()?);
+        let field = self.name()?;
+        let target = Expr::Member(Box::new(Expr::Name(binding)), field.clone());
         if operator.is_some() {
             self.at += 1;
         }
         self.need("=")?;
+        let start = self.at;
         let value = self.expr(0, 0)?;
+        self.names_field(head, &field, start, operator.is_some());
         self.need(";")?;
         let value = match operator {
             Some(op) => Expr::Binary(op, Box::new(target.clone()), Box::new(value)),

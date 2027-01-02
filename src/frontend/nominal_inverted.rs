@@ -126,6 +126,7 @@ impl Parser {
                 ))
             })?;
             self.need(";")?;
+            self.names_declares(&name, &field);
             if fields.len() == MAX_FIELDS {
                 return Err(error("struct field limit"));
             }
