@@ -119,6 +119,18 @@ fn lex(source: &str) -> Result<Vec<String>, String> {
 }
 /// The tokens and the byte each one starts at.
 fn lex_at(source: &str) -> Result<(Vec<String>, Vec<usize>), String> {
+    lex_spaced(source, &mut Vec::new())
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Gap {
+    Attached,
+    Space,
+    Line(usize),
+    Comment,
+}
+
+fn lex_spaced(source: &str, gaps: &mut Vec<Gap>) -> Result<(Vec<String>, Vec<usize>), String> {
     use crate::frontend::{
         line_break_width, primitive_spelling::canonical_after, quoted_source, skip_block_comment,
     };
@@ -130,6 +142,7 @@ fn lex_at(source: &str) -> Result<(Vec<String>, Vec<usize>), String> {
     let mut tokens = Vec::new();
     let mut starts = Vec::new();
     let mut at = 0;
+    let mut end = 0;
     while at < bytes.len() {
         let newline = line_break_width(bytes, at);
         if newline != 0 {
@@ -153,6 +166,17 @@ fn lex_at(source: &str) -> Result<(Vec<String>, Vec<usize>), String> {
         if tokens.len() == MAX_TOKENS {
             return Err(error("token limit"));
         }
+        // Preserve trivia boundaries before spelling normalization discards widths.
+        gaps.push(if at == end {
+            Gap::Attached
+        } else if bytes[end..at].iter().all(|b| matches!(b, b' ' | b'\t')) {
+            Gap::Space
+        } else if (end..at).any(|i| line_break_width(bytes, i) != 0) {
+            let indent = bytes[end..at].iter().rev().take_while(|b| matches!(b, b' ' | b'\t')).count();
+            Gap::Line(indent)
+        } else {
+            Gap::Comment
+        });
         let begin = at;
         if matches!(bytes[at], b'\'' | b'"') {
             at = quoted_source::scan_quoted(source, at)
@@ -229,16 +253,19 @@ fn lex_at(source: &str) -> Result<(Vec<String>, Vec<usize>), String> {
         }
         let word = &source[begin..at];
         starts.push(begin);
+        end = at;
         if word == "else"
             && let Some(marker) = else_do(&bytes[at..])
         {
             at += marker;
+            end = at;
             tokens.push("else do".into());
             continue;
         }
         let word = canonical_after(tokens.last().map(String::as_str), word);
         tokens.push(word.to_owned());
     }
+    gaps.push(Gap::Line(0));
     tokens.push("<eof>".into());
     starts.push(source.len());
     Ok((tokens, starts))
@@ -698,6 +725,9 @@ fn binary_rank(op: &str) -> Option<u8> {
     })
 }
 struct Parser {
+    gaps: Vec<Gap>,
+    named_line_end: Option<usize>,
+    has_puns: bool,
     words: HashSet<String>,
     tokens: Vec<String>,
     at: usize,
@@ -740,6 +770,50 @@ fn signature_operator(token: &str, next: Option<&str>) -> Option<(&'static str, 
         _ => return None,
     })
 }
+// Fill missing scalar slots after Pair keys are known, before the ordinary
+// type and loan checker. Literal defaults have no user-visible effects.
+fn expand_literal_defaults(
+    unit: &mut RawUnit,
+    defaults: &HashMap<String, Vec<(String, Expr)>>,
+) -> Result<(), String> {
+    use generics::{Node, walk_unit};
+    let mut signatures = HashMap::new();
+    for function in &unit.functions {
+        if defaults.contains_key(&function.name) {
+            let params = function.params.iter().map(|p|p.name.clone()).collect::<Vec<_>>();
+            if signatures.insert(function.name.clone(), params).is_some() {
+                return Err(error("ambiguous overload with literal defaults"));
+            }
+        }
+    }
+    let mut scopes = vec![HashSet::new()];
+    walk_unit(unit, &mut |node| {
+        match node {
+            Node::Open => scopes.push(HashSet::new()),
+            Node::Close => { scopes.pop(); }
+            Node::Bind(name) => { scopes.last_mut().unwrap().insert(name.to_owned()); }
+            Node::Expr(Expr::Call(target, args)) => {
+                let Expr::Name(name) = target.as_ref() else { return Ok(()); };
+                let Some(params) = signatures.get(name) else { return Ok(()); };
+                if args.len() >= params.len() || scopes.iter().rev().any(|s|s.contains(name)) {
+                    return Ok(());
+                }
+                for (label, value) in &defaults[name] {
+                    let supplied = args.iter().enumerate().any(|(i, a)| match a {
+                        Expr::NamedArg(key, _) => key == label,
+                        _ => params.get(i) == Some(label),
+                    });
+                    if !supplied {
+                        args.push(Expr::NamedArg(label.clone(), Box::new(value.clone())));
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    })
+}
+
 impl Parser {
     fn new(source: &str, imports: &[LinkedUnit]) -> Result<Self, String> {
         Self::with_modules(source, imports, std::iter::empty())
@@ -765,7 +839,8 @@ impl Parser {
             .chain(members);
         let modules: Vec<String> = modules.collect();
         let modules = modules.iter().map(String::as_str);
-        let tokens = lex(source)?;
+        let mut gaps = Vec::new();
+        let (tokens, _) = lex_spaced(source, &mut gaps)?;
         // Only a namespace import asks which of its names the file uses.
         let namespaces = imports
             .iter()
@@ -775,9 +850,23 @@ impl Parser {
         } else {
             HashSet::new()
         };
+        let tokens = crate::module_names::normalize(tokens, modules).map_err(error)?;
+        if tokens.len() != gaps.len() {
+            // Each collapsed module path replaces one token per component and dot.
+            let mut original = 0;
+            for (i, token) in tokens.iter().enumerate() {
+                gaps[i] = gaps[original];
+                original += 1;
+                if crate::module_names::valid(token) {
+                    original += 2 * token.matches('.').count();
+                }
+            }
+            gaps.truncate(tokens.len());
+        }
         let mut parser = Self {
             words,
-            tokens: crate::module_names::normalize(tokens, modules).map_err(error)?,
+            tokens,
+            gaps,
             ..Self::empty()
         };
         parser.find_protocols()?;
@@ -785,6 +874,9 @@ impl Parser {
     }
     fn empty() -> Self {
         Self {
+            gaps: Vec::new(),
+            named_line_end: None,
+            has_puns: false,
             words: HashSet::new(),
             tokens: Vec::new(),
             at: 0,
@@ -1001,6 +1093,38 @@ impl Parser {
     /// only `self` is a receiver, because another name would be a parameter
     /// without a type.
     fn parameters(&mut self, method: bool) -> Result<(Vec<Parameter>, Receiver), String> {
+        self.parameters_with_defaults(method, None)
+    }
+
+    fn literal_default(&mut self, ty: &TypeSyntax) -> Result<Expr, String> {
+        let raw = self.peek();
+        let literal = match ty.name.first().map(String::as_str) {
+            Some("bool") if matches!(raw, "true" | "false") => Expr::Bool(raw == "true"),
+            Some("string") if raw.starts_with(['"', '\'']) => {
+                Expr::Text(crate::frontend::quoted_source::decode_ordinary(raw)?)
+            }
+            Some("int") => {
+                let neg = self.eat("-");
+                let raw = self.peek();
+                if raw.is_empty() || !raw.bytes().all(|c| c.is_ascii_digit()) {
+                    return Err(error("E_DEFAULT_LITERAL: expected integer default"));
+                }
+                let value = format!("{}{raw}", if neg { "-" } else { "" })
+                    .parse::<i64>()
+                    .map_err(|_| error("E_DEFAULT_LITERAL: integer default outside int range"))?;
+                Expr::Int(value)
+            }
+            _ => return Err(error("E_DEFAULT_LITERAL: expected matching int, bool or string literal")),
+        };
+        self.at += 1;
+        Ok(literal)
+    }
+
+    fn parameters_with_defaults(
+        &mut self,
+        method: bool,
+        mut defaults: Option<&mut Vec<(String, Expr)>>,
+    ) -> Result<(Vec<Parameter>, Receiver), String> {
         self.need("(")?;
         let mut receiver = Receiver::implicit();
         fn token(parser: &Parser, offset: usize) -> Option<&str> {
@@ -1047,7 +1171,27 @@ impl Parser {
                 } else {
                     Loan::Default
                 };
-                let (ty, name) = self.typed_name()?;
+                // The marker belongs to the name in both declaration orders.
+                // `x: int?` is a required Option, never an omittable integer.
+                let (ty, name, omittable) = if token(self, 1) == Some("?") && token(self, 2) == Some(":") {
+                    let name = self.name()?;
+                    self.need("?")?;
+                    self.need(":")?;
+                    (self.ty(0)?, name, true)
+                } else {
+                    let name_first = token(self, 1) == Some(":");
+                    let (ty, name) = self.typed_name()?;
+                    (ty, name, !name_first && self.eat("?"))
+                };
+                if omittable {
+                    let out = defaults.as_deref_mut().ok_or_else(|| error("optional parameter outside ordinary free function"))?;
+                    if ty.name.len() != 1 || !ty.args.is_empty() || loan != Loan::Default || rebind {
+                        return Err(error("E_DEFAULT_LITERAL: defaults require a plain scalar parameter"));
+                    }
+                    self.need("=")?;
+                    let value = self.literal_default(&ty)?;
+                    out.push((name.clone(), value));
+                }
                 params.push(Parameter {
                     name,
                     ty,
@@ -1084,38 +1228,7 @@ impl Parser {
         let mut places = Vec::new();
         if self.peek() != ")" {
             loop {
-                let mut label = None;
-                let mut start = self.at;
-                // `|| : int -> 1` has no parameters and is not an argument called `||`.
-                if !self.at_lambda()
-                    && self
-                        .tokens
-                        .get(self.at + 1)
-                        .is_some_and(|token| token == ":" || token == "=")
-                {
-                    let name = self.name()?;
-                    if !self.eat(":") {
-                        self.need("=")?;
-                    }
-                    start = self.at;
-                    label = Some(name.clone());
-                    args.push(Expr::NamedArg(name, Box::new(self.expr(0, depth + 1)?)));
-                } else {
-                    args.push(self.expr(0, depth + 1)?);
-                }
-                places.push(((start, self.at), label));
-                let actual = match args.last().expect("parsed argument") {
-                    Expr::NamedArg(_, value) => value.as_ref(),
-                    other => other,
-                };
-                if matches!(actual, Expr::Prefix(op, _) if op == "mut") {
-                    return Err(error(
-                        "E_CALLSITE_MUT_REQUIRES_BORROW: use borrow! for a mutable formal",
-                    ));
-                }
-                if args.len() > MAX_ARGUMENTS {
-                    return Err(error("argument limit"));
-                }
+                places.push(self.push_argument(&mut args, depth)?);
                 if !self.eat(",") {
                     break;
                 }
@@ -1125,6 +1238,206 @@ impl Parser {
         self.cover_arguments(places);
         Ok(args)
     }
+
+    fn push_argument(
+        &mut self,
+        args: &mut Vec<Expr>,
+        depth: usize,
+    ) -> Result<((usize, usize), Option<String>), String> {
+        let mut start = self.at;
+        if args.len() >= MAX_ARGUMENTS {
+            return Err(error("argument limit"));
+        }
+        let arg = if self.eat(":") {
+            start = self.at;
+            let name = self.name()?;
+            self.has_puns = true;
+            // Keep the colon until lexical Pair keys have been resolved.
+            Expr::NamedArg(format!(":{name}"), Box::new(Expr::Name(name)))
+        } else if !self.at_lambda()
+            && crate::module_names::valid(self.peek())
+            && self
+                .tokens
+                .get(self.at + 1)
+                .is_some_and(|t| t == ":" || t == "=")
+        {
+            let name = self.name()?;
+            self.at += 1;
+            start = self.at;
+            Expr::NamedArg(name, Box::new(self.expr(0, depth + 1)?))
+        } else {
+            self.expr(0, depth + 1)?
+        };
+        let actual = match &arg {
+            Expr::NamedArg(_, value) => value.as_ref(),
+            other => other,
+        };
+        if matches!(actual, Expr::Prefix(op, _) if op == "mut") {
+            return Err(error(
+                "E_CALLSITE_MUT_REQUIRES_BORROW: use borrow! for a mutable formal",
+            ));
+        }
+        let label = match &arg {
+            Expr::NamedArg(label, _) => Some(label.trim_start_matches(':').to_owned()),
+            _ => None,
+        };
+        args.push(arg);
+        Ok(((start, self.at), label))
+    }
+
+    fn line_item(&self, i: usize, gap: Gap) -> bool {
+        if self.gaps.get(i) != Some(&gap) {
+            return false;
+        }
+        let word = |n| self.tokens.get(n).map_or("", String::as_str);
+        let attached = self.gaps.get(i + 1) == Some(&Gap::Attached);
+        if word(i) == ":" {
+            return attached && crate::module_names::valid(word(i + 1));
+        }
+        crate::module_names::valid(word(i))
+            && (word(i + 1) == "=" || (word(i + 1) == ":" && attached))
+    }
+
+    // At the root, require an unambiguous argument start and a label at
+    // the same nesting level. The expression parser owns the actual boundary,
+    // including calls, arithmetic, indexing and conditional expressions.
+    fn positional_before_label(&self, first: usize) -> bool {
+        if self.gaps.get(first) != Some(&Gap::Space) {
+            return false;
+        }
+        let word = self.tokens[first].as_str();
+        if binary_rank(word).is_some()
+            || !(crate::module_names::valid(word)
+                || word.starts_with(['"', '\''])
+                || word.as_bytes().first().is_some_and(u8::is_ascii_digit))
+        {
+            return false;
+        }
+        let mut nesting = 0;
+        for i in first + 1..self.tokens.len() {
+            if matches!(self.gaps[i], Gap::Line(_)) {
+                return false;
+            }
+            match self.tokens[i].as_str() {
+                "(" | "[" | "{" => nesting += 1,
+                ")" | "]" | "}" if nesting == 0 => break,
+                ")" | "]" | "}" => nesting -= 1,
+                ";" | "," if nesting == 0 => break,
+                _ if nesting == 0 && self.line_item(i, Gap::Space) => return true,
+                _ => {}
+            }
+        }
+        false
+    }
+
+    // Only statement roots and explicit grouping own a whitespace-separated list.
+    fn root_expr(&mut self, depth: usize, grouped: bool) -> Result<Expr, String> {
+        let root = self.at;
+        let prefix_new = self.peek() == "new"
+            && self.tokens.get(root + 1).is_some_and(|t| crate::module_names::valid(t));
+        let qualified_new = self.tokens.get(root + 1..root + 4)
+            .is_some_and(|tokens| tokens == [":",":","new"])
+            && self.gaps.get(root + 2) == Some(&Gap::Attached);
+        let dotted = self.tokens.get(root+1).is_some_and(|t|t==".")
+            && self.tokens.get(root+2).is_some_and(|t|crate::module_names::valid(t));
+        let first = root + if prefix_new {2} else if qualified_new {4} else if dotted {3} else {1};
+        let gap = match self.gaps.get(first) {
+            Some(Gap::Line(indent)) if *indent > 0 => {
+                let base = self.gaps[..=root].iter().rev().find_map(|g| match g {
+                    Gap::Line(n) => Some(*n), _ => None,
+                }).unwrap_or(0);
+                if *indent <= base {return self.expr(0,depth);}
+                Gap::Line(*indent)
+            }
+            _ => Gap::Space,
+        };
+        let labelled = self.line_item(first, gap);
+        let positional = !labelled && gap == Gap::Space && self.positional_before_label(first);
+        if !(positional || labelled)
+            || (!prefix_new && (!crate::module_names::valid(self.peek()) || self.peek()=="new"))
+            || matches!(
+                self.peek(),
+                "if" | "await" | "match" | "mut" | "throw"
+            )
+        {
+            return self.expr(0, depth);
+        }
+        if depth > MAX_DEPTH {
+            return Err(error("expression nesting limit"));
+        }
+        let construction = if prefix_new || qualified_new {
+            if prefix_new { self.need("new")?; }
+            let ty = self.ty(0)?;
+            if qualified_new { self.at += 3; }
+            Some(ty)
+        } else { None };
+        let target = if construction.is_none() {
+            let owner = self.name()?;
+            Some(if dotted {
+                self.need(".")?;
+                let member = self.name()?;
+                (Expr::Member(Box::new(Expr::Name(owner)),member.clone()),member)
+            } else {(Expr::Name(owner.clone()),owner)})
+        } else { None };
+        let mut args = Vec::new();
+        let mut places = Vec::new();
+        if positional {
+            // Parse directly so the detached colon in `f a :b` starts a pun.
+            let value = self.expr(0, depth + 1)?;
+            if !self.line_item(self.at, gap) {
+                return Err(error("E_NAMED_LINE: expected label after positional argument"));
+            }
+            if matches!(&value, Expr::Prefix(op, _) if op == "mut") {
+                return Err(error("E_CALLSITE_MUT_REQUIRES_BORROW: use borrow! for a mutable formal"));
+            }
+            args.push(value);
+            places.push(((first, self.at), None));
+        }
+        while self.line_item(self.at, gap) {
+            let start=self.at;
+            places.push(self.push_argument(&mut args, depth)?);
+            if self.gaps[start+1..self.at].iter().any(|g|matches!(g,Gap::Line(_))) {
+                return Err(error("named argument must stay on one line"));
+            }
+        }
+        if self.peek() == "," {
+            return Err(error(format!(
+                "E_NAMED_ORDER: expected named argument or end of line before comma at argument {}",
+                args.len() + 1
+            )));
+        }
+        if grouped {
+            if self.peek() != ")" {
+                return Err(error("expected ')' after grouped named call"));
+            }
+        } else if self.peek() != ";" {
+            if !matches!(self.gaps.get(self.at),Some(Gap::Line(_))) {
+                return Err(error("expected named argument or end of line"));
+            }
+            self.named_line_end = Some(self.at);
+        }
+        self.root = root;
+        self.cover_arguments(places);
+        if let Some(ty) = construction {
+            let written = format!("{}.constructor/{}", ty.name.join("."), args.len());
+            self.cover_call(root, root, written, args.len());
+            return Ok(Expr::New(ty, args));
+        }
+        let (callee, name) = target.ok_or_else(|| error("missing named call target"))?;
+        let token = if dotted {root+1} else {root};
+        if dotted {self.names_called(token);}
+        self.cover_call(root, token, format!("{name}/{}", args.len()), args.len());
+        Ok(Expr::Call(Box::new(callee), args))
+    }
+
+    fn finish_root(&mut self) -> Result<(), String> {
+        if self.named_line_end.take() == Some(self.at) {
+            Ok(())
+        } else {
+            self.need(";")
+        }
+    }
+
     fn at_tokens(&self, expected: &[&str]) -> bool {
         self.tokens
             .get(self.at..self.at + expected.len())
@@ -1296,7 +1609,7 @@ impl Parser {
             }
             Expr::List(values)
         } else if self.eat("(") {
-            let first = self.expr(0, depth + 1)?;
+            let first = self.root_expr(depth + 1, true)?;
             if self.peek() == "," {
                 // `(a, b)` is `tuple(a, b)`.
                 let mut values = vec![first];
@@ -1927,7 +2240,7 @@ impl Parser {
         }
         self.need("=")?;
         let start = self.at;
-        let value = self.expr(0, 0)?;
+        let value = self.root_expr(0, false)?;
         self.names_let(head, std::slice::from_ref(&name), start, flavor);
         Ok(Stmt::Let(name, ty, value, flavor))
     }
@@ -2014,7 +2327,7 @@ impl Parser {
             body.extend(self.cover_statement(head));
             let statement = if matches!(self.peek(), "val" | "const" | "let") {
                 let stmt = self.binding_decl()?;
-                self.need(";")?;
+                self.finish_root()?;
                 stmt
             } else if let Some(assignment) = self.guard_assignment()? {
                 assignment
@@ -2179,7 +2492,7 @@ impl Parser {
                     None
                 } else {
                     let start = self.at;
-                    let value = self.expr(0, 0)?;
+                    let value = self.root_expr(0, false)?;
                     // The arms of a match return its values.
                     if !matches!(value, Expr::Match(..)) {
                         self.names_return(head, start);
@@ -2187,7 +2500,8 @@ impl Parser {
                     Some(value)
                 };
                 // `return match ... end` is closed by its own `end`.
-                if !self.eat(";")
+                if self.named_line_end.take() != Some(self.at)
+                    && !self.eat(";")
                     && !matches!(value, Some(Expr::Match(..)))
                     && !(void && terminators.contains(&self.peek()))
                 {
@@ -2199,9 +2513,9 @@ impl Parser {
             } else if self.eat("guard") {
                 self.guard_statement(depth)?
             } else {
-                let expr = self.expr(0, 0)?;
+                let expr = self.root_expr(0, false)?;
                 self.cover_expression(head);
-                self.need(";")?;
+                self.finish_root()?;
                 Stmt::Eval(expr)
             };
             body.push(statement);
@@ -2444,6 +2758,17 @@ impl Parser {
         method: bool,
         routine: bool,
     ) -> Result<RawFunction, String> {
+        self.function_with_defaults(name, public, method, routine, None)
+    }
+
+    fn function_with_defaults(
+        &mut self,
+        name: String,
+        public: Visibility,
+        method: bool,
+        routine: bool,
+        defaults: Option<&mut Vec<(String, Expr)>>,
+    ) -> Result<RawFunction, String> {
         let name_at = self.at - 1;
         let mut lifetimes = Vec::new();
         let mut type_parameter = None;
@@ -2496,7 +2821,7 @@ impl Parser {
             self.need(">")?;
         }
         self.named_signature = !lifetimes.is_empty();
-        let (params, receiver) = self.parameters(method)?;
+        let (params, receiver) = self.parameters_with_defaults(method, defaults)?;
         let entry = self.cover_entry(&name, params.len(), name_at);
         if !self.eat(":") {
             self.need("->")?;
@@ -3118,6 +3443,7 @@ impl Parser {
         word(0) == Some("define") && word(1 + marker) == Some("module")
     }
     fn unit_body(&mut self, module: bool, allow_library: bool) -> Result<RawUnit, String> {
+        let mut defaults = HashMap::new();
         let namespace_header = if self.eat("use") {
             // These headers have no name; the linker works it out from the path.
             let unnamed = self.eat("default") || self.eat("folder") || self.eat("file");
@@ -3285,7 +3611,14 @@ impl Parser {
                     Some(name) => name,
                     None => self.name()?,
                 };
-                let mut function = self.function(name, public, false, routine)?;
+                let mut literals = Vec::new();
+                let mut function = self.function_with_defaults(name, public, false, routine, Some(&mut literals))?;
+                if !literals.is_empty() {
+                    if routine || suspends || !function.type_parameters.is_empty() {
+                        return Err(error("literal defaults require an ordinary synchronous function"));
+                    }
+                    defaults.insert(function.name.clone(), literals);
+                }
                 function.suspends = suspends;
                 self.cover_suspends(suspends);
                 functions.push(function);
@@ -3389,6 +3722,12 @@ impl Parser {
             provider: None,
             library: None,
         };
+        if self.has_puns {
+            pair::resolve_puns(&mut unit)?;
+        }
+        if !defaults.is_empty() {
+            expand_literal_defaults(&mut unit, &defaults)?;
+        }
         unit.apply(&exports)?;
         extension::check_names(&unit.functions)?;
         // A file holding one module and nothing else is that module's library.
@@ -7044,19 +7383,31 @@ impl<'d> Checker<'d> {
                     let slot = formals
                         .iter()
                         .position(|formal| formal.name == *label)
-                        .ok_or_else(|| error(format!("unknown named argument {label}")))?;
+                        .ok_or_else(|| error(format!(
+                            "E_NAMED_UNKNOWN: unknown named argument {label} at argument {}",
+                            position + 1
+                        )))?;
                     (slot, value.as_ref())
                 }
-                _ if named => return Err(error("positional argument follows named argument")),
+                _ if named => return Err(error(format!(
+                    "E_NAMED_ORDER: positional argument follows named argument at argument {}",
+                    position + 1
+                ))),
                 _ => (position, arg),
             };
-            if slot >= formals.len() || !seen.insert(slot) {
+            if slot >= formals.len() {
                 return Err(error("duplicate or excessive call argument"));
+            }
+            if !seen.insert(slot) {
+                return Err(error(format!(
+                    "E_NAMED_DUPLICATE: duplicate or excessive call argument for {} at argument {}",
+                    formals[slot].name, position + 1
+                )));
             }
             plan.push((slot, value));
         }
-        if seen.len() != formals.len() {
-            return Err(error("missing call argument"));
+        if let Some((_, formal)) = formals.iter().enumerate().find(|(i, _)| !seen.contains(i)) {
+            return Err(error(format!("E_NAMED_MISSING: missing call argument {}", formal.name)));
         }
         Ok(plan)
     }
@@ -8271,6 +8622,19 @@ impl<'d> Checker<'d> {
             return Ok(Some(*index));
         }
         let Some(dispatch) = self.declarations.generic_borrows.get(&key) else {
+            // Exact arity resolution still owns dispatch. A sole visible
+            // declaration at a different arity can explain a failed binding,
+            // but must never turn a rejected call into a successful one.
+            if args.iter().any(|arg| matches!(arg, Expr::NamedArg(..))) {
+                let mut candidates = self.declarations.function_names.iter()
+                    .filter(|((owner, candidate, _), _)| *owner == unit && candidate == name);
+                if let Some((_, &index)) = candidates.next()
+                    && candidates.next().is_none()
+                {
+                    let params = &self.declarations.functions[index].params;
+                    Self::named_argument_plan(args, params)?;
+                }
+            }
             return Ok(None);
         };
         let Some(Expr::Name(local)) = args.get(dispatch.first_type_argument) else {
@@ -8854,15 +9218,15 @@ impl<'d> Checker<'d> {
                     if arguments.len() != signature.params.len() {
                         return Err(error("explicit constructor arity"));
                     }
-                    let values = self.call_arguments(
-                        scope,
-                        arguments,
-                        &signature.params,
-                        false,
-                        None,
-                        true,
+                    // Constructors use the same checked source order and ABI
+                    // permutation as synchronous functions and methods.
+                    let plan = Self::named_argument_plan(arguments, &signature.params)?;
+                    let slots = arguments.iter().any(|a| matches!(a, Expr::NamedArg(..)))
+                        .then(|| plan.iter().map(|(slot, _)| *slot).collect());
+                    let values = self.call_argument_plan(
+                        scope, &plan, &signature.params, false, None, true,
                     )?;
-                    let value = self.row_call(constructor, values, None)?;
+                    let value = self.row_call(constructor, values, slots)?;
                     return Ok(TypedValue::owned(ty, value));
                 }
                 if self.declarations.classes[class].value_type {
@@ -12998,6 +13362,60 @@ mod library_checks {
                 check(&source(body), &[]).unwrap_err().contains("E_BORROW"),
                 "{body}"
             );
+        }
+    }
+
+    #[test]
+    fn single_line_named_calls() {
+        let check = |body: &str| {
+            parse(
+                &format!(
+                    r#"
+                fnc connect(string host, int port): int {{ return port; }}
+                fnc f(int a, int b): int {{ return a * 10 + b; }}
+                pub fnc main(): int {{
+                    val host = "api.com"; val port = 443; val a = 4; val b = 2;
+                    {body}
+                }}"#
+                ),
+                &[],
+            )
+        };
+        for body in [
+            r#"return connect host: "api.com" port: 443"#,
+            r#"return connect host="api.com" port=443"#,
+            "return connect :host port=443",
+            "return connect :host :port",
+            "return connect(:host, :port);",
+            "return f b = 2 a: 4;",
+            "const y = a := 4; const x = b := 2; return f :y :x",
+            "const y = a := 4; return f(:y, b: 2);",
+            "val n = f :b :a\nreturn n;",
+            "return (f a: f(0, 1) + 3 :b) + 1;",
+            "return f a=4 :b // trailing comment",
+        ] {
+            if let Err(e) = check(body) {
+                panic!("{body}: {e}");
+            }
+        }
+        for body in [
+            "return f :a 4 :b",
+            "return f :a b:",
+            "return f :a a=2 :b",
+            "return f :a :b c=1",
+            "return f :a :missing",
+            "return f a: 4 2",
+            "return f a: 4:b",
+            "return f :a :",
+            "return f :a, :b",
+            "return f a: 4 a=2 :b",
+            "return f :a b=",
+            "return f :a b==2",
+            "return f a:\n4 b: 2",
+            "return f a: 4\nb: 2",
+            "return f :a :b }",
+        ] {
+            assert!(check(body).is_err(), "{body}");
         }
     }
 

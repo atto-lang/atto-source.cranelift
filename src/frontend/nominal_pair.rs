@@ -77,6 +77,43 @@ impl Parser {
     }
 }
 
+/// Resolve shorthand before overload and generic inference. Only the internal
+/// constructor from `key := value` proves a Pair key here. A user class called
+/// Pair or an explicit `label: variable` must retain the whole object.
+pub(super) fn resolve_puns(unit: &mut RawUnit) -> Result<(), String> {
+    let mut scopes = vec![HashMap::<String, Option<String>>::new()];
+    let mut last = String::new();
+    walk_unit(unit, &mut |node| {
+        match node {
+            Node::Open => scopes.push(HashMap::new()),
+            Node::Close => {
+                scopes.pop();
+            }
+            Node::Bind(name) => {
+                last = name.to_owned();
+                scopes.last_mut().unwrap().insert(last.clone(), None);
+            }
+            Node::Fixed(Expr::Call(callee, args)) if matches!(callee.as_ref(), Expr::Name(name) if name == MAKE) => {
+                if let [Expr::Text(key), _] = args.as_slice() {
+                    scopes
+                        .last_mut()
+                        .unwrap()
+                        .insert(last.clone(), Some(key.clone()));
+                }
+            }
+            Node::Expr(Expr::NamedArg(label, value)) if label.starts_with(':') => {
+                label.remove(0);
+                if let Some(Some(key)) = scopes.iter().rev().find_map(|scope| scope.get(label)) {
+                    *label = key.clone();
+                    **value = Expr::Member(value.clone(), "value".into());
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    })
+}
+
 impl ModuleGraph {
     /// Declares the built-in pairs, if a file may use them.
     pub(super) fn add_pairs(&mut self) -> Result<(), String> {
