@@ -1,10 +1,10 @@
 name: Nominal native guests
 on:
   pull_request:
-    paths: ['src/**','Cargo.*','tests/native_nominal_identity.py','tests/native_nominal_mail_actors.py','tests/fixtures/threads-v1/**','tests/fixtures/tasks-v1/**','tests/fixtures/actor-pools-v1/**','tests/fixtures/actor-tasks-v1/**','tests/fixtures/enum-actors-v1/**','tests/fixtures/option-state-v1/**','tests/fixtures/protocol-actors-v1/**','tests/fixtures/task-scope-v1/**','tests/fixtures/files-v1/**','tests/fixtures/expect-v1/**','tests/fixtures/unwrap-v1/**','tests/fixtures/if-forms-v1/**','tests/fixtures/mail-actors-v1/**','scripts/test-native-threads.sh','scripts/test-native-programs.sh','scripts/compile-nominal-aot.sh','scripts/check-actor-models.sh','examples/random_actor_programs.rs','.github/workflows/nominal-native-guests.yml']
+    paths: ['src/**','Cargo.*','tests/native_nominal_identity.py','tests/native_nominal_mail_actors.py','tests/fixtures/threads-v1/**','tests/fixtures/tasks-v1/**','tests/fixtures/actor-pools-v1/**','tests/fixtures/actor-tasks-v1/**','tests/fixtures/enum-actors-v1/**','tests/fixtures/option-state-v1/**','tests/fixtures/protocol-actors-v1/**','tests/fixtures/task-scope-v1/**','tests/fixtures/files-v1/**','tests/fixtures/env-v1/**','tests/fixtures/expect-v1/**','tests/fixtures/unwrap-v1/**','tests/fixtures/if-forms-v1/**','tests/fixtures/mail-actors-v1/**','scripts/test-native-threads.sh','scripts/test-native-programs.sh','scripts/compile-nominal-aot.sh','.github/workflows/nominal-native-guests.yml']
   push:
     branches: [main]
-    paths: ['src/**','Cargo.*','tests/native_nominal_identity.py','tests/native_nominal_mail_actors.py','tests/fixtures/threads-v1/**','tests/fixtures/tasks-v1/**','tests/fixtures/actor-pools-v1/**','tests/fixtures/actor-tasks-v1/**','tests/fixtures/enum-actors-v1/**','tests/fixtures/option-state-v1/**','tests/fixtures/protocol-actors-v1/**','tests/fixtures/task-scope-v1/**','tests/fixtures/files-v1/**','tests/fixtures/expect-v1/**','tests/fixtures/unwrap-v1/**','tests/fixtures/if-forms-v1/**','tests/fixtures/mail-actors-v1/**','scripts/test-native-threads.sh','scripts/test-native-programs.sh','scripts/compile-nominal-aot.sh','scripts/check-actor-models.sh','examples/random_actor_programs.rs','.github/workflows/nominal-native-guests.yml']
+    paths: ['src/**','Cargo.*','tests/native_nominal_identity.py','tests/native_nominal_mail_actors.py','tests/fixtures/threads-v1/**','tests/fixtures/tasks-v1/**','tests/fixtures/actor-pools-v1/**','tests/fixtures/actor-tasks-v1/**','tests/fixtures/enum-actors-v1/**','tests/fixtures/option-state-v1/**','tests/fixtures/protocol-actors-v1/**','tests/fixtures/task-scope-v1/**','tests/fixtures/files-v1/**','tests/fixtures/env-v1/**','tests/fixtures/expect-v1/**','tests/fixtures/unwrap-v1/**','tests/fixtures/if-forms-v1/**','tests/fixtures/mail-actors-v1/**','scripts/test-native-threads.sh','scripts/test-native-programs.sh','scripts/compile-nominal-aot.sh','.github/workflows/nominal-native-guests.yml']
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.
@@ -95,7 +95,7 @@ jobs:
           sudo apt-get install -y -qq libsqlite3-dev
           cargo build --locked --bin attoc-cranelift
           ATTO_LLVM_ROOT="$RUNNER_TEMP/native" scripts/test-native-threads.sh target/debug/attoc-cranelift "$RUNNER_TEMP/threads"
-          ATTO_LLVM_ROOT="$RUNNER_TEMP/native" scripts/test-native-programs.sh target/debug/attoc-cranelift "$RUNNER_TEMP/programs" tasks-v1 actor-pools-v1 actor-tasks-v1 enum-actors-v1 option-state-v1 protocol-actors-v1 task-scope-v1 expect-v1 unwrap-v1 if-forms-v1 files-v1
+          ATTO_LLVM_ROOT="$RUNNER_TEMP/native" scripts/test-native-programs.sh target/debug/attoc-cranelift "$RUNNER_TEMP/programs" tasks-v1 actor-pools-v1 actor-tasks-v1 enum-actors-v1 option-state-v1 protocol-actors-v1 task-scope-v1 expect-v1 unwrap-v1 if-forms-v1 files-v1 env-v1
   actors:
     strategy:
       fail-fast: false
@@ -209,33 +209,3 @@ jobs:
           export ATTO_RUNTIME_OBJECTS="$RUNNER_TEMP/runtime-objects"
           node "$RUNNER_TEMP/native/tests/general_actor_upgrade_v1.mjs" --compiler "$PWD/target/debug/attoc-cranelift" --emit emit-hosted-nominal-object-v1
           node "$RUNNER_TEMP/native/tests/atto_deploy_general_actors_v1.mjs" --deploy "$RUNNER_TEMP/client/target/release/atto-deploy" --compiler "$PWD/target/debug/attoc-cranelift" --emit emit-hosted-nominal-object-v1
-  actor-models:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          persist-credentials: false
-      - name: Compare random actor programs with their models
-        env:
-          # Commits of atto-source.llvm, which holds the runtime, and of atto-model-checker.rs.
-          RUNTIME_COMMIT: b63efcfd356ed76c67323b714953172ec4dc2486
-          CHECKER_COMMIT: 8ef863baf94e6850117d8cfd347f46713d2a8966
-        run: |
-          set -euo pipefail
-          fetch() {
-            git init -q "$RUNNER_TEMP/$1"
-            GIT_TERMINAL_PROMPT=0 git -C "$RUNNER_TEMP/$1" -c credential.helper= fetch --depth=1 --no-tags "https://github.com/atto-lang/$2.git" "$3"
-            test "$(git -C "$RUNNER_TEMP/$1" rev-parse FETCH_HEAD)" = "$3"
-            git -C "$RUNNER_TEMP/$1" checkout -q FETCH_HEAD
-          }
-          fetch native atto-source.llvm "$RUNTIME_COMMIT"
-          fetch checker atto-model-checker.rs "$CHECKER_COMMIT"
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq clang libsqlite3-dev
-          cargo build --locked --bin orescranelift
-          (cd "$RUNNER_TEMP/checker" && cargo build --release --locked)
-          mkdir "$RUNNER_TEMP/programs"
-          cargo run --locked --example random_actor_programs -- "$RUNNER_TEMP/programs" 40 "$GITHUB_RUN_NUMBER"
-          RUNS=3 scripts/check-actor-models.sh target/debug/orescranelift "$RUNNER_TEMP/checker/target/release/atto-model-checker" "$RUNNER_TEMP/native/scripts/build-native-source-cli.sh" "$RUNNER_TEMP/models" "$RUNNER_TEMP"/programs/*.atto tests/fixtures/actor-models/till.atto

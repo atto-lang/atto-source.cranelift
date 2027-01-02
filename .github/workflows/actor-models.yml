@@ -1,0 +1,45 @@
+name: Actor models
+on:
+  pull_request:
+    paths: ['src/**','Cargo.*','scripts/check-actor-models.sh','examples/random_actor_programs.rs','tests/fixtures/actor-models/**','.github/workflows/actor-models.yml']
+  push:
+    branches: [main]
+    paths: ['src/**','Cargo.*','scripts/check-actor-models.sh','examples/random_actor_programs.rs','tests/fixtures/actor-models/**','.github/workflows/actor-models.yml']
+permissions:
+  contents: read
+# A newer push to a branch or pull request replaces the older run. Runs on main are kept.
+concurrency:
+  group: actor-models-${{ contains(fromJSON('["push","pull_request"]'), github.event_name) && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  actor-models:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Compare random actor programs with their models
+        env:
+          # Commits of atto-source.llvm, which holds the runtime, and of atto-model-checker.rs.
+          RUNTIME_COMMIT: b63efcfd356ed76c67323b714953172ec4dc2486
+          CHECKER_COMMIT: 8ef863baf94e6850117d8cfd347f46713d2a8966
+        run: |
+          set -euo pipefail
+          fetch() {
+            git init -q "$RUNNER_TEMP/$1"
+            GIT_TERMINAL_PROMPT=0 git -C "$RUNNER_TEMP/$1" -c credential.helper= fetch --depth=1 --no-tags "https://github.com/atto-lang/$2.git" "$3"
+            test "$(git -C "$RUNNER_TEMP/$1" rev-parse FETCH_HEAD)" = "$3"
+            git -C "$RUNNER_TEMP/$1" checkout -q FETCH_HEAD
+          }
+          fetch native atto-source.llvm "$RUNTIME_COMMIT"
+          fetch checker atto-model-checker.rs "$CHECKER_COMMIT"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang libsqlite3-dev
+          cargo build --locked --bin orescranelift
+          (cd "$RUNNER_TEMP/checker" && cargo build --release --locked)
+          mkdir "$RUNNER_TEMP/programs"
+          cargo run --locked --example random_actor_programs -- "$RUNNER_TEMP/programs" 40 "$GITHUB_RUN_NUMBER"
+          RUNS=3 scripts/check-actor-models.sh target/debug/orescranelift "$RUNNER_TEMP/checker/target/release/atto-model-checker" "$RUNNER_TEMP/native/scripts/build-native-source-cli.sh" "$RUNNER_TEMP/models" "$RUNNER_TEMP"/programs/*.atto tests/fixtures/actor-models/till.atto

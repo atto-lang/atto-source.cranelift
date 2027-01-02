@@ -1910,8 +1910,24 @@ impl SourceGraph<'_> {
             Some(header) => split_entry(header)?,
             None => (source.to_owned(), Vec::new()),
         };
-        let imports = self.resolve(&path, None, None, (imports, &source), depth + 1)?;
+        let mut imports = self.resolve(&path, None, None, (imports, &source), depth + 1)?;
         self.visiting.remove(&path);
+        if name == "std/env" {
+            imports.push(LinkedUnit {
+                kind: LinkedImportKind::Module,
+                exported_name: "env".into(),
+                local_name: "env".into(),
+                expected_namespace: None,
+                compiler_owned: true,
+                source: include_str!("../stdlib/std/host_env.atto").into(),
+                imports: Vec::new(),
+                source_identity: None,
+                scope: None,
+                importer_scope: None,
+                package: None,
+                importer_package: Some("atto".into()),
+            });
+        }
         Ok(LinkedUnit {
             kind,
             exported_name: import.exported_name,

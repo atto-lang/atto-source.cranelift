@@ -479,6 +479,8 @@ fn pure_cli(op: CliOp) -> bool {
         op,
         CliOp::ArgsCount
             | CliOp::Arg
+            | CliOp::EnvState
+            | CliOp::EnvText
             | CliOp::ByteOptionNew(_)
             | CliOp::ByteOptionTake(_)
             | CliOp::Bytes(
