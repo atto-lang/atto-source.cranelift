@@ -197,6 +197,81 @@ fn walk_value(place: Place, value: &mut Value, visit: &mut Visit) -> Result<(), 
     visit(place, value)
 }
 
+/// Reads what a function value keeps in `field` of its record.
+pub(super) fn record_field(record: usize, field: usize, ty: Ty) -> Value {
+    let receiver = Box::new(Value::Local(RECEIVER));
+    match ty {
+        Ty::Text => Value::TextField(record, field, receiver),
+        _ => Value::Field(record, field, receiver),
+    }
+}
+/// The values that are directly in `instruction`, and the code inside it.
+fn contents(instruction: &mut Instruction) -> (Vec<&mut Value>, Vec<&mut Vec<Instruction>>) {
+    match instruction {
+        Instruction::Let(_, value)
+        | Instruction::Set(_, value)
+        | Instruction::Eval(value)
+        | Instruction::DropArray(value)
+        | Instruction::Panic(value)
+        | Instruction::Throw(value)
+        | Instruction::Raise(value)
+        | Instruction::Return(Some(value)) => (vec![value], vec![]),
+        Instruction::SetField(_, _, _, receiver, value, _) => (vec![receiver, value], vec![]),
+        Instruction::For(init, condition, step, body, _) => {
+            (vec![condition], vec![init, step, body])
+        }
+        Instruction::ForEach(_, _, _, array, body) => (vec![array], vec![body]),
+        Instruction::Loop(body, _) => (vec![], vec![body]),
+        Instruction::Try(body, _, other) | Instruction::Protect(body, _, _, other, _) => {
+            (vec![], vec![body, other])
+        }
+        Instruction::If(condition, yes, no) => (vec![condition], vec![yes, no]),
+        Instruction::Break
+        | Instruction::Continue
+        | Instruction::Cover(_)
+        | Instruction::Return(None) => (vec![], vec![]),
+    }
+}
+/// Makes `code`, the body of a function value, read and set some of its locals in
+/// the record instead: those for which `place` gives the record, field and type.
+/// Each use goes there, so a call that starts during another one sees its changes.
+pub(super) fn keep_in_record(
+    code: &mut [Instruction],
+    place: &dyn Fn(usize) -> Option<(usize, usize, Ty)>,
+) {
+    for instruction in code {
+        let (values, blocks) = contents(instruction);
+        for value in values {
+            keep_value_in_record(value, place);
+        }
+        for block in blocks {
+            keep_in_record(block, place);
+        }
+        if let Instruction::Set(local, value) = instruction
+            && let Some((record, field, ty)) = place(*local)
+        {
+            let value = std::mem::replace(value, Value::Int(0));
+            let receiver = Value::Local(RECEIVER);
+            *instruction = Instruction::SetField(record, field, ty, receiver, value, false);
+        }
+    }
+}
+fn keep_value_in_record(value: &mut Value, place: &dyn Fn(usize) -> Option<(usize, usize, Ty)>) {
+    if let Value::Local(local) = value
+        && let Some((record, field, ty)) = place(*local)
+    {
+        *value = record_field(record, field, ty);
+        return;
+    }
+    let (code, operands) = parts(value);
+    if let Some(code) = code {
+        keep_in_record(code, place);
+    }
+    for operand in operands {
+        keep_value_in_record(operand, place);
+    }
+}
+
 /// Where a `Future` can come from.
 #[derive(Clone, Default, PartialEq)]
 struct Origin {
@@ -240,6 +315,13 @@ impl Origins {
             }
             Value::Await(_, call) => match &**call {
                 Value::SuspCall(function, _) => self.results[*function].clone(),
+                Value::HeldAwait(_, _, calls) => {
+                    let mut all = Origin::default();
+                    for (_, function, _) in calls {
+                        all.add(&self.results[*function]);
+                    }
+                    all
+                }
                 _ => unknown,
             },
             Value::InterfaceCall(targets, _, _) => {
@@ -303,6 +385,12 @@ impl Origins {
                 let all = slots.iter().copied().zip(all).collect::<Vec<_>>();
                 changed |= self.pass(body, *function, &all);
             }
+            Value::HeldAwait(_, _, calls) => {
+                for (_, function, all) in calls {
+                    let all = all.iter().enumerate().collect::<Vec<_>>();
+                    changed |= self.pass(body, *function, &all);
+                }
+            }
             Value::InterfaceCall(targets, receiver, all) => {
                 let all = std::iter::once(&**receiver)
                     .chain(all)
@@ -337,6 +425,15 @@ pub(super) fn resolve(
     functions: &mut [Function],
     tasks: &mut [TaskSignature],
 ) -> Result<Needs, String> {
+    for body in functions
+        .iter_mut()
+        .chain(tasks.iter_mut().map(|task| &mut task.function))
+    {
+        walk(&mut body.body, &mut |_, value| {
+            call_suspending(value);
+            Ok(())
+        })?;
+    }
     let parameters = functions
         .iter()
         .map(|function| function.local_types[..function.parameters].to_vec())
@@ -468,6 +565,16 @@ pub(super) fn resolve(
         }
     }
     Ok(needs)
+}
+/// A call of a `susp fnc` value becomes a call of the function behind its type.
+fn call_suspending(value: &mut Value) {
+    if let Value::InterfaceCall(targets, receiver, all) = value
+        && let Some(function) = targets.suspending()
+    {
+        let receiver = std::mem::replace(&mut **receiver, Value::Int(0));
+        let all = std::iter::once(receiver).chain(all.drain(..)).collect();
+        *value = Value::SuspCall(function, all);
+    }
 }
 /// A call that has not started belongs to the code that will await it.
 fn started(mut origins: impl Iterator<Item = Origin>) -> Result<(), String> {

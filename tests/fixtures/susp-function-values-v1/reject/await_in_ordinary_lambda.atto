@@ -1,0 +1,3 @@
+// await requires suspendable
+susp fnc slow(int x): int { return x; }
+pub susp fnc main(): int { val f = |int x| : int -> await slow(x); return f(1); }

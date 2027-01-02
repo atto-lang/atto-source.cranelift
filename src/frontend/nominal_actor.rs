@@ -822,6 +822,7 @@ impl Checker<'_> {
             task_base: self.task_base + self.tasks.len(),
             capture_limit: Some(self.locals),
             external_reads: HashSet::new(),
+            kept_variables: self.kept_variables.clone(),
             lends_lambda: false,
             uses_pop: false,
             uses_codepoints: false,

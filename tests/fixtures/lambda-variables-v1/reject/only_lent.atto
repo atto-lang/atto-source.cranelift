@@ -1,0 +1,6 @@
+// E_CAPTURE: a function value cannot set n, which is declared outside it, because it is only lent to the call
+fnc apply((fnc() => int) f): int { return f(); }
+pub fnc main(): int {
+  let int n = 1;
+  return apply(|| : int -> { n = n + 1; return n; });
+}
