@@ -921,6 +921,8 @@ impl Parser {
         })
     }
     fn single_ty(&mut self, depth: usize) -> Result<TypeSyntax, String> {
+        // Named formals, callback types and typed lambda inputs all pass here.
+        self.reject_signature_operator()?;
         if depth > MAX_DEPTH {
             return Err(error("type nesting limit"));
         }
@@ -996,6 +998,16 @@ impl Parser {
         }
         Ok((ty, self.name()?))
     }
+    fn reject_signature_operator(&self) -> Result<(), String> {
+        let next = self.tokens.get(self.at + 1).map(String::as_str);
+        if let Some((operator, instead)) = signature_operator(self.peek(), next) {
+            return Err(error(format!(
+                "E_SIGNATURE: {operator} belongs at the call, not on a parameter; write {instead}"
+            )));
+        }
+        Ok(())
+    }
+
     /// The receiver may have its own list, `(mut this)(int n)`, where it can
     /// take any name, or lead the argument list as `(mut self, int n)`. There
     /// only `self` is a receiver, because another name would be a parameter
@@ -1034,14 +1046,7 @@ impl Parser {
                     && token(self, 1) != Some(":")
                     && !matches!(token(self, 2), Some("," | ")") | None);
                 self.at += usize::from(rebind);
-                // `take! T x`, `take! x: T` and `x: take! T`.
-                let typed = 2 * usize::from(token(self, 1) == Some(":"));
-                let at = token(self, typed).unwrap_or_default();
-                if let Some((operator, instead)) = signature_operator(at, token(self, typed + 1)) {
-                    return Err(error(format!(
-                        "E_SIGNATURE: {operator} belongs at the call, not on a parameter; write {instead}"
-                    )));
-                }
+                self.reject_signature_operator()?;
                 let loan = if self.eat("mut") {
                     Loan::BorrowMut
                 } else {
@@ -2054,17 +2059,21 @@ impl Parser {
                 let start = self.at;
                 let condition = self.expr(0, 0)?;
                 self.cover_guard("while", self.cover_condition(start), start);
-                let end = if self.eat("{") {
-                    "}"
-                } else {
-                    if !self.block_do()? {
-                        self.need("do")?;
-                    }
-                    "done"
-                };
-                let body = self.statements(&[end], depth + 1)?;
+                // A braced body closes at '}', even when introduced by 'do'.
+                // Only the unbraced form needs an end or done token.
+                let introduced = self.block_do()?;
+                let braced = self.eat("{");
+                if !braced && !introduced {
+                    return Err(error("expected '{' or 'do' after while condition"));
+                }
+                let ends: &[&str] = if braced { &["}"] } else { &["done", "end"] };
+                let body = self.statements(ends, depth + 1)?;
                 self.cover_close();
-                self.need(end)?;
+                if braced {
+                    self.need("}")?;
+                } else if !self.eat("done") {
+                    self.need("end")?;
+                }
                 let mut loop_body = vec![Stmt::If(
                     Expr::Prefix("!".into(), Box::new(condition)),
                     vec![Stmt::Break],
@@ -11111,7 +11120,9 @@ impl<'d> Checker<'d> {
                             continue;
                         }
                         if !binding.flavor.rebinds() || binding.ty.owner() {
-                            return Err(error("set requires a rebindable scalar"));
+                            return Err(error(
+                                "E_IMMUTABLE_REBIND: set requires a rebindable scalar or owner",
+                            ));
                         }
                         let value = self.expression(scope, value)?.expect(binding.ty, false)?;
                         let value = self.hoist_numeric_continuations(value, &mut result)?;
@@ -11184,6 +11195,17 @@ impl<'d> Checker<'d> {
                             continue;
                         }
                         let (class, index, ty) = self.mutable_field(&receiver, name, true)?;
+                        // A field assignment through a formal needs parameter write permission.
+                        // Receiver promises and calls through loans retain their borrow error.
+                        if !receiver.writable
+                            && let Some(index) = receiver.place
+                            && index < self.signature.params.len()
+                            && !(self.signature.instance_receiver && index == RECEIVER)
+                        {
+                            return Err(error(
+                                "E_MUTABILITY: parameter does not grant write permission",
+                            ));
+                        }
                         // Evaluate the target once. A RHS may read the same
                         // receiver before the write, but cannot move it.
                         let rhs = self.field_source(scope, name, value, ty)?;
@@ -12335,6 +12357,87 @@ fn checked_units(
 mod library_checks {
     use super::*;
 
+    #[test]
+    fn nominal_parameter_permissions_and_loop_paths() {
+        for (modifier, rebind, writes) in [
+            ("", false, false),
+            ("mut ", false, true),
+            ("rebind ", true, false),
+            ("rebind mut ", true, true),
+        ] {
+            let argument = if modifier.is_empty() { "a" } else { "take! a" };
+            for (action, allowed, code) in [
+                ("set p <- new Item(42);", rebind, "E_IMMUTABLE_REBIND"),
+                ("set p.x <- 42;", writes, "E_MUTABILITY"),
+            ] {
+                let source = format!(
+                    "define class Item as pub let int x; end
+                     fnc use_item({modifier}Item p): int {{ {action} return p.x; }}
+                     pub fnc main(): int {{ let mut Item a = new Item(41); return use_item({argument}); }}"
+                );
+                let result = check(&source, &[]);
+                if allowed {
+                    result.unwrap();
+                } else {
+                    let error = result.unwrap_err();
+                    assert!(error.contains(code), "{source}: {error}");
+                }
+            }
+        }
+        for (open, close) in [
+            ("{", "}"),
+            ("do {", "}"),
+            ("do", "done"),
+            ("do", "end"),
+            ("; do", "end"),
+        ] {
+            let source = format!(
+                "define class Item as pub let int x; end
+                 fnc keep(rebind Item p): int {{
+                   let int n = 0;
+                   while (n < 1) {open} val saved = take! p; return saved.x; {close}
+                   return 0;
+                 }}
+                 pub fnc main(): int {{ let mut Item a = new Item(41); return keep(take! a); }}"
+            );
+            check(&source, &[]).unwrap();
+            let error = check(&source.replace("take! a", "borrow! a"), &[]).unwrap_err();
+            assert!(error.contains("E_OWNERSHIP"), "{error}");
+        }
+        for body in ["do { break; } end", "do break; done end", "do break;", "break; end"] {
+            let src = format!("pub fnc main(): int {{ while true {body} return 42; }}");
+            assert!(check(&src, &[]).is_err(), "{src}");
+        }
+    }
+
+    #[test]
+    fn call_operators_cannot_declare_callable_inputs() {
+        for operator in [
+            "borrow!",
+            "borrow! mut",
+            "take!",
+            "move!",
+            "share!",
+            "copy!",
+            "copy!!",
+        ] {
+            for declaration in [
+                "fnc read(item: OP Item): int { return 1; }",
+                "fnc read(mut OP Item item): int { return 1; }",
+                "fnc read(fnc(int, OP Item) => int cb): int { return 1; }",
+                "fnc read(): int { val f = |OP Item item| -> 1; return 1; }",
+                "fnc read(): int { val f = |item: OP Item| -> 1; return 1; }",
+            ] {
+                let source = format!(
+                    "define class Item as pub let int x; end\n{}\npub fnc main(): int {{ return 0; }}",
+                    declaration.replace("OP", operator)
+                );
+                let message = check(&source, &[]).unwrap_err();
+                assert!(message.contains("E_SIGNATURE:"), "{source}: {message}");
+            }
+        }
+    }
+
     const ACTOR: &str = r#"define actor Echo as
       susp receive(ActorMail<String> mail): void {
         val request = http.claim(mail.value);
@@ -13208,6 +13311,34 @@ mod library_checks {
         );
         let failure = check(&unsupported_storage, &[]).unwrap_err();
         assert!(failure.contains("E_LIFETIME"), "{failure}");
+    }
+
+    #[test]
+    fn task_moves_record_fields_before_the_creator_returns() {
+        let src = include_str!("../../tests/fixtures/task-record-capture.atto");
+        check(src, &[]).unwrap();
+        let stale = src.replace("return await work;", "val stale = a.x; return await work;");
+        let failure = check(&stale, &[]).unwrap_err();
+        assert!(failure.contains("E_MOVED"), "{failure}");
+        let loan = src.replace("await later(take! a)", "a.x + a.y");
+        let failure = check(&loan, &[]).unwrap_err();
+        assert!(failure.contains("E_OWNERSHIP"), "{failure}");
+    }
+
+    #[test]
+    fn returned_callback_keeps_its_record() {
+        let src = r#"
+            define class Item as pub let int x; end
+            fnc save(rebind Item p): (fnc(int) => int) { return |int n| -> p.x + n; }
+            pub fnc main(): int {
+                let mut Item a = new Item(20);
+                val f = save(take! a);
+                return f(1) + f(1);
+            }
+        "#;
+        check(src, &[]).unwrap();
+        let failure = check(&src.replace("take! a", "borrow! a"), &[]).unwrap_err();
+        assert!(failure.contains("E_OWNERSHIP"), "{failure}");
     }
 
     #[test]
