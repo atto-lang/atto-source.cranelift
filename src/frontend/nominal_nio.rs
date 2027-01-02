@@ -5,11 +5,13 @@ use super::*;
 
 /// Operations of the host that only one file of the library may call: the
 /// name, the operation and that file. Everybody else calls the file.
-const HOST_OPERATIONS: [(&str, &str, &str); 4] = [
+const HOST_OPERATIONS: [(&str, &str, &str); 6] = [
     ("host_fs", "read_text", "atto.std/fs"),
     ("host_fs", "write_text", "atto.std/fs"),
+    ("host_http", "get", "atto.std/http"),
     ("host_env", "state", "compiler/env"),
     ("host_env", "text", "compiler/env"),
+    ("host_actors", "call", "atto.std/distributed/transaction"),
 ];
 
 pub(crate) const NIO_PAIR_SCHEMA: i64 = (1 << 25) + 8;
@@ -41,6 +43,11 @@ pub(crate) enum NioOp {
     Sleep,
     ReadText,
     WriteText,
+    /// One call of a web server. The answer is a list of texts: the status,
+    /// the body, and then the name and the value of each header.
+    HttpGet,
+    /// Commands for event-sourced actors, and the answer, both as text.
+    DurableCall,
     /// The result type of the joined thread.
     ThreadJoin(usize),
 }
@@ -118,6 +125,9 @@ impl Checker<'_> {
                 )));
             }
             self.uses_files |= alias == "host_fs";
+            self.uses_http_get |= alias == "host_http";
+            self.uses_arrays |= alias == "host_http";
+            self.uses_durable_calls |= alias == "host_actors";
         }
         // No program can spell the second module: a constant stands for it.
         let env = match (alias.as_str(), name.as_str()) {
@@ -142,6 +152,16 @@ impl Checker<'_> {
                 Ty::NioFuture(NioOp::WriteText),
                 CliOp::Nio(NioOp::WriteText),
                 &[Ty::Text, Ty::Text],
+            ),
+            ("host_http", "get") => (
+                Ty::NioFuture(NioOp::HttpGet),
+                CliOp::Nio(NioOp::HttpGet),
+                &[Ty::Text],
+            ),
+            ("host_actors", "call") => (
+                Ty::NioFuture(NioOp::DurableCall),
+                CliOp::Nio(NioOp::DurableCall),
+                &[Ty::Text],
             ),
             ("Bytes", "empty") => (Ty::Bytes, CliOp::Bytes(BytesOp::Empty, 0), &[]),
             ("Bytes", "from_string") => {
@@ -296,7 +316,8 @@ impl Checker<'_> {
             NioOp::LocalPort => Ty::Int,
             NioOp::Accept => Ty::NioConnection,
             NioOp::Read => Ty::Bytes,
-            NioOp::ReadText => Ty::Text,
+            NioOp::ReadText | NioOp::DurableCall => Ty::Text,
+            NioOp::HttpGet => self.declarations.array_type(Ty::Text),
             NioOp::Write | NioOp::Close | NioOp::Sleep | NioOp::WriteText => Ty::Void,
             NioOp::ThreadJoin(payload) => self.declarations.future_types.borrow()[payload],
             NioOp::Split => return Err(error("split is synchronous")),
@@ -320,27 +341,8 @@ impl Checker<'_> {
         if self.declarations.unfinished(pair.ty).is_some() {
             return self.bind_step(scope, names, pair, flavor);
         }
-        if let Ty::Product(product) = pair.ty {
-            let (element, count) = self.declarations.product_types.borrow()[product];
-            if names.len() != count {
-                return Err(error(format!(
-                    "E_TYPE: the tuple has {count} elements, but {} names",
-                    names.len()
-                )));
-            }
-            let tuple = self.hidden_local(pair.ty)?;
-            let mut code = vec![Instruction::Let(tuple, pair.value)];
-            for (at, name) in names.iter().enumerate() {
-                let local = self.bind(scope, name.clone(), element, Access::Copy, flavor, None)?;
-                let value = Value::ProductIndex(
-                    Declarations::product_schema(product),
-                    count,
-                    Box::new(Value::Local(tuple)),
-                    Box::new(Value::Int(at as i64)),
-                );
-                code.push(Instruction::Let(local, value));
-            }
-            return Ok(code);
+        if let Ty::Product(product) | Ty::OwningProduct(product) = pair.ty {
+            return self.take_tuple_apart(scope, names, pair, product, flavor);
         }
         if names.len() != 2 || names[0] == names[1] || flavor == BindingFlavor::Read {
             return Err(error(

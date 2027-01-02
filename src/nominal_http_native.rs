@@ -490,6 +490,7 @@ impl Lower<'_, '_> {
         self.builder.ins().brif(success, normal, &[], failed, &[]);
         self.builder.switch_to_block(failed);
         self.builder.seal_block(failed);
+        self.failure(control::Reason::Other);
         let known = self.builder.ins().iadd_imm_s(status, -2);
         let known = self
             .builder

@@ -1,0 +1,28 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// exit: 7
+// order: ready 3 | spawned | mail | bye 4 | done
+// Both hooks can have tasks of their own.
+define actor Worker as
+  susp on_start(): void {
+    val a = task<int> { await process.sleep_async(5); return 3; };
+    val n = await a;
+    stdio.println("ready " + to_string(n));
+  }
+  receive(ActorMail<int> mail): void { stdio.println("mail"); }
+  susp tear_down(): void {
+    val a = task<int> { await process.sleep_async(5); return 4; };
+    val n = await a;
+    stdio.println("bye " + to_string(n));
+  }
+end
+pub susp fnc main(): int {
+  val w = await spawn Worker();
+  stdio.println("spawned");
+  w.send(1);
+  await process.sleep_async(200);
+  stop! w;
+  await w.get_done();
+  stdio.println("done");
+  return 7;
+}

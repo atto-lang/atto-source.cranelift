@@ -1,0 +1,38 @@
+// exit 42
+// A call through an interface waits when its method is declared with susp.
+define pub interface Source<T> as
+  susp next(): Option<T>;
+  name(): String;
+end
+
+define pub interface Named as
+  name(): String;
+end
+
+define class Pair implements Source<int> as
+  val int first;
+  constructor(int first) { self.first = first; }
+  pub susp fnc next(): Option<int> {
+    await sleep(1ms);
+    return Some(self.first);
+  }
+  pub name(): String { return "pair"; }
+end
+
+define class Nothing implements Source<int> as
+  pub susp fnc next(): Option<int> { return None; }
+  pub name(): String { return "nothing"; }
+end
+
+susp fnc read(Source<int> input): int {
+  val first = await input.next();
+  val second = await input.next();
+  return first.unwrap_or(1) + second.unwrap_or(1);
+}
+
+pub susp fnc main(): int {
+  val Pair pair = new Pair(20);
+  val Nothing nothing = new Nothing();
+  if pair.name() != "pair" do return 1; fi
+  return await read(pair) + await read(nothing);
+}

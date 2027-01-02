@@ -1,0 +1,15 @@
+// What a task takes over: an object and a list move, an Option of plain values is copied.
+define class Box as pub let int n; pub constructor(int n) { self.n = n; } end
+define enum Mode as Slow, Fast end
+pub susp fnc main(): int {
+  let mut b = new Box(4);
+  let mut Array<string> names = ["a", "b"];
+  val Option<int> some = Some(5);
+  val m = Mode.Fast;
+  val Future<int> t = task {
+    set b.n <- b.n + 1;
+    names.add("c");
+    return b.n + names.size + some.unwrap_or(0) + (if m == Mode.Fast then 20 else 0 fi);
+  };
+  return await t + some.unwrap_or(0) + 4;
+}

@@ -1,7 +1,7 @@
 // Walking a range of an array that the caller owns, with a function for each value.
 // Nothing is allocated, copied or kept, and the function is called in array order. A
 // wrong range calls nothing and gives None or false.
-import module slice from "atto.core/slice";
+import module slice from core.slice;
 
 define module iter as
   // Positions for a loop that the caller writes. `visited` counts the values already

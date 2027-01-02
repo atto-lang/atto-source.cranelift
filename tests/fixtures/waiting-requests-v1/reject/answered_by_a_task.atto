@@ -1,0 +1,10 @@
+// expect: unbound name mail
+// Only the receive answers. Its tasks end at a time of their own.
+define class Add implements UnaryRequest<int> as pub val int n; end
+define actor Echo receives Add sends int as
+  susp receive(ActorMail<Add> mail): void {
+    val t = task<int> { mail.respond_with(1).unwrap(); return 1; };
+    val n = await t;
+  }
+end
+pub susp fnc main(): int { val echo = await spawn Echo(); val got = await echo.request(new Add(1)); stop! echo; await echo.get_done(); return got.unwrap(); }

@@ -1,4 +1,4 @@
-// expect: E_
+// expect: E_PROTOCOL_REPLY_REQUIRED
 define protocol Counting as
   initial Idle
   state Idle as

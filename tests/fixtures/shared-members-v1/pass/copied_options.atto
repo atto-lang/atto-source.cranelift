@@ -1,0 +1,41 @@
+// exit 42
+// A plain-data Option or Result is a value: using its name copies it.
+define class Holder as
+  pub let Option<int> held;
+  constructor(Option<int> held) { self.held = held; }
+  pub put(Option<int> next): void { set self.held <- next; }
+end
+define enum Shape { Dot, Line { by: int } }
+fnc given(rebind Option<int> n): int { return n.unwrap(); }
+fnc both(Option<String> x): Option<String> { return x; }
+pub fnc main(): int {
+  val Option<int> x = Some(1);
+  val Option<int> y = x;
+  let mut Option<int> z = y;
+  set z <- x;
+  val Option<int> w = z;
+  set z <- None;
+  if x.unwrap() + y.unwrap() + w.unwrap() != 3 || z.is_some() do return 2; fi
+  val Holder h = new Holder(x);
+  val Option<int> from_field = h.held;
+  h.put(None);
+  h.put(y);
+  if h.held.unwrap() + from_field.unwrap() + x.unwrap() != 3 do return 3; fi
+  val Array<Option<int>> many = [x, x, None];
+  val Option<int> first = many[0];
+  if first.unwrap() + many[1].unwrap() + x.unwrap() != 3 || many[2].is_some() do return 4; fi
+  val Option<Option<int>> nested = Some(x);
+  val Result<Option<int>, String> deep = Ok(x);
+  val Result<Option<int>, String> deeper = deep;
+  if nested.unwrap().unwrap() + deep.unwrap().unwrap() + deeper.unwrap().unwrap() != 3 do return 5; fi
+  val Option<String> text = Some("ab");
+  val Option<String> again = text;
+  if both(text).unwrap() != "ab" || again.unwrap() != "ab" do return 6; fi
+  val Option<Shape> shape = Some(Shape.Line { by: 2 });
+  val same = shape;
+  let mut int total = 0;
+  for (let mut i = 0; i < 3; set i <- i + 1) { val Option<int> here = x; set total <- total + here.unwrap(); }
+  val reader = || -> x.unwrap() + y.unwrap();
+  if total + reader() != 5 || same.is_none() || shape.is_none() do return 7; fi
+  return 42;
+}

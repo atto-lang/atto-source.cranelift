@@ -1,0 +1,56 @@
+// Rounds that add more objects to lists inside other objects than one invocation may hold.
+define class Item as
+  pub val int number;
+  pub val String name;
+end
+define class List as
+  let mut Array<Item> items = new Array<Item>();
+  let mut Array<Array<int>> rows = new Array<Array<int>>();
+  pub put(mut self)(int number): void {
+    self.items.add(new Item(number, "n" + to_string(number)));
+    self.rows.add([number, number]);
+  }
+  pub sum(): int {
+    let int all = 0;
+    for (let int i = 0; i < self.items.size; set i <- i + 1) { set all <- all + self.items[i].number + self.rows[i][1]; }
+    return all;
+  }
+  pub name_at(int index): String { return self.items[index].name; }
+end
+define class Shelf as
+  let mut List list = new List();
+  pub put(mut self)(int number): void { self.list.put(number); }
+  pub sum(): int { return self.list.sum(); }
+  pub name_at(int index): String { return self.list.name_at(index); }
+end
+fnc fresh_ones(int rounds): int {
+  let int all = 0;
+  for (let int i = 0; i < rounds; set i <- i + 1) {
+    let mut Shelf shelf = new Shelf();
+    shelf.put(i);
+    shelf.put(1);
+    set all <- Integer.rem(all + shelf.sum(), 1000003);
+  }
+  return all;
+}
+// Every round adds to a list from before the loop, and also fills one of its own.
+fnc older_one(mut Shelf kept): bool {
+  for (let int i = 0; i < 300; set i <- i + 1) {
+    let mut Shelf own = new Shelf();
+    own.put(1000 + i);
+    kept.put(i);
+    if own.sum() != 2000 + i + i do return false; fi
+  }
+  let mut Shelf late = new Shelf();
+  for (let int i = 0; i < 300; set i <- i + 1) { late.put(7); }
+  return kept.sum() == 89700 && kept.name_at(0) == "n0" && kept.name_at(299) == "n299" && late.sum() == 4200;
+}
+pub susp fnc main(): int {
+  let int expected = 0;
+  for (let int i = 0; i < 100000; set i <- i + 1) { set expected <- Integer.rem(expected + i + i + 2, 1000003); }
+  if fresh_ones(100000) != expected do return 1; fi
+  let mut Shelf kept = new Shelf();
+  if !older_one(borrow! kept) do return 2; fi
+  if kept.name_at(150) != "n150" do return 3; fi
+  return 42;
+}

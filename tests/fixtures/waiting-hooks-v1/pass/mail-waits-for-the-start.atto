@@ -1,0 +1,22 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// exit: 7
+// order: 41 | 42
+// Mail that comes early waits until on_start is done.
+define actor Worker as
+  state { let int base = 0; }
+  susp on_start(): void using state.read, state.write {
+    await process.sleep_async(100);
+    self.handle_state(critical-write |s| -> { s.base = 40; });
+  }
+  receive(ActorMail<int> mail): void using state.read, state.write {
+    val int base = self.handle_state(critical-read |s| -> s.base);
+    stdio.println(to_string(base + mail.value));
+  }
+end
+pub susp fnc main(): int {
+  val w = spawn Worker();
+  w.send(1);
+  w.send(2);
+  return 7;
+}

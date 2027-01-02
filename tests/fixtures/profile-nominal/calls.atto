@@ -1,0 +1,44 @@
+// Calls that return, fail, are cancelled and have not ended. calls.expected has their counts.
+define class Gate as
+  let int open;
+  constructor(int open) { self.open = open; }
+  pub mtd enter(int n): int { if n > self.open { throw! new Error("closed"); } return n; }
+end
+define actor Counter as
+  state { let int seen = 0; }
+  receive(ActorMail<int> mail): void using state.write {
+    val int n = mail.value;
+    self.handle_state(critical-write |s| -> { s.seen = s.seen + twice(n); });
+  }
+end
+fnc twice(int n): int { return n * 2; }
+fnc grow(int n): int { return n * 9223372036854775807; }
+fnc outer(int n): int { return grow(n) + 1; }
+fnc down(int n): int { if n == 0 { return 0; } return down(n - 1) + 1; }
+susp fnc late(int n): int {
+  if n > 2 { throw! new Error("late"); }
+  return twice(n);
+}
+susp fnc forever(Channel<int> started): int {
+  writech started, 1;
+  await sleep(60000);
+  return 1;
+}
+fnc never(): int { return 1; }
+pub susp fnc main(): int {
+  val gate = new Gate(2);
+  let int total = gate.enter(1) + gate.enter(2);
+  try { set total <- total + gate.enter(3); } catch (e) { set total <- total + 10; }
+  try { set total <- total + outer(2); } catch (e) { set total <- total + 100; }
+  set total <- total + outer(1 - 1) + down(4);
+  set total <- total + await late(2);
+  try { set total <- total + await late(3); } catch (e) { set total <- total + 1000; }
+  val counter = spawn Counter();
+  counter.send(3);
+  val started = Channel<int>.bounded(1);
+  val waiting = task<int> { return await forever(started); };
+  val int first = readch started;
+  waiting.cancel();
+  await sleep(50);
+  return total;
+}

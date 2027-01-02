@@ -377,7 +377,7 @@ fn strict_snapshots_across_assignments_and_loops_preserve_values() {
             42,
         ),
         (
-            "let Bounded x = 41; val old = x; x = 1; return old + x;",
+            "let Bounded x = 41; val old = x; set x <- 1; return old + x;",
             42,
         ),
     ] {
@@ -409,11 +409,11 @@ fn strict_snapshots_across_assignments_and_loops_preserve_values() {
         );
     }
     for body in [
-        "let Bounded x = 1; x = 2; val before = x; x = 1; return 10 / (x - 1);",
+        "let Bounded x = 1; set x <- 2; val before = x; set x <- 1; return 10 / (x - 1);",
         "let Bounded x = 42; while x <= 42 { set x <- x + 1; } return x;",
         "let Bounded x = 2; val before = x; while x < 3 { set x <- x + 1; } set x <- 1; return 42 / (x - 1);",
         "let Bounded x = 1; while x > 0 { set x <- x - 1; } return x;",
-        "val x = 1; x = 0; return x;",
+        "val x = 1; set x <- 0; return x;",
     ] {
         let denied = compile(body);
         assert!(!denied.status.success(), "{body}: unexpectedly admitted");

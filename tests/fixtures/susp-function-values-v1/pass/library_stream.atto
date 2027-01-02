@@ -16,7 +16,7 @@ define module stream as
       return new Step<int>(false, Some(first));
     });
   }
-  pub fnc filter<T>(rebind Stream<T> source, rebind (fnc(int) => bool) keep): Stream<T> {
+  pub fnc filter<T: Sendable>(rebind Stream<T> source, rebind (fnc(int) => bool) keep): Stream<T> {
     return new Stream<T>(susp |int due_ns, Option<Channel<int>> bell| : Step<T> -> {
       val kept = keep(1);
       return await source.next();

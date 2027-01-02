@@ -1,0 +1,13 @@
+fnc size(Option<int> o, int k): int {
+  val int x = match o over
+    on Some(v) -> v + k,
+    on None -> 1,
+  end;
+  if x > 3 { return x; }
+  return 0;
+}
+pub fnc main(): int {
+  val Option<int> a = Some(4);
+  val Option<int> b = None;
+  return size(a, 1) + size(b, 2);
+}

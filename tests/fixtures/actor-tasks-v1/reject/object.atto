@@ -1,0 +1,18 @@
+// expect: uses a channel, or a task that takes more than plain values
+// An actor's task takes an object over.
+define class Box as pub let int n; pub constructor(int n) { self.n = n; } end
+define serial actor Worker as
+  susp receive(ActorMail<int> mail): void {
+    val b = new Box(40);
+    val Option<int> o = Some(mail.value);
+    val t = task<int> { return b.n + o.unwrap_or(0); };
+    val r = await t;
+    stdio.println(to_string(r));
+  }
+end
+pub susp fnc main(): int {
+  val w = await spawn Worker();
+  w.send(2);
+  stop! w; await w.get_done();
+  return 0;
+}

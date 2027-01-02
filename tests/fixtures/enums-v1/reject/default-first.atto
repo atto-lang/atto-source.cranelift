@@ -1,0 +1,5 @@
+// expect: must come last
+define enum Color { Red, Green, Blue }
+pub fnc main(): int {
+  return match Color.Red over default -> 1, on Color.Red -> 2, end;
+}

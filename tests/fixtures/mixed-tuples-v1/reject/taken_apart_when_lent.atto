@@ -1,0 +1,4 @@
+// expect: requires an owned value
+define class Box as pub let int n; pub constructor(int n) { self.n = n; } end
+fnc keep((Box, int) t): Box { val (b, n) = t; return b; }
+pub susp fnc main(): int { return keep((new Box(1), 2)).n; }

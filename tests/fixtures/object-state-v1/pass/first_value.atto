@@ -1,0 +1,37 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// exit: 0
+// order: log 5 | log 6 | log 7
+// `init` may give the field its first value and go on with it. A reference to
+// another actor is one of the fields an object can have.
+define actor Log as
+  receive(ActorMail<int> mail): void { val int n = mail.value; stdio.println("log " + to_string(n)); }
+end
+define class Target as
+  pub val ActorRef<Log> log;
+  pub let int next;
+  pub let String words;
+  constructor(ActorRef<Log> log, int next) { self.log = log; self.next = next; self.words = ""; }
+end
+define actor Writer as
+  state { let Target target; }
+  init(ActorRef<Log> log, int next) using state.write {
+    self.handle_state(critical-write |s| -> { s.target = new Target(log, next); s.target.words = "words"; });
+  }
+  receive(ActorMail<bool> mail): void using state.read, state.write {
+    val log = self.handle_state(critical-read |s| -> s.target.log);
+    val next = self.handle_state(critical-write |s| -> { s.target.next = s.target.next + 1; return s.target.next; });
+    log.send(next - 1);
+    if mail.value do
+      val words = self.handle_state(critical-read |s| -> s.target.words);
+      log.send(next);
+      panic! new Error(words);
+    fi
+  }
+end
+pub fnc main(): int {
+  val log = spawn Log();
+  val writer = spawn Writer(log, 5);
+  writer.send(false); writer.send(false); writer.send(true); writer.send(false);
+  return 0;
+}

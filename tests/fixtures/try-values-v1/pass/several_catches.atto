@@ -1,0 +1,37 @@
+// says: 9371
+// says: 1low 7topother
+// says: 201 307 100
+// The first catch that fits gives the value. An error that none of them takes goes on.
+define class Low extends Error as pub val int level; end
+define class High extends Error as pub val String where; end
+fnc risky(int n): int {
+  if n == 2 do throw! new Low("low", 7); fi
+  if n == 3 do throw! new High("high", "top"); fi
+  if n > 3 do throw! new Error("other"); fi
+  return n;
+}
+fnc value(int n): int {
+  return try risky(n)
+  catch (Low e) e.level * 10
+  catch (High e) 300
+  catch (e) 9000
+  finally stdio.println("ended " + to_string(n)); end;
+}
+fnc text(int n): String {
+  let String s = "";
+  do try set s <- to_string(risky(n));
+  catch (Low e) set s <- "low " + to_string(e.level);
+  catch (High e) set s <- e.where; end
+  return s;
+}
+fnc list(int n): int {
+  let Array<int> xs = try [risky(n), 1] catch (Low e) return [e.level, 1, 1]; catch (e) [0] end;
+  return xs.size * 100 + xs[0];
+}
+pub susp fnc main(): int {
+  val int a = value(1); val int b = value(2); val int c = value(3); val int d = value(4);
+  stdio.println(to_string(a + b + c + d));
+  stdio.println(text(1) + text(2) + text(3) + try text(4) catch (e) e.message end);
+  stdio.println(to_string(list(1)) + " " + to_string(list(2)) + " " + to_string(list(3)));
+  return 42;
+}

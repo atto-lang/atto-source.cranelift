@@ -1,0 +1,2 @@
+// expect: type mismatch: expected Text, found Int
+pub susp fnc main(): int { val (int, string) t = (1, 2); return t[0]; }

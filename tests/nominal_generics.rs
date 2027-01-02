@@ -363,5 +363,8 @@ fn unwrap_or_works_on_a_result_as_on_an_option() {
     assert_eq!(run(&source), Some(42));
     let source = format!("{half} pub fnc main(): int {{ return half(6).unwrap_or(); }}");
     let error = compile(&source).expect_err("no fallback");
-    assert!(error.contains("needs one fallback value"), "{error}");
+    assert!(
+        error.contains("E_ARITY: unwrap_or takes 1 argument(s), found 0"),
+        "{error}"
+    );
 }

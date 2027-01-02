@@ -1,0 +1,4 @@
+// E_ASSIGN_NEEDS_ARROW: write `set i <- value`
+pub fnc main(): int {
+  let n = 0; for (let int i = 0; i < 3; i = i + 1) { set n <- n + i; } return n;
+}

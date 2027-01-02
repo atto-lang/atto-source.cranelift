@@ -1,0 +1,47 @@
+// order: started | provider ended | next
+// flags: --threads 1
+// flags: --threads 8
+// A task is cancelled in the middle of a conversation. Nobody else can reach the
+// provider, so the provider is stopped, although the program goes on.
+define protocol Counting as
+  initial Idle
+  state Idle as
+    on Start -> Running replies int
+  end
+  state Running as
+    on Finish -> Done replies int
+  end
+  terminal state Done
+end
+define class Start implements UnaryRequest<int> as pub val int base; end
+define class Finish implements UnaryRequest<int> as pub val int code; end
+define actor Counter implements Counting as
+  susp receive(ActorMail<Start | Finish> mail): void {
+    do match mail.value over
+      on is Start as val start -> {
+        val first = start.base;
+        await process.sleep_async(1);
+        mail.respond_with(first).unwrap();
+      }
+      on is Finish as val finish -> { mail.respond_with(finish.code).unwrap(); }
+    end
+  }
+  tear_down(): void { stdio.println("provider ended"); }
+end
+susp fnc talk(): Result<int, RequestError> {
+  val idle = await spawn Counter();
+  val (started, running) = (await idle.call(new Start(40)))?;
+  stdio.println("started");
+  await process.sleep_async(600000);
+  val (text, ended) = (await running.call(new Finish(started)))?;
+  ended.complete_protocol();
+  return Ok(text);
+}
+pub susp fnc main(): int {
+  val talking = task<int> { val got = await talk(); return got.unwrap(); };
+  await process.sleep_async(400);
+  talking.cancel_task();
+  await process.sleep_async(400);
+  stdio.println("next");
+  return 42;
+}

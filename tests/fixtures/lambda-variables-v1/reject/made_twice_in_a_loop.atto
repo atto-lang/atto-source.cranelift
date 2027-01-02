@@ -3,8 +3,8 @@ pub fnc main(): int {
   let int n = 1;
   let int sum = 0;
   for (let int i = 0; i < 2; i++) {
-    val f = || : int -> { n = n + 1; return n; };
-    sum = sum + f();
+    val f = || : int -> { set n <- n + 1; return n; };
+    set sum <- sum + f();
   }
   return sum;
 }

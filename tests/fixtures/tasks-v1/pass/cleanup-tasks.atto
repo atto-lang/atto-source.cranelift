@@ -13,7 +13,7 @@ susp fnc slow(): int {
 }
 susp fnc work(): int {
   susp defer {
-    val t = task<int> { val u = task<int> { await process.sleep_async(20); return 3; }; val m = await u; return m + 4; };
+    val t = task<int> { val u = task<int> { await process.sleep_async(300); return 3; }; val m = await u; return m + 4; };
     val n = trap! await t;
     if n.is_ok() do stdio.println("nested cleaned"); else stdio.println("nested lost"); fi
   };

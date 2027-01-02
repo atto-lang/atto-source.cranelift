@@ -1,7 +1,7 @@
 // exit 42
 susp fnc run(Array<susp fnc(int) => int> steps, int start): int {
   let int x = start;
-  for (let int i = 0; i < steps.size; i = i + 1) { x = await steps[i](x); }
+  for (let int i = 0; i < steps.size; set i <- i + 1) { set x <- await steps[i](x); }
   return x;
 }
 pub susp fnc main(): int {

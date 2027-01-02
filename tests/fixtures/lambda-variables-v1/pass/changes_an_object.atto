@@ -1,0 +1,31 @@
+// exit 42
+// A function value changes and replaces an array and an object that it keeps.
+define class Counter as
+  pub let int n;
+  constructor(int n) { self.n = n; }
+  pub fnc add(mut self)(int by): void { self.n = self.n + by; return; }
+end
+fnc counting(): (fnc(int) => int) {
+  let mut Array<int> seen = new Array<int>();
+  let mut Counter total = new Counter(0);
+  return |int x| : int -> {
+    if x < 0; do
+      set seen <- new Array<int>();
+      set total <- new Counter(100);
+      return 0;
+    fi
+    seen.add(x);
+    total.add(x);
+    return total.n + seen.size;
+  };
+}
+pub fnc main(): int {
+  val f = counting();
+  val g = counting();
+  val int a = f(1);
+  val int b = f(2);
+  val int c = g(7);
+  val int d = f(-1);
+  val int e = f(5);
+  return if a == 2 && b == 5 && c == 8 && e == 106 then 42 else a * 1000 + b * 100 + c fi;
+}

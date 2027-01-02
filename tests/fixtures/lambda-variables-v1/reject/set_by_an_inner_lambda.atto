@@ -1,6 +1,6 @@
 // E_CAPTURE: a function value cannot set n, which the function value around it keeps
 pub fnc main(): int {
   let int n = 1;
-  val f = || : int -> { val g = || : int -> { n = n + 1; return n; }; return g(); };
+  val f = || : int -> { val g = || : int -> { set n <- n + 1; return n; }; return g(); };
   return f();
 }

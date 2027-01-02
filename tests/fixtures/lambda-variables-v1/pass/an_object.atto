@@ -1,0 +1,7 @@
+// exit 4
+define class Box as pub let int n; pub constructor(int n) { self.n = n; } end
+pub fnc main(): int {
+  let b = new Box(1);
+  val f = || : int -> { set b <- new Box(2); return b.n * 2; };
+  return f();
+}

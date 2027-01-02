@@ -1,0 +1,28 @@
+// order: 42
+// Main returns while a turn still waits for its answer. Accepted messages are finished.
+// flags: --threads 1
+// flags: --threads 8
+fnc spin(int n): int {
+  let int x = 1;
+  for (let int i = 0; i < 20000000; set i <- i + 1) { set x <- x > 1000 ? 1 : x + 3; }
+  return x > 0 ? n : 0;
+}
+define class Add implements UnaryRequest<int> as pub val int n; end
+define serial actor Adder receives Add sends int as
+  receive(ActorMail<Add> mail): void { mail.respond_with(spin(mail.value.n) + 2).unwrap(); }
+end
+define actor Client as
+  susp receive(ActorMail<int> mail): void {
+    val n = mail.value;
+    val adder = await spawn Adder();
+    val got = await adder.request(new Add(n));
+    stop! adder;
+    await adder.get_done();
+    stdio.println(to_string(got.unwrap()));
+  }
+end
+pub susp fnc main(): int {
+  val client = await spawn Client();
+  client.send(40);
+  return 42;
+}

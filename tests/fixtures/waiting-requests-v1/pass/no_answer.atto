@@ -1,0 +1,21 @@
+// order: no answer | 3
+// A receive that ends without an answer gives its caller an error.
+define class Add implements UnaryRequest<int> as pub val int n; end
+define serial actor Slow receives Add sends int as
+  susp receive(ActorMail<Add> mail): void {
+    val n = mail.value.n;
+    await process.sleep_async(1);
+    if n == 0 do return; fi
+    mail.respond_with(n).unwrap();
+  }
+end
+pub susp fnc main(): int {
+  val slow = await spawn Slow();
+  val none = await slow.request(new Add(0));
+  stdio.println(none.is_err() ? "no answer" : "answered");
+  val three = await slow.request(new Add(3));
+  stdio.println(to_string(three.unwrap()));
+  stop! slow;
+  await slow.get_done();
+  return 42;
+}

@@ -1,0 +1,17 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// exit: 1
+// says: actor Worker failed: in tear_down
+// never: fine
+// Without a `trap!` the failure is one of `main`, like any other error that is thrown.
+define actor Worker as
+  receive(ActorMail<int> mail): void { }
+  tear_down(): void { throw! new Error("in tear_down"); }
+end
+pub susp fnc main(): int {
+  val w = await spawn Worker();
+  stop! w;
+  await w.get_done();
+  stdio.println("fine");
+  return 7;
+}

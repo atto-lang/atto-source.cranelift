@@ -214,7 +214,10 @@ fn capabilities_name_the_coverage_hooks() {
             r#""stmt": {"index": "partial", "coverage": "supported", "*": "unsupported"}"#
         )
     );
-    assert!(manifest.contains(r#""error.throw": "unsupported""#));
+    assert!(manifest.contains(
+        r#""error.catch": {"coverage": "supported", "debugger": "supported", "*": "unsupported"}"#
+    ));
+    assert!(manifest.contains(r#""error.recover": "unsupported""#));
     assert!(manifest.contains("emit-coverage-nominal-object-v1"));
     assert!(manifest.contains(r#""profiler": {"modes": ["aot"], "level": "L1"}"#));
     assert!(manifest.contains(r#""debugger": {"modes": ["aot_dormant"], "level": "L1"}"#));

@@ -1,0 +1,6 @@
+// expect: runtime
+pub susp fnc main(): int {
+  val Future<int> f = task { return 1; };
+  await runtime.watch(f);
+  return 0;
+}

@@ -1,0 +1,4 @@
+// E_ASSIGN_NEEDS_ARROW: write `set n <- value`
+pub fnc main(): int {
+  let n = 1; set n = 2; return n;
+}

@@ -1,5 +1,7 @@
-//! Tenants that call web servers, run from Rust. The guest is `relay.atto` of `tests/tenant-vm/lowered/typed` in
-//! atto-source.llvm: it gets a page and posts it to another server, and where it cannot get it, it posts the reason instead.
+//! Tenants that call web servers, run from Rust. The guests are `relay.atto` and `relay_waits.atto` of
+//! `tests/tenant-vm/lowered/typed` in atto-source.llvm: they get a page and tell another server, and where they cannot get
+//! it, they tell the reason instead. The first sends messages to the web service, and the second waits with
+//! `await http.get`.
 //! Both servers are here. What the service itself refuses, and TLS, is tested there.
 use atto_tenancy::{
     ActorTypes, Error, GuestTrust, HttpGrant, HttpScopes, Status, TenantActor, TenantGuest,
@@ -12,10 +14,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-const HTTP: u32 = 0;
-const RELAYER: u32 = 1;
-
-/// `/page/NAME` is a page that says NAME, and what is posted to `/seen/NAME` is kept.
+/// `/page/NAME` is a page that says NAME, and what is posted to `/seen/NAME` is kept. A guest that waits can only get
+/// pages, so it asks for `/seen/NAME?WHAT`, with `-` for a space.
 struct Server {
     port: u16,
     seen: Arc<Mutex<HashMap<String, String>>>,
@@ -47,7 +47,11 @@ fn serve(mut stream: TcpStream, seen: &Mutex<HashMap<String, String>>) -> std::i
     let page = match (path.strip_prefix("/page/"), path.strip_prefix("/seen/")) {
         (Some(name), _) => name,
         (_, Some(name)) => {
-            seen.lock().expect("lock").insert(name.into(), body);
+            let (name, said) = match name.split_once('?') {
+                Some((name, said)) => (name, said.replace('-', " ")),
+                None => (name, body),
+            };
+            seen.lock().expect("lock").insert(name.into(), said);
             ""
         }
         _ if path == "/never" => {
@@ -83,6 +87,8 @@ impl Server {
 }
 
 struct Suite {
+    /// Whether the guest is the one that waits. It has the service after its own actors, and no arguments.
+    waits: bool,
     host: TenantVmHost,
     http: TenantHttp,
     guest: TenantGuest,
@@ -106,9 +112,13 @@ fn scopes(allow: &str) -> HttpScopes {
 }
 
 impl Suite {
-    fn load(guests: &Path) -> Self {
+    fn load(guests: &Path, waits: bool) -> Self {
         let host = TenantVmHost::new(4, 100).expect("no host");
-        let folder = guests.join("atto_typed_relay");
+        let folder = guests.join(if waits {
+            "atto_typed_relay_waits"
+        } else {
+            "atto_typed_relay"
+        });
         let read = |name: &str| std::fs::read_to_string(folder.join(name)).expect(name);
         let manifest = read("manifest.json");
         let field = |name: &str| {
@@ -125,12 +135,20 @@ impl Suite {
         let types = ActorTypes::read(&read("actors.json"), sha256).expect("actors.json");
         let http = TenantHttp::new(&host, 2, None).expect("no HTTP service");
         Self {
+            waits,
             host,
             http,
             guest,
             types,
             server: Server::start(),
         }
+    }
+
+    fn http_kind(&self) -> u32 {
+        u32::from(self.waits)
+    }
+    fn relayer_kind(&self) -> u32 {
+        1 - self.http_kind()
     }
 
     fn open(&self, name: &str) -> TenantVm {
@@ -142,14 +160,16 @@ impl Suite {
         let vm = self.open(name);
         let http = self
             .http
-            .open(&vm, HTTP, &self.types, grant)
+            .open(&vm, self.http_kind(), &self.types, grant)
             .expect("the grant was refused");
-        let relayer = vm.spawn(RELAYER).expect("spawn");
-        let init = self
-            .types
-            .arguments_with(RELAYER, "[{\"ActorRef\": 0}]", &[&http])
-            .expect("arguments");
-        relayer.call(&init, &mut []).expect("the first message");
+        let relayer = vm.spawn(self.relayer_kind()).expect("spawn");
+        if !self.waits {
+            let init = self
+                .types
+                .arguments_with(self.relayer_kind(), "[{\"ActorRef\": 0}]", &[&http])
+                .expect("arguments");
+            relayer.call(&init, &mut []).expect("the first message");
+        }
         Tenant {
             suite: self,
             name: name.into(),
@@ -165,8 +185,12 @@ impl Tenant<'_> {
     fn relay(&self, from: &str) -> String {
         let server = &self.suite.server;
         let to = server.at(&format!("/seen/{}", self.name));
-        let json = format!("{{\"from\": \"{from}\", \"to\": \"{to}\"}}");
-        let message = self.suite.types.message(RELAYER, &json).expect("message");
+        let json = format!("{{\"source\": \"{from}\", \"to\": \"{to}\"}}");
+        let message = self
+            .suite
+            .types
+            .message(self.suite.relayer_kind(), &json)
+            .expect("message");
         self.relayer.call(&message, &mut []).expect("the relayer");
         assert!(self.vm.wait_idle(Duration::from_secs(20)), "it goes on");
         let got = server.seen.lock().expect("lock").remove(&self.name);
@@ -242,23 +266,24 @@ fn refusals(suite: &Suite) {
         Err(error) => panic!("{error:?}"),
         Ok(_) => panic!("{grant:?} was allowed"),
     };
-    let nul = refused(HTTP, HttpGrant::new(scopes("a.com\0.b.com")));
+    let (http, relayer) = (suite.http_kind(), suite.relayer_kind());
+    let nul = refused(http, HttpGrant::new(scopes("a.com\0.b.com")));
     assert_eq!(nul, "a text holds a NUL");
-    let wrong = refused(HTTP, HttpGrant::new(scopes("a.com,http://b.com")));
+    let wrong = refused(http, HttpGrant::new(scopes("a.com,http://b.com")));
     assert_eq!(wrong, "\"http://b.com\" is no host, address or *");
-    let other = refused(RELAYER, HttpGrant::new(scopes("*")));
+    let other = refused(relayer, HttpGrant::new(scopes("*")));
     assert!(other.contains("HttpCall"), "{other}");
     let never = HttpGrant {
         timeout: Duration::ZERO,
         ..HttpGrant::new(scopes("*"))
     };
-    assert_eq!(refused(HTTP, never), "the grant allows no call at all");
+    assert_eq!(refused(http, never), "the grant allows no call at all");
     let missing = TenantHttp::new(&suite.host, 1, Some(Path::new("/none.pem")));
     assert!(matches!(missing.err(), Some(Error::GrantRefused(_))));
     vm.kill();
     vm.wait_closed();
     let grant = HttpGrant::new(scopes("*"));
-    let ended = suite.http.open(&vm, HTTP, &suite.types, &grant);
+    let ended = suite.http.open(&vm, http, &suite.types, &grant);
     assert!(matches!(ended, Err(Error::Refused(_))));
 }
 
@@ -280,9 +305,13 @@ fn many_at_once(suite: &Suite) {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     assert_eq!(args.len(), 2, "usage: GUESTS_FOLDER");
-    let suite = Suite::load(Path::new(&args[1]));
-    permissions(&suite);
-    refusals(&suite);
-    many_at_once(&suite);
+    for waits in [false, true] {
+        let suite = Suite::load(Path::new(&args[1]), waits);
+        permissions(&suite);
+        if !waits {
+            refusals(&suite);
+        }
+        many_at_once(&suite);
+    }
     println!("HTTP_SUITE_PASS");
 }

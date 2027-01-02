@@ -13,7 +13,7 @@
 // Reader EOF is distinct from an open stream with no data (WouldBlock).
 // A nonempty final chunk is not EOF; a subsequent read reports EOF.
 
-import module io as core_io from "atto.core/io";
+import module io as core_io from core.io;
 
 define module io as
   // Cursor, Sink and BytePipe also implement the shared contracts in core/io, so

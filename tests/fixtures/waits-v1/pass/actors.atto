@@ -1,0 +1,39 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// scheduled: yes
+// The same in a receive, a method of an actor, a task and a function value.
+// order: n3 | n4 | 9 | n20 | slow 21 | n1 | 42 | n5 | n1 | n2 | more 3 | more 1 | yes 3 | big | n0 | n1 | n0 | 16
+define class Go as
+  pub val int n;
+end
+fnc noisy(int n): int { stdio.println("n" + to_string(n)); return n; }
+fnc yes(int n): bool { stdio.println("yes " + to_string(n)); return n > 1; }
+susp fnc slow(int n): int { await process.sleep_async(1); stdio.println("slow " + to_string(n)); return n; }
+define actor W as
+  state { let int total = 0; }
+  init(int first): void using state.write {
+    val start = noisy(first) + 1;
+    self.handle_state(critical-write |s| -> { set s.total <- start; });
+  }
+  more(int by): int {
+    stdio.println("more " + to_string(by));
+    return by + 1;
+  }
+  receive(ActorMail<Go> mail): void using state.write {
+    val more = self.more(mail.value.n) * 2 + self.more(1);
+    val now = self.handle_state(critical-write |s| -> { set s.total <- s.total + more; return s.total; });
+    if (mail.value.n > 1 && yes(mail.value.n)) { stdio.println("big"); }
+    let i = 0;
+    while (noisy(i) < 1) { set i <- i + 1; }
+    stdio.println(to_string(now + noisy(0)));
+  }
+end
+pub susp fnc main(): int {
+  val f = |int n| -> noisy(n) + 1;
+  stdio.println(to_string(f(3) + f(4)));
+  val t = task<int> { return noisy(20) + await slow(21); };
+  stdio.println(to_string(await t + noisy(1)));
+  val w = await spawn W(5);
+  w.send(new Go(noisy(1) + noisy(2)));
+  return 42;
+}

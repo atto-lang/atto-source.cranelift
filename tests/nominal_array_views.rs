@@ -254,3 +254,37 @@ fn a_function_value_gets_only_the_arguments_of_its_type() {
         22 * 1000 + 40 * 10,
     );
 }
+
+#[test]
+fn a_loop_over_a_field_may_write_the_other_fields() {
+    check(
+        "define class C as pub let mut int x; constructor(int x) { self.x = x; } end
+         define class Bag as
+           pub let mut Array<C> items;
+           pub let mut Array<int> sizes;
+           pub let mut C last;
+           pub let mut int total;
+           constructor() {
+             self.items = [new C(1), new C(2), new C(3)];
+             self.sizes = [10, 20];
+             self.last = new C(0);
+             self.total = 0;
+           }
+           pub run(mut self)(): void {
+             for (const v of self.items) {
+               self.last = new C(self.last.x + v.x);
+               for (const n of self.sizes) { self.total = self.total + n * v.x; }
+             }
+             self.items = [new C(1000)];
+           }
+         end
+         pub fnc main(): int {
+           let mut Bag b = new Bag();
+           b.run();
+           for (const v of b.items) { b.total = b.total + v.x; }
+           return b.total * 10 + b.last.x;
+         }",
+        // 30 * 6 and 1000, then 1 + 2 + 3
+        1180 * 10 + 6,
+    );
+}

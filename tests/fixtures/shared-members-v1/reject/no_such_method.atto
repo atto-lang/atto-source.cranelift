@@ -1,0 +1,2 @@
+// unsupported typed sum operation
+pub fnc main(): int { val Option<int> a = Some(1); return a.map_all().unwrap(); }

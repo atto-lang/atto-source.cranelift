@@ -1,0 +1,26 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// exit: 7
+// order: asked | saw 42
+// tear_down sees the last state. stop! does not wait for it.
+define actor Worker as
+  state { let int seen = 0; }
+  receive(ActorMail<int> mail): void using state.read, state.write {
+    val int n = mail.value;
+    self.handle_state(critical-write |s| -> { s.seen = s.seen + n; });
+  }
+  susp tear_down(): void using state.read, state.write {
+    await process.sleep_async(600);
+    val int seen = self.handle_state(critical-read |s| -> s.seen);
+    stdio.println("saw " + to_string(seen));
+  }
+end
+pub susp fnc main(): int {
+  val w = await spawn Worker();
+  w.send(20); w.send(22);
+  await process.sleep_async(200);
+  stop! w;
+  stdio.println("asked");
+  await w.get_done();
+  return 7;
+}

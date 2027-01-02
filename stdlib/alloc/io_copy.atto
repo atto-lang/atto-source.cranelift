@@ -1,7 +1,7 @@
 // Copies any Reader to any Writer through a buffer that the caller owns.
 // The copy can stop at any point and continue later without repeating or losing
 // a byte: bytes that were read but not yet accepted stay in the buffer.
-import module io from "atto.core/io";
+import module io from core.io;
 
 define pub module io_copy as
   define pub class ByteCopy as

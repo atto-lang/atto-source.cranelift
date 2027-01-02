@@ -1,0 +1,79 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// scheduled: yes
+// A call that prints may stand anywhere in an expression; each part runs once, in the order of the source.
+// order: n1 | n2 | n3 | 123 | n4 | n1 | 2 | name b | name d | abcd | bump | bump | 43 | yes 1 | and | yes 2 | or | yes 1 | yes 2 | yes 3 | n0 | n1 | round | n2 | n0 | n1 | body | n2 | rec 2 | rec 1 | rec 0 | 3 | loud 3 | 12 | loud 5 | 18 | one 2 | two | 2 | n7 | list | 7 | 8 | list | n1 | 2 | n8 | name p | name q | pq8 | slow 1 | slow 2 | 12 | name y | xyz | slow 1 | slow 3 | n2 | 321 | fails | err | n7
+define interface Say as say(int n): int; end
+define class Loud implements Say as
+  pub val int k;
+  pub say(int n): int { stdio.println("loud " + to_string(n)); return n + self.k; }
+end
+define class Calm implements Say as
+  pub val int k;
+  pub say(int n): int { return n * self.k; }
+end
+define interface Tell as tell(int n): void; end
+define class One implements Tell as
+  pub val int k;
+  pub tell(int n): void { stdio.println("one " + to_string(n + self.k)); }
+end
+define class Two implements Tell as
+  pub val int k;
+  pub tell(int n): void { stdio.println("two"); stdio.println(to_string(n)); }
+end
+define class Box as
+  pub let int n;
+  pub bump(mut self): int { stdio.println("bump"); set self.n <- self.n + 10; return self.n; }
+end
+define class Pair as
+  pub val int a;
+  pub val String b;
+end
+fnc noisy(int n): int { stdio.println("n" + to_string(n)); return n; }
+fnc name(String s): String { stdio.println("name " + s); return s; }
+fnc yes(int n): bool { stdio.println("yes " + to_string(n)); return n > 1; }
+fnc rec(int n): int {
+  stdio.println("rec " + to_string(n));
+  if (n < 1) { return 0; }
+  return rec(n - 1) + n;
+}
+fnc fails(int n): int { stdio.println("fails"); if (n > 1) { throw new Error("no"); } return n; }
+fnc list(int n): Array<int> { stdio.println("list"); return Array.of(n, n + 1); }
+fnc sum3(int a, int b, int c): int { return a * 100 + b * 10 + c; }
+susp fnc slow(int n): int { await process.sleep_async(1); stdio.println("slow " + to_string(n)); return n; }
+susp fnc text(String s): String { await process.sleep_async(1); return s; }
+fnc pick(int n): Say { if (n > 0) { return new Loud(1); } return new Calm(2); }
+fnc choose(int n): Tell { if (n > 0) { return new One(1); } return new Two(2); }
+pub susp fnc main(): int {
+  stdio.println(to_string(sum3(noisy(1), noisy(2), noisy(3))));
+  stdio.println(to_string(noisy(4) - noisy(1) * 2));
+  stdio.println("a" + name("b") + "c" + name("d"));
+  val b = new Box(1);
+  stdio.println(to_string(b.bump() * 2 + b.bump()));
+  if (yes(1) && yes(2)) { stdio.println("bad"); } else { stdio.println("and"); }
+  if (yes(2) || yes(1)) { stdio.println("or"); }
+  if (!(yes(1) || (yes(2) && yes(3)))) { stdio.println("bad"); }
+  let i = 0;
+  while (noisy(i) + 1 < 3) { set i <- i + 1; if (i == 1) { continue; } stdio.println("round"); }
+  for (let j = 0; noisy(j) + 0 < 2; set j <- j + 1) { if (j == 0) { continue; } stdio.println("body"); }
+  stdio.println(to_string(rec(2)));
+  stdio.println(to_string(pick(1).say(3) + pick(0).say(4)));
+  val s = pick(1);
+  val c = pick(0);
+  stdio.println(to_string(s.say(5) + c.say(6)));
+  val t = choose(1);
+  val u = choose(0);
+  t.tell(1);
+  u.tell(2);
+  for (const x of list(noisy(7))) { stdio.println(to_string(x)); }
+  stdio.println(to_string(list(1).get(noisy(1))));
+  val p = new Pair(noisy(8), name("p") + name("q"));
+  stdio.println(p.b + to_string(p.a));
+  stdio.println(to_string(await slow(1) * 10 + await slow(2)));
+  stdio.println((await text("x")) + name("y") + (await text("z")));
+  if (await slow(1) > 1 && await slow(2) > 1) { stdio.println("bad"); }
+  stdio.println(to_string(sum3(await slow(3), noisy(2), 1)));
+  val r = trap! (fails(2) + 1);
+  if (r.is_ok()) { stdio.println("ok"); } else { stdio.println("err"); }
+  return noisy(7) * 6;
+}

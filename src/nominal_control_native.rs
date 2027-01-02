@@ -85,7 +85,7 @@ const FAULTS: [(i64, &str); 5] = [
 ];
 
 /// Why a statement fails, for atto_source_mail_fault_v1 in an object for
-/// debugging. Such an object has no code that could catch the failure.
+/// debugging. Code that catches the failure says so with `caught`.
 #[derive(Clone, Copy)]
 pub(super) enum Reason {
     Throw = 1,
@@ -225,6 +225,15 @@ impl<'b> Lower<'_, 'b> {
         self.builder.switch_to_block(normal);
         self.builder.seal_block(normal);
     }
+    /// `panic! error;`. Whoever waits for the end of an actor may ask why.
+    pub(super) fn panic_with(&mut self, source: &Guest, error: Value) {
+        // A panic that the compiler writes itself has no Error.
+        let compiled = matches!(source, Guest::Int(_) | Guest::Text(_));
+        if let (false, Some(cli)) = (compiled, &self.imports.cli) {
+            call(self.builder, cli.panicked, &[error]);
+        }
+        self.panic();
+    }
     pub(super) fn panic(&mut self) {
         self.failure(Reason::Panic);
         self.builder.ins().jump(self.fail, &[]);
@@ -304,6 +313,8 @@ impl<'b> Lower<'_, 'b> {
         self.builder.ins().brif(status, failed, &[], normal, &[]);
         self.builder.switch_to_block(failed);
         self.builder.seal_block(failed);
+        // Counts only if the callee did not say it: an operation of the host.
+        self.failure(Reason::Other);
         let next = self.builder.create_block();
         let thrown = self
             .builder
@@ -548,6 +559,7 @@ pub(super) trait Control<'a, 'b: 'a> {
         core.builder.ins().jump(join, &[BlockArg::Value(result)]);
         core.builder.switch_to_block(thrown);
         core.builder.seal_block(thrown);
+        core.caught();
         let error = core.builder.block_params(thrown)[0];
         let error = core.caught_error(error)?;
         let err = constant(core.builder, 0);
@@ -854,7 +866,8 @@ impl<'a, 'b: 'a> Control<'a, 'b> for Lower<'a, 'b> {
     }
     fn complete(&mut self, value: Option<Value>) -> Result<(), String> {
         let value = value.unwrap_or_else(|| constant(self.builder, 0));
-        self.counters.call(self.builder, CallEvent::Normal);
+        self.counters
+            .call(self.builder, self.row, CallEvent::Normal);
         if let Some(exit) = self.array_frame.and_then(|frame| frame.exit) {
             self.builder.ins().jump(exit, &[BlockArg::Value(value)]);
             return Ok(());

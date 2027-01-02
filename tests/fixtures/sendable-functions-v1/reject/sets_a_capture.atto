@@ -1,0 +1,6 @@
+// expect: cannot set
+fnc run(int item, Sendable<fnc(int) -> int> worker): Future<int> { return task { return worker(item); }; }
+pub susp fnc main(): int {
+  let int n = 0;
+  return await run(4, |int x| -> { set n <- n + x; return n; });
+}

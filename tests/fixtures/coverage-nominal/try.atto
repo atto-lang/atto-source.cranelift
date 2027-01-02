@@ -1,0 +1,35 @@
+fnc checked(int x): int {
+  if x < 0 { throw! Error("negative"); }
+  return x;
+}
+fnc one(int a): int {
+  try { return checked(a); } catch (Error e) { return 7; }
+}
+fnc both(int a): int {
+  let mut r = 0;
+  try {
+    set r <- checked(a);
+  } catch (Error e) {
+    set r <- 9;
+    if a < -5 { set r <- 11; }
+  } finally {
+    set r <- r + 100;
+  }
+  return r;
+}
+fnc only(int a): int {
+  let mut n = 1;
+  try { set n <- checked(a); } finally { set n <- n + 1; }
+  return n;
+}
+fnc nested(int a): int {
+  let mut r = 0;
+  try {
+    try { set r <- checked(a); } finally { set r <- r + 1; }
+    set r <- r + 10;
+  } catch (Error e) { set r <- r + 1000; }
+  return r;
+}
+pub fnc main(): int {
+  return one(3) + one(-1) + both(1) + both(-1) + both(-9) + only(2) + nested(1) + nested(-1);
+}

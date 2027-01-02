@@ -45,11 +45,8 @@ no redundant `_async` suffix. Sync APIs, if added, require `_blocking`.
 ## Test plan and current evidence
 
 - `tests/actor-stdlib-source.test.mjs`: Node source-structure assertions only.
-- `stdlib/actor/guest_smoke.atto`: adjacent-import **real guest target**.
-  Compile from the repository root via backend's actual compiler and execute;
-  expected `main()` = 42, no unauthorized host imports.
-- `contracts/std-actor-v1/guest-smoke.atto` was an invalid candidate
-  (unsafe two-parent import path); it is replaced by the adjacent fixture.
+- The behaviour of `policy.atto` is tested by its guest program in atto-common-source
+  (`tests/fixtures/actor_policy_edges.atto`), which runs every combination.
 - Guest compilation, actor lifecycle execution, Native AOT, supervisor failure
   escalation, cancellation races, mailbox concurrency and physical quiescence
   remain **NOT_VERIFIED** until actual exact-head execution and review.

@@ -1,0 +1,4 @@
+// E_INTRINSIC: ::compose can only be called
+fnc inc(int n): int { return n + 1; }
+fnc twice(int n): int { return n * 2; }
+pub fnc main(): int { val f = inc::compose::ref; return f(5); }

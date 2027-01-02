@@ -1,0 +1,19 @@
+// Tuples in lists, options, channels, tasks and lambdas.
+define class Box as pub let int n; pub constructor(int n) { self.n = n; } end
+pub susp fnc main(): int {
+  val Channel<(int, string)> ch = Channel.new<(int, string)>(2);
+  val p = (20, "b");
+  val Future<(int, int)> t = task { writech ch, p; return (1, 2); };
+  val (a, b) = await t;
+  val (c, d) = readch ch;
+  let mut Array<(Box, string)> list = new Array<(Box, string)>();
+  list.add((new Box(5), "five"));
+  list.add((new Box(6), "six"));
+  let int sum = 0;
+  for (const x of list) { set sum <- sum + x[0].n + x[1].length; }
+  val (last, name) = list.pop().unwrap();
+  val f = || : int -> { val (q, r) = p; return q + r.length; };
+  val Option<(int, bool)> some = Some((3, true));
+  val int more = match some over on Some(s) -> s[0], on None -> 0 end;
+  return if a + b == 3 && c == 20 && d == "b" && sum == 18 && last.n == 6 && name == "six" && f() == 21 && more == 3 then 42 else sum fi;
+}

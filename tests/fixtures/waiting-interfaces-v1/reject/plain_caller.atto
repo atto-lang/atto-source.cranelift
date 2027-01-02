@@ -1,0 +1,13 @@
+// suspends
+// A function that never waits cannot call a waiting method.
+define pub interface Source as
+  susp read(): int;
+end
+define class Slow implements Source as
+  pub susp fnc read(): int { await sleep(1ms); return 42; }
+end
+fnc ask(Source input): int { return input.read(); }
+pub susp fnc main(): int {
+  val Slow input = new Slow();
+  return ask(input);
+}

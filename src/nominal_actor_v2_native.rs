@@ -2,7 +2,7 @@
 //! compiler-owned; the scheduler copies and materializes domain-owned data.
 use super::*;
 use crate::nominal_frontend::{
-    ActorValueLayout, CliOp, MAIL_SCHEMA, REPLY_ERROR_SCHEMA, REQUEST_ERROR_SCHEMA,
+    ActorSignature, ActorValueLayout, CliOp, MAIL_SCHEMA, REPLY_ERROR_SCHEMA, REQUEST_ERROR_SCHEMA,
     SupervisorSelection,
 };
 use cranelift_module::DataId;
@@ -88,6 +88,33 @@ impl ChannelProbeImports<FuncId> {
             close: r(self.close),
             read_result: r(self.read_result),
             write_result: r(self.write_result),
+        }
+    }
+}
+/// Starting a channel operation for `nb`. Only a program that does it needs a runtime
+/// which has this.
+#[derive(Clone, Copy)]
+pub(super) struct ChannelStartImports<T> {
+    read: T,
+    write: T,
+}
+impl ChannelStartImports<FuncId> {
+    pub(super) fn declare(module: &mut ObjectModule) -> Result<Self, String> {
+        let mut import = |name, count| declare(module, name, Linkage::Import, count, &[I32]);
+        Ok(Self {
+            read: import("atto_source_channel_start_read_v1", 2)?,
+            write: import("atto_source_channel_start_write_v1", 4)?,
+        })
+    }
+    pub(super) fn references(
+        self,
+        module: &mut ObjectModule,
+        ctx: &mut cranelift_codegen::Context,
+    ) -> ChannelStartImports<FuncRef> {
+        let mut r = |id| module.declare_func_in_func(id, &mut ctx.func);
+        ChannelStartImports {
+            read: r(self.read),
+            write: r(self.write),
         }
     }
 }
@@ -192,7 +219,8 @@ pub(super) fn declare_layouts(
         shapes.extend([thread.argument.clone(), thread.result.clone()]);
     }
     for actor in &program.mail_actors {
-        shapes.extend(actor.messages.iter().chain(&actor.init).cloned());
+        let values = actor.messages.iter().chain(&actor.init);
+        shapes.extend(values.chain(&actor.answers).cloned());
     }
     let mut layouts = BTreeMap::new();
     for (index, layout) in shapes.into_iter().enumerate() {
@@ -309,6 +337,8 @@ impl AccessIds<FuncId> {
                 array_frame: None,
                 actor_heap: None,
                 counters: Counters::Refused,
+                row: None,
+                entered: None,
                 statement: Default::default(),
                 depth,
                 breaks: vec![],
@@ -384,6 +414,51 @@ impl AccessIds<FuncRef> {
     }
 }
 impl Lower<'_, '_> {
+    /// The handle of an operation that `nb` starts. The runtime copies the value here.
+    pub(super) fn start_channel_operation(
+        &mut self,
+        op: CliOp,
+        mut args: Vec<Value>,
+    ) -> Result<Value, String> {
+        let runtime = self
+            .imports
+            .channel_start
+            .ok_or("E_CHANNEL_START_RUNTIME")?;
+        let function = if op == CliOp::ChannelStartRead {
+            runtime.read
+        } else {
+            args.push(self.value_access()?);
+            runtime.write
+        };
+        Ok(self.http_out(function, args))
+    }
+    pub(super) fn future_operation(
+        &mut self,
+        op: CliOp,
+        mut args: Vec<Value>,
+    ) -> Result<Value, String> {
+        let [watch, state, end, is_closed] = self.imports.futures.ok_or("E_FUTURE_RUNTIME")?;
+        Ok(match op {
+            CliOp::FutureWatch(many) => {
+                let access = match many {
+                    true => self.value_access()?,
+                    false => constant(self.builder, 0),
+                };
+                args.insert(0, access);
+                self.http_out(watch, args)
+            }
+            CliOp::FutureState => self.http_out(state, args),
+            CliOp::ChannelIsClosed => self.http_out(is_closed, args),
+            _ => {
+                let status = call(self.builder, end, &[]);
+                self.http_status(status);
+                // The task is over: it leaves as one that failed, and ends cancelled.
+                let leave = self.builder.ins().iconst(I32, 1);
+                self.http_status(leave);
+                constant(self.builder, 0)
+            }
+        })
+    }
     pub(super) fn channel_probe_operation(
         &mut self,
         op: CliOp,
@@ -580,7 +655,7 @@ impl Lower<'_, '_> {
             values.push(self.expression(capture)?);
         }
         let (init, resume, retire) = *self.task_callbacks.get(&index).ok_or("E_TASK_CALLBACK")?;
-        let prepare = *self.task_v2_prepare.get(&index).ok_or("E_TASK_PREPARE")?;
+        let (prepare, handed) = *self.task_v2_prepare.get(&index).ok_or("E_TASK_PREPARE")?;
         let task = self.imports.v2.as_ref().ok_or("E_V2_RUNTIME")?.task_spawn;
         let prepare = self.builder.ins().func_addr(I64, prepare);
         let init = self.builder.ins().func_addr(I64, init);
@@ -596,12 +671,29 @@ impl Lower<'_, '_> {
         let text = constant(self.builder, text_mask as i64);
         let channel = constant(self.builder, channel_mask as i64);
         let layout = self.layout_pointer(layout)?;
-        Ok(self.http_out(
+        let task = self.http_out(
             task,
             vec![
                 prepare, init, resume, retire, capture, count, actor, text, channel, layout,
             ],
-        ))
+        );
+        self.hand_channels(task, handed, &values)
+    }
+    /// The channels that only bring a value to this task go away with the value.
+    fn hand_channels(
+        &mut self,
+        task: Value,
+        handed: u64,
+        captures: &[Value],
+    ) -> Result<Value, String> {
+        for (bit, channel) in captures.iter().enumerate() {
+            if handed >> bit & 1 == 1 {
+                let hand = self.imports.hand_channel.ok_or("E_CHANNEL_RUNTIME")?;
+                let status = call(self.builder, hand, &[*channel, task]);
+                self.http_status(status);
+            }
+        }
+        Ok(task)
     }
     pub(super) fn task_spawn_v3(
         &mut self,
@@ -615,7 +707,7 @@ impl Lower<'_, '_> {
             values.push(self.expression(capture)?);
         }
         let (init, resume, retire) = *self.task_callbacks.get(&index).ok_or("E_TASK_CALLBACK")?;
-        let prepare = *self.task_v2_prepare.get(&index).ok_or("E_TASK_PREPARE")?;
+        let (prepare, handed) = *self.task_v2_prepare.get(&index).ok_or("E_TASK_PREPARE")?;
         let function = self.imports.nio.as_ref().ok_or("E_NIO_RUNTIME")?.task_spawn;
         let prepare = self.builder.ins().func_addr(I64, prepare);
         let init = self.builder.ins().func_addr(I64, init);
@@ -630,7 +722,8 @@ impl Lower<'_, '_> {
                 .map(|mask| constant(self.builder, *mask as i64)),
         );
         args.push(self.layout_pointer(layout)?);
-        Ok(self.http_out(function, args))
+        let task = self.http_out(function, args);
+        self.hand_channels(task, handed, &values)
     }
     pub(super) fn actor_v2_operation(
         &mut self,
@@ -691,7 +784,7 @@ impl Lower<'_, '_> {
                 let function = self.imports.v2.as_ref().ok_or("E_V2_RUNTIME")?.scope_open;
                 Ok(self.http_out(function, args))
             }
-            CliOp::TaskCancel => {
+            CliOp::TaskCancel(_) => {
                 let function = self.imports.v2.as_ref().ok_or("E_V2_RUNTIME")?.task_cancel;
                 let status = call(self.builder, function, &args);
                 self.cli_success(status);
@@ -938,6 +1031,8 @@ fn callback(
         array_frame: None,
         actor_heap: None,
         counters,
+        row: None,
+        entered: None,
         statement: Default::default(),
         depth,
         breaks: vec![],
@@ -1106,11 +1201,13 @@ pub(super) fn emit_descriptors(
     program: &Program,
     texts: &BTreeMap<String, DataId>,
 ) -> Result<(), String> {
-    if program
-        .actors
-        .iter()
-        .any(|actor| actor.pipe.is_none() && !actor.generic.as_ref().is_some_and(|g| g.v2))
-    {
+    // General actors have a table of their own.
+    let mixed = |actor: &ActorSignature| {
+        actor.pipe.is_none()
+            && actor.mail.is_none()
+            && !actor.generic.as_ref().is_some_and(|g| g.v2)
+    };
+    if program.actors.iter().any(mixed) {
         return Err("E_V2_ACTOR_INVENTORY_MIXED".into());
     }
     let mut descriptors = Vec::new();
@@ -1236,7 +1333,10 @@ pub(super) fn emit_descriptors(
             (0, 2),
             (4, 120),
             (56, i64::from(actor.unary)),
-            (60, i64::from(actor.serial)),
+            (
+                60,
+                i64::from(actor.serial) | i64::from(actor.converses) << 1,
+            ),
             (64, 0),
             (68, 0),
         ] {

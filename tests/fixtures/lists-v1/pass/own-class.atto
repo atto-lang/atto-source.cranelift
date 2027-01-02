@@ -1,0 +1,3 @@
+// A program may have a class of its own with this name.
+define class List as pub let int n; pub constructor(int n) { self.n = n; } end
+pub susp fnc main(): int { await sleep(1); val List one = new List(42); return one.n; }

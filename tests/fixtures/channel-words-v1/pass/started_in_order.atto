@@ -1,0 +1,104 @@
+// says: every started operation had its turn
+// scheduled: yes
+// nb starts an operation now, and the order of the starts is the order in which
+// messages are taken and handed over, whoever waits and whenever somebody awaits.
+susp fnc before_a_later_read(): int {
+  val Channel<int> ch = Channel<int>.bounded(1);
+  val Future<int> f = nb readch ch;
+  writech ch, 1;
+  writech ch, 2;
+  val int x = readch ch;
+  return await f * 10 + x;
+}
+// The task may come first or second. Either way each read gets one message, and the
+// task gets the first one if it was there before.
+susp fnc beside_another_read(): int {
+  val Channel<int> ch = Channel<int>.bounded(1);
+  val t = task<int> { return readch ch; };
+  await process.sleep_async(5);
+  val Future<int> f = nb readch ch;
+  writech ch, 1;
+  writech ch, 2;
+  val int a = await t;
+  val int b = await f;
+  return a == b ? 0 : a + b;
+}
+susp fnc writes_wait_in_order(): int {
+  val Channel<int> ch = Channel<int>.bounded(1);
+  writech ch, 1;
+  val Future<void> f = nb writech ch, 2;
+  val g = nb! writech ch, 3;
+  val int a = readch ch;
+  val int b = readch ch;
+  val int c = readch ch;
+  await g;
+  await f;
+  return a * 100 + b * 10 + c;
+}
+susp fnc an_attempt_comes_after_them(): int {
+  val Channel<int> ch = Channel<int>.bounded(1);
+  val Future<int> f = nb readch ch;
+  let int n = 0;
+  do match try writech ch, 5 over
+    on Accepted -> { set n <- 10; }
+    on Full(v) -> { set n <- 1000; }
+    on Closed(v) -> { set n <- 2000; }
+  end
+  set n <- n + match try readch ch over on Some(v) -> 3000, on None -> 100 end;
+  return n + await f;
+}
+susp fnc dropped(): int {
+  val Channel<int> ch = Channel<int>.bounded(1);
+  nb readch ch;
+  nb writech ch, 1;
+  writech ch, 2;
+  return readch ch;
+}
+susp fnc after_their_task(): int {
+  val Channel<int> ch = Channel<int>.bounded(1);
+  writech ch, 1;
+  val t = task<int> { nb writech ch, 2; return 0; };
+  val int z = await t;
+  val int a = readch ch;
+  return a * 10 + readch ch + z;
+}
+susp fnc after_their_scope(): int {
+  val Channel<int> ch = Channel<int>.bounded(1);
+  task scope { val Future<int> f = nb readch ch; }
+  writech ch, 1;
+  writech ch, 2;
+  return readch ch;
+}
+susp fnc after_their_function(): int {
+  val Channel<int> ch = Channel<int>.bounded(1);
+  await starts_a_read(ch);
+  writech ch, 3;
+  writech ch, 4;
+  return readch ch;
+}
+susp fnc starts_a_read(Channel<int> ch): void { nb readch ch; }
+susp fnc in_a_loop(): int {
+  val Channel<int> ch = Channel<int>.bounded(2);
+  let int sum = 0;
+  let int i = 0;
+  while i < 50 do
+    val Future<int> f = nb readch ch;
+    writech ch, i;
+    set sum <- sum + await f;
+    set i <- i + 1;
+  done
+  return sum;
+}
+pub susp fnc main(): int {
+  if await before_a_later_read() != 12 do return 1; fi
+  if await beside_another_read() != 3 do return 2; fi
+  if await writes_wait_in_order() != 123 do return 3; fi
+  if await an_attempt_comes_after_them() != 115 do return 4; fi
+  if await dropped() != 2 do return 5; fi
+  if await after_their_task() != 12 do return 6; fi
+  if await after_their_scope() != 2 do return 7; fi
+  if await after_their_function() != 4 do return 8; fi
+  if await in_a_loop() != 1225 do return 9; fi
+  stdio.println("every started operation had its turn");
+  return 42;
+}

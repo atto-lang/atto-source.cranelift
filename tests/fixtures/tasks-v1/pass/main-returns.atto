@@ -9,7 +9,7 @@ pub susp fnc main(): int {
     try {
       val inner = task<int> {
         try { await process.sleep_async(600000); stdio.println("late"); }
-        finally { await process.sleep_async(5); stdio.println("inner cleanup"); }
+        finally { await process.sleep_async(300); stdio.println("inner cleanup"); }
         return 1;
       };
       val n = await inner;

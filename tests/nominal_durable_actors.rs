@@ -127,6 +127,7 @@ fn a_durable_actor_has_no_storage_hooks_and_no_actor_in_its_state() {
         )
     );
     rejects(&held, "E_NON_PERSISTABLE_STATE");
+    // Arrays can be stored, also of text.
     let texts = program(
         "durable actor Counter",
         &format!(
@@ -134,7 +135,7 @@ fn a_durable_actor_has_no_storage_hooks_and_no_actor_in_its_state() {
         ),
         "",
     );
-    rejects(&texts, "E_NON_PERSISTABLE_STATE");
+    assert!(outputs(&texts));
 }
 
 #[test]

@@ -4,7 +4,7 @@
 // signed i64 keys, nonzero signed i64 weights; both inputs are consolidated.
 // Read-only input loans; no publication or mutation; independent owned output.
 // The logical key cap is not a byte quota or allocator admission proof.
-import module zset_weights from "atto.core/zset_weights";
+import module zset_weights from core.zset_weights;
 
 define module zset_int as
   pub fnc apply_batch(Array<int> base, Array<int> delta,

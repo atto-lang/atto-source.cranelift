@@ -1,0 +1,30 @@
+// order: 42 | 43 | 44 | done
+// An ordinary actor starts a request actor in its turn, asks it and ends it.
+// flags: --threads 1
+// flags: --threads 8
+define class Add implements UnaryRequest<int> as pub val int n; end
+define serial actor Adder receives Add sends int as
+  receive(ActorMail<Add> mail): void { mail.respond_with(mail.value.n + 2).unwrap(); }
+end
+define serial actor Client as
+  state { let int handled = 0; }
+  susp receive(ActorMail<int> mail): void using state.write {
+    val n = mail.value;
+    val adder = await spawn Adder();
+    val got = await adder.request(new Add(n));
+    stop! adder;
+    await adder.get_done();
+    stdio.println(to_string(got.unwrap()));
+    self.handle_state(critical-write |s| -> { set s.handled <- s.handled + 1; });
+  }
+  tear_down(): void { stdio.println("done"); }
+end
+pub susp fnc main(): int {
+  val client = await spawn Client();
+  client.send(40);
+  client.send(41);
+  client.send(42);
+  stop! client;
+  await client.get_done();
+  return 42;
+}

@@ -1,0 +1,54 @@
+// Shared AttoLang core source: stdlib/core/policy/cpu_budget_policy.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+// How many workers a runtime starts for the processors it may use. Reading the
+// machine's processor count, cpuset and quota is the host's work.
+define module cpu_budget_policy as
+  // The smallest of the three limits, and at least 1. A cpuset or quota of 0
+  // means that there is no such limit.
+  pub fnc clamp_processors(int available, int cpuset, int quota): int {
+    let int result = available;
+    if result < 1; do set result <- 1; fi
+    if cpuset > 0 && cpuset < result; do set result <- cpuset; fi
+    if quota > 0 && quota < result; do set result <- quota; fi
+    return result;
+  }
+
+  // Processors for a quota of `amount` time units in every `period`, rounded up
+  // and at most 2147483647. 0 means that there is no quota.
+  pub fnc quota_ceil(int amount, int period): int {
+    if amount <= 0 || period <= 0; do return 0; fi
+    val int whole = Integer.div_trunc(amount, period);
+    let int result = whole;
+    if amount > whole * period; do set result <- result + 1; fi
+    if result > 2147483647; do return 2147483647; fi
+    return result;
+  }
+
+  // Workers of one private pool: a quarter of the budget, at least 1. A budget
+  // above 2147483647 gives -1.
+  pub fnc private_workers(int budget): int {
+    if budget > 2147483647; do return -1; fi
+    let int capacity = budget;
+    if capacity < 1; do set capacity <- 1; fi
+    let int workers = Integer.div_trunc(capacity, 4);
+    if workers < 1; do set workers <- 1; fi
+    return workers;
+  }
+
+  // Workers of the shared pool: what two private pools leave, at least 1.
+  pub fnc shared_workers(int budget): int {
+    if budget > 2147483647; do return -1; fi
+    let int capacity = budget;
+    if capacity < 1; do set capacity <- 1; fi
+    val int reserved = 2 * private_workers(capacity);
+    let int workers = capacity - reserved;
+    if workers < 1; do set workers <- 1; fi
+    return workers;
+  }
+
+  // Untrusted code gets a private pool. This is its size, not a limit that the
+  // operating system enforces.
+  pub fnc untrusted_workers(int budget): int {
+    return private_workers(budget);
+  }
+end

@@ -32,7 +32,13 @@ pub(crate) struct ActorInterface {
 /// An enum has those of its cells, a class those of its fields, or one that says
 /// nothing if it has none, and everything else is one word.
 #[derive(Default)]
-pub(crate) struct Widths(BTreeMap<i64, Record>);
+pub(crate) struct Widths {
+    records: BTreeMap<i64, Record>,
+    /// The words of one element of each array type.
+    elements: Vec<Vec<Ty>>,
+    /// The word of each field of each error class.
+    error_fields: Vec<Vec<usize>>,
+}
 /// A word that holds a reference to an actor if each of these words has this
 /// value, which is the number of a case.
 pub(crate) type Reference = (usize, Vec<(usize, i64)>);
@@ -52,6 +58,7 @@ impl Widths {
         match ty {
             Ty::Data(id) | Ty::EnumCase(id, _) => Some(Declarations::enum_schema(id)),
             Ty::Class(id) => Some(id as i64 + 1),
+            Ty::Error | Ty::ErrorClass(_) => Some(ERROR_SCHEMA),
             ty => Declarations::sum_schema(ty),
         }
     }
@@ -60,27 +67,59 @@ impl Widths {
     }
     /// The same for the record of a `Value`.
     pub(crate) fn of_schema(&self, schema: i64) -> usize {
-        self.0.get(&schema).map_or(1, |record| record.words.len())
+        self.records
+            .get(&schema)
+            .map_or(1, |record| record.words.len())
+    }
+    /// What this word of the record is. Nothing if the record is one word itself.
+    pub(crate) fn word_of_schema(&self, schema: i64, word: usize) -> Option<Ty> {
+        self.records.get(&schema)?.words.get(word).copied()
+    }
+    /// The words of one element of an array.
+    pub(crate) fn element(&self, array: Ty) -> Option<&[Ty]> {
+        match array {
+            Ty::Array(index) => self.elements.get(index).map(Vec::as_slice),
+            _ => None,
+        }
     }
     /// What each word is. `Void` stands for one that is a reference in some cases
     /// and something else in others.
     pub(crate) fn words(&self, ty: Ty) -> Vec<Ty> {
-        let record = Self::schema(ty).and_then(|schema| self.0.get(&schema));
+        let record = Self::schema(ty).and_then(|schema| self.records.get(&schema));
         record.map_or_else(|| vec![ty], |record| record.words.clone())
     }
     /// When such a word is a reference. It says nothing about those of a `Result`.
     pub(crate) fn references(&self, ty: Ty) -> &[Reference] {
-        let record = Self::schema(ty).and_then(|schema| self.0.get(&schema));
+        let record = Self::schema(ty).and_then(|schema| self.records.get(&schema));
         record.map_or(&[], |record| &record.references)
     }
     /// The first word of this field, cell or case, and how many it has.
     pub(crate) fn part(&self, schema: i64, at: usize) -> (usize, usize) {
-        let part = self.0.get(&schema).and_then(|record| record.parts.get(at));
+        let part = self
+            .records
+            .get(&schema)
+            .and_then(|record| record.parts.get(at));
         part.copied().unwrap_or((0, 1))
+    }
+    /// The word of a field that this error class declares or inherits.
+    pub(crate) fn error_field(&self, class: usize, field: usize) -> Option<usize> {
+        self.error_fields.get(class)?.get(field).copied()
     }
 }
 
-impl Declarations {
+/// What finds the words. Either an error is one that says nothing, which is enough where nobody looks into it, or it has
+/// those of its code, its message and the fields of every error class. Classes share the words of fields of the same kind.
+struct Layout<'a> {
+    declarations: &'a Declarations,
+    errors: Option<errors::ErrorLayout>,
+}
+impl std::ops::Deref for Layout<'_> {
+    type Target = Declarations;
+    fn deref(&self) -> &Declarations {
+        self.declarations
+    }
+}
+impl Layout<'_> {
     fn words(&self, ty: Ty, inside: &mut Vec<Ty>) -> Vec<Ty> {
         if inside.contains(&ty) {
             return vec![ty; MAX_WORDS + 1];
@@ -94,7 +133,7 @@ impl Declarations {
             Ty::Result(index) => {
                 let (ok, err) = self.result_types.borrow()[index];
                 let (ok, err) = (self.words(ok, inside), self.words(err, inside));
-                if text_apart(&ok, &err) {
+                if memory_apart(&ok, &err) {
                     return self.leave([vec![Ty::Int], ok, err].concat(), inside);
                 }
                 let shared = ok.iter().zip(&err).map(|(ok, err)| either(*ok, *err));
@@ -112,7 +151,10 @@ impl Declarations {
                     let words = parts.iter().flat_map(|part| self.words(*part, inside));
                     words.take(MAX_WORDS + 1).collect()
                 }
-                None => vec![ty],
+                None => match (ty, &self.errors) {
+                    (Ty::Error | Ty::ErrorClass(_), Some(errors)) => errors.words.clone(),
+                    _ => vec![ty],
+                },
             },
         };
         self.leave(words, inside)
@@ -129,13 +171,18 @@ impl Declarations {
         let all = (1, words.len() - 1);
         if let Ty::Result(index) = ty {
             let (ok, err) = self.result_types.borrow()[index];
-            let (ok, err) = (self.words(ok, &mut vec![ty]), self.words(err, &mut vec![ty]));
-            if text_apart(&ok, &err) {
+            let (ok, err) = (
+                self.words(ok, &mut vec![ty]),
+                self.words(err, &mut vec![ty]),
+            );
+            if memory_apart(&ok, &err) {
                 return vec![(1 + ok.len(), err.len()), (1, ok.len())];
             }
         }
         vec![all, all]
     }
+}
+impl Declarations {
     /// Every cell that a case uses, and whether as a reference.
     fn enum_uses(&self, id: usize) -> Vec<(Reference, bool)> {
         let mut uses = vec![((0, vec![]), false)];
@@ -169,6 +216,8 @@ impl Declarations {
             .filter(|((cell, _), reference)| *reference && other(*cell));
         mixed.map(|(reference, _)| reference.clone()).collect()
     }
+}
+impl Layout<'_> {
     /// The same for a value of any type, by the number of its word.
     fn references(&self, ty: Ty) -> Vec<Reference> {
         let parts = match ty {
@@ -189,6 +238,8 @@ impl Declarations {
         }
         all
     }
+}
+impl Declarations {
     /// The fields of a class or the cells of an enum.
     fn record_parts(&self, ty: Ty) -> Option<Vec<Ty>> {
         match ty {
@@ -214,7 +265,18 @@ impl Declarations {
             _ => None,
         }
     }
-    pub(super) fn widths(&self) -> Widths {
+    /// `errors` says whether someone looks into errors.
+    pub(super) fn widths(&self, errors: bool) -> Widths {
+        let errors = errors.then(|| self.error_layout());
+        Layout {
+            declarations: self,
+            errors,
+        }
+        .widths()
+    }
+}
+impl Layout<'_> {
+    fn widths(&self) -> Widths {
         let options = (0..self.option_types.borrow().len()).map(Ty::Option);
         let results = (0..self.result_types.borrow().len()).map(Ty::Result);
         let enums = (0..self.enums.len()).map(Ty::Data);
@@ -248,15 +310,30 @@ impl Declarations {
                 },
             ))
         };
-        Widths(
-            options
-                .chain(results)
-                .chain(enums)
-                .chain(classes)
-                .filter_map(record)
+        let elements = self.array_types.borrow().clone();
+        let records = options.chain(results).chain(enums).chain(classes);
+        let mut records: BTreeMap<_, _> = records.filter_map(record).collect();
+        if let Some(errors::ErrorLayout { words, .. }) = &self.errors {
+            let parts = (0..words.len()).map(|word| (word, 1)).collect();
+            let (words, references) = (words.clone(), vec![]);
+            let record = Record {
+                words,
+                references,
+                parts,
+            };
+            records.insert(ERROR_SCHEMA, record);
+        }
+        let fields = self.errors.as_ref().map(|errors| errors.fields.clone());
+        Widths {
+            records,
+            elements: (elements.iter())
+                .map(|ty| self.words(*ty, &mut vec![]))
                 .collect(),
-        )
+            error_fields: fields.unwrap_or_default(),
+        }
     }
+}
+impl Declarations {
     fn actor_type(&self, ty: Ty) -> Result<ActorType, String> {
         Ok(ActorType {
             name: self.contract_type(ty),
@@ -302,7 +379,9 @@ impl Declarations {
     ) -> Vec<Vec<Option<ActorValueLayout>>> {
         let layouts = |function: &Function| {
             let locals = function.local_types.iter();
-            locals.map(|ty| self.value_layout(*ty, true).ok()).collect()
+            locals
+                .map(|ty| self.value_layout(*ty, generic_actor::Goes::Stays).ok())
+                .collect()
         };
         (functions.iter())
             .map(|function| {
@@ -317,11 +396,13 @@ impl Declarations {
     }
 }
 
-/// Whether the cases of a `Result` have words of their own. Whoever copies text has to
-/// find it, so no word is text in one case and something else in the other.
-fn text_apart(ok: &[Ty], err: &[Ty]) -> bool {
+/// Whether the cases of a `Result` have words of their own. Whoever copies text or an array
+/// has to find it, so no word is one in one case and something else in the other.
+fn memory_apart(ok: &[Ty], err: &[Ty]) -> bool {
     let error = |ty: &Ty| matches!(ty, Ty::Error | Ty::ErrorClass(_));
-    (ok.iter().zip(err)).any(|(ok, err)| (*ok == Ty::Text) != (*err == Ty::Text) && !error(ok) && !error(err))
+    let memory = |ty: &Ty| matches!(ty, Ty::Text | Ty::Array(_));
+    (ok.iter().zip(err))
+        .any(|(ok, err)| ok != err && (memory(ok) || memory(err)) && !error(ok) && !error(err))
 }
 
 /// A word that two cases of a `Result` share. Nobody can look into an error.

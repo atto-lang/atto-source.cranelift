@@ -1,0 +1,14 @@
+// expect: E_LOAN_SUSPEND: exclusive call loan cannot cross suspension
+define class Page as
+  pub let int reads = 0;
+  susp fnc pause(): void { await sleep(1ms); }
+  pub susp fnc text(): int {
+    set self.reads <- self.reads + 1;
+    await self.pause();
+    return self.reads;
+  }
+end
+pub susp fnc main(): int {
+  val page = new Page();
+  return await page.text();
+}

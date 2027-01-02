@@ -1,0 +1,15 @@
+// E_BORROW_ACROSS_SUSPENSION
+// The parcel is lent to the call first, and a loan cannot cross a wait.
+// Binding the result of the wait to a local before the call is fine.
+define class Parcel as
+  pub val int value;
+  constructor(int value) { self.value = value; }
+  pub fnc plus(int n): int { return self.value + n; }
+end
+
+susp fnc later(int n): int { await sleep(1ms); return n; }
+
+pub susp fnc main(): int {
+  val parcel = new Parcel(21);
+  return parcel.plus(await later(21));
+}

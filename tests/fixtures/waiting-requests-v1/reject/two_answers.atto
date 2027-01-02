@@ -1,0 +1,10 @@
+// expect: duplicate or wrong-mode explicit reply
+define class Add implements UnaryRequest<int> as pub val int n; end
+define actor Echo receives Add sends int as
+  susp receive(ActorMail<Add> mail): void {
+    mail.respond_with(1).unwrap();
+    await process.sleep_async(1);
+    mail.respond_with(2).unwrap();
+  }
+end
+pub susp fnc main(): int { val echo = await spawn Echo(); val got = await echo.request(new Add(1)); stop! echo; await echo.get_done(); return got.unwrap(); }

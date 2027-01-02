@@ -1,0 +1,28 @@
+// The handle of an ended actor stays closed, also when another actor has its slot.
+// flags: --threads 1
+// flags: --threads 8
+define class Add implements UnaryRequest<int> as pub val int n; end
+define serial actor Adder receives Add sends int as
+  state { let int base = 0; }
+  init(int base): void using state.write { self.handle_state(critical-write |s| -> { s.base = base; }); return; }
+  receive(ActorMail<Add> mail): void using state.read {
+    val base = self.handle_state(critical-read |s| -> s.base);
+    mail.respond_with(mail.value.n + base).unwrap();
+  }
+end
+susp fnc ask(int base): Result<int, RequestError> {
+  val adder = await spawn Adder(base);
+  val sum = (await adder.request(new Add(2)))?;
+  stop! adder;
+  return Ok(sum);
+}
+pub susp fnc main(): int {
+  val first = await spawn Adder(1);
+  stop! first;
+  let int last = 0;
+  for (let int i = 0; i < 2000; set i <- i + 1) { val r = await ask(Integer.rem(i, 100)); set last <- r.unwrap(); }
+  val late = await first.request(new Add(1));
+  await first.get_done();
+  if (late.is_ok()) { return 1; }
+  return last - 59;
+}

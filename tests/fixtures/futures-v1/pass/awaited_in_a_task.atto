@@ -1,0 +1,9 @@
+// A task takes a Future that it uses. Only the result goes along, not the right to cancel.
+fnc later(int n): Future<int> { return task { await sleep(1); return n; }; }
+
+pub susp fnc main(): int {
+  val first = later(40);
+  val Future<int> second = task<int> { return 2; };
+  val both = task<int> { return (await first) + (await second); };
+  return await both;
+}

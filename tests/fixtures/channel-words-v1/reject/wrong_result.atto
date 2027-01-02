@@ -1,0 +1,6 @@
+// expect: type mismatch
+pub susp fnc main(): int {
+  val Channel<int> ch = Channel<int>.bounded(1);
+  val Future<bool> other = nb readch ch;
+  return 1;
+}

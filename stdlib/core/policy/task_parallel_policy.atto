@@ -1,0 +1,30 @@
+// Shared AttoLang core source: stdlib/core/policy/task_parallel_policy.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+// How many child tasks a parallel map may start now. It starts nothing itself:
+// the runtime starts a child only when it has seen a free slot.
+define module task_parallel_policy as
+  pub fnc valid_config(int input_count, int concurrency): bool {
+    return input_count >= 0 && input_count <= 65536 &&
+           concurrency >= 1 && concurrency <= 65536;
+  }
+
+  // The most children to start in this turn, which allows 32 in all. Counts that
+  // cannot be true give -1.
+  pub fnc next_admission_budget(int input_count, int concurrency,
+                                int already_admitted, int active_children,
+                                int admitted_this_turn): int {
+    if !valid_config(input_count, concurrency) ||
+       already_admitted < 0 || already_admitted > input_count ||
+       active_children < 0 || active_children > already_admitted ||
+       active_children > concurrency ||
+       admitted_this_turn < 0 || admitted_this_turn > 32; do
+      return -1;
+    fi
+    let int allowed = input_count - already_admitted;
+    val int free_slots = concurrency - active_children;
+    if free_slots < allowed; do set allowed <- free_slots; fi
+    val int turn_remaining = 32 - admitted_this_turn;
+    if turn_remaining < allowed; do set allowed <- turn_remaining; fi
+    return allowed;
+  }
+end

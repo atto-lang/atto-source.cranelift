@@ -5,7 +5,7 @@ susp fnc later(int n): Option<int> { await process.sleep_async(1); return odd(n)
 pub susp fnc main(): int {
   let int sum = 0;
   for (let int i = 1; i <= 5; i++) {
-    try { sum = sum + odd(i).unwrap(); await process.sleep_async(1); }
+    try { set sum <- sum + odd(i).unwrap(); await process.sleep_async(1); }
     catch (e) { stdio.println("caught " + to_string(i)); }
   }
   stdio.println("sum " + to_string(sum));

@@ -9,13 +9,13 @@ use namespace std.actor;
 
 // Consumes the unique actor reply receipt. The return value is precisely T;
 // actor-level panic / supervisor CONTROL remain separate from T.
-pub susp fnc await_reply<T>(rebind ActorFuture<T> receipt) -> T {
+pub susp fnc await_reply<T: Sendable>(rebind ActorFuture<T> receipt) -> T {
   return await receipt;
 }
 
 // Preserve Result<T,E> exactly; never flatten, unwrap, or turn producer
 // failure into ordinary Err. No ActorStream-to-Future conversion.
-pub susp fnc await_reply_result<T,E>(
+pub susp fnc await_reply_result<T: Sendable, E: Sendable>(
     rebind ActorFuture<Result<T,E>> receipt) -> Result<T,E> {
   return await receipt;
 }

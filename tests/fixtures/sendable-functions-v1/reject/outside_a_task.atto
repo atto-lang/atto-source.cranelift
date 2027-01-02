@@ -1,0 +1,3 @@
+// expect: E_SUSP_REQUIRED
+fnc use(Sendable<fnc(int) -> int> f): int { return f(1); }
+pub susp fnc main(): int { return use(|int x| -> x); }

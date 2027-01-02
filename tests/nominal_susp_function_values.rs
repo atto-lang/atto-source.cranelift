@@ -64,12 +64,12 @@ fn a_lambda_that_is_kept_by_another_function_owns_what_it_uses() {
 }
 
 #[test]
-fn loops_and_assignments_take_both_spellings() {
+fn loops_take_both_spellings() {
     let source = "pub fnc main(): int {
           let int x = 0;
-          while x < 20 { set x = x + 1; }
+          while x < 20 { set x <- x + 1; }
           while x < 40 do set x <- x + 1; done
-          x = x + 2;
+          set x <- x + 2;
           return x;
         }";
     assert_eq!(run(source), Some(42));

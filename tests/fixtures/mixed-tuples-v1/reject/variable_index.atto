@@ -1,0 +1,2 @@
+// expect: the parts of this tuple have different types
+pub susp fnc main(): int { val t = (1, "a"); let int i = 0; return t[i]; }

@@ -1,0 +1,19 @@
+// expect: duplicate or wrong-mode explicit reply
+// The body may have answered before it failed, so this would be a second answer.
+define class Add implements UnaryRequest<int> as pub val int n; end
+define serial actor Echo receives Add sends int as
+  susp receive(ActorMail<Add> mail): void {
+    val n = mail.value.n;
+    try {
+      await process.sleep_async(1);
+      if n == 1 do throw new Error("one"); fi
+      mail.respond_with(n).unwrap();
+    } catch (Error e) { mail.respond_with(100).unwrap(); }
+  }
+end
+pub susp fnc main(): int {
+  val echo = await spawn Echo();
+  val a = await echo.request(new Add(1)); stdio.println(to_string(a.unwrap()));
+  val b = await echo.request(new Add(2)); stdio.println(to_string(b.unwrap()));
+  stop! echo; await echo.get_done(); return 42;
+}
