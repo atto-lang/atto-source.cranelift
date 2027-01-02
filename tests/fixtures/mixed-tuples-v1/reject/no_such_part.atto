@@ -1,0 +1,2 @@
+// expect: a tuple of 2 parts has no part 2
+pub susp fnc main(): int { val t = (1, "a"); return t[2]; }

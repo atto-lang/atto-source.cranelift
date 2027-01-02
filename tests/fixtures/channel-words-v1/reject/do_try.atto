@@ -1,0 +1,6 @@
+// expect: is one attempt that does not wait
+pub susp fnc main(): int {
+  val Channel<int> ch = Channel<int>.bounded(1);
+  do try readch ch;
+  return 1;
+}

@@ -42,7 +42,7 @@ fn the_left_name_is_the_key_and_is_not_read() {
         ("val n = 21; val x := n + n; return x.value;", 42),
         ("val x := 1 < 2 ? 3 : 4; return x.value;", 3),
         (
-            "let x := 5; x = y := 6; return x.key == \"y\" ? x.value : 99;",
+            "let x := 5; set x <- y := 6; return x.key == \"y\" ? x.value : 99;",
             6,
         ),
     ] {
@@ -78,9 +78,9 @@ fn a_pair_owns_its_value() {
           let Array<int> items = [1, 2, 3];
           val list := take! items;
           let sum = 0;
-          for (let int i = 0; i < 20; i = i + 1) {
+          for (let int i = 0; i < 20; set i <- i + 1) {
             val box := new Box(i);
-            sum = sum + unpack(take! box);
+            set sum <- sum + unpack(take! box);
           }
           val nested = outer := (inner := 6);
           if text.value != \"ab\" || !yes.value || nested.value.key != \"inner\" do return 99; fi
@@ -112,7 +112,7 @@ fn a_pair_is_not_its_value() {
         ("const x := 5; const int n = x; return n;", "expected Int"),
         ("const x := 5; return x + 1;", "E_NOMINAL_SOURCE"),
         ("const Pair<bool> x = x := 5; return 0;", "E_NOMINAL_SOURCE"),
-        ("let x := 5; x = 6; return 0;", "E_NOMINAL_SOURCE"),
+        ("let x := 5; set x <- 6; return 0;", "E_NOMINAL_SOURCE"),
     ] {
         refused(&main_of(body), code);
     }
@@ -191,8 +191,8 @@ fn generic_code_uses_pairs() {
         fnc value_of<T>(rebind Pair<T> p): Option<T> { return Some(take! p.value); }
         fnc longest(Array<Pair<int>> items): int {
           let best = 0;
-          for (let int i = 0; i < items.size; i = i + 1) {
-            if items[i].value > best do best = items[i].value; fi
+          for (let int i = 0; i < items.size; set i <- i + 1) {
+            if items[i].value > best do set best <- items[i].value; fi
           }
           return best;
         }
@@ -216,11 +216,11 @@ fn each_pair_frees_its_value() {
         }
         pub fnc main(): int {
           let sum = 0;
-          for (let int i = 0; i < 100; i = i + 1) {
+          for (let int i = 0; i < 100; set i <- i + 1) {
             val p = filled(i);
             let Array<int> more = [i];
             val q := take! more;
-            sum = sum + p.value.size + q.value.size;
+            set sum <- sum + p.value.size + q.value.size;
           }
           return sum;
         }";

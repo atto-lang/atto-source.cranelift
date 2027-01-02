@@ -1,0 +1,6 @@
+// expect: cannot set count, because several tasks may hold the function
+pub susp fnc main(): int {
+  let mut int count = 0;
+  val Future<int> f = task { return 1; };
+  return await f.map(|int n| -> { set count <- count + n; return count; });
+}

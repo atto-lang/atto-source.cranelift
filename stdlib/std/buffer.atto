@@ -3,10 +3,10 @@
 // A refused write changes nothing. Offsets count bytes and need no alignment.
 // Failures throw an Error whose message starts with the error name of that
 // document. Not here yet: view, view_mut and the try_* forms.
-import module io from "atto.core/io";
-import module byte_bounds from "atto.core/byte_bounds";
-import module u32_endian from "atto.core/u32_endian";
-import module byte_region from "atto.alloc/byte_region";
+import module io from core.io;
+import namespace byte_bounds from core.byte_bounds;
+import namespace u32_endian from core.u32_endian;
+import module byte_region from alloc.byte_region;
 
 define pub module buffer as
   define pub class ByteBuffer implements io.ByteBlock as

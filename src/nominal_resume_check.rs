@@ -12,7 +12,8 @@
 //! 2. no register and no stack slot is used after a resume unless this entry
 //!    defined it (dominance, and definite stores for stack slots);
 //! 3. every frame slot read was written on every path that leads to the read,
-//!    also through a suspension;
+//!    also through a suspension. A way that a test of a frame word rules out,
+//!    because the word was last set to another number, does not count;
 //! 4. no variable is used that this entry neither assigned nor restored;
 //! 5. after the runtime accepted a suspension the step returns without
 //!    touching the frame, which another thread may already run;
@@ -776,6 +777,7 @@ fn definite_places(
         meets,
         parked: BTreeMap::new(),
         writes: BTreeMap::new(),
+        unclear: BTreeMap::new(),
         entry: reader.func.layout.entry_block().ok_or("no entry block")?,
     };
     for site in &machine.sites {
@@ -791,6 +793,11 @@ fn definite_places(
     for block in reader.func.layout.blocks() {
         let mut writes: Vec<Written> = Vec::new();
         for inst in reader.func.layout.block_insts(block) {
+            if matches!(reader.func.dfg.insts[inst], InstructionData::Store { args, .. }
+                if reader.address(args[1]).is_none())
+            {
+                history.unclear.insert(block, i64::MIN);
+            }
             for step in reader.steps(inst) {
                 match step {
                     Step::Reads(place, bytes) => {
@@ -811,6 +818,11 @@ fn definite_places(
                     // A call fills the stack slot it gets. What it does to the
                     // frame is its own business, so that proves nothing.
                     Step::Lends(place @ Place::Stack(..)) => writes.push(Written::Object(place)),
+                    // It may change what it got, and what is behind that.
+                    Step::Lends(Place::Frame(at)) => {
+                        let from = history.unclear.entry(block).or_insert(at);
+                        *from = at.min(*from);
+                    }
                     Step::Lends(_) => {}
                 }
             }
@@ -864,6 +876,11 @@ impl Written {
         }
     }
 }
+/// A frame word that holds this number, in the form of [`Written::Word`].
+type Holds = (Place, i64);
+fn low_half(number: i64) -> i64 {
+    number << 32
+}
 struct History<'r, 'f> {
     reader: &'r Reader<'f>,
     chain: &'r BTreeSet<Block>,
@@ -871,9 +888,54 @@ struct History<'r, 'f> {
     /// Where the frame comes from when the dispatcher enters a block.
     parked: BTreeMap<Block, Block>,
     writes: BTreeMap<Block, Vec<Written>>,
+    /// Blocks that may change any frame word from this offset on, unseen.
+    unclear: BTreeMap<Block, i64>,
     entry: Block,
 }
 impl History<'_, '_> {
+    fn leaves(&self, place: Place, block: Block) -> bool {
+        matches!(place, Place::Frame(at)
+            if self.unclear.get(&block).is_none_or(|from| at < *from))
+    }
+    /// What the way from `from` to `to` says about a frame word: the word was
+    /// loaded in `from`, which does not change it, and compared.
+    fn tested(&self, from: Block, to: Block) -> Option<Holds> {
+        let reader = self.reader;
+        let dfg = &reader.func.dfg;
+        let last = reader.last(from).ok()?;
+        if dfg.insts[last].opcode() != Opcode::Brif {
+            return None;
+        }
+        let targets = reader.targets(from).ok()?;
+        if targets[0] != to || targets[1] == to {
+            return None;
+        }
+        let (value, number) = reader.equality(dfg.inst_args(last)[0])?;
+        let load = reader.producer(value)?;
+        if reader.func.layout.inst_block(load) != Some(from) || dfg.value_type(value).bytes() < 4 {
+            return None;
+        }
+        let Some(Step::Reads(place @ Place::Frame(_), _)) = reader.steps(load).pop() else {
+            return None;
+        };
+        (self.leaves(place, from) && self.last_write(place, from).is_none())
+            .then_some((place, low_half(number)))
+    }
+    /// Goes back from `to` through `from`, where a word holds a number behind
+    /// it. `Err` if `from` left another number there: nothing takes this way.
+    fn back(&self, from: Block, to: Block, holds: Option<Holds>) -> Result<Option<Holds>, ()> {
+        let Some((place, number)) = holds else {
+            return Ok(self.tested(from, to));
+        };
+        if !self.leaves(place, from) {
+            return Ok(None);
+        }
+        match self.last_write(place, from) {
+            Some(Written::Word(_, Some(other))) if *other != number => Err(()),
+            Some(_) => Ok(None),
+            None => Ok(holds),
+        }
+    }
     fn last_write(&self, place: Place, block: Block) -> Option<&Written> {
         let writes = self.writes.get(&block)?;
         writes.iter().rev().find(|written| written.covers(place))
@@ -910,9 +972,12 @@ impl History<'_, '_> {
         written: &mut BTreeSet<Block>,
     ) -> Result<bool, String> {
         let mut seen = BTreeSet::new();
-        let mut next = vec![block];
-        while let Some(block) = next.pop() {
-            if written.contains(&block) || !seen.insert(block) {
+        let mut next = vec![(block, None)];
+        while let Some((block, holds)) = next.pop() {
+            if written.contains(&block)
+                || seen.contains(&(block, None))
+                || !seen.insert((block, holds))
+            {
                 continue;
             }
             let Some(before) = self.before(place, block) else {
@@ -925,17 +990,22 @@ impl History<'_, '_> {
                     return Ok(false);
                 };
                 // Whatever is behind it has the same number everywhere.
-                seen.extend(same);
+                seen.extend(same.into_iter().map(|block| (block, None)));
                 continue;
             }
             // A park block writes nothing itself: what counts is before it.
-            next.extend(
-                before
-                    .into_iter()
-                    .filter(|from| self.last_write(place, *from).is_none()),
-            );
+            for from in before {
+                if self.last_write(place, from).is_some() {
+                    continue;
+                }
+                if let Ok(holds) = self.back(from, block, holds) {
+                    next.push((from, holds));
+                }
+            }
         }
-        written.extend(seen);
+        // What was found out behind a test holds only there.
+        let always = seen.into_iter().filter(|(_, holds)| holds.is_none());
+        written.extend(always.map(|(block, _)| block));
         Ok(true)
     }
     /// The blocks that pass the one number on, if there is only one.

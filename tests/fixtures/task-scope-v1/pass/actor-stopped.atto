@@ -14,7 +14,7 @@ define actor Worker as
         task scope {
           val c = task<int> { await process.sleep_async(5); throw! new Error("boom"); };
           try { await process.sleep_async(600000); }
-          finally { stdio.println("cleaning"); await process.sleep_async(500); stdio.println("cleanup one"); await process.sleep_async(1); stdio.println("cleanup two"); }
+          finally { stdio.println("cleaning"); await process.sleep_async(3000); stdio.println("cleanup one"); await process.sleep_async(1); stdio.println("cleanup two"); }
         }
         stdio.println("late");
       } catch (e) { await process.sleep_async(600000); stdio.println("late"); } finally { stdio.println("told"); }
@@ -25,7 +25,7 @@ define actor Worker as
         val c = task<int> { try { await process.sleep_async(600000); } finally { stdio.println("child"); } return 1; };
       }
       stdio.println("late");
-    } finally { await process.sleep_async(900); stdio.println("body"); }
+    } finally { await process.sleep_async(4500); stdio.println("body"); }
   }
 end
 pub susp fnc main(): int {

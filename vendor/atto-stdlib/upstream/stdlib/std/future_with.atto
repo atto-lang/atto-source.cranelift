@@ -1,0 +1,56 @@
+// std/future_with: the bodies of Future.all(fs), Future.settle(f), future.map(f) and
+// future.flat_map(f), for a compiler that does not have them built in. They are listed in
+// contracts/virtual-members-v1.
+//
+// Contract: atto-spec language/std-async-composition-v1.md. All of them only observe the Futures
+// they are given: cancelling the result leaves those running.
+//
+// The compiler supplies three operations, which only this file may use:
+//   await runtime.watch(fs)   waits until every Future in fs has ended, or one has failed or was
+//                             cancelled. fs is a list of Futures or one Future, and is not used up.
+//   runtime.state(f)          0: f still runs, 1: it gave a value, 2: it failed, 3: it was cancelled
+//   runtime.end_cancelled()   ends this task as if its owner had cancelled it
+define pub module future_with as
+  pub fnc all<T>(rebind List<Future<T>> inputs): Future<List<T>> {
+    return task {
+      await runtime.watch(inputs);
+      // pop() takes the last one, so this turns the order around twice.
+      let mut List<Future<T>> given = take! inputs;
+      let mut List<Future<T>> rest = [];
+      while (given.length > 0) { rest.push(given.pop().unwrap()); }
+      let mut List<T> out = [];
+      while (rest.length > 0) {
+        val Future<T> next = rest.pop().unwrap();
+        val int state = runtime.state(next);
+        if state == 3; do runtime.end_cancelled(); fi
+        // One that still runs is not the one that failed.
+        if state != 0; do out.push(await next); fi
+      }
+      return out;
+    };
+  }
+  pub fnc settle<T>(rebind Future<T> input): Future<Result<T, Error>> {
+    return task {
+      await runtime.watch(input);
+      if runtime.state(input) == 3; do return Err(#cancelled); fi
+      return trap await input;
+    };
+  }
+  pub fnc map<T, U>(rebind Future<T> input, Sendable<fnc(T) -> U> change): Future<U> {
+    return task {
+      await runtime.watch(input);
+      if runtime.state(input) == 3; do runtime.end_cancelled(); fi
+      return change(await input);
+    };
+  }
+  pub fnc flat_map<T, U>(rebind Future<T> input, Sendable<fnc(T) -> Future<U>> next): Future<U> {
+    return task {
+      await runtime.watch(input);
+      if runtime.state(input) == 3; do runtime.end_cancelled(); fi
+      val Future<U> second = next(await input);
+      await runtime.watch(second);
+      if runtime.state(second) == 3; do runtime.end_cancelled(); fi
+      return await second;
+    };
+  }
+end

@@ -1,0 +1,23 @@
+// Shared AttoLang core source: stdlib/core/policy/http_response_phase_policy.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+// What a server may still do with an HTTP response. Locks, sockets and the end
+// of the connection belong to the host.
+define module http_response_phase_policy as
+  pub fnc may_begin(bool reserved, bool terminal, bool started): bool {
+    return reserved && !terminal && !started;
+  }
+
+  pub fnc may_record_sent(bool started, bool sent): bool {
+    return started && !sent;
+  }
+
+  // After the headers were tried, a second status must never follow.
+  pub fnc may_send_error(bool terminal, bool started,
+                         bool operation_busy): bool {
+    return !terminal && !started && !operation_busy;
+  }
+
+  pub fnc may_finish(bool terminal): bool {
+    return !terminal;
+  }
+end

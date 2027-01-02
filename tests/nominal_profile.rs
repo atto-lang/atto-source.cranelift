@@ -120,6 +120,38 @@ pub fnc main(): int { return outer(1) + outer(2) + outer(1); }
     );
 }
 
+/// A generic function is one function, whatever types it is used with.
+#[test]
+fn the_calls_of_all_copies_of_a_generic_function_are_added_up() {
+    check(
+        "generic",
+        "fnc first<T>(T a, T b): T { return a; }
+fnc never<T>(T a): T { return a; }
+define class Box<T> as
+  val T item;
+  constructor(T item) { self.item = item; }
+  pub fnc size(self)(): int { return 1; }
+  pub fnc unused(self)(): int { return 2; }
+end
+pub fnc main(): int {
+  val a = new Box<int>(1);
+  val b = new Box<string>(\"b\");
+  val s = first<string>(\"a\", \"b\");
+  return first<int>(1, 2) + first<int>(3, 4) + s.length + a.size() + b.size();
+}
+",
+        "7",
+        &[
+            ("Box.constructor/1", [2, 2, 0]),
+            ("Box.size/0", [2, 2, 0]),
+            ("Box.unused/0", [0, 0, 0]),
+            ("first/2", [3, 3, 0]),
+            ("main/0", [1, 1, 0]),
+            ("never/1", [0, 0, 0]),
+        ],
+    );
+}
+
 #[test]
 fn a_call_past_the_depth_limit_does_not_enter() {
     let source = "fnc down(int n): int { return down(n + 1); }
@@ -136,13 +168,11 @@ pub fnc main(): int { return down(0); }
 fn refused_programs_write_nothing_and_maps_are_not_overwritten() {
     let refused = dir(
         "refused",
-        "fnc f(int a): int { try { return a; } catch (e) { return 7; } }
-pub fnc main(): int { return f(1); }
-",
+        include_str!("fixtures/exception-control-v1/http/failures.atto"),
     );
     let out = emit(&refused, "emit-profile-nominal-object-v1");
     assert!(!out.status.success() && out.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("E_COVERAGE_UNSUPPORTED"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("E_PROFILE_UNSUPPORTED"));
     assert!(!refused.0.join("map.json").exists());
 
     let dir = dir("plain", "pub fnc main(): int { return 4; }\n");

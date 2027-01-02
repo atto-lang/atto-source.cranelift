@@ -177,12 +177,13 @@ impl Checker<'_> {
         let (options, moved): (Vec<_>, Vec<_>) = args
             .iter()
             .partition(|arg| matches!(arg, Expr::NamedArg(name, _) if name.starts_with("with ")));
-        let [entry, argument] = moved.as_slice() else {
+        let [named, argument] = moved.as_slice() else {
             return Err(error(
                 "E_THREAD: thread.create takes a function and its one argument",
             ));
         };
-        let function = self.thread_entry(scope, entry)?;
+        let function = self.thread_entry(scope, named)?;
+        self.note_function_value(named, function);
         let signature = &self.declarations.functions[function];
         let (parameter, result) = (signature.params[0].ty, signature.result);
         let entry = ThreadEntry {

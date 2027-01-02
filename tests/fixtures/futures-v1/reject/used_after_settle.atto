@@ -1,0 +1,6 @@
+// expect: E_MOVED
+pub susp fnc main(): int {
+  val Future<int> f = task { return 1; };
+  val outcome = await Future.settle(f);
+  return await f;
+}

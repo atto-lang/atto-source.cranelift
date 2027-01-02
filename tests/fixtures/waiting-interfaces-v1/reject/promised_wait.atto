@@ -1,0 +1,13 @@
+// E_INTERFACE
+// The interface declares a waiting method, and the class has one that never waits.
+define pub interface Source as
+  susp read(): int;
+end
+define class Quick implements Source as
+  pub read(): int { return 42; }
+end
+susp fnc ask(Source input): int { return await input.read(); }
+pub susp fnc main(): int {
+  val Quick input = new Quick();
+  return await ask(input);
+}

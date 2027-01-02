@@ -3,10 +3,10 @@
 // leaves them as they were; it may leave extra capacity behind.
 // Failures throw an Error whose message starts with the error name of
 // atto-spec language/byte-buffer-v1.md.
-import module io from "atto.core/io";
-import module string_growth from "atto.core/string_growth";
-import module unicode from "atto.core/unicode";
-import module byte_region from "atto.alloc/byte_region";
+import module io from core.io;
+import namespace string_growth from core.string_growth;
+import namespace unicode from core.unicode;
+import module byte_region from alloc.byte_region;
 
 define pub module string_builder as
   define pub class StringBuilder implements io.ByteSource as
@@ -45,9 +45,16 @@ define pub module string_builder as
       let mut Array<int> points = new Array<int>();
       let mut int at = 0;
       while at < self.used do
-        val int width = unicode.utf8_cursor_width(self.used, at, self.byte_at(at));
+        val int first = self.byte_at(at);
+        // Most text is ASCII, where a byte is a whole character.
+        if first >= 0 && first < 128 do
+          points.add(first);
+          set at <- at + 1;
+          continue;
+        fi
+        val int width = unicode.utf8_cursor_width(self.used, at, first);
         if width < 1 do throw! new Error("BufferValueError: malformed UTF-8"); fi
-        points.add(unicode.utf8_scalar_decode(width, self.byte_at(at),
+        points.add(unicode.utf8_scalar_decode(width, first,
           self.lane(at, 1, width), self.lane(at, 2, width), self.lane(at, 3, width)));
         set at <- at + width;
       done
@@ -104,6 +111,10 @@ define pub module string_builder as
 
     // Writes past the committed text and returns where the character ends.
     put_scalar(mut self)(int offset, int scalar): int {
+      if scalar >= 0 && scalar < 128 do
+        self.storage.write_byte(offset, scalar);
+        return offset + 1;
+      fi
       val int width = unicode.utf8_scalar_width(scalar);
       for (let int i = 0; i < width; set i <- i + 1) do
         self.storage.write_byte(offset + i, unicode.utf8_scalar_octet(scalar, i));

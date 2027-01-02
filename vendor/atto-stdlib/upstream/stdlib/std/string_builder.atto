@@ -1,9 +1,9 @@
 // Names for moving text between a StringBuilder and a ByteBuffer.
 // Both sides use the byte interfaces of atto.core/io, so these only forward:
 // the builder's own write_to and append_utf8 take any other storage as well.
-import module io from "atto.core/io";
-import module buffer from "atto.std/buffer";
-import module string_builder from "atto.alloc/string_builder";
+import module io from core.io;
+import module buffer from std.buffer;
+import module string_builder from alloc.string_builder;
 
 define pub module text_buffer as
   // Copies all text to dest at offset and returns its length in bytes.

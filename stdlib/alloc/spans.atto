@@ -1,0 +1,151 @@
+// Shared AttoLang alloc source: stdlib/alloc/spans.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+//
+// Finished trace spans, a bounded batch of them, and the `traceparent` header that
+// passes a trace from one service to the next (W3C Trace Context, version 00).
+// Nothing here reads a clock, makes an id or sends data. The decisions around a span
+// are in core/policy/telemetry, and std/otlp writes a batch as JSON.
+import module string_builder from alloc.string_builder;
+
+define pub module spans as
+  fnc hex_value(int scalar): int {
+    if scalar >= 48 && scalar <= 57 do return scalar - 48; fi
+    if scalar >= 97 && scalar <= 102 do return scalar - 87; fi
+    return -1;
+  }
+
+  // Lowercase hexadecimal digits that are not all zero.
+  fnc id_at(Array<int> points, int start, int digits): bool {
+    let mut bool nonzero = false;
+    for (let int i = start; i < start + digits; set i <- i + 1) {
+      val int digit = hex_value(points.get(i));
+      if digit < 0 do return false; fi
+      if digit > 0 do set nonzero <- true; fi
+    }
+    return nonzero;
+  }
+
+  fnc text_at(Array<int> points, int start, int count): String {
+    let mut string_builder.StringBuilder text = string_builder.builder(count);
+    for (let int i = start; i < start + count; set i <- i + 1) { text.append_scalar(points.get(i)); }
+    return text.to_string();
+  }
+
+  // A trace id has 32 lowercase hexadecimal digits and is not all zeros.
+  pub fnc is_trace_id(String text): bool {
+    val points = text.codepoints();
+    return points.size == 32 && id_at(points, 0, 32);
+  }
+
+  // A span id has 16 lowercase hexadecimal digits and is not all zeros.
+  pub fnc is_span_id(String text): bool {
+    val points = text.codepoints();
+    return points.size == 16 && id_at(points, 0, 16);
+  }
+
+  define pub class TraceParent as
+    pub val String trace_id;
+    pub val String parent_id;
+    // The lowest bit of the flags: the caller recorded its part of the trace.
+    pub val bool sampled;
+  end
+
+  // None when the header is not a valid one of version 00.
+  pub fnc parse_traceparent(String header): Option<TraceParent> {
+    val points = header.codepoints();
+    if points.size != 55 do return None; fi
+    if points.get(0) != 48 || points.get(1) != 48 do return None; fi
+    if points.get(2) != 45 || points.get(35) != 45 || points.get(52) != 45 do return None; fi
+    if !id_at(points, 3, 32) || !id_at(points, 36, 16) do return None; fi
+    val int low = hex_value(points.get(54));
+    if low < 0 || hex_value(points.get(53)) < 0 do return None; fi
+    return Some(new TraceParent(text_at(points, 3, 32), text_at(points, 36, 16), Integer.rem(low, 2) == 1));
+  }
+
+  // The header for a request that is made inside the span `span_id`.
+  pub fnc write_traceparent(String trace_id, String span_id, bool sampled): String {
+    if !is_trace_id(trace_id) || !is_span_id(span_id) do throw! new Error("spans: invalid trace or span id"); fi
+    return "00-" + trace_id + "-" + span_id + (sampled ? "-01" : "-00");
+  }
+
+  // The kinds of a span, with the numbers of OpenTelemetry.
+  pub fnc kind_internal(): int { return 1; }
+  pub fnc kind_server(): int { return 2; }
+  pub fnc kind_client(): int { return 3; }
+  pub fnc kind_producer(): int { return 4; }
+  pub fnc kind_consumer(): int { return 5; }
+
+  define pub class FinishedSpan as
+    pub val String trace_id;
+    pub val String span_id;
+    // Empty for the first span of a trace.
+    pub val String parent_id;
+    pub val String name;
+    pub val int kind;
+    // Nanoseconds since 1970.
+    pub val int start_ns;
+    pub val int end_ns;
+    pub val bool failed;
+
+    pub constructor(String trace_id, String span_id, String parent_id, String name,
+                    int kind, int start_ns, int end_ns, bool failed) {
+      if !is_trace_id(trace_id) || !is_span_id(span_id) || (parent_id != "" && !is_span_id(parent_id)) do
+        throw! new Error("spans: invalid trace or span id");
+      fi
+      if kind < 1 || kind > 5 do throw! new Error("spans: unknown kind"); fi
+      if start_ns < 1 || end_ns < start_ns do throw! new Error("spans: a span ends before it starts"); fi
+      self.trace_id = trace_id;
+      self.span_id = span_id;
+      self.parent_id = parent_id;
+      self.name = name;
+      self.kind = kind;
+      self.start_ns = start_ns;
+      self.end_ns = end_ns;
+      self.failed = failed;
+    }
+  end
+
+  pub fnc finished_span(String trace_id, String span_id, String parent_id, String name,
+                        int kind, int start_ns, int end_ns, bool failed): FinishedSpan {
+    return new FinishedSpan(trace_id, span_id, parent_id, name, kind, start_ns, end_ns, failed);
+  }
+
+  // Keeps the first `capacity` spans and counts the others, so that code which makes
+  // spans never waits for the exporter and never grows the batch.
+  define pub class SpanBatch as
+    let mut Array<FinishedSpan> spans = new Array<FinishedSpan>();
+    let int capacity;
+    let mut int dropped = 0;
+
+    pub constructor(int capacity) {
+      if capacity < 1 || capacity > 65536 do throw! new Error("spans: capacity must be 1..65536"); fi
+      self.capacity = capacity;
+    }
+
+    // False when the batch is full. The span is consumed in both cases.
+    pub offer(mut self)(rebind FinishedSpan span): bool {
+      if self.spans.size >= self.capacity do
+        set self.dropped <- self.dropped + 1;
+        return false;
+      fi
+      self.spans.add(take! span);
+      return true;
+    }
+
+    pub count(): int { return self.spans.size; }
+    pub dropped_count(): int { return self.dropped; }
+
+    // A copy: the batch keeps its own.
+    pub at(int index): FinishedSpan {
+      if index < 0 || index >= self.spans.size do throw! new Error("spans: no span at this index"); fi
+      return new FinishedSpan(self.spans[index].trace_id, self.spans[index].span_id, self.spans[index].parent_id,
+                              self.spans[index].name, self.spans[index].kind, self.spans[index].start_ns,
+                              self.spans[index].end_ns, self.spans[index].failed);
+    }
+
+    // Call this once the receiver has confirmed the batch. The dropped count stays.
+    pub clear(mut self)(): void { set self.spans <- new Array<FinishedSpan>(); }
+  end
+
+  pub fnc span_batch(int capacity): SpanBatch { return new SpanBatch(capacity); }
+end

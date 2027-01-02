@@ -1,0 +1,21 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// exit: 7
+// order: start | 1 | start | 3
+// A restart runs on_start again and keeps the state.
+define actor Worker as
+  state { let int count = 0; }
+  susp on_start(): void { await process.sleep_async(5); stdio.println("start"); }
+  receive(ActorMail<int> mail): void using state.read, state.write {
+    if mail.value == 0 do throw! new Error("asked"); fi
+    val int more = mail.value;
+    self.handle_state(critical-write |s| -> { s.count = s.count + more; });
+    val int n = self.handle_state(critical-read |s| -> s.count);
+    stdio.println(to_string(n));
+  }
+end
+pub susp fnc main(): int {
+  val w = await spawn Worker();
+  w.send(1); w.send(0); w.send(2);
+  return 7;
+}

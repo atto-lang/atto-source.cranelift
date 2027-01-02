@@ -183,7 +183,10 @@ fn place(
             let private = || error(format!("private type {module}.{name}"));
             if let Some(alias) = members.get(&(unit, module.clone(), name.clone())) {
                 (alias.0, &alias.1)
-            } else if units[*owner].provider.is_some() {
+            } else if units[*owner]
+                .provider
+                .is_some_and(|provider| !provider.has_source() || provider.ty(name).is_some())
+            {
                 (*owner, name)
             } else {
                 home = namespace::member(units, *owner, name).ok_or_else(private)?;

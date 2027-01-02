@@ -1,6 +1,7 @@
-// expect: task admission requires suspendable owner scope
+// expect: E_TASK_HOST: main starts a task
+fnc start(): Future<int> { return task { return 1; }; }
 fnc plain(): int {
-  val a = task<int> { return 1; };
+  val a = start();
   return 2;
 }
-pub susp fnc main(): int { return plain(); }
+pub fnc main(): int { return plain(); }

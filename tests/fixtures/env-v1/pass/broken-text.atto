@@ -1,0 +1,20 @@
+// Each broken sequence of bytes becomes one U+FFFD, so that a program always gets a String.
+// env: APP_BYTE=a\xffb
+// env: APP_SHORT=a\xe2\x82
+// env: APP_SURROGATE=\xed\xa0\x80
+// env: APP_LONG=\xc0\xaf
+// env: APP_GOOD=\xe2\x82\xac
+// flags: --allow-env=APP_*
+define const string byte = std.env.read_env("APP_BYTE");
+define const string short = std.env.read_env("APP_SHORT");
+define const string surrogate = std.env.read_env("APP_SURROGATE");
+define const string long = std.env.read_env("APP_LONG");
+define const string good = std.env.read_env("APP_GOOD");
+pub fnc main(): int {
+  if byte != "a�b" do return 1; fi
+  if short != "a�" do return 2; fi
+  if surrogate != "���" do return 3; fi
+  if long != "��" do return 4; fi
+  if good != "€" do return 5; fi
+  return 42;
+}

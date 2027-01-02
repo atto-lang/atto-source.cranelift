@@ -1,0 +1,97 @@
+// Where a function value may be kept (atto-spec decision 2027-01-01).
+define pub class Button as
+  let (fnc(int) => int) on_press;
+  pub constructor(rebind (fnc(int) => int) on_press) { self.on_press = take! on_press; }
+  pub fnc press(int times): int { return self.on_press(times); }
+  pub fnc replace(rebind (fnc(int) => int) other): void { self.on_press = take! other; }
+end
+define class Shelf as
+  val String title;
+  val Array<int> pages;
+  pub constructor(String title, rebind Array<int> pages) { self.title = title; self.pages = take! pages; }
+  pub fnc page(int n): int { return self.pages.get(n); }
+  pub fnc letters(): int { return self.title.length; }
+end
+define class Box<T> as
+  pub val T item;
+  pub constructor(rebind T item) { self.item = take! item; }
+end
+define enum Action { Run { f: fnc(int) => int }, Wait }
+
+fnc twice(int n): int { return n * 2; }
+fnc pages(rebind Shelf shelf): fnc(int) => int { return |int n| -> shelf.page(n) + shelf.letters(); }
+fnc compose<A, B, C>(rebind (fnc(B) => C) outer, rebind (fnc(A) => B) inner): (fnc(A) => C) {
+  return |A value| -> outer(inner(value));
+}
+fnc each(Array<int> items, (fnc(int) => int) f): int {
+  let int sum = 0;
+  for (const item of items) { set sum <- sum + f(item); }
+  return sum;
+}
+fnc longer(String name): fnc(String) => int { return |String word| -> word.length + name.length; }
+fnc run(Action action, int n): int {
+  match action over
+    on Action.Run { f } -> { return f(n); }
+    on Action.Wait -> { return 0; }
+  end
+}
+fnc call_or((fnc(int) => int) f, int n): int { return f(n); }
+
+pub fnc main(): int {
+  // A field: a declared function, a lambda, and another one in its place.
+  val step = 3;
+  let mut a = new Button(twice);
+  val b = new Button(|int n| -> n + step);
+  if a.press(10) + b.press(19) != 42 do return 1; fi
+  a.replace(|int n| -> n - 1);
+  if a.press(10) != 9 || a.press(1) != 0 do return 2; fi
+  // A lambda that owns an object with a string and an array.
+  val read = pages(new Shelf("ab", Array.of(7, 8, 9)));
+  if read(0) != 9 || read(2) != 11 || read(0) != 9 do return 3; fi
+  // Functions inside a function, and that one in a field.
+  val both = compose<int, int, int>(twice, |int n| -> n + 1);
+  if both(20) != 42 do return 4; fi
+  val nested = new Button(take! both);
+  if nested.press(0) != 2 do return 5; fi
+  // Array, Option, a generic class and an enum.
+  let mut fs = new Array<fnc(int) => int>();
+  fs.add(twice);
+  fs.add(|n| -> n + 100);
+  let int total = 0;
+  for (let int i = 0; i < fs.size; set i <- i + 1) { set total <- total + fs[i](i + 1); }
+  if total != 104 || fs.get(0)(4) != 8 do return 6; fi
+  val Option<fnc(int) => int> maybe = Some(|n| -> n * 10);
+  match maybe over
+    on Some(f) -> { if f(4) != 40 do return 7; fi }
+    on None -> { return 8; }
+  end
+  val box = new Box<fnc(int) => int>(twice);
+  if box.item(21) != 42 do return 9; fi
+  if run(Action.Run { f: |int n| -> n + 2 }, 3) != 5 || run(Action.Wait, 3) != 0 do return 10; fi
+  // A lent lambda only borrows, so the names stay usable.
+  val items = Array.of(1, 2, 3);
+  val more = Array.of(10, 20, 30, 40);
+  if each(items, |n| -> more.get(n)) != 90 || more.get(0) != 10 do return 11; fi
+  let int base = 5;
+  if each(items, |n| -> n + base) != 21 do return 12; fi
+  set base <- 6;
+  if each(items, |n| -> n + base) != 24 do return 13; fi
+  if longer("there")("hi") != 7 do return 14; fi
+  // A lambda inside a lambda that uses what the outer one keeps.
+  val inner = Array.of(1, 1);
+  val deep = |int n| : int -> each(inner, |m| -> m + n + more.get(1));
+  if deep(1) != 44 do return 15; fi
+  // A loan of a function.
+  val alias = a.press(3);
+  val lent = read;
+  if lent(1) != 10 || call_or(read, 1) != 10 || alias != 2 do return 16; fi
+  // Many short-lived functions that own an array each.
+  let int rounds = 0;
+  for (let int i = 0; i < 500; set i <- i + 1) {
+    val own = Array.of(i, 1);
+    val f = |int n| -> own.get(n);
+    set rounds <- rounds + f(1);
+  }
+  if rounds != 500 do return 17; fi
+  return 42;
+}

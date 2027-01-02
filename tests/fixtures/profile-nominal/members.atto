@@ -1,0 +1,32 @@
+// Calls of an actor's members and hooks: `init` and `on_start` run in one frame, arguments and
+// members wait, and a member fails. members.expected has the counts.
+susp fnc later(int n): int { await process.sleep_async(1); return n; }
+define actor Worker as
+  state { let int seen; }
+  init(int first): void using state.write { self.handle_state(critical-write |s| -> { s.seen = first; }); return; }
+  on_start(): void { stdio.println("start"); return; }
+  twice(int n): int { if n == 2 { throw! new Error("two"); } return n * 2; }
+  add(int a, int b): int { return self.twice(a) + b; }
+  susp slow(int n): int { await process.sleep_async(1); return self.twice(n) + 1; }
+  note(int n): void using state.write { self.handle_state(critical-write |s| -> { s.seen = s.seen + n; }); return; }
+  unused(): int { return 1; }
+  susp receive(ActorMail<int> mail): void using state.write {
+    val n = mail.value;
+    try { stdio.println(self.twice(await later(n))); } catch (e) { stdio.println(e.message); }
+    try { stdio.println(self.add(await later(1), self.add(n, 1))); } catch (e) { stdio.println(e.message); }
+    try { stdio.println(await self.slow(n) + await self.slow(3)); } catch (e) { stdio.println(e.message); }
+    self.note(await later(1));
+    if self.twice(1) > 1 && self.twice(await later(5)) > 1 { stdio.println("both"); }
+  }
+  tear_down(): void { stdio.println("end"); return; }
+end
+pub susp fnc main(): int {
+  val w = await spawn Worker(7);
+  w.send(1);
+  await process.sleep_async(100);
+  w.send(2);
+  await process.sleep_async(100);
+  stop! w;
+  await w.get_done();
+  return 0;
+}

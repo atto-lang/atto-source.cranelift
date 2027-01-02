@@ -1,0 +1,10 @@
+// expect: task result already consumed
+susp fnc spent(): TaskFuture<int> {
+  val a = task<int> { return 1; };
+  val n = await a;
+  return a;
+}
+pub susp fnc main(): int {
+  val a = await spent();
+  return await a;
+}

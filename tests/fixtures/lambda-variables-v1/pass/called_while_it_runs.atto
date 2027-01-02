@@ -1,0 +1,15 @@
+// exit 42
+define class Holder as
+  let (fnc(Holder, int) => int) f;
+  pub constructor(rebind (fnc(Holder, int) => int) f) { self.f = take! f; }
+  pub fnc run(Holder other, int depth): int { return self.f(other, depth); }
+end
+pub fnc main(): int {
+  let int calls = 0;
+  val h = new Holder(|Holder me, int depth| : int -> {
+    set calls <- calls + 1;
+    if depth > 0 { val inner = me.run(me, depth - 1); set calls <- calls + 10; }
+    return calls;
+  });
+  return h.run(h, 3) + 8;
+}

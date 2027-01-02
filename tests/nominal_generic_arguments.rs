@@ -18,11 +18,11 @@ define class Ones implements Source as pub val int step; pub next(): int { retur
 define class Tools as
   pub val int n;
   pub turn<A, B = A>(A a): int { return self.n; }
-  pub cast<To, From>(From from, To to): To { return to; }
+  pub cast<To, From>(From given, To to): To { return to; }
 end
 type Number = int;
 fnc keep<T = Number>(int n): int { return n; }
-fnc cast<To, From>(From from, To to): To { return to; }
+fnc cast<To, From>(From given, To to): To { return to; }
 fnc size<A, B = Pair<A>>(A a): int { let Option<B> none = None; return none.is_none() ? 1 : 0; }
 fnc second(Pair<int, String> p): int { return p.second eq \"b\" ? p.first : 0; }
 fnc next_of(Source<int> source): int { return source.next(); }

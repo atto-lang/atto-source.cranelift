@@ -1,0 +1,54 @@
+// says: 20, from finally
+// says: big, from finally
+// says: 3, from finally
+// says: a20; before, from finally
+// says: 2575
+// says: 7
+// A try value whose `finally` fails gives no value: that error goes on instead.
+fnc risky(int n): int { if n > 2 do throw! new Error("big"); fi return n * 10; }
+fnc check(int n): void { if n eq 1 do throw! new Error("from finally"); fi }
+fnc given(int n): int { return try risky(2) catch (e) 1 finally check(n); end; }
+fnc both(int n): int { return try risky(3) finally check(n); end; }
+fnc list(int n): int {
+  let Array<int> xs = try let Array<int> made = [n, 2, 3]; return made; catch (e) [0] finally check(n); end;
+  return xs.size + xs[0];
+}
+fnc text(int n): String {
+  let String s = "before";
+  do try
+    set s <- try "a" + to_string(risky(2)) catch (e) "b" finally check(n); end;
+  catch (e)
+    set s <- s + ", " + e.message;
+  end
+  return s;
+}
+fnc rounds(): int {
+  let int sum = 0;
+  let int i = 0; let int odd = 0;
+  while i < 50 do
+    set i <- i + 1; set odd <- 1 - odd;
+    set sum <- sum + try list(odd) catch (e) 100 end;
+  done
+  return sum;
+}
+fnc inner(): int {
+  return try try risky(3) catch (e) 5 finally check(1); end + 1 catch (e) e.message == "from finally" ? 7 : 8 end;
+}
+fnc told(int which, int n): String {
+  return try
+    let int v = 0;
+    if which eq 1 do set v <- given(n); elif which eq 2 do set v <- both(n); else do set v <- list(n); fi
+    to_string(v)
+  catch (e)
+    e.message
+  end;
+}
+pub susp fnc main(): int {
+  stdio.println(told(1, 0) + ", " + told(1, 1));
+  stdio.println(told(2, 0) + ", " + told(2, 1));
+  stdio.println(told(3, 0) + ", " + told(3, 1));
+  stdio.println(text(0) + "; " + text(1));
+  stdio.println(to_string(rounds()));
+  stdio.println(to_string(inner()));
+  return 42;
+}

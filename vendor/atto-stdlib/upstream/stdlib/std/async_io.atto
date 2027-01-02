@@ -1,0 +1,86 @@
+// Sources and sinks that wait. Names follow atto-spec
+// language/read-write-capability-dispatch-v1.md.
+//
+// core/io has the contracts that never wait: a reader there answers
+// Err(would_block()) when it has nothing yet. Here the caller is suspended until
+// there is an answer, so there is no such code.
+//
+// An item has one owner, and a read or a write hands it over. Bytes travel as
+// items too: a source of byte chunks is a Readable<Array<int>>.
+//
+// A loan that changes an object cannot cross a wait, so no method here takes
+// `mut self`. A class keeps what changes in something it shares, as a Channel.
+import module io from core.io;
+define module async_io as
+  // Ok(Some(item))  the next item.
+  // Ok(None)        the end. Every later read says the same.
+  // Err(code)       nothing was read. The code is from core/error.
+  define pub interface Readable<T> as
+    susp read(): Result<Option<T>, int>;
+  end
+
+  // Ok(true)   accepted. That does not mean flushed or durable.
+  // Ok(false)  the sink is closed and takes no more.
+  // Err(code)  the sink failed.
+  // The value is gone in every case, so copy! one that is needed after a refusal.
+  define pub interface Writable<T> as
+    susp write(rebind T value): Result<bool, int>;
+  end
+
+  // Reads a channel until it is closed and empty.
+  define pub class ChannelSource<T> implements Readable<T> as
+    val Channel<T> items;
+    pub constructor(rebind Channel<T> items) { self.items = take! items; }
+    pub susp fnc read(): Result<Option<T>, int> {
+      try { return Ok(Some(readch self.items)); } catch (closed) { return Ok(None); }
+    }
+  end
+
+  // Writes to a channel, and waits while it is full.
+  define pub class ChannelSink<T> implements Writable<T> as
+    val Channel<T> items;
+    pub constructor(rebind Channel<T> items) { self.items = take! items; }
+    pub susp fnc write(rebind T value): Result<bool, int> {
+      try { writech self.items, take! value; return Ok(true); } catch (closed) { return Ok(false); }
+    }
+    // Readers still get what was accepted, and then the end.
+    pub fnc close(): void { self.items.close(); return; }
+  end
+
+  // Moves at most `limit` items and says how many. It stops early at the end of
+  // `source`, or when `sink` is closed; that last item is lost.
+  pub susp fnc copy<T: Sendable>(Readable<T> source, Writable<T> sink, int limit): Result<int, int> {
+    if limit < 0 do return Err(io.invalid_argument()); fi
+    let mut int moved = 0;
+    while moved < limit do
+      match await source.read() over
+        on Ok(item) -> {
+          if item.is_none() do return Ok(moved); fi
+          match await sink.write(item.unwrap()) over
+            on Ok(accepted) -> { if !accepted do return Ok(moved); fi }
+            on Err(code) -> { return Err(code); }
+          end
+        }
+        on Err(code) -> { return Err(code); }
+      end
+      set moved <- moved + 1;
+    done
+    return Ok(moved);
+  }
+
+  // Every item up to the end, or the first `limit`.
+  pub susp fnc collect<T: Sendable>(Readable<T> source, int limit): Result<Array<T>, int> {
+    if limit < 0 do return Err(io.invalid_argument()); fi
+    let mut Array<T> items = new Array<T>();
+    while items.size < limit do
+      match await source.read() over
+        on Ok(item) -> {
+          if item.is_none() do return Ok(take! items); fi
+          items.add(item.unwrap());
+        }
+        on Err(code) -> { return Err(code); }
+      end
+    done
+    return Ok(take! items);
+  }
+end

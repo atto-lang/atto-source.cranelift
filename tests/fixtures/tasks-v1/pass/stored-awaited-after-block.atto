@@ -1,0 +1,8 @@
+// stored in a block, awaited after it
+fnc later(Channel<int> out, int n): Future<int> { return task { await sleep(20ms); writech out, n; return n; }; }
+pub susp fnc main(): int {
+  val Channel<int> out = Channel.new<int>(4);
+  let mut Array<Future<int>> fs = new Array<Future<int>>();
+  task scope { fs.add(later(out, 42)); }
+  return await fs.pop().unwrap();
+}

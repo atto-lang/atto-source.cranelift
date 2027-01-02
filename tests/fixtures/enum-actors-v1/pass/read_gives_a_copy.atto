@@ -3,7 +3,7 @@
 // order: before low | after high | before high | after high
 define enum Level { Low, High { by: int, note: String } }
 define actor Meter as
-  let Level level = Level.Low;
+  state { let Level level = Level.Low; }
   receive(ActorMail<int> mail): void using state.read, state.write {
     val n = mail.value;
     val before = self.handle_state(critical-read |s| -> s.level);

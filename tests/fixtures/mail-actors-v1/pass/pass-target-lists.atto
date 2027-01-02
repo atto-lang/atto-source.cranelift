@@ -1,7 +1,7 @@
 // A new actor keeps a copy or takes the list. A helper reads a list and adds
 // to a builder it borrows. `init` may set a field in both branches.
 define actor Sink receives int as
-  let int total = 0;
+  state { let int total = 0; }
   receive(ActorMail<int> mail): void using state.read, state.write {
     val total = self.handle_state(critical-write |s| -> { s.total = s.total + mail.value; return s.total; });
     if (total eq 111) { stdio.println(total); }

@@ -1,0 +1,19 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// stop: closes
+// exit: 143
+// order: closes | closed
+// never: goes on
+// SIGTERM comes while main is in a finally that it came to by itself.
+pub susp fnc main(): int {
+  try { await process.sleep_async(1); }
+  finally {
+    stdio.println("closes");
+    await process.sleep_async(2500);
+    await process.sleep_async(1);
+    stdio.println("closed");
+  }
+  await process.sleep_async(1);
+  stdio.println("goes on");
+  return 1;
+}

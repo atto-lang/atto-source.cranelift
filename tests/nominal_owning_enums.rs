@@ -11,6 +11,10 @@ define class Box as
   pub constructor(int value) { self.value = value; }
   pub grow(): void { set self.value <- self.value + 1; }
 end
+define class OneItem as
+  pub let Option<Box> item;
+  pub constructor(int n) { self.item = Some(new Box(n)); }
+end
 define enum Shape { Empty, One { box: Box }, Many { items: Array<int>, tag: String } }
 define enum Tree<T> { Leaf, Node { left: Tree<T>, value: T, right: Tree<T> } }
 define enum Json { Null, Num { n: int }, Str { s: String }, List { items: Array<Json> } }
@@ -257,6 +261,15 @@ fn a_lent_or_moved_value_is_refused() {
             "E_BORROW",
         ),
         (
+            "val h = new OneItem(5); match h.item over on Some(b) -> { val k = keep(take! b); } on None -> { } end return 0;",
+            "E_BORROW",
+        ),
+        (
+            "val h = new OneItem(5); match take! h.item over on Some(b) -> { } on None -> { } end \
+             match take! h.item over on Some(b) -> { } on None -> { } end return 0;",
+            "E_MOVED: field h.item was moved",
+        ),
+        (
             "match s over on One { box } -> { box.grow(); } on _ -> { } end return 0;",
             "E_BORROW",
         ),
@@ -414,5 +427,91 @@ fn a_fresh_variant_without_type_arguments_is_owned() {
         "define class Hold as pub let Tree<int> Leaf = Tree.Leaf; end",
         "val Tree = new Hold(); val t = insert(Tree.Leaf, 3); return 0;",
         "cannot consume a borrowed value",
+    );
+}
+
+#[test]
+fn parentheses_around_the_fields_change_nothing() {
+    accept("", "return area(Shape.One({ box: new Box(7) }));", 7);
+    accept(
+        "",
+        "return area(Shape.Many({ tag: \"ab\", items: [1, 2, 3], }));",
+        5,
+    );
+    accept(
+        "",
+        "return total(Tree<int>.Node({ left: Tree<int>.Leaf, value: 4, right: Tree<int>.Leaf }));",
+        4,
+    );
+    accept(
+        "",
+        "val p = Poll.Ready({ value: 9 }) with <T=int>; return match p over on Ready { value } -> value, on Pending -> 0 end;",
+        9,
+    );
+    // Like the form without parentheses, it takes its fields.
+    refuse(
+        "",
+        "val Box b = new Box(1); val s = Shape.One({ box: b }); return show(b);",
+        "E_",
+    );
+    refuse(
+        "",
+        "return area(Shape.One({ other: 1 }));",
+        "enum variant One field",
+    );
+    refuse(
+        "",
+        "return area(Shape.One({ box: new Box(1), box: new Box(2) }));",
+        "E_DUPLICATE",
+    );
+    refuse(
+        "",
+        "return area(Shape.One({ box: new Box(1) }, 2));",
+        "expected )",
+    );
+    refuse("", "return show({ value: 1 });", "expected");
+}
+
+#[test]
+fn a_list_can_end_with_a_comma() {
+    accept(
+        "",
+        "val Array<int> few = [1, 2, 3,]; return few.size * 10 + few.get(2);",
+        33,
+    );
+    accept(
+        "",
+        "return area(Shape.Many({ tag: \"\", items: [1,] }));",
+        1,
+    );
+    refuse(
+        "",
+        "val Array<int> none = [,]; return none.size;",
+        "expected",
+    );
+    refuse(
+        "",
+        "val Array<int> two = [1,,]; return two.size;",
+        "expected",
+    );
+}
+
+#[test]
+fn a_match_may_take_an_optional_error() {
+    let declarations = "fnc thrown(rebind Option<Error> reason): int {
+      match take! reason over on Some(e) -> { throw! e; } on None -> { return 21; } end
+    }
+    fnc length(rebind Option<Error> reason): int {
+      return match take! reason over on Some(e) -> e.message.length, on None -> 1 end;
+    }";
+    accept(
+        declarations,
+        "try { return thrown(Some(new Error(\"stop\"))); } catch (e) { return thrown(None) + e.message.length * length(Some(new Error(\"four\"))) + length(None) + 4; }",
+        42,
+    );
+    refuse(
+        "",
+        "val Option<Error> reason = Some(new Error(\"stop\")); match reason over on Some(e) -> { throw! e; } on None -> { } end return 0;",
+        "E_BORROW",
     );
 }

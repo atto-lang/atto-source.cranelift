@@ -1,0 +1,19 @@
+// A program may start any number of request actors, one after the other.
+// flags: --threads 1
+// flags: --threads 8
+define class Add implements UnaryRequest<int> as pub val int n; end
+define serial actor Adder receives Add sends int as
+  receive(ActorMail<Add> mail): void { mail.respond_with(mail.value.n + 2).unwrap(); }
+end
+susp fnc ask(int n): Result<int, RequestError> {
+  val adder = await spawn Adder();
+  val sum = (await adder.request(new Add(n)))?;
+  stop! adder;
+  await adder.get_done();
+  return Ok(sum);
+}
+pub susp fnc main(): int {
+  let int last = 0;
+  for (let int i = 0; i < 3000; set i <- i + 1) { val r = await ask(40); set last <- r.unwrap(); }
+  return last;
+}

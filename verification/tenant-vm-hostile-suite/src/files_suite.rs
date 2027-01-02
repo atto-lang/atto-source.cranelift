@@ -1,5 +1,6 @@
-//! Tenants that read and write files, run from Rust. The guest is `copier.atto` of `tests/tenant-vm/lowered/typed` in
-//! atto-source.llvm: it copies a file, and where it cannot read it, it writes the reason instead. What the service itself
+//! Tenants that read and write files, run from Rust. The guests are `copier.atto` and `copier_waits.atto` of
+//! `tests/tenant-vm/lowered/typed` in atto-source.llvm: they copy a file, and where they cannot read it, they write the
+//! reason instead. The first sends messages to the file service, and the second waits with `await`. What the service itself
 //! refuses is tested there.
 use atto_tenancy::{
     ActorTypes, Error, FileGrant, FileScopes, GuestTrust, Status, TenantActor, TenantFiles,
@@ -17,6 +18,8 @@ struct Suite {
     guest: TenantGuest,
     types: ActorTypes,
     folder: PathBuf,
+    /// Whether the guest is the one that waits. It has the service after its own actors, and no arguments.
+    waits: bool,
 }
 
 struct Tenant<'a> {
@@ -35,18 +38,21 @@ fn scopes(allow_read: &str, allow_write: &str) -> FileScopes {
 }
 
 impl Suite {
-    fn load(guests: &Path) -> Self {
+    fn load(guests: &Path, waits: bool) -> Self {
+        let guests = guests.join(if waits {
+            "atto_typed_copier_waits"
+        } else {
+            "atto_typed_copier"
+        });
         let host = TenantVmHost::new(4, 100).expect("no host");
-        let read = |name: &str| {
-            std::fs::read_to_string(guests.join("atto_typed_copier").join(name)).expect(name)
-        };
+        let read = |name: &str| std::fs::read_to_string(guests.join(name)).expect(name);
         let manifest = read("manifest.json");
         let field = |name: &str| {
             let start = format!("\"{name}\": \"");
             let after = manifest.split_once(&start).expect("manifest field").1;
             after.split_once('"').expect("manifest value").0
         };
-        let library = guests.join("atto_typed_copier").join(field("library"));
+        let library = guests.join(field("library"));
         let library = library.to_str().expect("the path is not UTF-8");
         let sha256 = field("sha256");
         let guest = host
@@ -64,6 +70,16 @@ impl Suite {
             guest,
             types,
             folder,
+            waits,
+        }
+    }
+
+    /// The numbers of the service and of the copier.
+    fn kinds(&self) -> (u32, u32) {
+        if self.waits {
+            (COPIER, FILES)
+        } else {
+            (FILES, COPIER)
         }
     }
 
@@ -83,16 +99,19 @@ impl Suite {
 
     fn tenant(&self, name: &str, grant: &FileGrant) -> Tenant<'_> {
         let vm = self.open(name);
+        let (service, copier) = self.kinds();
         let files = self
             .files
-            .open(&vm, FILES, &self.types, grant)
+            .open(&vm, service, &self.types, grant)
             .expect("the grant was refused");
-        let copier = vm.spawn(COPIER).expect("spawn");
-        let init = self
-            .types
-            .arguments_with(COPIER, "[{\"ActorRef\": 0}]", &[&files])
-            .expect("arguments");
-        copier.call(&init, &mut []).expect("the first message");
+        let copier = vm.spawn(copier).expect("spawn");
+        if !self.waits {
+            let init = self
+                .types
+                .arguments_with(COPIER, "[{\"ActorRef\": 0}]", &[&files])
+                .expect("arguments");
+            copier.call(&init, &mut []).expect("the first message");
+        }
         Tenant {
             suite: self,
             vm,
@@ -107,8 +126,9 @@ impl Tenant<'_> {
     fn copy(&self, root: &Path, from: &str) -> String {
         let to = root.join("out/copy.txt");
         let _ = std::fs::remove_file(&to);
-        let json = format!("{{\"from\": \"{from}\", \"to\": \"out/copy.txt\"}}");
-        let message = self.suite.types.message(COPIER, &json).expect("message");
+        let json = format!("{{\"source\": \"{from}\", \"to\": \"out/copy.txt\"}}");
+        let (_, copier) = self.suite.kinds();
+        let message = self.suite.types.message(copier, &json).expect("message");
         self.copier.call(&message, &mut []).expect("the copier");
         assert!(self.vm.wait_idle(Duration::from_secs(10)), "it goes on");
         std::fs::read_to_string(to).unwrap_or_else(|_| "-".into())
@@ -228,10 +248,14 @@ fn many_at_once(suite: &Suite) {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     assert_eq!(args.len(), 2, "usage: GUESTS_FOLDER");
-    let suite = Suite::load(Path::new(&args[1]));
-    permissions(&suite);
-    refusals(&suite);
-    many_at_once(&suite);
-    std::fs::remove_dir_all(&suite.folder).expect("remove the folder");
+    for waits in [false, true] {
+        let suite = Suite::load(Path::new(&args[1]), waits);
+        permissions(&suite);
+        if !waits {
+            refusals(&suite);
+        }
+        many_at_once(&suite);
+        std::fs::remove_dir_all(&suite.folder).expect("remove the folder");
+    }
     println!("FILES_SUITE_PASS");
 }

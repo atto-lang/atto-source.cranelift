@@ -1,0 +1,22 @@
+// order: second refused | 1
+// flags: --threads 1
+// flags: --threads 8
+// A second answer is refused, and the first one counts.
+define class Add implements UnaryRequest<int> as pub val int n; end
+define actor Echo receives Add sends int as
+  susp receive(ActorMail<Add> mail): void {
+    for (let int i = 1; i < 3; set i <- i + 1) {
+      val told = mail.respond_with(i);
+      if told.is_err() do stdio.println("second refused"); fi
+      await process.sleep_async(1);
+    }
+  }
+end
+pub susp fnc main(): int {
+  val echo = await spawn Echo();
+  val got = await echo.request(new Add(1));
+  stdio.println(to_string(got.unwrap()));
+  stop! echo;
+  await echo.get_done();
+  return 42;
+}

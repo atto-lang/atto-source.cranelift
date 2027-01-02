@@ -1,0 +1,10 @@
+// A plain function parameter is lent: the caller can lend it again and use it afterwards.
+fnc once((fnc(int) => int) f, int n): int { return f(n); }
+fnc twice((fnc(int) => int) f, int n): int { return once(f, once(f, n)); }
+fnc inc(int n): int { return n + 1; }
+pub fnc main(): int {
+    val (fnc(int) => int) f = |int n| -> n + 2;
+    if twice(f, 1) != 5 do return 1; fi
+    if twice(inc, 1) != 3 do return 2; fi
+    return f(once(f, 38));
+}

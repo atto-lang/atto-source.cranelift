@@ -463,7 +463,7 @@ fn type_arguments_are_found_across_files() {
         fnc same<T>(T value): T { return value; }
         fnc boxed<T>(T value): Box<T> { return new Box<T>(value); }
         fnc item_of<T>(Box<T> box): T { return box.item; }
-        fnc held_by<T>(Holds<T> from): T { return from.held(); }
+        fnc held_by<T>(Holds<T> holder): T { return holder.held(); }
         fnc twice_boxed<T>(T value): Box<T> { return boxed(same(value)); }";
     for (main, expected) in [
         ("return same(7);", 7),

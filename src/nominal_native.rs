@@ -5,6 +5,7 @@ use crate::nominal_frontend::{
     Binary, DoubleOp, FlatShape, Function, HttpOp, Instruction, LoopScratch, ProcessOp, Program,
     Ty, Unary, Value as Guest, loop_can_exit,
 };
+use array_lifetime::{KeptObject, RoundFrees};
 use cranelift_codegen::ir::{
     AbiParam, AliasRegionData, Block, BlockArg, FuncRef, InstBuilder, MemFlagsData, StackSlotData,
     StackSlotKind, Value,
@@ -21,6 +22,9 @@ use std::collections::{BTreeMap, BTreeSet};
 mod array_generation_test;
 #[path = "nominal_array_lifetime.rs"]
 mod array_lifetime;
+#[cfg(test)]
+#[path = "nominal_array_table_test.rs"]
+mod array_table_test;
 #[path = "nominal_http_native.rs"]
 mod http;
 #[path = "nominal_http_program.rs"]
@@ -31,7 +35,7 @@ mod cli;
 use cli::CliImports;
 #[path = "nominal_nio_native.rs"]
 mod nio;
-use nio::NioImports;
+use nio::{DurableCallImports, EnvImports, FileImports, NioImports};
 #[path = "nominal_actor_native.rs"]
 mod generic_actor;
 #[path = "nominal_thread_native.rs"]
@@ -39,10 +43,15 @@ mod thread;
 use generic_actor::{GenericActorImports, TaskImports};
 #[path = "nominal_actor_v2_native.rs"]
 mod actor_v2;
-use crate::nominal_frontend::ActorValueLayout;
+use crate::nominal_frontend::{ActorValueLayout, Says};
 #[path = "nominal_control_native.rs"]
 mod control;
 use control::{Control, Reason};
+#[path = "nominal_actor_code.rs"]
+mod actor_code;
+#[cfg(test)]
+#[path = "nominal_actor_code_test.rs"]
+mod actor_code_test;
 #[path = "nominal_mail_native.rs"]
 mod mail;
 #[path = "nominal_mail_schema_native.rs"]
@@ -51,7 +60,9 @@ mod mail_schema;
 mod object;
 #[path = "nominal_resume_check.rs"]
 mod resume_check;
-use actor_v2::{AccessIds, ChannelProbeImports, LayoutData, PipeImports, V2Imports};
+use actor_v2::{
+    AccessIds, ChannelProbeImports, ChannelStartImports, LayoutData, PipeImports, V2Imports,
+};
 use mail::MailImports;
 use object::ObjectModule;
 
@@ -79,15 +90,25 @@ const ARRAY_GENERATION: i32 = 16;
 const ARRAY_MARK_COUNT: i32 = 24;
 const ARRAY_MARK_REGIONS: i32 = 32;
 const ARRAY_SCRATCH_ACTIVE: i32 = 40;
-const ARRAY_REGIONS: i32 = 48;
-const ARRAY_TOKENS: i32 = ARRAY_REGIONS + ROOT_REGION_LIMIT as i32 * 8;
-const ARRAY_GENERATIONS: i32 = ARRAY_TOKENS + ROOT_ARRAY_LIMIT as i32 * 8;
-const ARRAY_CLI_ROOT: i32 = ARRAY_GENERATIONS + ROOT_ARRAY_LIMIT as i32 * 8;
+const ARRAY_CLI_ROOT: i32 = 48;
 const ARRAY_CLI_SCRATCH: i32 = ARRAY_CLI_ROOT + 8;
 const ARRAY_ACTOR_STATE: i32 = ARRAY_CLI_SCRATCH + 8;
 /// The generation of the first array made in the open scratch turn.
 const ARRAY_SCRATCH_GENERATION: i32 = ARRAY_ACTOR_STATE + 8;
-const ARRAY_CONTEXT_BYTES: i32 = ARRAY_SCRATCH_GENERATION + 8;
+/// The slots below the count that are free again: the last one plus one, and each
+/// has the next in place of its generation. Zero is none. In the table of an
+/// actor's state the runtime gives out the slots, so there it stays negative.
+const ARRAY_FREED: i32 = ARRAY_SCRATCH_GENERATION + 8;
+/// The same list as it was before the open scratch turn.
+const ARRAY_MARK_FREED: i32 = ARRAY_FREED + 8;
+/// How many arrays the tables behind this header have room for. A frame that can
+/// never hold an array has the header only.
+const ARRAY_LIMIT: i32 = ARRAY_MARK_FREED + 8;
+const ARRAY_HEADER_BYTES: i32 = ARRAY_LIMIT + 8;
+const ARRAY_REGIONS: i32 = ARRAY_HEADER_BYTES;
+const ARRAY_TOKENS: i32 = ARRAY_REGIONS + ROOT_REGION_LIMIT as i32 * 8;
+const ARRAY_GENERATIONS: i32 = ARRAY_TOKENS + ROOT_ARRAY_LIMIT as i32 * 8;
+const ARRAY_CONTEXT_BYTES: i32 = ARRAY_GENERATIONS + ROOT_ARRAY_LIMIT as i32 * 8;
 fn declare(
     module: &mut ObjectModule,
     name: &str,
@@ -155,6 +176,7 @@ struct TextImports<T> {
     contains: T,
     scalar_length: T,
     replace: T,
+    view: T,
     rounds: Option<RoundImports<T>>,
 }
 /// Takes a mark before a loop, and frees back to it after each round.
@@ -194,7 +216,7 @@ struct PrintImports<T> {
     view: T,
     from_int: T,
     from_bool: T,
-    write: T,
+    writev: T,
 }
 struct ProcessImports<T> {
     unique_id: T,
@@ -204,11 +226,15 @@ struct ProcessImports<T> {
 struct Imports<T> {
     begin: T,
     end: T,
+    /// The lowest stack address that guest code may reach on this thread.
+    stack_limit: T,
     rounds: Option<RoundImports<T>>,
     new: T,
     new_mutable: T,
     check: T,
     check_shape: T,
+    /// Checks a record and reads one field of it in a single call.
+    read: T,
     /// The schema of a live record, for a call with several implementations.
     schema: Option<T>,
     get: T,
@@ -224,9 +250,20 @@ struct Imports<T> {
     generic_actor: Option<GenericActorImports<T>>,
     task: Option<TaskImports<T>>,
     v2: Option<V2Imports<T>>,
+    /// Only for a program with a function that returns a task.
+    hand_over: Option<T>,
+    /// Only for a program with a task that is given a value which is not a scalar.
+    hand_channel: Option<T>,
+    keep: Option<T>,
     pipe: Option<PipeImports<T>>,
     channel_probe: Option<ChannelProbeImports<T>>,
+    channel_start: Option<ChannelStartImports<T>>,
+    /// `watch`, `state`, `end_cancelled` and `is_closed` of a channel.
+    futures: Option<[T; 4]>,
     nio: Option<NioImports<T>>,
+    files: Option<FileImports<T>>,
+    durable_calls: Option<DurableCallImports<T>>,
+    env: Option<EnvImports<T>>,
     mail: Option<MailImports<T>>,
 }
 impl Imports<FuncId> {
@@ -258,11 +295,11 @@ impl Imports<FuncId> {
             let mut signature = module.make_signature();
             signature
                 .params
-                .extend([I32, I64, I64].into_iter().map(AbiParam::new));
+                .extend([I32, I64, I32].into_iter().map(AbiParam::new));
             signature.returns.push(AbiParam::new(I64));
             Some(
                 module
-                    .declare_function("write", Linkage::Import, &signature)
+                    .declare_function("writev", Linkage::Import, &signature)
                     .map_err(|e| e.to_string())?,
             )
         } else {
@@ -310,6 +347,46 @@ impl Imports<FuncId> {
             || !program.threads.is_empty())
         .then(|| V2Imports::declare(module))
         .transpose()?;
+        let hand_over = program
+            .functions
+            .iter()
+            .any(|f| f.suspends && f.spawns_tasks && f.gives_task)
+            .then(|| {
+                declare(
+                    module,
+                    "ores_source_cli_task_hand_over",
+                    Linkage::Import,
+                    1,
+                    &[I32],
+                )
+            })
+            .transpose()?;
+        let hand_channel = program
+            .tasks
+            .iter()
+            .any(|task| task.handed != 0)
+            .then(|| {
+                declare(
+                    module,
+                    "atto_source_channel_hand_over_v1",
+                    Linkage::Import,
+                    2,
+                    &[I32],
+                )
+            })
+            .transpose()?;
+        let keep = program
+            .keeps_tasks
+            .then(|| {
+                declare(
+                    module,
+                    "ores_source_cli_task_keep",
+                    Linkage::Import,
+                    1,
+                    &[I32],
+                )
+            })
+            .transpose()?;
         let pipe = program
             .actors
             .iter()
@@ -320,16 +397,46 @@ impl Imports<FuncId> {
             .uses_channel_probe
             .then(|| ChannelProbeImports::declare(module))
             .transpose()?;
+        let futures = program
+            .uses_futures
+            .then(|| {
+                let mut import =
+                    |name, count| declare(module, name, Linkage::Import, count, &[I32]);
+                Ok::<_, String>([
+                    import("atto_source_future_watch_v1", 3)?,
+                    import("atto_source_future_state_v1", 2)?,
+                    import("atto_source_task_end_cancelled_v1", 0)?,
+                    import("atto_source_channel_is_closed_v1", 2)?,
+                ])
+            })
+            .transpose()?;
+        let channel_start = program
+            .starts_channels
+            .then(|| ChannelStartImports::declare(module))
+            .transpose()?;
         let nio = program
             .uses_nio
             .then(|| NioImports::declare(module))
             .transpose()?;
+        let files = program
+            .uses_files
+            .then(|| FileImports::declare(module))
+            .transpose()?;
+        let durable_calls = program
+            .uses_durable_calls
+            .then(|| DurableCallImports::declare(module))
+            .transpose()?;
+        let env = program
+            .uses_env
+            .then(|| EnvImports::declare(module))
+            .transpose()?;
         let mail = (!program.mail_actors.is_empty())
             .then(|| MailImports::declare(module, program))
             .transpose()?;
-        let task = (!program.tasks.is_empty())
+        let task = (!program.tasks.is_empty() || program.starts_channels || program.uses_futures)
             .then(|| TaskImports::declare(module))
             .transpose()?;
+        let read = declare(module, "ores_record_read", Linkage::Import, 4, &[I64, I64])?;
         let mut import = |name, count, ty| declare(module, name, Linkage::Import, count, &[ty]);
         let text = if uses_text {
             Some(TextImports {
@@ -345,6 +452,7 @@ impl Imports<FuncId> {
                 contains: import("ores_string_contains_literal", 2, I64)?,
                 scalar_length: import("ores_string_scalar_length", 1, I64)?,
                 replace: import("ores_string_replace_literal", 3, I64)?,
+                view: import("ores_string_region_view", 3, I32)?,
                 rounds: if rounds & array_lifetime::TEXT != 0 {
                     Some(RoundImports {
                         mark: import("ores_string_region_mark", 0, I64)?,
@@ -357,9 +465,9 @@ impl Imports<FuncId> {
         } else {
             None
         };
-        let stdout = if let Some(write) = stdout_write {
+        let stdout = if let Some(writev) = stdout_write {
             Some(PrintImports {
-                write,
+                writev,
                 view: import("ores_string_region_view", 3, I32)?,
                 from_int: import("ores_string_from_i64", 1, I64)?,
                 from_bool: import("ores_string_from_bool", 1, I64)?,
@@ -428,6 +536,7 @@ impl Imports<FuncId> {
             from_double,
             begin: import("ores_record_region_begin", 0, I64)?,
             end: import("ores_record_region_end", 0, I64)?,
+            stack_limit: import("atto_native_stack_limit_v1", 0, I64)?,
             rounds: if rounds & array_lifetime::RECORDS != 0 {
                 Some(RoundImports {
                     mark: import("ores_record_region_mark", 0, I64)?,
@@ -440,6 +549,7 @@ impl Imports<FuncId> {
             new_mutable: import("ores_record_new_mutable", 4, I64)?,
             check: import("ores_record_check", 2, I64)?,
             check_shape: import("ores_record_check_shape", 3, I64)?,
+            read,
             schema: uses_dispatch
                 .then(|| import("ores_record_schema", 1, I64))
                 .transpose()?,
@@ -454,9 +564,17 @@ impl Imports<FuncId> {
             generic_actor,
             task,
             v2,
+            hand_over,
+            hand_channel,
+            keep,
             pipe,
             channel_probe,
+            channel_start,
+            futures,
             nio,
+            files,
+            durable_calls,
+            env,
             mail,
         })
     }
@@ -467,17 +585,41 @@ impl Imports<FuncId> {
     ) -> Imports<FuncRef> {
         let http = self.http.as_ref().map(|http| http.references(module, ctx));
         let cli = self.cli.as_ref().map(|cli| cli.references(module, ctx));
+        let keep = self
+            .keep
+            .map(|function| module.declare_func_in_func(function, &mut ctx.func));
         let generic_actor = self
             .generic_actor
             .as_ref()
             .map(|actor| actor.references(module, ctx));
         let task = self.task.as_ref().map(|task| task.references(module, ctx));
         let v2 = self.v2.as_ref().map(|v2| v2.references(module, ctx));
+        let hand_over = self
+            .hand_over
+            .map(|function| module.declare_func_in_func(function, &mut ctx.func));
+        let hand_channel = self
+            .hand_channel
+            .map(|function| module.declare_func_in_func(function, &mut ctx.func));
         let pipe = self.pipe.as_ref().map(|pipe| pipe.references(module, ctx));
         let channel_probe = self
             .channel_probe
             .map(|probe| probe.references(module, ctx));
         let nio = self.nio.as_ref().map(|nio| nio.references(module, ctx));
+        let files = self
+            .files
+            .as_ref()
+            .map(|files| files.references(module, ctx));
+        let durable_calls = self
+            .durable_calls
+            .as_ref()
+            .map(|calls| calls.references(module, ctx));
+        let futures = self
+            .futures
+            .map(|all| all.map(|id| module.declare_func_in_func(id, &mut ctx.func)));
+        let channel_start = self
+            .channel_start
+            .map(|start| start.references(module, ctx));
+        let env = self.env.as_ref().map(|env| env.references(module, ctx));
         let mail = self.mail.map(|mail| mail.references(module, ctx));
         let mut reference = |id| module.declare_func_in_func(id, &mut ctx.func);
         Imports {
@@ -486,12 +628,21 @@ impl Imports<FuncId> {
             generic_actor,
             task,
             v2,
+            hand_over,
+            hand_channel,
+            keep,
             pipe,
             channel_probe,
+            channel_start,
+            futures,
             nio,
+            files,
+            durable_calls,
+            env,
             mail,
             begin: reference(self.begin),
             end: reference(self.end),
+            stack_limit: reference(self.stack_limit),
             rounds: self.rounds.map(|rounds| RoundImports {
                 mark: reference(rounds.mark),
                 release: reference(rounds.release),
@@ -500,6 +651,7 @@ impl Imports<FuncId> {
             new_mutable: reference(self.new_mutable),
             check: reference(self.check),
             check_shape: reference(self.check_shape),
+            read: reference(self.read),
             schema: self.schema.map(&mut reference),
             get: reference(self.get),
             set: reference(self.set),
@@ -513,7 +665,7 @@ impl Imports<FuncId> {
                 view: reference(stdout.view),
                 from_int: reference(stdout.from_int),
                 from_bool: reference(stdout.from_bool),
-                write: reference(stdout.write),
+                writev: reference(stdout.writev),
             }),
             arrays: self.arrays.as_ref().map(|arrays| ArrayImports {
                 begin: reference(arrays.begin),
@@ -543,6 +695,7 @@ impl Imports<FuncId> {
                 contains: reference(text.contains),
                 scalar_length: reference(text.scalar_length),
                 replace: reference(text.replace),
+                view: reference(text.view),
                 rounds: text.rounds.map(|rounds| RoundImports {
                     mark: reference(rounds.mark),
                     release: reference(rounds.release),
@@ -589,8 +742,23 @@ fn tail_output(function: &Function) -> Option<PreparedOutput> {
     }
 }
 
+/// The functions that this one can call, directly or through others.
+fn reached_functions(edges: &[Vec<usize>], function: &Function) -> BTreeSet<usize> {
+    let mut called = Vec::new();
+    collect_code(&function.body, &mut BTreeMap::new(), &mut called);
+    let mut reached = BTreeSet::new();
+    while let Some(index) = called.pop() {
+        if reached.insert(index) {
+            called.extend(&edges[index]);
+        }
+    }
+    reached
+}
+
 struct FunctionGraph<'a> {
     program: &'a Program,
+    /// The functions that each function calls itself.
+    edges: &'a [Vec<usize>],
     lifetimes: &'a array_lifetime::ArrayLifetimes,
     handles: &'a array_lifetime::ArrayLifetimes,
     ids: &'a [Option<FuncId>],
@@ -600,13 +768,16 @@ struct FunctionGraph<'a> {
     /// Functions that can call themselves, directly or through others.
     recursive: &'a BTreeSet<usize>,
     tasks: &'a BTreeMap<usize, (FuncId, FuncId, FuncId)>,
-    task_v2_prepare: &'a BTreeMap<usize, FuncId>,
+    task_v2_prepare: &'a BTreeMap<usize, (FuncId, u64)>,
     layouts: &'a BTreeMap<ActorValueLayout, LayoutData>,
     threads: &'a [cranelift_module::DataId],
     array_access: Option<AccessIds<FuncId>>,
     counters: Counters<'a, cranelift_module::DataId>,
 }
 impl<'a> FunctionGraph<'a> {
+    fn reached(&self, function: &Function) -> BTreeSet<usize> {
+        reached_functions(self.edges, function)
+    }
     /// The site counters for the body of an actor hook, a task or the root.
     fn counters(
         &self,
@@ -615,14 +786,17 @@ impl<'a> FunctionGraph<'a> {
     ) -> Counters<'a, cranelift_codegen::ir::GlobalValue> {
         match self.counters {
             Counters::Skipped => Counters::Skipped,
-            Counters::Sites(list, rows) => {
-                Counters::Sites(module.declare_data_in_func(list, &mut ctx.func), rows)
+            Counters::Sites(list, rows, says) => {
+                let list = module.declare_data_in_func(list, &mut ctx.func);
+                Counters::Sites(list, rows, says)
             }
             Counters::At(data, order) => {
                 Counters::At(module.declare_data_in_func(data, &mut ctx.func), order)
             }
-            // Calls are only counted in functions.
-            Counters::Refused | Counters::Calls(..) => Counters::Refused,
+            Counters::Calls(data, rows) => {
+                Counters::Calls(module.declare_data_in_func(data, &mut ctx.func), rows)
+            }
+            Counters::Refused => Counters::Refused,
         }
     }
 }
@@ -666,14 +840,16 @@ fn task_refs(
         })
         .collect()
 }
-/// The data one function refers to: value layouts, and thread descriptors.
+/// The data one function refers to: value layouts, thread descriptors, and the
+/// layout of each answer, by general actor and message.
 #[derive(Default)]
 struct ValueLayouts {
     layouts: BTreeMap<ActorValueLayout, cranelift_codegen::ir::GlobalValue>,
     threads: Vec<cranelift_codegen::ir::GlobalValue>,
+    answers: Vec<Vec<cranelift_codegen::ir::GlobalValue>>,
 }
 type V2References = (
-    BTreeMap<usize, FuncRef>,
+    BTreeMap<usize, (FuncRef, u64)>,
     ValueLayouts,
     Option<AccessIds<FuncRef>>,
 );
@@ -685,9 +861,14 @@ fn v2_refs(
     let prepare = graph
         .task_v2_prepare
         .iter()
-        .map(|(id, f)| (*id, module.declare_func_in_func(*f, &mut ctx.func)))
+        .map(|(id, (f, handed))| {
+            (
+                *id,
+                (module.declare_func_in_func(*f, &mut ctx.func), *handed),
+            )
+        })
         .collect();
-    let layouts = graph
+    let layouts: BTreeMap<_, _> = graph
         .layouts
         .iter()
         .map(|(layout, data)| {
@@ -697,13 +878,21 @@ fn v2_refs(
             )
         })
         .collect();
+    let answers = (graph.program.mail_actors.iter())
+        .map(|actor| actor.answers.iter().map(|answer| layouts[answer]).collect())
+        .collect();
     let access = graph.array_access.map(|ids| ids.references(module, ctx));
     let threads = graph
         .threads
         .iter()
         .map(|data| module.declare_data_in_func(*data, &mut ctx.func))
         .collect();
-    (prepare, ValueLayouts { layouts, threads }, access)
+    let data = ValueLayouts {
+        layouts,
+        threads,
+        answers,
+    };
+    (prepare, data, access)
 }
 /// How one function gives back the array slots it used.
 #[derive(Clone, Copy)]
@@ -715,13 +904,24 @@ struct ArrayFrame<'a> {
     /// Where a return goes when it has arrays to free first.
     exit: Option<Block>,
 }
+/// The low bits of a handle count its place, those above name the region.
+const REGION_SLOT_BITS: i64 = 17;
+fn text_fields(object: &KeptObject) -> impl Iterator<Item = usize> {
+    let plain = object.plain;
+    (0..plain.fields).filter(move |field| plain.text & (1 << field) != 0)
+}
+/// The array slots that were in use at some point, and the list of free ones.
+#[derive(Clone, Copy)]
+struct ArrayMark {
+    count: Value,
+    freed: Value,
+}
 /// What was in use before a loop, for each table that its rounds can empty again.
 #[derive(Clone, Default)]
 struct Round {
-    arrays: Option<Value>,
+    arrays: Option<ArrayMark>,
     handles: [Option<Value>; 2],
-    /// Variables from before the loop that keep their text.
-    kept: Vec<usize>,
+    frees: RoundFrees,
 }
 impl Round {
     fn frees(&self) -> bool {
@@ -737,12 +937,29 @@ enum Counters<'a, T> {
     Skipped,
     /// The counter block, and the counter of each site.
     At(T, &'a [u32]),
-    /// Three call counters for each row, and the row of each function. A
-    /// function only sees its own row.
-    Calls(T, &'a [Option<u32>]),
+    /// Three call counters for each row, and what each site is.
+    Calls(T, &'a [CallSite]),
     /// No counters: spawns, sends and failures name their statement. The digest
-    /// of the list of statements, and the row of each site in it.
-    Sites(T, &'a [Option<u32>]),
+    /// of the list of statements, and what each site is.
+    Sites(T, &'a [SiteRow], Says),
+}
+/// What a site is in an object with call counts: the entry of a function, with
+/// its row, or something else.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum CallSite {
+    Other,
+    Function(u32),
+    /// Of an actor. A frame can run two: `init`, then `on_start`.
+    Hook(u32),
+}
+/// What a site is in an object for debugging.
+#[derive(Clone, Copy)]
+pub(crate) enum SiteRow {
+    None,
+    /// This row of the list of statements.
+    Statement(u32),
+    /// The start of a `catch`, which belongs to the statement around it.
+    Catch,
 }
 /// One past the largest count of a profiler row, so that it means "more".
 const CALLS_MAX: i64 = 1 << 32;
@@ -753,13 +970,43 @@ enum CallEvent {
     Exceptional,
 }
 impl Counters<'_, cranelift_codegen::ir::GlobalValue> {
-    fn call(&self, builder: &mut FunctionBuilder<'_>, event: CallEvent) {
-        if let Counters::Calls(block, [Some(row)]) = *self {
-            let base = builder.ins().symbol_value(I64, block);
+    /// The function that starts at this instruction.
+    fn starts(&self, instruction: &Instruction) -> Option<CallSite> {
+        let (Counters::Calls(_, sites), Instruction::Cover(site)) = (self, instruction) else {
+            return None;
+        };
+        Some(sites[*site as usize]).filter(|site| *site != CallSite::Other)
+    }
+    /// The row of the function that this is the body of.
+    fn row(&self, body: &[Instruction]) -> Option<u32> {
+        match body.iter().find_map(|first| self.starts(first))? {
+            CallSite::Function(row) | CallSite::Hook(row) => Some(row),
+            CallSite::Other => None,
+        }
+    }
+    /// How many of these statements, from the first on, are the body of one hook.
+    fn hook(&self, code: &[Instruction]) -> Option<usize> {
+        let (first, rest) = code.split_first()?;
+        let CallSite::Hook(_) = self.starts(first)? else {
+            return None;
+        };
+        let next = rest.iter().position(|next| self.starts(next).is_some());
+        Some(next.map_or(code.len(), |next| next + 1))
+    }
+    fn call(&self, builder: &mut FunctionBuilder<'_>, row: Option<u32>, event: CallEvent) {
+        if let (Counters::Calls(block, _), Some(row)) = (self, row) {
+            let base = builder.ins().symbol_value(I64, *block);
             let counter = row * 3 + event as u32;
             crate::linked_native::count_to(builder, base, counter, CALLS_MAX);
         }
     }
+}
+/// A counted call whose body is part of a larger frame, and where its errors go.
+struct OpenCall {
+    row: u32,
+    fail: Block,
+    exception: Option<Block>,
+    raised: Option<Block>,
 }
 
 struct Lower<'a, 'b> {
@@ -769,7 +1016,8 @@ struct Lower<'a, 'b> {
     prepared_outputs: Vec<Option<PreparedOutput>>,
     serve_callbacks: BTreeMap<usize, (FuncRef, FuncRef)>,
     task_callbacks: BTreeMap<usize, (FuncRef, FuncRef, FuncRef)>,
-    task_v2_prepare: BTreeMap<usize, FuncRef>,
+    /// Also which captures are channels for one value, `TaskSignature::handed`.
+    task_v2_prepare: BTreeMap<usize, (FuncRef, u64)>,
     value_layouts: ValueLayouts,
     array_access: Option<AccessIds<FuncRef>>,
     texts: BTreeMap<String, cranelift_codegen::ir::GlobalValue>,
@@ -778,6 +1026,10 @@ struct Lower<'a, 'b> {
     array_frame: Option<ArrayFrame<'a>>,
     actor_heap: Option<[Value; 3]>,
     counters: Counters<'a, cranelift_codegen::ir::GlobalValue>,
+    /// The counted function that this frame is, without those it calls in place.
+    row: Option<u32>,
+    /// The counted function whose first instruction comes next.
+    entered: Option<u32>,
     statement: control::Statement,
     depth: Value,
     breaks: Vec<Block>,
@@ -790,6 +1042,74 @@ struct Lower<'a, 'b> {
     protects: Vec<control::Protected>,
 }
 impl Lower<'_, '_> {
+    /// Counts that `body` is entered. Its errors pass `leave_call` from here on.
+    fn enter_call(&mut self, body: &[Instruction]) -> Option<OpenCall> {
+        let row = self.counters.row(body)?;
+        self.counters
+            .call(self.builder, Some(row), CallEvent::Entered);
+        self.entered = Some(row);
+        let fail = self.builder.create_block();
+        let exception = self.exception.map(|_| self.error_block());
+        let raised = self.raised.map(|_| self.error_block());
+        Some(OpenCall {
+            row,
+            fail: std::mem::replace(&mut self.fail, fail),
+            exception: std::mem::replace(&mut self.exception, exception),
+            raised: std::mem::replace(&mut self.raised, raised),
+        })
+    }
+    /// Ends the body of `enter_call`, in a block that is complete: an error that
+    /// leaves it is a failed call. Without an error the word at `cancelled` says
+    /// whether the frame was cancelled, which is none.
+    fn leave_call(&mut self, call: OpenCall, cancelled: Option<(Value, i32)>) {
+        let fail = std::mem::replace(&mut self.fail, call.fail);
+        let exception = std::mem::replace(&mut self.exception, call.exception);
+        let raised = std::mem::replace(&mut self.raised, call.raised);
+        let edges = [
+            (Some(fail), Some(call.fail)),
+            (exception, call.exception),
+            (raised, call.raised),
+        ];
+        for (from, to) in edges {
+            let (Some(from), Some(to)) = (from, to) else {
+                continue;
+            };
+            self.builder.switch_to_block(from);
+            self.builder.seal_block(from);
+            let error = self.builder.block_params(from).first().copied();
+            let args: Vec<_> = error.into_iter().map(BlockArg::Value).collect();
+            if let (None, Some((storage, offset))) = (error, cancelled) {
+                let flags = MemFlagsData::new();
+                let cancelled = self.builder.ins().load(I64, flags, storage, offset);
+                let failed = self.builder.create_block();
+                self.builder.ins().brif(cancelled, to, &args, failed, &[]);
+                self.builder.switch_to_block(failed);
+                self.builder.seal_block(failed);
+            }
+            self.counters
+                .call(self.builder, Some(call.row), CallEvent::Exceptional);
+            self.builder.ins().jump(to, &args);
+        }
+    }
+    /// As `leave_call`, where the body goes on with `value`: it has returned.
+    fn return_call(
+        &mut self,
+        call: Option<OpenCall>,
+        cancelled: Option<(Value, i32)>,
+        value: Value,
+    ) -> Value {
+        let Some(call) = call else {
+            return value;
+        };
+        self.counters
+            .call(self.builder, Some(call.row), CallEvent::Normal);
+        let done = self.error_block();
+        self.builder.ins().jump(done, &[BlockArg::Value(value)]);
+        self.leave_call(call, cancelled);
+        self.builder.switch_to_block(done);
+        self.builder.seal_block(done);
+        self.builder.block_params(done)[0]
+    }
     fn load_local(&mut self, index: usize) -> Result<Value, String> {
         match &self.locals {
             LocalStorage::Ssa(locals) => Ok(self.builder.use_var(locals[index])),
@@ -820,6 +1140,72 @@ impl Lower<'_, '_> {
         let good = call(self.builder, text.healthy, &[]);
         one_guard(self.builder, good, self.fail);
         Ok(())
+    }
+    /// Whether the text has exactly the bytes of `literal`, or whether not. This makes
+    /// no text of the literal, so a loop round that only compares has nothing to free.
+    fn text_is(&mut self, text: &Guest, literal: &str, not: bool) -> Result<Value, String> {
+        let text = self.expression(text)?;
+        let view = self.imports.text.as_ref().ok_or("E_NOMINAL_TEXT_ABI")?.view;
+        let slot = self.builder.create_sized_stack_slot(StackSlotData::new(
+            StackSlotKind::ExplicitSlot,
+            16,
+            3,
+        ));
+        let bytes = self.builder.ins().stack_addr(I64, slot, 0);
+        let length = self.builder.ins().iadd_imm_s(bytes, 8);
+        let known = call(self.builder, view, &[text, bytes, length]);
+        one_guard(self.builder, known, self.fail);
+        let flags = MemFlagsData::new();
+        let length = self.builder.ins().load(I64, flags, length, 0);
+        let same_length = self
+            .builder
+            .ins()
+            .icmp_imm_s(IntCC::Equal, length, literal.len() as i64);
+        let (compare, join) = (self.builder.create_block(), self.builder.create_block());
+        self.builder.append_block_param(join, I64);
+        let answer = |same: bool| i64::from(same != not);
+        let other = constant(self.builder, answer(false));
+        self.builder
+            .ins()
+            .brif(same_length, compare, &[], join, &[BlockArg::Value(other)]);
+        self.builder.switch_to_block(compare);
+        self.builder.seal_block(compare);
+        let bytes = self.builder.ins().load(I64, flags, bytes, 0);
+        // All bits that differ, eight bytes at a time and then in smaller parts.
+        let (mut rest, mut at, mut differ) = (literal.as_bytes(), 0, None);
+        while !rest.is_empty() {
+            let (size, ty) = match rest.len() {
+                8.. => (8, I64),
+                4.. => (4, I32),
+                2.. => (2, types::I16),
+                _ => (1, types::I8),
+            };
+            let mut expected = [0; 8];
+            expected[..size].copy_from_slice(&rest[..size]);
+            let mut part = self.builder.ins().load(ty, flags, bytes, at);
+            if ty != I64 {
+                part = self.builder.ins().uextend(I64, part);
+            }
+            let expected = constant(self.builder, i64::from_le_bytes(expected));
+            let part = self.builder.ins().bxor(part, expected);
+            differ = Some(match differ {
+                Some(before) => self.builder.ins().bor(before, part),
+                None => part,
+            });
+            (rest, at) = (&rest[size..], at + size as i32);
+        }
+        let result = match differ {
+            Some(differ) => {
+                let code = if not { IntCC::NotEqual } else { IntCC::Equal };
+                let test = self.builder.ins().icmp_imm_s(code, differ, 0);
+                self.builder.ins().uextend(I64, test)
+            }
+            None => constant(self.builder, answer(true)),
+        };
+        self.builder.ins().jump(join, &[BlockArg::Value(result)]);
+        self.builder.switch_to_block(join);
+        self.builder.seal_block(join);
+        Ok(self.builder.block_params(join)[0])
     }
     fn array_handle(&mut self, array: Value) -> Result<(Value, Value), String> {
         let context = self.array_context.ok_or("E_NOMINAL_ARRAY_CONTEXT")?;
@@ -868,7 +1254,91 @@ impl Lower<'_, '_> {
         self.builder
             .ins()
             .store(MemFlagsData::new(), zero, address, 0);
+        // The next array can have this slot.
+        let freed = self
+            .builder
+            .ins()
+            .load(I64, MemFlagsData::new(), context, ARRAY_FREED);
+        let listed = self
+            .builder
+            .ins()
+            .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, freed, 0);
+        let list = self.builder.create_block();
+        let done = self.builder.create_block();
+        self.builder.ins().brif(listed, list, &[], done, &[]);
+        self.builder.switch_to_block(list);
+        self.builder.seal_block(list);
+        let address = indexed_address(self.builder, context, ARRAY_GENERATIONS, slot);
+        self.builder
+            .ins()
+            .store(MemFlagsData::new(), freed, address, 0);
+        let slot_one = self.builder.ins().iadd_imm_s(slot, 1);
+        self.builder
+            .ins()
+            .store(MemFlagsData::new(), slot_one, context, ARRAY_FREED);
+        self.builder.ins().jump(done, &[]);
+        self.builder.switch_to_block(done);
+        self.builder.seal_block(done);
         Ok(())
+    }
+    /// A slot for a new array: one that is free again, or else the next one.
+    fn array_slot(&mut self, context: Value) -> Value {
+        let flags = MemFlagsData::new;
+        let freed = self.builder.ins().load(I64, flags(), context, ARRAY_FREED);
+        let generation = self
+            .builder
+            .ins()
+            .load(I64, flags(), context, ARRAY_GENERATION);
+        let any = self
+            .builder
+            .ins()
+            .icmp_imm_s(IntCC::SignedGreaterThan, freed, 0);
+        // An old handle of the slot must not name the new array.
+        let renewable = self.builder.ins().icmp_imm_s(
+            IntCC::UnsignedLessThan,
+            generation,
+            ARRAY_GENERATION_LIMIT,
+        );
+        let again = self.builder.ins().band(any, renewable);
+        let reuse = self.builder.create_block();
+        let fresh = self.builder.create_block();
+        let ready = self.builder.create_block();
+        let result = self.builder.append_block_param(ready, I64);
+        self.builder.ins().brif(again, reuse, &[], fresh, &[]);
+        self.builder.switch_to_block(reuse);
+        self.builder.seal_block(reuse);
+        let slot = self.builder.ins().iadd_imm_s(freed, -1);
+        let address = indexed_address(self.builder, context, ARRAY_GENERATIONS, slot);
+        let rest = self.builder.ins().load(I64, flags(), address, 0);
+        self.builder
+            .ins()
+            .store(flags(), rest, context, ARRAY_FREED);
+        let generation = self.builder.ins().iadd_imm_s(generation, 1);
+        self.builder
+            .ins()
+            .store(flags(), generation, context, ARRAY_GENERATION);
+        self.builder.ins().jump(ready, &[slot.into()]);
+        self.builder.switch_to_block(fresh);
+        self.builder.seal_block(fresh);
+        let count = self.builder.ins().load(I64, flags(), context, ARRAY_COUNT);
+        let limit = self.builder.ins().load(I64, flags(), context, ARRAY_LIMIT);
+        let admitted = self
+            .builder
+            .ins()
+            .icmp(IntCC::UnsignedLessThan, count, limit);
+        guard(self.builder, admitted, self.fail);
+        // Nothing to drop in it yet, if the array cannot be made.
+        let address = indexed_address(self.builder, context, ARRAY_TOKENS, count);
+        let zero = constant(self.builder, 0);
+        self.builder.ins().store(flags(), zero, address, 0);
+        let next = self.builder.ins().iadd_imm_s(count, 1);
+        self.builder
+            .ins()
+            .store(flags(), next, context, ARRAY_COUNT);
+        self.builder.ins().jump(ready, &[count.into()]);
+        self.builder.switch_to_block(ready);
+        self.builder.seal_block(ready);
+        result
     }
     /// Removes the last element: whether there was one, and its bits.
     fn pop_element(&mut self, array: &Guest) -> Result<[Value; 2], String> {
@@ -939,19 +1409,11 @@ impl Lower<'_, '_> {
     }
     fn array_allocate(&mut self, values: &[Value]) -> Result<Value, String> {
         let context = self.array_context.ok_or("E_NOMINAL_ARRAY_CONTEXT")?;
+        let slot = self.array_slot(context);
         let arrays = self.imports.arrays.as_ref().ok_or("E_NOMINAL_ARRAY_ABI")?;
-        let count = self
-            .builder
-            .ins()
-            .load(I64, MemFlagsData::new(), context, ARRAY_COUNT);
-        let admitted =
-            self.builder
-                .ins()
-                .icmp_imm_s(IntCC::UnsignedLessThan, count, ROOT_ARRAY_LIMIT);
-        guard(self.builder, admitted, self.fail);
-        let region_slot = region_address(self.builder, context, count);
+        let region_slot = region_address(self.builder, context, slot);
         // Regions stay open when their arrays are freed, so this one may be open.
-        let region_index = self.builder.ins().ushr_imm_s(count, ARRAY_REGION_BITS);
+        let region_index = self.builder.ins().ushr_imm_s(slot, ARRAY_REGION_BITS);
         let opened = self
             .builder
             .ins()
@@ -978,7 +1440,7 @@ impl Lower<'_, '_> {
             .builder
             .ins()
             .load(I64, MemFlagsData::new(), region_slot, 0);
-        let address = indexed_address(self.builder, context, ARRAY_TOKENS, count);
+        let address = indexed_address(self.builder, context, ARRAY_TOKENS, slot);
         let status = call(self.builder, arrays.new, &[region, address]);
         zero_guard(self.builder, status, self.fail);
         let token = self
@@ -989,14 +1451,10 @@ impl Lower<'_, '_> {
             self.builder
                 .ins()
                 .load(I64, MemFlagsData::new(), context, ARRAY_GENERATION);
-        let generation_slot = indexed_address(self.builder, context, ARRAY_GENERATIONS, count);
+        let generation_slot = indexed_address(self.builder, context, ARRAY_GENERATIONS, slot);
         self.builder
             .ins()
             .store(MemFlagsData::new(), generation, generation_slot, 0);
-        let next = self.builder.ins().iadd_imm_s(count, 1);
-        self.builder
-            .ins()
-            .store(MemFlagsData::new(), next, context, ARRAY_COUNT);
         for value in values {
             let status = call(self.builder, arrays.add, &[region, token, *value]);
             zero_guard(self.builder, status, self.fail);
@@ -1005,7 +1463,8 @@ impl Lower<'_, '_> {
         // A new request generation can reuse retired physical array slots
         // without reviving any prior request's logical handle.
         let generation = self.builder.ins().ishl_imm_s(generation, ARRAY_SLOT_BITS);
-        Ok(self.builder.ins().bor(generation, next))
+        let slot_one = self.builder.ins().iadd_imm_s(slot, 1);
+        Ok(self.builder.ins().bor(generation, slot_one))
     }
     fn array_read(&mut self, array: Value, index: Value) -> Result<Value, String> {
         let (region, token) = self.array_handle(array)?;
@@ -1102,17 +1561,28 @@ impl Lower<'_, '_> {
         one_guard(self.builder, handle, self.fail);
         Ok(handle)
     }
-    fn sum_tag(&mut self, schema: i64, sum: Value) -> Value {
+    /// Field `index` of a record with this schema and, if given, this many fields.
+    fn read_field(
+        &mut self,
+        record: Value,
+        schema: i64,
+        fields: Option<usize>,
+        index: Value,
+    ) -> Value {
         let schema = constant(self.builder, schema);
-        let fields = constant(self.builder, 2);
-        let status = call(
-            self.builder,
-            self.imports.check_shape,
-            &[sum, schema, fields],
-        );
+        let fields = constant(self.builder, fields.map_or(-1, |count| count as i64));
+        let read = self
+            .builder
+            .ins()
+            .call(self.imports.read, &[record, schema, fields, index]);
+        let value = self.builder.inst_results(read)[0];
+        let status = self.builder.inst_results(read)[1];
         zero_guard(self.builder, status, self.fail);
+        value
+    }
+    fn sum_tag(&mut self, schema: i64, sum: Value) -> Value {
         let index = constant(self.builder, 0);
-        let tag = call(self.builder, self.imports.get, &[sum, schema, index]);
+        let tag = self.read_field(sum, schema, Some(2), index);
         let valid = self
             .builder
             .ins()
@@ -1120,23 +1590,24 @@ impl Lower<'_, '_> {
         guard(self.builder, valid, self.fail);
         tag
     }
-    fn write_all(&mut self, write: FuncRef, fd: i64, ptr: Value, length: Value) {
+    /// Writes the `count` pieces (an address and a length each) at `pieces`, `total` bytes
+    /// together, with one call. Another thread can write between two calls, so a line and its
+    /// newline must not be apart. Only a system that takes less at a time needs more calls.
+    fn write_pieces(&mut self, writev: FuncRef, fd: i64, pieces: Value, count: i32, total: Value) {
         let header = self.builder.create_block();
         let body = self.builder.create_block();
+        let rest = self.builder.create_block();
         let done = self.builder.create_block();
         self.builder.append_block_param(header, I64);
-        self.builder.append_block_param(header, I64);
-        self.builder
-            .ins()
-            .jump(header, &[BlockArg::Value(ptr), BlockArg::Value(length)]);
+        self.builder.ins().jump(header, &[BlockArg::Value(total)]);
         self.builder.switch_to_block(header);
-        let ptr = self.builder.block_params(header)[0];
-        let remaining = self.builder.block_params(header)[1];
+        let remaining = self.builder.block_params(header)[0];
         self.builder.ins().brif(remaining, body, &[], done, &[]);
         self.builder.switch_to_block(body);
         self.builder.seal_block(body);
         let fd = self.builder.ins().iconst(I32, fd);
-        let wrote = call(self.builder, write, &[fd, ptr, remaining]);
+        let pieces_left = self.builder.ins().iconst(I32, i64::from(count));
+        let wrote = call(self.builder, writev, &[fd, pieces, pieces_left]);
         let positive = self
             .builder
             .ins()
@@ -1147,11 +1618,30 @@ impl Lower<'_, '_> {
             .icmp(IntCC::UnsignedLessThanOrEqual, wrote, remaining);
         let admitted = self.builder.ins().band(positive, within);
         guard(self.builder, admitted, self.fail);
-        let ptr = self.builder.ins().iadd(ptr, wrote);
         let remaining = self.builder.ins().isub(remaining, wrote);
+        self.builder.ins().brif(remaining, rest, &[], done, &[]);
+        self.builder.switch_to_block(rest);
+        self.builder.seal_block(rest);
+        let mut wrote = wrote;
+        for piece in 0..count {
+            let (at, size) = (piece * 16, piece * 16 + 8);
+            let flags = MemFlagsData::new();
+            let pointer = self.builder.ins().load(I64, flags, pieces, at);
+            let length = self.builder.ins().load(I64, flags, pieces, size);
+            let fits = self
+                .builder
+                .ins()
+                .icmp(IntCC::UnsignedLessThan, length, wrote);
+            let taken = self.builder.ins().select(fits, length, wrote);
+            let pointer = self.builder.ins().iadd(pointer, taken);
+            let length = self.builder.ins().isub(length, taken);
+            self.builder.ins().store(flags, pointer, pieces, at);
+            self.builder.ins().store(flags, length, pieces, size);
+            wrote = self.builder.ins().isub(wrote, taken);
+        }
         self.builder
             .ins()
-            .jump(header, &[BlockArg::Value(ptr), BlockArg::Value(remaining)]);
+            .jump(header, &[BlockArg::Value(remaining)]);
         self.builder.seal_block(header);
         self.builder.switch_to_block(done);
         self.builder.seal_block(done);
@@ -1173,7 +1663,7 @@ impl Lower<'_, '_> {
         }
         let fd = if stderr { 2 } else { 1 };
         let stdout = self.imports.stdout.as_ref().ok_or("E_NOMINAL_STDOUT_ABI")?;
-        let write = stdout.write;
+        let writev = stdout.writev;
         let view = stdout.view;
         let handle = match ty {
             Ty::Text => value,
@@ -1185,23 +1675,18 @@ impl Lower<'_, '_> {
         one_guard(self.builder, handle, self.fail);
         let slot = self.builder.create_sized_stack_slot(StackSlotData::new(
             StackSlotKind::ExplicitSlot,
-            16,
+            32,
             3,
         ));
-        let address = self.builder.ins().stack_addr(I64, slot, 0);
-        let length_slot = self.builder.ins().iadd_imm_s(address, 8);
-        let admitted = call(self.builder, view, &[handle, address, length_slot]);
+        // Two `struct iovec`: the text, and the newline.
+        let pieces = self.builder.ins().stack_addr(I64, slot, 0);
+        let length_slot = self.builder.ins().iadd_imm_s(pieces, 8);
+        let admitted = call(self.builder, view, &[handle, pieces, length_slot]);
         one_guard(self.builder, admitted, self.fail);
-        let ptr = self
-            .builder
-            .ins()
-            .load(I64, MemFlagsData::new(), address, 0);
-        let length = self
-            .builder
-            .ins()
-            .load(I64, MemFlagsData::new(), length_slot, 0);
-        self.write_all(write, fd, ptr, length);
+        let flags = MemFlagsData::new();
+        let length = self.builder.ins().load(I64, flags, pieces, 8);
         if !newline {
+            self.write_pieces(writev, fd, pieces, 1, length);
             return Ok(constant(self.builder, 0));
         }
         let newline = self
@@ -1210,8 +1695,11 @@ impl Lower<'_, '_> {
             .copied()
             .ok_or("E_NOMINAL_STDOUT_NEWLINE")?;
         let ptr = self.builder.ins().symbol_value(I64, newline);
-        let length = constant(self.builder, 1);
-        self.write_all(write, fd, ptr, length);
+        let one = constant(self.builder, 1);
+        self.builder.ins().store(flags, ptr, pieces, 16);
+        self.builder.ins().store(flags, one, pieces, 24);
+        let total = self.builder.ins().iadd(length, one);
+        self.write_pieces(writev, fd, pieces, 2, total);
         Ok(constant(self.builder, 0))
     }
     fn call_guest(&mut self, function: usize, arguments: &[Guest]) -> Result<Value, String> {
@@ -1254,6 +1742,7 @@ impl Lower<'_, '_> {
                      bound to a local before it is used in a larger expression"
             )
         })?;
+        self.check_stack();
         let emitted = self.builder.ins().call(function, &args);
         let value = self.builder.inst_results(emitted)[0];
         let status = self.builder.inst_results(emitted)[1];
@@ -1341,6 +1830,11 @@ impl Lower<'_, '_> {
             Guest::Binary(Binary::Or, lhs, rhs) => {
                 let condition = self.expression(lhs)?;
                 self.choose(condition, None, Some(rhs), 1, 0)?
+            }
+            Guest::Binary(op, ..) if array_lifetime::compares_literal(expr).is_some() => {
+                let (text, literal) =
+                    array_lifetime::compares_literal(expr).ok_or("E_NOMINAL_TEXT_LITERAL")?;
+                self.text_is(text, literal, *op == Binary::TextNe)?
             }
             Guest::Binary(op, lhs, rhs) => {
                 let lhs = self.expression(lhs)?;
@@ -1459,21 +1953,11 @@ impl Lower<'_, '_> {
                 let equals = self.builder.ins().icmp_imm_s(IntCC::Equal, tag, *expected);
                 self.builder.ins().uextend(I64, equals)
             }
-            Guest::SumUnwrapOr(schema, sum, fallback) => {
-                let sum = self.expression(sum)?;
-                let fallback = self.expression(fallback)?;
-                let tag = self.sum_tag(*schema, sum);
-                let schema = constant(self.builder, *schema);
-                let field = constant(self.builder, 1);
-                let value = call(self.builder, self.imports.get, &[sum, schema, field]);
-                let some = self.builder.ins().icmp_imm_s(IntCC::Equal, tag, 1);
-                self.builder.ins().select(some, value, fallback)
-            }
             Guest::SumUnwrap(schema, expected, sum) => {
                 let sum = self.expression(sum)?;
                 let tag = self.sum_tag(*schema, sum);
                 let equals = self.builder.ins().icmp_imm_s(IntCC::Equal, tag, *expected);
-                guard(self.builder, equals, self.fail);
+                self.unwrap_or_throw(equals, *schema);
                 let schema = constant(self.builder, *schema);
                 let field = constant(self.builder, 1);
                 call(self.builder, self.imports.get, &[sum, schema, field])
@@ -1527,6 +2011,7 @@ impl Lower<'_, '_> {
                         }
                         let function =
                             self.functions[*function].ok_or("E_NOMINAL_DYNAMIC_CALL_TARGET")?;
+                        self.check_stack();
                         let emitted = self.builder.ins().call(function, &actuals);
                         let value = self.builder.inst_results(emitted)[0];
                         let status = self.builder.inst_results(emitted)[1];
@@ -1543,19 +2028,16 @@ impl Lower<'_, '_> {
             }
             Guest::Field(class, field, record) | Guest::TextField(class, field, record) => {
                 let record = self.expression(record)?;
-                let schema = constant(self.builder, *class as i64 + 1);
-                let status = call(self.builder, self.imports.check, &[record, schema]);
-                zero_guard(self.builder, status, self.fail);
                 let index = constant(self.builder, *field as i64);
-                let get = if matches!(expr, Guest::TextField(..)) {
-                    self.imports
-                        .cli
-                        .as_ref()
-                        .map_or(self.imports.get, |cli| cli.get_text)
-                } else {
-                    self.imports.get
-                };
-                call(self.builder, get, &[record, schema, index])
+                match &self.imports.cli {
+                    Some(cli) if matches!(expr, Guest::TextField(..)) => {
+                        let schema = constant(self.builder, *class as i64 + 1);
+                        let status = call(self.builder, self.imports.check, &[record, schema]);
+                        zero_guard(self.builder, status, self.fail);
+                        call(self.builder, cli.get_text, &[record, schema, index])
+                    }
+                    _ => self.read_field(record, *class as i64 + 1, None, index),
+                }
             }
             Guest::Call(function, arguments) => {
                 if self.prepared_outputs[*function].is_some() {
@@ -1584,15 +2066,7 @@ impl Lower<'_, '_> {
                         .ins()
                         .icmp_imm_s(IntCC::UnsignedLessThan, index, *count as i64);
                 self.check(in_bounds, Reason::OutOfBounds);
-                let schema = constant(self.builder, *schema);
-                let count = constant(self.builder, *count as i64);
-                let checked = call(
-                    self.builder,
-                    self.imports.check_shape,
-                    &[owner, schema, count],
-                );
-                zero_guard(self.builder, checked, self.fail);
-                call(self.builder, self.imports.get, &[owner, schema, index])
+                self.read_field(owner, *schema, Some(*count), index)
             }
             Guest::ArrayNew(elements) => {
                 let mut values = Vec::new();
@@ -1781,7 +2255,9 @@ impl Lower<'_, '_> {
                 if self.imports.v2.is_none() {
                     return Err(UNSUPPORTED.into());
                 }
-                self.block(body, result, UNSUPPORTED)?
+                let call = self.enter_call(body);
+                let value = self.block(body, result, UNSUPPORTED)?;
+                self.return_call(call, None, value)
             }
             Guest::StateGuard(body, result) => {
                 const UNSUPPORTED: &str = "E_HTTP_ACTOR_STATE_GUARD";
@@ -2007,7 +2483,7 @@ impl Lower<'_, '_> {
         Round {
             arrays: arrays.map(|context| array_mark(self.builder, context)),
             handles,
-            kept: frees.kept,
+            frees,
         }
     }
     fn end_round(&mut self, round: Round) -> Result<(), String> {
@@ -2016,7 +2492,19 @@ impl Lower<'_, '_> {
             let arrays = self.imports.arrays.as_ref().ok_or("E_NOMINAL_ARRAY_ABI")?;
             release_arrays_to(self.builder, arrays, context, mark);
         }
-        self.release_handles(round.handles, &round.kept)
+        self.release_handles(round.handles, &round.frees)
+    }
+    /// After a loop, also one that a `break` left: nothing that a round made is
+    /// reachable, and the slots that were free before can be used again.
+    fn leave_rounds(&mut self, arrays: Option<ArrayMark>) -> Result<(), String> {
+        let Some(mark) = arrays else {
+            return Ok(());
+        };
+        let context = self.array_context.ok_or("E_NOMINAL_ARRAY_CONTEXT")?;
+        let arrays = self.imports.arrays.as_ref().ok_or("E_NOMINAL_ARRAY_ABI")?;
+        release_arrays_to(self.builder, arrays, context, mark);
+        restore_freed(self.builder, context, mark.freed);
+        Ok(())
     }
     /// Marks the text and the objects of the region, for the tables in use.
     fn handle_marks(&mut self, tables: u8) -> [Option<Value>; 2] {
@@ -2030,10 +2518,24 @@ impl Lower<'_, '_> {
     fn release_handles(
         &mut self,
         [text, records]: [Option<Value>; 2],
-        kept: &[usize],
+        frees: &RoundFrees,
     ) -> Result<(), String> {
+        // The fields of an object that stays are read before its round goes, and
+        // a new object takes them afterwards.
+        let mut objects = Vec::new();
+        for object in &frees.objects {
+            let mark = records.ok_or("E_NOMINAL_ROUND_MARK")?;
+            objects.push(self.take_apart(object, mark)?);
+        }
         let rounds = self.imports.text.as_ref().and_then(|text| text.rounds);
         if let (Some(mark), Some(RoundImports { release, .. })) = (text, rounds) {
+            let mut kept = Vec::new();
+            for local in &frees.kept {
+                kept.push(self.load_local(*local)?);
+            }
+            for (object, (.., fields)) in frees.objects.iter().zip(&objects) {
+                kept.extend(text_fields(object).map(|field| fields[field]));
+            }
             let count = constant(self.builder, kept.len() as i64);
             if kept.is_empty() {
                 call(self.builder, release, &[mark, count, count]);
@@ -2043,24 +2545,114 @@ impl Lower<'_, '_> {
                     kept.len() as u32 * 8,
                     3,
                 ));
-                for (at, local) in kept.iter().enumerate() {
-                    let value = self.load_local(*local)?;
+                for (at, value) in kept.iter().enumerate() {
                     self.builder
                         .ins()
-                        .stack_store(I64, value, slot, at as i32 * 8);
+                        .stack_store(I64, *value, slot, at as i32 * 8);
                 }
                 let values = self.builder.ins().stack_addr(I64, slot, 0);
                 call(self.builder, release, &[mark, values, count]);
-                for (at, local) in kept.iter().enumerate() {
-                    let value = self.builder.ins().stack_load(I64, I64, slot, at as i32 * 8);
+                let mut at = 0;
+                let mut moved = |lower: &mut Self| {
+                    at += 8;
+                    lower.builder.ins().stack_load(I64, I64, slot, at - 8)
+                };
+                for local in &frees.kept {
+                    let value = moved(self);
                     self.store_local(*local, value)?;
+                }
+                for (object, (.., fields)) in frees.objects.iter().zip(&mut objects) {
+                    for field in text_fields(object) {
+                        fields[field] = moved(self);
+                    }
                 }
             }
         }
         if let (Some(mark), Some(rounds)) = (records, self.imports.rounds) {
             call(self.builder, rounds.release, &[mark]);
         }
+        let mut built = Vec::new();
+        for (object, (old, made, fields)) in frees.objects.iter().zip(&objects) {
+            let new = self.build_again(object, *old, *made, fields, &built)?;
+            self.store_local(object.local, new)?;
+            built.push((object.class, *old, new));
+        }
         Ok(())
+    }
+    /// The object in a variable, whether it was made after the mark, and if so its
+    /// fields. The fields are 0 otherwise.
+    fn take_apart(
+        &mut self,
+        object: &KeptObject,
+        mark: Value,
+    ) -> Result<(Value, Value, Vec<Value>), String> {
+        let old = self.load_local(object.local)?;
+        let between = self.builder.ins().bxor(old, mark);
+        let between = self.builder.ins().ushr_imm_s(between, REGION_SLOT_BITS);
+        let same_region = self.builder.ins().icmp_imm_s(IntCC::Equal, between, 0);
+        let later = self
+            .builder
+            .ins()
+            .icmp(IntCC::UnsignedGreaterThan, old, mark);
+        let made = self.builder.ins().band(same_region, later);
+        let read = self.builder.create_block();
+        let done = self.builder.create_block();
+        for _ in 0..object.plain.fields {
+            self.builder.append_block_param(done, I64);
+        }
+        let zero = constant(self.builder, 0);
+        let none = vec![zero.into(); object.plain.fields];
+        self.builder.ins().brif(made, read, &[], done, &none);
+        self.builder.switch_to_block(read);
+        self.builder.seal_block(read);
+        let schema = constant(self.builder, object.class as i64 + 1);
+        let status = call(self.builder, self.imports.check, &[old, schema]);
+        zero_guard(self.builder, status, self.fail);
+        let get_text = self.imports.cli.as_ref().map(|cli| cli.get_text);
+        let mut fields = Vec::new();
+        for field in 0..object.plain.fields {
+            let text = object.plain.text & (1 << field) != 0;
+            let get = get_text.filter(|_| text).unwrap_or(self.imports.get);
+            let index = constant(self.builder, field as i64);
+            fields.push(call(self.builder, get, &[old, schema, index]).into());
+        }
+        self.builder.ins().jump(done, &fields);
+        self.builder.switch_to_block(done);
+        self.builder.seal_block(done);
+        let fields = self.builder.block_params(done).to_vec();
+        Ok((old, made, fields))
+    }
+    /// Variables that shared an object share the new one too.
+    fn build_again(
+        &mut self,
+        object: &KeptObject,
+        old: Value,
+        made: Value,
+        fields: &[Value],
+        built: &[(usize, Value, Value)],
+    ) -> Result<Value, String> {
+        let done = self.builder.create_block();
+        let result = self.builder.append_block_param(done, I64);
+        let mut next = self.builder.create_block();
+        self.builder
+            .ins()
+            .brif(made, next, &[], done, &[old.into()]);
+        for (_, other, new) in built.iter().filter(|(class, ..)| *class == object.class) {
+            self.builder.switch_to_block(next);
+            self.builder.seal_block(next);
+            next = self.builder.create_block();
+            let shared = self.builder.ins().icmp(IntCC::Equal, old, *other);
+            let new = [(*new).into()];
+            self.builder.ins().brif(shared, done, &new, next, &[]);
+        }
+        self.builder.switch_to_block(next);
+        self.builder.seal_block(next);
+        let schema = object.class as i64 + 1;
+        let new = self.allocate_record(schema, object.plain.writable, fields)?;
+        self.builder.ins().jump(done, &[new.into()]);
+        self.builder.switch_to_block(done);
+        self.builder.seal_block(done);
+        Ok(result)
     }
     fn statements(&mut self, code: &[Instruction]) -> Result<bool, String> {
         let enclosing = self.begin_statements();
@@ -2086,12 +2678,23 @@ impl Lower<'_, '_> {
     fn cover(&mut self, site: u32) -> Result<(), String> {
         match self.counters {
             Counters::Refused => return Err("E_COVERAGE_UNSUPPORTED".into()),
-            Counters::Skipped | Counters::Calls(..) => {}
-            Counters::Sites(_, rows) => {
-                if let Some(row) = rows[site as usize] {
-                    self.begin_statement(row)?;
+            Counters::Skipped => {}
+            // The frame that counts a call says so before its body. Without that
+            // the function would read as never called.
+            Counters::Calls(_, sites) => {
+                if let CallSite::Function(row) | CallSite::Hook(row) = sites[site as usize]
+                    && self.entered.take() != Some(row)
+                {
+                    return Err(
+                        "E_PROFILE_UNSUPPORTED: a call whose body is spread over its caller".into(),
+                    );
                 }
             }
+            Counters::Sites(_, rows, _) => match rows[site as usize] {
+                SiteRow::Statement(row) => self.begin_statement(row)?,
+                SiteRow::Catch => self.caught(),
+                SiteRow::None => {}
+            },
             Counters::At(block, order) => {
                 let base = self.builder.ins().symbol_value(I64, block);
                 let counter = order[site as usize];
@@ -2117,6 +2720,7 @@ impl Lower<'_, '_> {
                     } else {
                         Round::default()
                     };
+                    let marked = mark.arrays;
                     let header = self.builder.create_block();
                     let loop_body = self.builder.create_block();
                     let exit = self.builder.create_block();
@@ -2160,6 +2764,7 @@ impl Lower<'_, '_> {
                     self.builder.seal_block(header);
                     self.builder.switch_to_block(exit);
                     self.builder.seal_block(exit);
+                    self.leave_rounds(marked)?;
                 }
                 Instruction::ForEach(array_index, counter_index, element_index, array, body) => {
                     let token = self.expression(array)?;
@@ -2168,6 +2773,7 @@ impl Lower<'_, '_> {
                     let zero = constant(self.builder, 0);
                     self.store_local(*counter_index, zero)?;
                     let mark = self.round_mark(&Guest::Int(0), &[], body);
+                    let marked = mark.arrays;
                     let header = self.builder.create_block();
                     let loop_body = self.builder.create_block();
                     let exit = self.builder.create_block();
@@ -2203,11 +2809,13 @@ impl Lower<'_, '_> {
                     self.builder.seal_block(header);
                     self.builder.switch_to_block(exit);
                     self.builder.seal_block(exit);
+                    self.leave_rounds(marked)?;
                 }
                 Instruction::Loop(body, _) => {
                     let mark = self.round_mark(&Guest::Int(1), &[], body);
                     let header = self.builder.create_block();
                     let exit = self.builder.create_block();
+                    let marked = mark.arrays;
                     let round_end = mark.frees().then(|| self.builder.create_block());
                     self.builder.ins().jump(header, &[]);
                     self.builder.switch_to_block(header);
@@ -2228,6 +2836,7 @@ impl Lower<'_, '_> {
                     self.builder.seal_block(header);
                     self.builder.switch_to_block(exit);
                     self.builder.seal_block(exit);
+                    self.leave_rounds(marked)?;
                     if position + 1 == code.len() && !loop_can_exit(body) {
                         self.builder.ins().jump(self.fail, &[]);
                         return Ok(true);
@@ -2242,8 +2851,8 @@ impl Lower<'_, '_> {
                         return Ok(true);
                     }
                 }
-                Instruction::Protect(body, kind, value, cleanup) => {
-                    if self.lower_protect(body, *kind, *value, cleanup)? {
+                Instruction::Protect(body, kind, value, cleanup, finally) => {
+                    if self.lower_protect(body, *kind, *value, cleanup, *finally)? {
                         return Ok(true);
                     }
                 }
@@ -2306,8 +2915,8 @@ impl Lower<'_, '_> {
                     return Ok(true);
                 }
                 Instruction::Panic(error) => {
-                    self.expression(error)?;
-                    self.panic();
+                    let value = self.expression(error)?;
+                    self.panic_with(error, value);
                     return Ok(true);
                 }
                 Instruction::Return(value) => {
@@ -2377,7 +2986,6 @@ fn collect_expr(expr: &Guest, texts: &mut BTreeMap<String, ()>, calls: &mut Vec<
         | Guest::ArrayGet(left, right)
         | Guest::ArrayGetCopy(_, left, right)
         | Guest::ProductIndex(_, _, left, right)
-        | Guest::SumUnwrapOr(_, left, right)
         | Guest::ArrayAdd(left, right, _)
         | Guest::FlatArrayAdd(_, left, right)
         | Guest::StartsWith(left, right)
@@ -2510,7 +3118,7 @@ fn collect_code(code: &[Instruction], texts: &mut BTreeMap<String, ()>, calls: &
             }
             Instruction::Loop(body, _) => collect_code(body, texts, calls),
             Instruction::Break | Instruction::Continue | Instruction::Cover(_) => {}
-            Instruction::Protect(body, _, _, cleanup) => {
+            Instruction::Protect(body, _, _, cleanup, _) => {
                 collect_code(body, texts, calls);
                 collect_code(cleanup, texts, calls);
             }
@@ -2629,13 +3237,8 @@ fn emit_function(
     let serve_callbacks = serve_refs(module, &mut ctx, graph);
     let task_callbacks = task_refs(module, &mut ctx, graph);
     let (task_v2_prepare, value_layouts, array_access) = v2_refs(module, &mut ctx, graph);
-    let counters = match graph.counters {
-        Counters::Calls(data, rows) => Counters::Calls(
-            module.declare_data_in_func(data, &mut ctx.func),
-            &rows[index..=index],
-        ),
-        _ => graph.counters(module, &mut ctx),
-    };
+    let counters = graph.counters(module, &mut ctx);
+    let row = counters.row(&function.body);
     let mut fbctx = FunctionBuilderContext::new();
     let mut builder = FunctionBuilder::new(&mut ctx.func, &mut fbctx);
     let entry = builder.create_block();
@@ -2658,14 +3261,14 @@ fn emit_function(
         None
     };
     let parameters = parameters.collect::<Vec<_>>();
-    let bounded = Lower::bounded_depth(&mut builder, depth);
-    // A call past the depth limit never enters the function.
+    let (bounded, frame_check) = Lower::bounded_depth(&mut builder, depth);
+    // A call past the limit never enters the function.
     let refused = match counters {
         Counters::Calls(..) => builder.create_block(),
         _ => fail,
     };
     guard(&mut builder, bounded, refused);
-    counters.call(&mut builder, CallEvent::Entered);
+    counters.call(&mut builder, row, CallEvent::Entered);
     for (position, value) in parameters.into_iter().enumerate() {
         builder.def_var(locals[position], value);
     }
@@ -2702,6 +3305,8 @@ fn emit_function(
         }),
         actor_heap: None,
         counters,
+        row,
+        entered: row,
         statement: Default::default(),
         depth,
         breaks: Vec::new(),
@@ -2731,12 +3336,13 @@ fn emit_function(
         builder.switch_to_block(exit);
         builder.seal_block(exit);
         release_arrays_to(&mut builder, arrays, context, mark);
+        restore_freed(&mut builder, context, mark.freed);
         let success = builder.ins().iconst(I32, 0);
         builder.ins().return_(&[value, success]);
     }
     builder.switch_to_block(fail);
     builder.seal_block(fail);
-    counters.call(&mut builder, CallEvent::Exceptional);
+    counters.call(&mut builder, row, CallEvent::Exceptional);
     if refused != fail {
         let done = builder.create_block();
         builder.ins().jump(done, &[]);
@@ -2755,15 +3361,17 @@ fn emit_function(
     ] {
         builder.switch_to_block(block);
         builder.seal_block(block);
-        counters.call(&mut builder, CallEvent::Exceptional);
+        counters.call(&mut builder, row, CallEvent::Exceptional);
         let error = builder.block_params(block)[0];
         if let Some((_, (context, mark))) = array_exit {
             let arrays = array_exit_imports.as_ref().ok_or("E_NOMINAL_ARRAY_ABI")?;
             release_arrays_to(&mut builder, arrays, context, mark);
+            restore_freed(&mut builder, context, mark.freed);
         }
         let status = builder.ins().iconst(I32, status);
         builder.ins().return_(&[error, status]);
     }
+    frame_check.complete(builder.func);
     builder.finalize(module.target_config());
     module
         .define_function(function_id, &mut ctx)
@@ -2812,6 +3420,8 @@ fn drop_arrays_to(
     builder.seal_block(header);
     builder.switch_to_block(dropped);
     builder.seal_block(dropped);
+    // Some of the free slots may be above the count now.
+    hide_freed(builder, context);
 }
 fn retire_arrays_to(
     builder: &mut FunctionBuilder<'_>,
@@ -2850,11 +3460,29 @@ fn retire_arrays_to(
     builder.seal_block(end);
 }
 
-/// The number of array slots in use.
-fn array_mark(builder: &mut FunctionBuilder<'_>, context: Value) -> Value {
+/// The array slots in use. Until the mark is left, a new array gets a slot above
+/// them, also if one below is free. So going back to the mark frees it.
+fn array_mark(builder: &mut FunctionBuilder<'_>, context: Value) -> ArrayMark {
+    let count = builder
+        .ins()
+        .load(I64, MemFlagsData::new(), context, ARRAY_COUNT);
+    let freed = hide_freed(builder, context);
+    ArrayMark { count, freed }
+}
+/// Empties the list of free slots, and returns what it was. One that is not in
+/// use stays so.
+fn hide_freed(builder: &mut FunctionBuilder<'_>, context: Value) -> Value {
+    let freed = builder
+        .ins()
+        .load(I64, MemFlagsData::new(), context, ARRAY_FREED);
+    let empty = builder.ins().sshr_imm_s(freed, 63);
+    restore_freed(builder, context, empty);
+    freed
+}
+fn restore_freed(builder: &mut FunctionBuilder<'_>, context: Value, freed: Value) {
     builder
         .ins()
-        .load(I64, MemFlagsData::new(), context, ARRAY_COUNT)
+        .store(MemFlagsData::new(), freed, context, ARRAY_FREED);
 }
 /// Frees every array made since the mark. The caller has shown that none can be
 /// reached any more. The next arrays get a new generation, so a handle that
@@ -2863,7 +3491,7 @@ fn release_arrays_to(
     builder: &mut FunctionBuilder<'_>,
     arrays: &ArrayImports<FuncRef>,
     context: Value,
-    mark: Value,
+    mark: ArrayMark,
 ) {
     let release = builder.create_block();
     let done = builder.create_block();
@@ -2873,7 +3501,9 @@ fn release_arrays_to(
     let generation = builder
         .ins()
         .load(I64, MemFlagsData::new(), context, ARRAY_GENERATION);
-    let grown = builder.ins().icmp(IntCC::UnsignedGreaterThan, count, mark);
+    let grown = builder
+        .ins()
+        .icmp(IntCC::UnsignedGreaterThan, count, mark.count);
     // Without a generation left to hand out, the arrays stay until the end.
     let renewable =
         builder
@@ -2883,7 +3513,7 @@ fn release_arrays_to(
     builder.ins().brif(release_now, release, &[], done, &[]);
     builder.switch_to_block(release);
     builder.seal_block(release);
-    drop_arrays_to(builder, arrays, context, mark);
+    drop_arrays_to(builder, arrays, context, mark.count);
     let next = builder.ins().iadd_imm_s(generation, 1);
     builder
         .ins()
@@ -2911,7 +3541,7 @@ fn first_array_generation() -> i64 {
     1
 }
 /// What every array context starts with, zero but for the generation.
-const ARRAY_CONTEXT_START: [i32; 10] = [
+const ARRAY_CONTEXT_START: [i32; 12] = [
     ARRAY_GENERATION,
     ARRAY_COUNT,
     REGION_COUNT,
@@ -2922,8 +3552,18 @@ const ARRAY_CONTEXT_START: [i32; 10] = [
     ARRAY_CLI_SCRATCH,
     ARRAY_ACTOR_STATE,
     ARRAY_SCRATCH_GENERATION,
+    ARRAY_FREED,
+    ARRAY_MARK_FREED,
 ];
 fn init_array_context(builder: &mut FunctionBuilder<'_>, context: Value) {
+    init_array_context_for(builder, context, ROOT_ARRAY_LIMIT);
+}
+/// The same for tables with room for `limit` arrays.
+fn init_array_context_for(builder: &mut FunctionBuilder<'_>, context: Value, limit: i64) {
+    let limit = constant(builder, limit);
+    builder
+        .ins()
+        .store(MemFlagsData::new(), limit, context, ARRAY_LIMIT);
     let zero = constant(builder, 0);
     let first = constant(builder, first_array_generation());
     for offset in ARRAY_CONTEXT_START {
@@ -2987,7 +3627,7 @@ fn emit_wrapper(
     } else {
         None
     };
-    let depth = constant(&mut builder, 0);
+    let depth = control::entry_depth(&mut builder, &refs, 0);
     let mut args = vec![depth];
     args.extend(array_context);
     let invocation = builder.ins().call(guest, &args);
@@ -3027,7 +3667,7 @@ fn direct_output(code: &[Instruction]) -> bool {
         Instruction::Eval(Guest::Print(..)) => true,
         Instruction::If(_, yes, no)
         | Instruction::Try(yes, _, no)
-        | Instruction::Protect(yes, _, _, no) => direct_output(yes) || direct_output(no),
+        | Instruction::Protect(yes, _, _, no, _) => direct_output(yes) || direct_output(no),
         Instruction::For(init, _, step, body, _) => {
             direct_output(init) || direct_output(step) || direct_output(body)
         }
@@ -3064,23 +3704,28 @@ pub(crate) fn emit_covered(program: &Program, order: &[u32]) -> Result<Vec<u8>, 
 }
 
 /// The object of a program from `parse_covered` that counts calls instead of
-/// sites: `atto_prof_calls_v1[row * 3 + event]`, for the row of each function.
+/// sites: `atto_prof_calls_v1[row * 3 + event]`, for the `rows` functions of `sites`.
 #[allow(dead_code)] // used by the CLI, not the library build
-pub(crate) fn emit_profiled(program: &Program, rows: &[Option<u32>]) -> Result<Vec<u8>, String> {
+pub(crate) fn emit_profiled(
+    program: &Program,
+    rows: usize,
+    sites: &[CallSite],
+) -> Result<Vec<u8>, String> {
     emit_with(program, |module| {
-        let counters = rows.iter().flatten().count() * 3;
+        let counters = rows * 3;
         let block = crate::linked_native::counter_block(module, "atto_prof_calls_v1", counters)?;
-        Ok(Counters::Calls(block, rows))
+        Ok(Counters::Calls(block, sites))
     })
 }
 
 /// The object of a program from `parse_covered` whose spawns, sends and failures
-/// tell the runtime their statement: row `rows[i]` of the list named `digest` for site `i`.
+/// tell the runtime their statement: site `i` is `rows[i]` in the list named `digest`.
 #[allow(dead_code)] // used by the CLI, not the library build
 pub(crate) fn emit_actor_sites(
     program: &Program,
     digest: [u8; 32],
-    rows: &[Option<u32>],
+    rows: &[SiteRow],
+    says: Says,
 ) -> Result<Vec<u8>, String> {
     emit_with(program, |module| {
         let name = "atto_source_mail_sites_v1";
@@ -3090,18 +3735,20 @@ pub(crate) fn emit_actor_sites(
         let mut data = DataDescription::new();
         data.define(digest.into());
         module.define_data(list, &data).map_err(|e| e.to_string())?;
-        Ok(Counters::Sites(list, rows))
+        Ok(Counters::Sites(list, rows, says))
     })
 }
 
-/// The same program with the hooks of a fuzzer (docs/FUZZ_OBJECT_V1.md).
+/// The program with what `add` puts next to it, and with the hooks of a fuzzer if it is for
+/// one (docs/FUZZ_OBJECT_V1.md).
 #[allow(dead_code)] // used by the CLI, not the library build
 pub(crate) fn emit_hooked(
     program: &Program,
     coverage: bool,
     arrays: bool,
+    add: impl FnOnce(&mut dyn Module) -> Result<(), String>,
 ) -> Result<Vec<u8>, String> {
-    emit_with(program, |module| {
+    let (mut module, _) = build(program, |module| {
         if coverage {
             module.cover()?;
         }
@@ -3109,7 +3756,10 @@ pub(crate) fn emit_hooked(
             module.watch_arrays()?;
         }
         Ok(Counters::Refused)
-    })
+    })?;
+    add(&mut module)?;
+    module.close()?;
+    module.finish().emit().map_err(|e| e.to_string())
 }
 
 /// The same object without its counters: exactly the bytes of the plain program.
@@ -3118,11 +3768,39 @@ pub(crate) fn emit_uncounted(program: &Program) -> Result<Vec<u8>, String> {
     emit_with(program, |_| Ok(Counters::Skipped))
 }
 
+/// One line for the code outside the actors and one for each actor type: its
+/// name and the SHA-256 of its code, as in `atto_source_mail_code_v1`.
+#[allow(dead_code)] // used by the CLI, not the library build
+pub(crate) fn actor_code(program: &Program) -> Result<String, String> {
+    let (_, code) = build(program, |_| Ok(Counters::Refused))?;
+    Ok(code
+        .ok_or("E_ACTOR_CODE: the program has no general actors")?
+        .to_string())
+}
+
 fn emit_with<'a>(
     program: &Program,
     counters: impl FnOnce(&mut ObjectModule) -> Result<Counters<'a, cranelift_module::DataId>, String>,
 ) -> Result<Vec<u8>, String> {
+    if program.uses_durable_calls {
+        return Err(
+            "E_EVENT_SOURCED_CALL: this kind of object cannot have event-sourced actors so far"
+                .into(),
+        );
+    }
+    let (mut module, _) = build(program, counters)?;
+    module.close()?;
+    module.finish().emit().map_err(|e| e.to_string())
+}
+
+fn build<'a>(
+    program: &Program,
+    counters: impl FnOnce(&mut ObjectModule) -> Result<Counters<'a, cranelift_module::DataId>, String>,
+) -> Result<(ObjectModule, Option<actor_code::ActorCode>), String> {
     let mut module = object_module()?;
+    if !program.mail_actors.is_empty() {
+        module.record();
+    }
     if module.target_config().pointer_type() != I64 {
         return Err("E_NOMINAL_TARGET: 64-bit hosted target required".into());
     }
@@ -3166,8 +3844,8 @@ fn emit_with<'a>(
                     .iter()
                     .any(|index| reachable[*index])));
     let counters = counters(&mut module)?;
-    if hosted && matches!(counters, Counters::Calls(..)) {
-        return Err("E_COVERAGE_UNSUPPORTED: hosted programs".into());
+    if hosted && !program.uses_cli && matches!(counters, Counters::Calls(..)) {
+        return Err("E_PROFILE_UNSUPPORTED: HTTP programs".into());
     }
     if hosted && !program.uses_cli && program.actors.is_empty() {
         return Err("E_HTTP_SOURCE_GRAPH: native HTTP actor descriptors required".into());
@@ -3244,8 +3922,8 @@ fn emit_with<'a>(
     let handles = array_lifetime::ArrayLifetimes::new(program, array_lifetime::Kind::Handles);
     let rounds = handles.tables(program);
     let mut imports = Imports::declare(&mut module, program, operations.as_ref(), rounds)?;
-    if let (Counters::Sites(..), Some(mail)) = (counters, &mut imports.mail) {
-        mail.declare_sites(&mut module)?;
+    if let (Counters::Sites(_, _, says), Some(mail)) = (counters, &mut imports.mail) {
+        mail.declare_sites(&mut module, says)?;
     }
     let mut texts = BTreeMap::new();
     for (index, (text, ())) in literals.into_iter().enumerate() {
@@ -3340,13 +4018,16 @@ fn emit_with<'a>(
         if task.layout.is_some() {
             task_v2_prepare.insert(
                 index,
-                declare(
-                    &mut module,
-                    &format!("atto_task_prepare_{index}"),
-                    Linkage::Local,
-                    2,
-                    &[I32],
-                )?,
+                (
+                    declare(
+                        &mut module,
+                        &format!("atto_task_prepare_{index}"),
+                        Linkage::Local,
+                        2,
+                        &[I32],
+                    )?,
+                    task.handed,
+                ),
             );
         }
     }
@@ -3363,6 +4044,7 @@ fn emit_with<'a>(
     let lifetimes = array_lifetime::ArrayLifetimes::new(program, array_lifetime::Kind::Arrays);
     let graph = FunctionGraph {
         program,
+        edges: &edges,
         lifetimes: &lifetimes,
         handles: &handles,
         ids: &ids,
@@ -3383,11 +4065,13 @@ fn emit_with<'a>(
                 .map_err(|error| format!("{error} in native callable {index}"))?;
         }
     }
+    let mut code = None;
     if hosted {
         http_program::emit_entries(&mut module, &imports, &graph, program, &texts)?;
         thread::emit_entries(&mut module, &imports, &graph)?;
         if !program.mail_actors.is_empty() {
             mail::emit_descriptors(&mut module, &graph, program)?;
+            code = Some(mail::emit_code(&mut module, program)?);
         }
     } else {
         emit_wrapper(
@@ -3396,6 +4080,5 @@ fn emit_with<'a>(
             ids[program.entry].ok_or("E_NOMINAL_ENTRY")?,
         )?;
     }
-    module.close()?;
-    module.finish().emit().map_err(|e| e.to_string())
+    Ok((module, code))
 }

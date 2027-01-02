@@ -93,7 +93,7 @@ define module time as
     }
   end
 
-  // Module-qualified factory permits import module time from "std/time".
+  // Module-qualified factory permits import module time from std.time.
   pub fnc instant(int clock_id, int ticks_ns): Instant {
     return new Instant(clock_id, ticks_ns);
   }

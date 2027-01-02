@@ -1,0 +1,25 @@
+// A function can be kept in a field, an array, an Option and another function.
+define pub class Button as
+    let (fnc(int) => int) on_press;
+    pub constructor(rebind (fnc(int) => int) on_press) { self.on_press = take! on_press; }
+    pub fnc press(int times): int { return self.on_press(times); }
+end
+fnc twice(int n): int { return n * 2; }
+fnc compose(rebind (fnc(int) => int) f, rebind (fnc(int) => int) g): (fnc(int) => int) { return |int n| -> g(f(n)); }
+pub fnc main(): int {
+    val int step = 3;
+    val Button a = new Button(twice);
+    val Button b = new Button(|int n| -> n + step);
+    if a.press(10) != 20 || b.press(10) != 13 do return 1; fi
+    let mut Array<fnc(int) => int> steps = new Array<fnc(int) => int>();
+    steps.add(twice);
+    steps.add(|int n| -> n + step);
+    if steps.get(0)(10) + steps.get(1)(20) != 43 do return 2; fi
+    val both = compose(|int n| -> n + 1, twice);
+    if both(20) != 42 do return 3; fi
+    val Option<fnc(int) => int> maybe = Some(|int n| -> n + step);
+    match maybe over
+      on Some(g) -> { return g(39); }
+      on None -> { return 4; }
+    end
+}

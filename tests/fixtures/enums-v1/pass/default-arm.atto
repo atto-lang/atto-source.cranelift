@@ -1,0 +1,14 @@
+// A last arm `default ->` means the same as `on _ ->`, for every value that a match reads.
+define enum Color { Red, Green, Blue }
+fnc code(Color c): int { return match c over on Color.Red -> 1, default -> 2, end; }
+pub susp fnc main(): int {
+  let mut int n = code(Color.Red) + code(Color.Blue);
+  do match n over on 3 -> { set n <- n + 6; } default -> { set n <- 100; } end
+  do match Color.Green over on Color.Red -> { set n <- 100; } default -> { set n <- n + 3; } end
+  val Option<int> none = None;
+  val Option<int> some = Some(10);
+  do match some over on Some(x) -> { set n <- n + x; } default -> { set n <- 100; } end
+  do match none over on Some(x) -> { set n <- 100; } on _ -> { set n <- n + 10; } end
+  do match none over on None -> { set n <- n + 10; } default -> { set n <- 100; } end
+  return n;
+}

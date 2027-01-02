@@ -1,11 +1,17 @@
 //! `define const int limit = 5;`, also with `as`, in a file or a module
 //! (atto-spec file-module-const-v1). Each value is computed here and takes the
-//! place of every use, so later passes only see literals.
+//! place of every use, so later passes only see literals. Only
+//! `std.env.read_env("KEY")` has its value when the program starts. Each use of
+//! such a constant looks in the runtime's copy of the environment, which never
+//! changes, so all of them see one value.
 use super::*;
 use generics::{Node, walk_unit};
 
 /// The longest text that a constant may hold, in bytes.
 const MAX_TEXT: usize = 64 * 1024;
+/// The module of the call that a constant from the environment stands for. No
+/// program can spell it.
+pub(super) const ENVIRONMENT: &str = "$environment";
 
 #[derive(Clone)]
 pub(super) struct Constant {
@@ -72,12 +78,16 @@ struct Constants {
     homes: HashMap<Key, Key>,
     /// The same for `module.name`, by unit, module and name; `None` is private.
     members: HashMap<(usize, String, String), Option<Key>>,
+    used: HashSet<String>,
+    /// The units in which `os` or `std` is something of the program.
+    shadowed: HashSet<(usize, &'static str)>,
 }
 
-/// Replaces every use of a constant by its value.
-pub(super) fn expand(units: &mut [RawUnit]) -> Result<(), String> {
+/// Replaces every use of a constant by its value. Returns the uses as they are
+/// written.
+pub(super) fn expand(units: &mut [RawUnit]) -> Result<HashSet<String>, String> {
     if units.iter().all(|unit| unit.consts.is_empty()) {
-        return Ok(());
+        return Ok(HashSet::new());
     }
     let mut constants = Constants::of(units)?;
     let mut keys: Vec<_> = constants.states.keys().cloned().collect();
@@ -108,7 +118,7 @@ pub(super) fn expand(units: &mut [RawUnit]) -> Result<(), String> {
             Ok(())
         })?;
     }
-    Ok(())
+    Ok(constants.used)
 }
 
 impl Constants {
@@ -166,10 +176,24 @@ impl Constants {
                 }));
             }
         }
+        let mut shadowed = HashSet::new();
+        for (user, unit) in units.iter().enumerate() {
+            for root in ["os", "std"] {
+                let here = (user, root.to_owned());
+                if unit.imports.contains_key(root)
+                    || unit.declares_type(root)
+                    || homes.contains_key(&here)
+                {
+                    shadowed.insert((user, root));
+                }
+            }
+        }
         Ok(Self {
             states,
             homes,
             members,
+            used: HashSet::new(),
+            shadowed,
         })
     }
     fn named(&self, unit: usize, name: &str, bound: &[Option<String>]) -> Option<&Key> {
@@ -220,6 +244,7 @@ impl Constants {
             return Err(error(format!("E_CONST: {name} is not a function")));
         }
         if let Some(key) = self.target(unit, expr, bound)? {
+            self.used.extend(names::written(expr));
             *expr = self.value(&key)?;
         }
         Ok(())
@@ -282,10 +307,8 @@ impl Constants {
             )));
         }
         let declared = declared.flatten();
-        if reads_environment(written) && declared.is_none_or(|ty| ty == "a String") {
-            return Err(error(
-                "E_CONST: a constant that is read from the environment at startup is not supported yet",
-            ));
+        if let Some(args) = self.environment(key.0, written) {
+            return self.at_startup(key, declared, args);
         }
         let value = self.fold(key.0, written, true)?;
         if let Some(declared) = declared
@@ -301,16 +324,68 @@ impl Constants {
         }
         Ok(value)
     }
+    /// What `std.env.read_env` is given, if `expr` is a call of it.
+    fn environment<'a>(&self, unit: usize, expr: &'a Expr) -> Option<&'a [Expr]> {
+        let Expr::Call(callee, args) = expr else {
+            return None;
+        };
+        let Expr::Member(owner, name) = callee.as_ref() else {
+            return None;
+        };
+        let root = match owner.as_ref() {
+            Expr::Name(module) if module == "os" => "os",
+            Expr::Member(root, module)
+                if module == "env"
+                    && matches!(root.as_ref(), Expr::Name(root) if root == "std") =>
+            {
+                "std"
+            }
+            _ => return None,
+        };
+        (name == "read_env" && !self.shadowed.contains(&(unit, root))).then_some(args)
+    }
+    /// The call that reads the variable from the runtime's copy.
+    fn at_startup(&self, key: &Key, declared: Option<&str>, args: &[Expr]) -> Result<Expr, String> {
+        let name = &key.1;
+        if let Some(declared) = declared.filter(|ty| *ty != "a String") {
+            return Err(error(format!(
+                "E_CONST_TYPE: {name} is declared {declared}, but an environment variable is a String"
+            )));
+        }
+        let [variable] = args else {
+            return Err(error(
+                "E_CONST: read_env takes the name of one environment variable",
+            ));
+        };
+        let variable = self.fold(key.0, variable, true)?;
+        if !matches!(variable, Expr::Text(_)) {
+            return Err(error(format!(
+                "E_CONST_TYPE: the name of an environment variable is a String, not {}",
+                kind(&variable)
+            )));
+        }
+        let module = Box::new(Expr::Name(ENVIRONMENT.into()));
+        let callee = Box::new(Expr::Member(module, "text".into()));
+        Ok(Expr::Call(callee, vec![variable]))
+    }
     /// The literal that `expr`, written in `unit`, stands for. A part that does
     /// not run gives some literal of the right type.
     fn fold(&self, unit: usize, expr: &Expr, runs: bool) -> Result<Expr, String> {
         if let Some(key) = self.target(unit, expr, &[])? {
             let value = self.known(&key)?;
+            if matches!(value, Expr::Call(..)) {
+                return Err(error(format!(
+                    "E_CONST: {} has its value when the program starts, so no other constant can use it",
+                    key.1
+                )));
+            }
             return Ok(if runs { value } else { sample(&value) });
         }
         let value = match expr {
             Expr::Int(_) | Expr::Double(_) | Expr::Bool(_) | Expr::Text(_) => Ok(expr.clone()),
-            _ if reads_environment(expr) => Ok(Expr::Text(String::new())),
+            _ if self.environment(unit, expr).is_some() => Err(error(
+                "E_CONST: read_env can only be the whole value of a constant",
+            )),
             Expr::Name(name) => Err(error(format!("E_UNBOUND: no constant {name}"))),
             Expr::Prefix(op, operand) => {
                 let value = self.fold(unit, operand, runs)?;
@@ -368,23 +443,6 @@ fn described(ty: Ty) -> Option<&'static str> {
         Ty::Text => "a String",
         _ => return None,
     })
-}
-/// `std.env.read_env(key)`, which has a String when the program starts.
-fn reads_environment(expr: &Expr) -> bool {
-    let Expr::Call(callee, _) = expr else {
-        return false;
-    };
-    let Expr::Member(owner, name) = callee.as_ref() else {
-        return false;
-    };
-    name == "read_env"
-        && match owner.as_ref() {
-            Expr::Name(module) => module == "os",
-            Expr::Member(root, module) => {
-                module == "env" && matches!(root.as_ref(), Expr::Name(root) if root == "std")
-            }
-            _ => false,
-        }
 }
 /// A literal of the same type on which no operator fails.
 fn sample(value: &Expr) -> Expr {

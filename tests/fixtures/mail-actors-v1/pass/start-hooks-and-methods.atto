@@ -1,7 +1,6 @@
 // init runs before on_start; methods return early and may suspend.
 define actor Worker as
-  let int base;
-  let String log = "";
+  state { let int base; let String log = ""; }
   init(int base): void using state.write { self.handle_state(critical-write |s| -> { s.base = base; }); }
   susp on_start(): void using state.read, state.write {
     await sleep(1ms);

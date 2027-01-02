@@ -1,0 +1,13 @@
+// Each round of a loop gives a task a function that keeps another function.
+fnc add(int a, int b): int { return a + b; }
+fnc run(Sendable<fnc(int) -> int> f, int n): Future<int> { return task { return f(n); }; }
+pub susp fnc main(): int {
+  let int sum = 0;
+  for (let int i = 0; i < 4; set i <- i + 1) {
+    val int k = i;
+    val Sendable<fnc(int) -> int> inner = |int x| -> add(x, k);
+    val Sendable<fnc(int) -> int> outer = |int x| -> inner(x) * 2;
+    set sum <- sum + await run(outer, i);
+  }
+  return if sum == 24 then 42 else sum fi;
+}

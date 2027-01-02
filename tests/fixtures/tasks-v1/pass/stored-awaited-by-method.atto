@@ -1,0 +1,22 @@
+// stored by one method, awaited by another
+fnc later(Channel<int> out, int n, int ms): Future<int> { return task { await sleep(ms); writech out, n; return n; }; }
+fnc bad(): Future<int> { return task { await sleep(5); throw new Error("unheard"); }; }
+define class Bag as
+  let mut Array<Future<int>> fs;
+  constructor() { self.fs = new Array<Future<int>>(); }
+  pub fnc fill(mut self)(Channel<int> out, int ms): int {
+    self.fs.add(later(out, 21, ms));
+    self.fs.add(later(out, 20, ms));
+    return 1;
+  }
+  pub fnc spoil(mut self)(): int { self.fs.add(bad()); return 1; }
+  pub fnc last(mut self)(): Future<int> { return self.fs.pop().unwrap(); }
+end
+susp fnc step(rebind Bag b, Channel<int> out, int ms): Bag { let mut Bag c = take! b; val int n = c.fill(out, ms); await sleep(1); return take! c; }
+susp fnc spoiled(rebind Bag b): Bag { let mut Bag c = take! b; val int n = c.spoil(); await sleep(1); return take! c; }
+pub susp fnc main(): int {
+  val Channel<int> out = Channel.new<int>(4);
+  let mut Bag b = new Bag();
+  set b <- await step(take! b, out, 20);
+  return 22 + await b.last();
+}

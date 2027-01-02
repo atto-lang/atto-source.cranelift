@@ -1,0 +1,116 @@
+// Compiled code looks at the stack that is left, not only at the number of calls.
+// Each call of wide keeps 220 numbers, so 500 of them need more than a small stack
+// has. Only what called it fails: a thread, or one receive of an actor. The test
+// gives the carriers a small stack too.
+fnc wide(int n): int {
+  if n == 0 do return 0; fi
+  val int a0 = n - 1;
+  val int a1 = a0 - 2; val int a2 = a1 - 3; val int a3 = a2 - 4; val int a4 = a3 - 5;
+  val int a5 = a4 - 6; val int a6 = a5 - 7; val int a7 = a6 - 1; val int a8 = a7 - 2;
+  val int a9 = a8 - 3; val int a10 = a9 - 4; val int a11 = a10 - 5; val int a12 = a11 - 6;
+  val int a13 = a12 - 7; val int a14 = a13 - 1; val int a15 = a14 - 2; val int a16 = a15 - 3;
+  val int a17 = a16 - 4; val int a18 = a17 - 5; val int a19 = a18 - 6; val int a20 = a19 - 7;
+  val int a21 = a20 - 1; val int a22 = a21 - 2; val int a23 = a22 - 3; val int a24 = a23 - 4;
+  val int a25 = a24 - 5; val int a26 = a25 - 6; val int a27 = a26 - 7; val int a28 = a27 - 1;
+  val int a29 = a28 - 2; val int a30 = a29 - 3; val int a31 = a30 - 4; val int a32 = a31 - 5;
+  val int a33 = a32 - 6; val int a34 = a33 - 7; val int a35 = a34 - 1; val int a36 = a35 - 2;
+  val int a37 = a36 - 3; val int a38 = a37 - 4; val int a39 = a38 - 5; val int a40 = a39 - 6;
+  val int a41 = a40 - 7; val int a42 = a41 - 1; val int a43 = a42 - 2; val int a44 = a43 - 3;
+  val int a45 = a44 - 4; val int a46 = a45 - 5; val int a47 = a46 - 6; val int a48 = a47 - 7;
+  val int a49 = a48 - 1; val int a50 = a49 - 2; val int a51 = a50 - 3; val int a52 = a51 - 4;
+  val int a53 = a52 - 5; val int a54 = a53 - 6; val int a55 = a54 - 7; val int a56 = a55 - 1;
+  val int a57 = a56 - 2; val int a58 = a57 - 3; val int a59 = a58 - 4; val int a60 = a59 - 5;
+  val int a61 = a60 - 6; val int a62 = a61 - 7; val int a63 = a62 - 1; val int a64 = a63 - 2;
+  val int a65 = a64 - 3; val int a66 = a65 - 4; val int a67 = a66 - 5; val int a68 = a67 - 6;
+  val int a69 = a68 - 7; val int a70 = a69 - 1; val int a71 = a70 - 2; val int a72 = a71 - 3;
+  val int a73 = a72 - 4; val int a74 = a73 - 5; val int a75 = a74 - 6; val int a76 = a75 - 7;
+  val int a77 = a76 - 1; val int a78 = a77 - 2; val int a79 = a78 - 3; val int a80 = a79 - 4;
+  val int a81 = a80 - 5; val int a82 = a81 - 6; val int a83 = a82 - 7; val int a84 = a83 - 1;
+  val int a85 = a84 - 2; val int a86 = a85 - 3; val int a87 = a86 - 4; val int a88 = a87 - 5;
+  val int a89 = a88 - 6; val int a90 = a89 - 7; val int a91 = a90 - 1; val int a92 = a91 - 2;
+  val int a93 = a92 - 3; val int a94 = a93 - 4; val int a95 = a94 - 5; val int a96 = a95 - 6;
+  val int a97 = a96 - 7; val int a98 = a97 - 1; val int a99 = a98 - 2; val int a100 = a99 - 3;
+  val int a101 = a100 - 4; val int a102 = a101 - 5; val int a103 = a102 - 6; val int a104 = a103 - 7;
+  val int a105 = a104 - 1; val int a106 = a105 - 2; val int a107 = a106 - 3; val int a108 = a107 - 4;
+  val int a109 = a108 - 5; val int a110 = a109 - 6; val int a111 = a110 - 7; val int a112 = a111 - 1;
+  val int a113 = a112 - 2; val int a114 = a113 - 3; val int a115 = a114 - 4; val int a116 = a115 - 5;
+  val int a117 = a116 - 6; val int a118 = a117 - 7; val int a119 = a118 - 1; val int a120 = a119 - 2;
+  val int a121 = a120 - 3; val int a122 = a121 - 4; val int a123 = a122 - 5; val int a124 = a123 - 6;
+  val int a125 = a124 - 7; val int a126 = a125 - 1; val int a127 = a126 - 2; val int a128 = a127 - 3;
+  val int a129 = a128 - 4; val int a130 = a129 - 5; val int a131 = a130 - 6; val int a132 = a131 - 7;
+  val int a133 = a132 - 1; val int a134 = a133 - 2; val int a135 = a134 - 3; val int a136 = a135 - 4;
+  val int a137 = a136 - 5; val int a138 = a137 - 6; val int a139 = a138 - 7; val int a140 = a139 - 1;
+  val int a141 = a140 - 2; val int a142 = a141 - 3; val int a143 = a142 - 4; val int a144 = a143 - 5;
+  val int a145 = a144 - 6; val int a146 = a145 - 7; val int a147 = a146 - 1; val int a148 = a147 - 2;
+  val int a149 = a148 - 3; val int a150 = a149 - 4; val int a151 = a150 - 5; val int a152 = a151 - 6;
+  val int a153 = a152 - 7; val int a154 = a153 - 1; val int a155 = a154 - 2; val int a156 = a155 - 3;
+  val int a157 = a156 - 4; val int a158 = a157 - 5; val int a159 = a158 - 6; val int a160 = a159 - 7;
+  val int a161 = a160 - 1; val int a162 = a161 - 2; val int a163 = a162 - 3; val int a164 = a163 - 4;
+  val int a165 = a164 - 5; val int a166 = a165 - 6; val int a167 = a166 - 7; val int a168 = a167 - 1;
+  val int a169 = a168 - 2; val int a170 = a169 - 3; val int a171 = a170 - 4; val int a172 = a171 - 5;
+  val int a173 = a172 - 6; val int a174 = a173 - 7; val int a175 = a174 - 1; val int a176 = a175 - 2;
+  val int a177 = a176 - 3; val int a178 = a177 - 4; val int a179 = a178 - 5; val int a180 = a179 - 6;
+  val int a181 = a180 - 7; val int a182 = a181 - 1; val int a183 = a182 - 2; val int a184 = a183 - 3;
+  val int a185 = a184 - 4; val int a186 = a185 - 5; val int a187 = a186 - 6; val int a188 = a187 - 7;
+  val int a189 = a188 - 1; val int a190 = a189 - 2; val int a191 = a190 - 3; val int a192 = a191 - 4;
+  val int a193 = a192 - 5; val int a194 = a193 - 6; val int a195 = a194 - 7; val int a196 = a195 - 1;
+  val int a197 = a196 - 2; val int a198 = a197 - 3; val int a199 = a198 - 4; val int a200 = a199 - 5;
+  val int a201 = a200 - 6; val int a202 = a201 - 7; val int a203 = a202 - 1; val int a204 = a203 - 2;
+  val int a205 = a204 - 3; val int a206 = a205 - 4; val int a207 = a206 - 5; val int a208 = a207 - 6;
+  val int a209 = a208 - 7; val int a210 = a209 - 1; val int a211 = a210 - 2; val int a212 = a211 - 3;
+  val int a213 = a212 - 4; val int a214 = a213 - 5; val int a215 = a214 - 6; val int a216 = a215 - 7;
+  val int a217 = a216 - 1; val int a218 = a217 - 2; val int a219 = a218 - 3;
+  let int sum = 1 + wide(n - 1);
+  set sum <- sum + a0 + a1 + a2 + a3 + a4 + a5 + a6 + a7 + a8 + a9;
+  set sum <- sum + a10 + a11 + a12 + a13 + a14 + a15 + a16 + a17 + a18 + a19;
+  set sum <- sum + a20 + a21 + a22 + a23 + a24 + a25 + a26 + a27 + a28 + a29;
+  set sum <- sum + a30 + a31 + a32 + a33 + a34 + a35 + a36 + a37 + a38 + a39;
+  set sum <- sum + a40 + a41 + a42 + a43 + a44 + a45 + a46 + a47 + a48 + a49;
+  set sum <- sum + a50 + a51 + a52 + a53 + a54 + a55 + a56 + a57 + a58 + a59;
+  set sum <- sum + a60 + a61 + a62 + a63 + a64 + a65 + a66 + a67 + a68 + a69;
+  set sum <- sum + a70 + a71 + a72 + a73 + a74 + a75 + a76 + a77 + a78 + a79;
+  set sum <- sum + a80 + a81 + a82 + a83 + a84 + a85 + a86 + a87 + a88 + a89;
+  set sum <- sum + a90 + a91 + a92 + a93 + a94 + a95 + a96 + a97 + a98 + a99;
+  set sum <- sum + a100 + a101 + a102 + a103 + a104 + a105 + a106 + a107 + a108 + a109;
+  set sum <- sum + a110 + a111 + a112 + a113 + a114 + a115 + a116 + a117 + a118 + a119;
+  set sum <- sum + a120 + a121 + a122 + a123 + a124 + a125 + a126 + a127 + a128 + a129;
+  set sum <- sum + a130 + a131 + a132 + a133 + a134 + a135 + a136 + a137 + a138 + a139;
+  set sum <- sum + a140 + a141 + a142 + a143 + a144 + a145 + a146 + a147 + a148 + a149;
+  set sum <- sum + a150 + a151 + a152 + a153 + a154 + a155 + a156 + a157 + a158 + a159;
+  set sum <- sum + a160 + a161 + a162 + a163 + a164 + a165 + a166 + a167 + a168 + a169;
+  set sum <- sum + a170 + a171 + a172 + a173 + a174 + a175 + a176 + a177 + a178 + a179;
+  set sum <- sum + a180 + a181 + a182 + a183 + a184 + a185 + a186 + a187 + a188 + a189;
+  set sum <- sum + a190 + a191 + a192 + a193 + a194 + a195 + a196 + a197 + a198 + a199;
+  set sum <- sum + a200 + a201 + a202 + a203 + a204 + a205 + a206 + a207 + a208 + a209;
+  set sum <- sum + a210 + a211 + a212 + a213 + a214 + a215 + a216 + a217 + a218 + a219;
+  return sum;
+}
+// Calls with small frames fit 400 times in the smallest stack.
+fnc deep(int n): int {
+  if n == 0 do return 0; fi
+  return 1 + deep(n - 1);
+}
+define actor Worker as
+  susp receive(ActorMail<int> mail): void {
+    val n = mail.value;
+    stdio.println("received " + to_string(n));
+    if wide(n) == 1 do stdio.println("wrong"); fi
+    stdio.println("handled " + to_string(n));
+  }
+end
+pub susp fnc main(): int {
+  val worker = await spawn Worker();
+  worker.send(500);
+  worker.send(3);
+  stop! worker;
+  await worker.get_done();
+  let least = thread.create(deep, 400) with { stack_size = 256 * 1024; };
+  let small = await least.run().join();
+  if small != 400 do return 1; fi
+  let large = thread.create(wide, 500) with { stack_size = 256 * 1024; };
+  let handle = large.run();
+  match trap! await handle.join() over
+    on Ok(value) -> { return 2; }
+    on Err(failure) -> { return 42; }
+  end
+}

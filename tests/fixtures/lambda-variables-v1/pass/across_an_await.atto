@@ -1,0 +1,25 @@
+// exit 42
+define class Source as
+  let (susp fnc() => int) next;
+  pub constructor(rebind (susp fnc() => int) next) { self.next = take! next; }
+  pub susp fnc pull(): int { return await self.next(); }
+end
+fnc numbers(int count): Source {
+  let int left = count;
+  return new Source(susp || : int -> {
+    if left == 0 { return 0; }
+    set left <- left - 1;
+    await process.sleep_async(1);
+    return left + 1;
+  });
+}
+pub susp fnc main(): int {
+  val s = numbers(8);
+  let int sum = 0;
+  while true {
+    val n = await s.pull();
+    if n == 0 { break; }
+    set sum <- sum + n;
+  }
+  return sum + 6 + await s.pull();
+}

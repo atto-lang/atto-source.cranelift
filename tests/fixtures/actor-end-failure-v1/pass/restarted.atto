@@ -1,0 +1,22 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// order: kept | fine | fine
+// never: error
+// An actor that restarted after a failure and then stopped has ended well.
+define actor Worker as
+  receive(ActorMail<int> mail): void {
+    if mail.value == 1 do throw! new Error("once"); fi
+    stdio.println("kept");
+  }
+end
+pub susp fnc main(): int {
+  val w = await spawn Worker();
+  w.send(1);
+  w.send(2);
+  stop! w;
+  val first = trap! await w.get_done();
+  do match first over on Err(e) -> { stdio.println("error: " + e.message); } on _ -> { stdio.println("fine"); } end
+  val second = trap! await w.get_done();
+  do match second over on Err(e) -> { stdio.println("error: " + e.message); } on _ -> { stdio.println("fine"); } end
+  return 42;
+}

@@ -1,0 +1,24 @@
+// says: 42
+// flags: --threads 1
+// flags: --threads 8
+// A request actor may wait before it answers.
+define class Add implements UnaryRequest<int> as pub val int n; end
+define serial actor Slow receives Add sends int as
+  state { let int sum = 0; }
+  susp receive(ActorMail<Add> mail): void using state.read, state.write {
+    val n = mail.value.n;
+    await process.sleep_async(5);
+    val sum = self.handle_state(critical-write |s| -> { s.sum = s.sum + n; return s.sum; });
+    mail.respond_with(sum).unwrap();
+  }
+end
+pub susp fnc main(): int {
+  val slow = await spawn Slow();
+  val one = await slow.request(new Add(40));
+  val two = await slow.request(new Add(2));
+  stop! slow;
+  await slow.get_done();
+  val sum = two.unwrap();
+  stdio.println(to_string(sum));
+  return one.unwrap() == 40 ? sum : 1;
+}

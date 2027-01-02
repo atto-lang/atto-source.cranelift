@@ -1,0 +1,31 @@
+// exit 42
+// A method takes an object out of its option, so the object moves. What it holds is dropped once.
+define class Box as
+  pub val int size;
+  constructor(int size) { self.size = size; }
+  pub map(int by): int { return self.size * by; }
+end
+
+define class Shelf as
+  val Option<int> top;
+  constructor(int top) { self.top = Some(top); }
+  pub higher(): int { return self.top.map(|int n| -> n + 1).unwrap(); }
+end
+
+fnc boxed(int size): Option<Box> { if size < 0 do return None; fi return Some(new Box(size)); }
+fnc lent(Option<int> value): int { return value.map(|int n| -> n * 2).unwrap_or(0); }
+
+pub fnc main(): int {
+  val Option<Box> held = boxed(3);
+  val int three = held.map(|Box box| -> box.size).unwrap();
+  val Option<Box> none = boxed(-1);
+  val Box spare = none.unwrap_or(new Box(4));
+  val Box grown = boxed(5).map(|Box box| -> new Box(box.size + 1)).unwrap_or_else(|| -> new Box(0));
+  // A class and a program's own function may have a method or a name that is shared too.
+  val int own = spare.map(2);
+  val Option<int> twice = Some(1);
+  val int again = twice.map(|int n| -> n + three).unwrap() + twice.map(|int n| -> n).unwrap();
+  val Shelf shelf = new Shelf(5);
+  return three + own + grown.size + again + shelf.higher() * 2 + lent(twice) + lent(None) + map(3);
+}
+fnc map(int n): int { return n * 2; }

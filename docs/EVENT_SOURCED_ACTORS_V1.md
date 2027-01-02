@@ -16,6 +16,38 @@ describes the language, the replies, effects, and how to run many actors on thre
 data on several computers, use the storage in
 [atto-eventlog.rs](https://github.com/atto-open-infra/atto-eventlog.rs/tree/main/capi).
 
+## In an Atto program
+
+A program can send commands to the actors that it imports, and change several of them in one
+commit:
+
+```atto
+const result = await transaction.commit("transfer-17", [
+  BankAccount.ref_for("alice").command(AccountCommand.Withdraw({ amount: 5 })),
+  BankAccount.ref_for("bob").command(AccountCommand.Deposit({ amount: 5 })),
+]);
+```
+
+It can also read several of them as they are at one moment, if the actor's file says
+`define pub record Account`:
+
+```atto
+const now = await transaction.read([BankAccount.ref_for("alice").state(), BankAccount.ref_for("bob").state()]);
+```
+
+The compiler puts the actors into the object of the program, and the runtime of
+atto-source.llvm runs both:
+
+```sh
+orescranelift emit-hosted-nominal-object-v1 program.atto > program.o
+path/to/atto-source.llvm/scripts/build-native-source-cli.sh program.o out
+out/native-cli --journal bank.db
+```
+
+The guide describes the results, several files, and journals on several computers. If a program
+dies during a transfer between two files, another program that uses them finishes it. An object
+with counters for test coverage cannot have these actors so far.
+
 ## Moving between compilers
 
 The files follow atto-spec, `architecture/event-sourced-storage-v2.md`. An actor can be
@@ -41,7 +73,8 @@ CI fails if a copy was edited here. The same commit provides the runtime and the
 `tests/event_sourced_actor_v1.test.mjs` compiles more than 100 actors with both compilers,
 gives them the same random values, and compares every result. It also lets owners from both
 take turns on one file. The workflow `event-sourced-actors.yml` runs the tests of
-atto-source.llvm on objects from this compiler too, with killed processes and power cuts.
+atto-source.llvm on objects from this compiler too, with killed processes and power cuts, and
+its tests of whole Atto programs.
 
 ## Limits
 

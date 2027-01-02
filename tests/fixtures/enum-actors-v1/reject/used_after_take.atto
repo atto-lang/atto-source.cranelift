@@ -1,7 +1,7 @@
 // expect: E_MOVED
 define enum Level { Low, High { by: int, note: String } }
 define actor Meter as
-  let Level level = Level.Low;
+  state { let Level level = Level.Low; }
   receive(ActorMail<int> mail): void using state.read, state.write {
     val now = self.handle_state(critical-read |s| -> s.level); val b = take! now; stdio.println(now eq b ? "a" : "b");
   }

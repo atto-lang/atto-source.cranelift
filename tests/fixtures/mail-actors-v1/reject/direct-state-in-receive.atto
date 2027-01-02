@@ -2,7 +2,7 @@
 use namespace counters;
 declare actor Counter;
 define actor Counter as
-  let int count = 0;
+  state { let int count = 0; }
   receive(ActorMail<int> mail): void {
     self.count = mail.value;
     return;

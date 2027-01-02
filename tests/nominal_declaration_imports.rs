@@ -112,8 +112,11 @@ fn what_an_import_cannot_bind() {
         ("fnc near", "private fnc near"),
         ("fnc hidden", "private fnc hidden"),
         ("class Near", "private class Near"),
-        ("class missing", "declares no class missing"),
-        ("fnc Square", "declares no fnc Square"),
+        (
+            "class missing",
+            "E_UNBOUND: the file declares no class missing",
+        ),
+        ("fnc Square", "E_IMPORT_KIND: Square is not a fnc"),
         ("class Point", "E_IMPORT_KIND: Point is not a class"),
         ("struct Square", "E_IMPORT_KIND: Square is not a struct"),
         ("interface Color", "E_IMPORT_KIND"),
@@ -221,7 +224,7 @@ fn another_package_offers_its_namespaces() {
 fn actors_and_their_messages_come_from_other_files() {
     let message = "pub define enum Msg as Add { by: int }, Stop end";
     let worker = "pub define actor Worker as
-        let int total = 0;
+        state { let int total = 0; }
         receive(ActorMail<Msg> mail): void using state.write {
           match mail.value over
             on Msg.Add as r -> { self.handle_state(critical-write |s| -> { s.total = s.total + r.by; }); }

@@ -1,9 +1,26 @@
 name: Native Atto Cranelift scalar JIT (guest evidence)
+# Runs nightly, and on a change to its own files. ci.yml and nominal-native-guests.yml test every change.
 on:
-  pull_request:
   push:
-    branches: [main]
+    branches:
+      - main
+    paths:
+      - .github/workflows/native-cranelift.yml
+      - tests/fixtures/clients-scalar-v1/01-precedence.ores
+      - tests/fixtures/clients-scalar-v1/07-unknown-reject.ores
+      - verification/source-integrity/test.sh
+      - verification/source-integrity/verify.sh
+  pull_request:
+    paths:
+      - .github/workflows/native-cranelift.yml
+      - tests/fixtures/clients-scalar-v1/01-precedence.ores
+      - tests/fixtures/clients-scalar-v1/07-unknown-reject.ores
+      - verification/source-integrity/test.sh
+      - verification/source-integrity/verify.sh
+  schedule:
+    - cron: 14 12 * * *
   workflow_dispatch:
+
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

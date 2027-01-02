@@ -8,8 +8,15 @@ set -u
 work=$(mktemp -d) || exit 125
 trap 'rm -rf "$work"' EXIT
 sh "$(dirname "$0")/compile-nominal-aot.sh" "$1" "$2" "$work/program" || exit 1
-"$work/program" > "$work/printed" || exit 125
+status=0
+"$work/program" > "$work/printed" || status=$?
 cat "$work/printed"
+# A program with the whole runtime exits with main's value. 1 may also be a failed guest.
+case $status in
+    0) ;;
+    1) exit 125 ;;
+    *) exit "$status" ;;
+esac
 value=$(tail -n 1 "$work/printed")
 case $value in
     '' | *[!0-9]* | ????*) echo "main returned $value" >&2; exit 125 ;;

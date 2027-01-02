@@ -4,6 +4,7 @@
 //! runner serves this compiler and atto-llvm. Without that, every call goes
 //! straight through to Cranelift and the object is the ordinary one.
 use super::Apart;
+use super::actor_code::Recorder;
 use cranelift_codegen::control::ControlPlane;
 use cranelift_codegen::cursor::{Cursor, FuncCursor};
 use cranelift_codegen::ir::{self, AbiParam, InstBuilder, InstructionData, Type, types};
@@ -37,6 +38,7 @@ pub(super) struct ObjectModule {
     inner: cranelift_object::ObjectModule,
     fuzz: Option<Fuzz>,
     watch: Option<Watch>,
+    recorder: Option<Recorder>,
 }
 
 impl ObjectModule {
@@ -45,7 +47,19 @@ impl ObjectModule {
             inner: cranelift_object::ObjectModule::new(builder),
             fuzz: None,
             watch: None,
+            recorder: None,
         }
+    }
+
+    /// From here on every function and constant is kept for `recorded`, as it
+    /// was generated: without hooks and not yet optimized.
+    pub(super) fn record(&mut self) {
+        self.recorder = Some(Recorder::default());
+    }
+
+    /// Everything since `record`.
+    pub(super) fn recorded(&mut self) -> Recorder {
+        self.recorder.take().unwrap_or_default()
     }
 
     fn hook(&mut self, name: &str, arguments: &[Type]) -> Result<FuncId, String> {
@@ -226,6 +240,9 @@ impl Module for ObjectModule {
         ctx: &mut Context,
         control: &mut ControlPlane,
     ) -> ModuleResult<()> {
+        if let Some(recorder) = &mut self.recorder {
+            recorder.function(func, &ctx.func, self.inner.declarations());
+        }
         self.instrument(&mut ctx.func);
         self.watch(&mut ctx.func);
         self.inner
@@ -242,6 +259,9 @@ impl Module for ObjectModule {
             .define_function_bytes(func_id, alignment, bytes, relocs)
     }
     fn define_data(&mut self, data_id: DataId, data: &DataDescription) -> ModuleResult<()> {
+        if let Some(recorder) = &mut self.recorder {
+            recorder.data(data_id, data);
+        }
         self.inner.define_data(data_id, data)
     }
 }

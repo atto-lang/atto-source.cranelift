@@ -23,8 +23,8 @@ define actor World as
     });
     val int sum = self.handle_state(critical-read |s| -> {
       let int total = 0;
-      for (const p of s.ps) { total = total + p.x * p.id; }
-      for (let int i = 0; i < s.history.size; i++) { total = total + s.history[i] * 100000; }
+      for (const p of s.ps) { set total <- total + p.x * p.id; }
+      for (let int i = 0; i < s.history.size; i++) { set total <- total + s.history[i] * 100000; }
       return total;
     });
     stdio.println(sum);

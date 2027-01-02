@@ -15,10 +15,13 @@ pub(super) enum Provider {
     Flow,
 }
 impl Provider {
+    /// Whether its unit is a file of the library, and the compiler only adds to it.
+    pub(super) fn has_source(self) -> bool {
+        matches!(self, Self::Fs | Self::HttpClient | Self::Stream)
+    }
     pub(super) fn ty(self, name: &str) -> Option<Ty> {
         match (self, name) {
             (Self::Fs, "TextTail") => Some(Ty::TextTail),
-            (Self::HttpClient, "HttpResponse") => Some(Ty::HttpClientResponse),
             (Self::HttpClient, "HttpBodyStream") => Some(Ty::HttpClientBody),
             (Self::Sqlite, "Connection") => Some(Ty::SqliteConnection),
             (Self::Sqlite, "Statement") => Some(Ty::SqliteStatement),
@@ -34,6 +37,10 @@ pub(crate) enum CliOp {
     ByteOptionTake(i64),
     ByteOptionSet(i64),
     Nio(NioOp),
+    /// Whether an environment variable is set, as a number.
+    EnvState,
+    /// Its value, and the empty string if there is none.
+    EnvText,
     /// The entry function, and which options are given: 1 name, 2 stack size.
     ThreadCreate(usize, i64),
     ThreadRun,
@@ -71,8 +78,11 @@ pub(crate) enum CliOp {
     ActorStop,
     ActorAwaitDone,
     TaskAwait,
-    TaskCancel,
+    /// Of a handle whose type says that it is a task, or of a Future.
+    TaskCancel(bool),
     TaskDiscard,
+    /// The task is stored in another value, and comes back.
+    TaskKeep,
     TaskScopeOpen,
     /// The scope and how its body ended. Only the last cleanup of a scope.
     TaskScopeClose,
@@ -84,6 +94,14 @@ pub(crate) enum CliOp {
     ChannelTryWrite(i64),
     ChannelTryRead(i64),
     ChannelTryReadResult(i64, i64),
+    /// `nb readch` and `nb writech`. Each gives the handle that `TaskAwait` takes.
+    /// Of a list of Futures, or of one.
+    FutureWatch(bool),
+    FutureState,
+    EndCancelled,
+    ChannelIsClosed,
+    ChannelStartRead,
+    ChannelStartWrite,
     ChannelDepth,
     ChannelClose,
     StreamSubscribe,
@@ -94,9 +112,15 @@ pub(crate) enum CliOp {
     PipeAwaitDone(i64),
     PipeEmit,
     /// Spawns and sends end with their statement, if the source has a plan.
-    MailSpawn(usize, SupervisorSelection, Option<u32>),
+    MailSpawn(usize, SupervisorSelection, Option<u32>, Option<u32>),
     /// The actor, the position of the message in its mail type, and the schema.
     MailSend(usize, usize, i64, Option<u32>),
+    /// A message that waits for its answer: the actor type, the message and the
+    /// statement. Two more operands than a send with a time limit, one without.
+    MailRequest(usize, usize, Option<u32>),
+    /// The answer of the receive that runs: the actor type, the message and the
+    /// schema of the result.
+    MailReply(usize, usize, i64),
     MailReserve(usize),
     /// Whether this start hook follows a restart, and whether its state
     /// writes then outlive the stored state.
@@ -106,6 +130,8 @@ pub(crate) enum CliOp {
     MailTargets,
     MailBroadcast(Option<u32>),
     MailReport,
+    /// An output of the message for the host: 1 int, 2 bool, 3 String.
+    MailOutput(i64),
     MailStateGet(usize),
     MailStateSet(usize),
     /// Array of the running actor by position, and how many arrays from there
@@ -207,7 +233,7 @@ impl Checker<'_> {
                 if let Some(previous) = &mut continuing {
                     self.check_request_join(scope, previous, &arm_scope)?;
                     for (name, binding) in scope.iter() {
-                        if matches!(binding.ty, Ty::TryWrite(_))
+                        if self.declarations.holds_unsent(binding.ty)
                             && previous[name].moved != arm_scope[name].moved
                         {
                             return Err(error(
@@ -369,7 +395,7 @@ impl Checker<'_> {
             return Err(error("Channel type expected"));
         };
         let payload = self.declarations.channel_types.borrow()[id];
-        let layout = self.declarations.actor_value_layout(payload)?;
+        let layout = self.declarations.task_value_layout(payload)?;
         let capacity = self.expression(scope, capacity)?.expect(Ty::Int, false)?;
         self.uses_cli = true;
         Ok(TypedValue::plain(
@@ -414,10 +440,10 @@ impl Checker<'_> {
         if !self.can_suspend() || self.state_guard.is_some() {
             return Err(error("readch requires suspendable callable"));
         }
+        self.channel_reads += 1;
         let stream = self.expression(scope, stream)?;
         self.expire_local_loans(scope)?;
         if let Ty::Channel(id) = stream.ty {
-            self.channel_reads += 1;
             let ty = self.declarations.channel_types.borrow()[id];
             let value = self.cli_value(ty, CliOp::ChannelRead, vec![stream.value]);
             let awaited = Value::Await(ty, Box::new(value.value));
@@ -450,6 +476,7 @@ impl Checker<'_> {
             .expression(scope, plan)?
             .expect(Ty::SelectPlan, false)?;
         self.expire_local_loans(scope)?;
+        self.channel_reads += 1;
         let (_, result, option) = self.cli_line_type();
         let pending = self.cli_value(Ty::SelectResult, CliOp::Select(result, option), vec![plan]);
         Ok(TypedValue::owned(
@@ -502,6 +529,7 @@ impl Checker<'_> {
             payloads.push(payload);
         }
         self.expire_local_loans(scope)?;
+        self.channel_reads += 1;
         let mut selected = Vec::new();
         let mut moved = scope.clone();
         self.temporary_loans.clear();
@@ -605,6 +633,7 @@ impl Checker<'_> {
                         let (ty, schema) = self.result(Ty::SqliteConnection, Ty::DbError);
                         (ty, CliOp::SqliteOpen(schema), &[Ty::Text])
                     }
+                    _ if provider.has_source() => return Ok(None),
                     _ => return Err(error("unknown imported provider operation")),
                 };
                 let args = self.cli_args(scope, args, params)?;
@@ -711,7 +740,7 @@ pub(super) fn rebinds_outer_text(
             rebinds_outer_text(yes, local_start, local_types)
                 || rebinds_outer_text(no, local_start, local_types)
         }
-        Instruction::Protect(body, _, _, cleanup) => {
+        Instruction::Protect(body, _, _, cleanup, _) => {
             rebinds_outer_text(body, local_start, local_types)
                 || rebinds_outer_text(cleanup, local_start, local_types)
         }

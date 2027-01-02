@@ -1,0 +1,9 @@
+// exit 42
+susp fnc apply((susp fnc(String) => int) f): int { return await f("x"); }
+pub susp fnc main(): int {
+  val Option<susp fnc(String) => int> none = None;
+  match none over
+    on Some(g) -> { return await apply(g); }
+    on None -> { return 42; }
+  end
+}

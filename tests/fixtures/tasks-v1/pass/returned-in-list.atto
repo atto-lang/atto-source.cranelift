@@ -1,0 +1,8 @@
+// A list of tasks. Each is awaited once it has been taken out.
+fnc start(int n): Future<int> { return task { return n; }; }
+pub susp fnc main(): int {
+  let mut all = Array.of(start(20), start(22));
+  let int sum = 0;
+  while all.size > 0 { set sum <- sum + await all.pop().unwrap(); }
+  return sum;
+}

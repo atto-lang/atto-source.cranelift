@@ -12,6 +12,7 @@ pub(crate) enum HttpOp {
     HandlerCreated,
     HandlerReused,
     Listen,
+    ListenProxy,
     ServerPort,
     ServerActive,
     ServerAccepted,
@@ -26,6 +27,7 @@ pub(crate) enum HttpOp {
     ActorEnd,
     ClientConfigurePool(i64),
     ClientRequest(i64),
+    ClientForward(i64),
     ClientStatus,
     ClientHeaderValues,
     ClientHeaderValueAt,
@@ -35,6 +37,9 @@ pub(crate) enum HttpOp {
     ClientBodyClose,
     ClientResponseClose,
     RespondBytes,
+    Relay,
+    RelayResponse,
+    Tunnel,
     StateReadScalar,
     StateReadText,
     StateWriteScalar,
@@ -91,6 +96,10 @@ impl Ty {
     }
 }
 
+/// What `http` means without an import, and also when `std.http` is imported under that name.
+pub(super) const SERVER_OPERATIONS: [&str; 5] =
+    ["handler", "listen", "listen_proxy", "claim", "response"];
+
 impl Checker<'_> {
     pub(super) fn http_value(&mut self, ty: Ty, op: HttpOp, operands: Vec<Value>) -> TypedValue {
         self.uses_http = true;
@@ -141,13 +150,18 @@ impl Checker<'_> {
                 let values = self.http_args(scope, args, &[Ty::Text])?;
                 Ok(self.http_value(Ty::HttpHandler, HttpOp::Handler, values))
             }
-            "listen" => {
+            "listen" | "listen_proxy" => {
                 if !self.signature.suspends || self.signature.actor.is_some() {
-                    return Err(error("http.listen requires the source supervisor"));
+                    return Err(error(format!("http.{name} requires the source supervisor")));
                 }
                 let values =
                     self.http_args(scope, args, &[Ty::Text, Ty::Int, Ty::Int, Ty::Int, Ty::Int])?;
-                Ok(self.http_value(Ty::HttpServer, HttpOp::Listen, values))
+                let op = if name == "listen" {
+                    HttpOp::Listen
+                } else {
+                    HttpOp::ListenProxy
+                };
+                Ok(self.http_value(Ty::HttpServer, op, values))
             }
             "claim" => {
                 let actor = self
@@ -183,6 +197,14 @@ impl Checker<'_> {
             _ => Err(error(format!("unknown global HTTP operation {name}"))),
         }
     }
+    /// The receive of an ordinary actor, which may own a claimed exchange.
+    fn in_http_actor(&self) -> bool {
+        self.can_suspend()
+            && self.signature.actor.is_some_and(|id| {
+                self.declarations.actors[id].generic.is_none()
+                    && self.declarations.actors[id].pipe.is_none()
+            })
+    }
     pub(super) fn http_client_global(
         &mut self,
         scope: &mut Scope,
@@ -209,30 +231,51 @@ impl Checker<'_> {
                     values,
                 ))
             }
-            "request" => {
-                if !self.can_suspend()
-                    || !self.signature.actor.is_some_and(|id| {
-                        self.declarations.actors[id].generic.is_none()
-                            && self.declarations.actors[id].pipe.is_none()
-                    })
-                {
-                    return Err(error(
-                        "HTTP client request requires an admitted suspendable HTTP actor in this native profile",
-                    ));
+            "request" | "forward" => {
+                if !self.in_http_actor() {
+                    return Err(error(format!(
+                        "HTTP client {name} requires an admitted suspendable HTTP actor in this native profile",
+                    )));
                 }
-                let tuple = self.declarations.product_type(Ty::Text, 2);
+                let tuple = self.declarations.product_type(vec![Ty::Text; 2]);
                 let Ty::Product(product) = tuple else {
                     unreachable!()
                 };
                 let headers = self.declarations.array_type(tuple);
-                let values = self.http_args(scope, args, &[Ty::Text, Ty::Text, headers])?;
+                let (values, op) = if name == "request" {
+                    (
+                        self.http_args(scope, args, &[Ty::Text, Ty::Text, headers])?,
+                        HttpOp::ClientRequest(Declarations::product_schema(product)),
+                    )
+                } else {
+                    let [request, rest @ ..] = args else {
+                        return Err(error("HTTP operation arity"));
+                    };
+                    // A read loan: the other arguments may read the request too.
+                    // The runtime lets the unread body be taken only once, and
+                    // the exchange stays respondable.
+                    if !matches!(request, Expr::Prefix(op, _) if op == "borrow!") {
+                        return Err(error(
+                            "HTTP client forward requires borrow! for its request",
+                        ));
+                    }
+                    let request = self
+                        .argument_value(scope, request, Ty::HttpExchange, false)?
+                        .expect(Ty::HttpExchange, false)?;
+                    let mut values = vec![request];
+                    values.extend(self.http_args(
+                        scope,
+                        rest,
+                        &[Ty::Text, Ty::Text, headers, Ty::Int],
+                    )?);
+                    (
+                        values,
+                        HttpOp::ClientForward(Declarations::product_schema(product)),
+                    )
+                };
                 self.uses_arrays = true;
                 let future = self.declarations.future_type(Ty::HttpClientResponse);
-                Ok(self.http_value(
-                    future,
-                    HttpOp::ClientRequest(Declarations::product_schema(product)),
-                    values,
-                ))
+                Ok(self.http_value(future, op, values))
             }
             _ => Err(error(format!(
                 "unknown imported HTTP client operation {name}"
@@ -424,6 +467,21 @@ impl Checker<'_> {
                 &[Ty::Int, Ty::Text, bytes],
                 true,
             ),
+            (Ty::HttpExchange, "relay") => (
+                HttpOp::Relay,
+                future_void,
+                &[Ty::Int, Ty::Text, Ty::HttpClientBody, Ty::Int],
+                true,
+            ),
+            (Ty::HttpExchange, "relay_response") => (
+                HttpOp::RelayResponse,
+                future_void,
+                &[Ty::HttpClientResponse, Ty::Int],
+                true,
+            ),
+            (Ty::HttpExchange, "tunnel") => {
+                (HttpOp::Tunnel, future_void, &[Ty::Text, Ty::Int], true)
+            }
             (Ty::HttpExchange, "respond") => (
                 HttpOp::Respond,
                 future_void,
@@ -440,6 +498,24 @@ impl Checker<'_> {
             (Ty::HttpExchange, "abort") => (HttpOp::Abort, Ty::Void, &[], true),
             _ => return Err(error(format!("unknown typed HTTP method {name}"))),
         };
+        if matches!(op, HttpOp::Relay | HttpOp::RelayResponse | HttpOp::Tunnel) {
+            if !self.in_http_actor() {
+                return Err(error(format!(
+                    "HttpExchange.{name} requires an admitted suspendable HTTP actor"
+                )));
+            }
+            // The body and the response are moved into the runtime.
+            for (arg, ty) in args.iter().zip(formals) {
+                if ty.owner()
+                    && matches!(ty, Ty::HttpClientBody | Ty::HttpClientResponse)
+                    && !matches!(arg, Expr::Prefix(op, _) if op == "take!")
+                {
+                    return Err(error(format!(
+                        "HttpExchange.{name} consumes this argument; pass it with take!"
+                    )));
+                }
+            }
+        }
         // A response Future created through a borrowed exchange retains
         // that loan's origin. It can be discarded by a synchronous middleware
         // callback, but cannot be returned or awaited as an owned Future.

@@ -22,7 +22,7 @@
 // A schema-changing candidate (stage_migrating) has no reverse migrator in
 // v1: it is promote-all or abort-before-routing. Partial traffic, or less
 // traffic once members migrated, returns 9 (atto-spec #662 s5, #680).
-import module deploy_route from "atto.core/deploy_route";
+import namespace deploy_route from core.deploy_route;
 
 pub define class CohortRouting as
   private let mut int stable_image = 0;

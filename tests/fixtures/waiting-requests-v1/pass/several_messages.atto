@@ -1,0 +1,32 @@
+// order: 3 | got three
+// flags: --threads 1
+// flags: --threads 8
+// Every message has its own answer, also after a wait in its arm.
+define class Add implements UnaryRequest<int> as pub val int n; end
+define class Name implements UnaryRequest<String> as pub val String text; end
+define isolated actor Both receives Add | Name sends int | String as
+  susp receive(ActorMail<Add | Name> mail): void {
+    do match mail.value over
+      on is Add as val add -> {
+        val n = add.n;
+        await process.sleep_async(2);
+        mail.respond_with(n + 1).unwrap();
+      }
+      on is Name as val name -> {
+        val text = "got " + name.text;
+        await process.sleep_async(2);
+        mail.respond_with(text).unwrap();
+      }
+    end
+  }
+end
+pub susp fnc main(): int {
+  val both = await spawn Both();
+  val three = await both.request(new Add(2));
+  stdio.println(to_string(three.unwrap()));
+  val name = await both.request(new Name("three"));
+  stdio.println(name.unwrap());
+  stop! both;
+  await both.get_done();
+  return 42;
+}

@@ -9,7 +9,7 @@ define inverted class Item as
 end
 fnc total(InvertedArray<Item> items): int {
   let int sum = 0;
-  for (let int i = 0; i < items.size; i++) { sum = sum + items[i].n * items[i].hits; }
+  for (let int i = 0; i < items.size; i++) { set sum <- sum + items[i].n * items[i].hits; }
   return sum;
 }
 define actor Shelf as
@@ -38,7 +38,7 @@ define actor Shelf as
     });
     val int state = self.handle_state(critical-read |s| -> {
       let int sum = 0;
-      for (const item of s.items) { sum = sum + item.n * item.hits; }
+      for (const item of s.items) { set sum <- sum + item.n * item.hits; }
       return sum;
     });
     stdio.println(to_string(wait) + ": " + to_string(hit) + " " + to_string(mine) + " " + to_string(state));

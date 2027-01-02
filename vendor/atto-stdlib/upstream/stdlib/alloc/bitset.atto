@@ -3,8 +3,10 @@
 //
 // alloc/bitset: a fixed number of bits, packed 63 to a word. The sign bit stays
 // unused, so every word and mask is a nonnegative int.
+import module collection from core.collection;
+
 define module bitset as
-  pub define class BitSet as
+  pub define class BitSet implements collection.Sized as
     let int bits;
     let mut Array<int> words = new Array<int>();
 

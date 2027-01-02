@@ -1,0 +1,4 @@
+// E_EFFECT
+fnc fast(int x): int { return x; }
+susp fnc apply((susp fnc(int) => int) f): int { return await f(1); }
+pub susp fnc main(): int { return await apply(fast); }

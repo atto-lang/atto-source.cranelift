@@ -1,0 +1,19 @@
+// Without a permission no variable can be read, also one that is not set, and a deny wins.
+// env: APP_NAME=hidden
+// flags: --carriers 4
+// flags: --deny-env=APP_NAME
+// flags: --allow-env=OTHER,APP_NAM,APP_NAMES*
+// flags: --allow-env --deny-env
+// flags: --allow-env=APP_NAME --deny-env=APP_*
+// never: hidden
+import module std_env from "atto.std/env";
+define const String name = std.env.read_env("APP_NAME");
+fnc refused(String name): bool {
+  val got = trap! std_env.get(name);
+  return got.is_err();
+}
+pub fnc main(): int {
+  if name != "" do return 1; fi
+  if !refused("APP_NAME") || !refused("APP_MISSING") do return 2; fi
+  return 42;
+}

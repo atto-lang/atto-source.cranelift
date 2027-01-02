@@ -1,0 +1,14 @@
+// exit 42
+susp fnc slow(int x): int { await process.sleep_async(1); return x; }
+define class Job as
+  pub val int id;
+  let (susp fnc(int) => int) work;
+  pub constructor(int id, rebind (susp fnc(int) => int) work) { self.id = id; self.work = take! work; }
+  pub susp fnc start(): int { return await self.work(self.id); }
+end
+pub fnc main(): int {
+  val k = 2;
+  val a = new Job(40, susp |x| -> await slow(x) + k);
+  val b = new Job(2, slow);
+  return a.id + b.id;
+}

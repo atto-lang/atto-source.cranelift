@@ -6,7 +6,7 @@ fnc sum((fnc(Array<int>) => int) f, Array<int> a): int { return f(a) + f(a); }
 pub fnc main(): int {
   val make = rows();
   let int total = 0;
-  for (let int i = 0; i < 20; i++) { val r = make(i); total = total + r.get(1) - r.get(0); }
+  for (let int i = 0; i < 20; i++) { val r = make(i); set total <- total + r.get(1) - r.get(0); }
   if total != 20 { return 2; }
   val all = new Array<Array<int>>();
   for (let int i = 0; i < 6; i++) {
@@ -15,7 +15,7 @@ pub fnc main(): int {
   for (let int i = 0; i < 30; i++) { val junk = make(i); if junk.get(0) != i { return 3; } }
   if all.size != 6 { return 4; }
   let int out = 0;
-  for (let int i = 0; i < 6; i++) { out = out + sum(|row| -> row.get(0), all.get(i)); }
+  for (let int i = 0; i < 6; i++) { set out <- out + sum(|row| -> row.get(0), all.get(i)); }
   if out != 300 { return 5; }
   return 42;
 }

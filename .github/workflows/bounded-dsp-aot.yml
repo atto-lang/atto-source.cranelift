@@ -31,7 +31,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
           test -z "$(git status --porcelain --untracked-files=all)"
-          test "$(git hash-object tests/vrtl-bounded-dsp/dsp-canonical.atto)" = 82383c52ee509a95df805c33d498d3dc2f4b6a7c
+          test "$(git hash-object tests/vrtl-bounded-dsp/dsp-canonical.atto)" = 3a4c34e49784e5105dc9f712a5fd7aa3d5153da1
           export CARGO_TARGET_DIR="$RUNNER_TEMP/target"
           cargo test --locked --lib bounded_dsp_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/dsp.log"
           grep -Eq '^test result: ok\. 2 passed; 0 failed;' "$RUNNER_TEMP/dsp.log"

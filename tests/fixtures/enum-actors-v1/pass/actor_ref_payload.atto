@@ -6,7 +6,7 @@ define actor Log as
 end
 define enum Link { Nobody, Peer { to: ActorRef<Log> } }
 define actor Hub as
-  let Link link = Link.Nobody;
+  state { let Link link = Link.Nobody; }
   init(Link link): void using state.write { self.handle_state(critical-write |s| -> { s.link = link; }); }
   receive(ActorMail<int> mail): void using state.read, state.write {
     val n = mail.value;

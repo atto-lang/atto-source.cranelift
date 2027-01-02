@@ -1,0 +1,247 @@
+// std.future: combining Futures, and running functions with a limit.
+//
+// Contract: atto-spec language/std-async-composition-v1.md.
+//
+// all_settled and any take Futures that are already running, and only observe
+// them. They never cancel or restart an input, and cancelling their result leaves
+// the inputs running. An input that fails or is cancelled has an outcome. A panic
+// does not: it fails the whole operation as soon as it is seen.
+//
+// map_limit and parallel_limit take functions and own the work that they start.
+// map_limit works on a list, or from one channel to another.
+// A worker may suspend. It may capture copyable values only, and it must return a
+// value: return 0 from a worker that has no result.
+//
+// A backend must supply task, task scope, channels, defer, Future.all,
+// Future.settle and flat_map, and must accept `T: Sendable` and
+// `Sendable<fnc(...) -> U>`.
+define module future as
+  // Every input's own outcome, in input order: Ok(value), Err(error) or
+  // Err(#cancelled).
+  pub fnc all_settled<T>(rebind List<Future<T>> inputs): Future<List<Result<T, Error>>> {
+    let mut List<Future<T>> rest = reversed<Future<T>>(take! inputs);
+    let mut List<Future<Result<T, Error>>> outcomes = [];
+    while (rest.length > 0) { outcomes.push(Future.settle(rest.pop().unwrap())); }
+    // Settling fails only if the input panicked, so this waits for all of them,
+    // or ends at the first panic.
+    return Future.all(outcomes);
+  }
+
+  // The first input to succeed. Cancelled if every input was cancelled, and
+  // fails if none succeeded for any other reason.
+  pub fnc any<T: Sendable>(rebind List<Future<T>> inputs): Future<T> {
+    val int count = inputs.length;
+    if count == 0; do return refused<T>("future.any requires at least one Future"); fi
+    // One slot per input, so a watcher never waits to report.
+    val Channel<T> won = Channel.new<T>(count);
+    let mut List<Future<T>> rest = reversed<Future<T>>(take! inputs);
+    let mut List<Future<int>> watchers = [];
+    while (rest.length > 0) { watchers.push(watch<T>(rest.pop().unwrap(), won)); }
+    val Future<int> cancelled = count_cancelled<T>(take! watchers, won);
+    // Holds the value that wins. false means that every input was cancelled.
+    val Channel<T> winner = Channel.new<T>(1);
+    val Future<bool> found = task {
+      val Future<T> success = nb readch won;
+      val Result<T, Error> first = trap await success;
+      if first.is_ok(); do
+        writech winner, (take! first).unwrap();
+        return true;
+      fi
+      // Nobody succeeded. Waiting here raises a panic if that is why.
+      val int gone = await cancelled;
+      if gone == count; do return false; fi
+      val int failed = count - gone;
+      throw new Error("future.any: none of " + count.to_string() + " inputs succeeded (" + failed.to_string()
+        + " failed, " + gone.to_string() + " cancelled)");
+    };
+    return found.flat_map(|bool has_value| : Future<T> -> {
+      if has_value; do return next_of<T>(winner); fi
+      return cancelled_future<T>();
+    });
+  }
+
+  // Sends a success on. Returns 1 for a cancelled input and 0 for any other.
+  fnc watch<T: Sendable>(rebind Future<T> input, Channel<T> won): Future<int> {
+    return task {
+      val Result<T, Error> outcome = await Future.settle(input);
+      if outcome.is_ok(); do
+        writech won, (take! outcome).unwrap();
+        return 0;
+      fi
+      if outcome == Err(#cancelled); do return 1; fi
+      return 0;
+    };
+  }
+
+  // Closes `won` once every watcher is done, or one has panicked.
+  fnc count_cancelled<T: Sendable>(rebind List<Future<int>> watchers, Channel<T> won): Future<int> {
+    return task {
+      defer won.close();
+      let mut int total = 0;
+      val List<int> counts = await Future.all(watchers);
+      for (const one of counts) { set total <- total + one; }
+      return total;
+    };
+  }
+
+  // A Future that fails, so that a caller sees the refusal when it awaits.
+  fnc refused<T: Sendable>(string reason): Future<T> {
+    return task { throw new Error(reason); };
+  }
+
+  fnc next_of<T: Sendable>(Channel<T> ch): Future<T> {
+    return task { return readch ch; };
+  }
+
+  // The read never completes, so the task can only end by being cancelled.
+  fnc cancelled_future<T: Sendable>(): Future<T> {
+    val Channel<T> never = Channel.new<T>(1);
+    val Future<T> waiting = task { return readch never; };
+    waiting.cancel();
+    return waiting;
+  }
+
+  // Writes without waiting. For a channel that has room, which a cancelled
+  // task can still write to.
+  // A value that is not accepted is dropped.
+  fnc put<T>(Channel<T> ch, rebind T value): void {
+    match (try writech ch, take! value) over
+      on Accepted -> { return; }
+      on Full(refused_value) -> { return; }
+      on Closed(refused_value) -> { return; }
+    end
+  }
+
+  // pop() is the only way to move a Future out of a list, and it takes the last.
+  fnc reversed<T>(rebind List<T> items): List<T> {
+    let mut List<T> rest = take! items;
+    let mut List<T> out = [];
+    while (rest.length > 0) { out.push(rest.pop().unwrap()); }
+    return out;
+  }
+  // Runs `worker` on every item, at most `limit` at a time. Results are in input
+  // order. The first failure starts nothing more, cancels the workers that are
+  // still running, waits for them to end, and then fails the result. Cancelling
+  // the result does the same.
+  pub fnc map_limit<T: Sendable, U: Sendable>(
+      rebind List<T> items, int limit, Sendable<fnc(T) -> U> worker): Future<List<U>> {
+    return task {
+      if limit < 1; do
+        throw new Error("future.map_limit requires a limit of at least 1, got " + limit.to_string());
+      fi
+      val int count = items.length;
+      // Every item is queued before the first lane starts, and there is room for
+      // every result, so a lane waits only for its worker.
+      val Channel<(int, T)> queue = Channel.new<(int, T)>(count + 1);
+      val Channel<(int, U)> finished = Channel.new<(int, U)>(count + 1);
+      let mut List<T> rest = reversed<T>(take! items);
+      while (rest.length > 0) {
+        put<(int, T)>(queue, (count - rest.length, rest.pop().unwrap()));
+      }
+      task scope {
+        let mut int lanes = 0;
+        while (lanes < limit && lanes < count) {
+          val Future<void> lane = task {
+            while (true) {
+              val Option<(int, T)> next = try readch queue;
+              if next.is_none(); do return; fi
+              val (at, item) = (take! next).unwrap();
+              val U result = worker(item);
+              put<(int, U)>(finished, (at, take! result));
+            }
+            return;
+          };
+          set lanes <- lanes + 1;
+        }
+      }
+      return in_order<U>(finished, count);
+    };
+  }
+
+  // A pipeline stage. Runs `worker` on every item read from `input`, at most
+  // `limit` at a time, and writes the results to `output` in input order. Ends
+  // with the number of results written, once `input` is closed and drained.
+  //
+  // An item holds its place until `output` has taken its result, so a slow
+  // consumer slows the producer down. The stage closes `output` when it ends,
+  // however it ends, and only then settles. A failure or cancellation stops
+  // reading, and drops what was read but not yet written.
+  pub fnc map_limit<T: Sendable, U: Sendable>(
+      Channel<T> input, int limit, Sendable<fnc(T) -> U> worker, Channel<U> output): Future<int> {
+    return task {
+      if input == output; do throw new Error("future.map_limit requires two different channels"); fi
+      defer output.close();
+      if limit < 1; do
+        throw new Error("future.map_limit requires a limit of at least 1, got " + limit.to_string());
+      fi
+      // Results are written one after another. Each item waits on the channel
+      // that the item before it fills with the number of results so far.
+      val Channel<int> first = Channel.new<int>(1);
+      writech first, 0;
+      // Holds the channel for the next item. Taking it is the right to read.
+      val Channel<Channel<int>> turn = Channel.new<Channel<int>>(1);
+      writech turn, first;
+      // Written for each item read, and closed when the first lane ends.
+      val Channel<int> busy = Channel.new<int>(1);
+      task scope {
+        let mut int lanes = 0;
+        let mut bool more = true;
+        // One lane waits for an item. Another one joins it when it gets one.
+        while (more && lanes < limit) {
+          val Future<void> lane = task {
+            defer busy.close();
+            while (true) {
+              val Channel<int> before = readch turn;
+              val Option<T> next = await read_open<T>(input);
+              if next.is_none(); do
+                writech turn, before;
+                return;
+              fi
+              val told = try writech busy, 1;
+              val Channel<int> after = Channel.new<int>(1);
+              writech turn, after;
+              val U result = worker((take! next).unwrap());
+              val int written = readch before;
+              writech output, take! result;
+              writech after, written + 1;
+            }
+            return;
+          };
+          set lanes <- lanes + 1;
+          val Option<int> joined = await read_open<int>(busy);
+          set more <- joined.is_some();
+        }
+      }
+      val Channel<int> last = readch turn;
+      return readch last;
+    };
+  }
+
+  // The next item, or None once the channel is closed and drained.
+  susp fnc read_open<T: Sendable>(Channel<T> ch): Option<T> {
+    try { return Some(readch ch); }
+    catch (e) {
+      if ch.is_closed(); do return None; fi
+      throw! e;
+    }
+  }
+
+  // Runs every step, at most `limit` at a time, under the rules of map_limit.
+  pub fnc parallel_limit<U: Sendable>(rebind List<Sendable<fnc() -> U>> steps, int limit): Future<List<U>> {
+    return map_limit<Sendable<fnc() -> U>, U>(take! steps, limit, susp |Sendable<fnc() -> U> step| : U -> step());
+  }
+
+  fnc in_order<U>(Channel<(int, U)> finished, int count): List<U> {
+    let mut List<Option<U>> slots = [];
+    while (slots.length < count) { slots.push(None); }
+    while (true) {
+      val Option<(int, U)> next = try readch finished;
+      if next.is_none(); do break; fi
+      val (at, result) = (take! next).unwrap();
+      slots[count - 1 - at] = Some(take! result);
+    }
+    let mut List<U> out = [];
+    while (slots.length > 0) { out.push(slots.pop().unwrap().unwrap()); }
+    return out;
+  }
+end

@@ -1,0 +1,39 @@
+// exit 42
+// A waiting method may take an object for good and give one back. An interface may extend another.
+define pub class Block as
+  pub val int size;
+  pub constructor(int size) { self.size = size; }
+end
+
+define pub interface Measured as
+  susp size(): int;
+end
+
+define pub interface Store extends Measured as
+  susp fnc save(rebind Block piece, int times): Result<Block, String>;
+end
+
+define class Slow implements Store as
+  pub susp fnc size(): int { await sleep(1ms); return 2; }
+  pub susp fnc save(rebind Block piece, int times): Result<Block, String> {
+    if times < 0 do return Err("times"); fi
+    await sleep(1ms);
+    return Ok(new Block(piece.size * times));
+  }
+end
+
+susp fnc twice(Store store): int {
+  val first_result = await store.save(new Block(8), 2);
+  val saved = (take! first_result).unwrap();
+  val int first = saved.size;
+  val second_result = await store.save(take! saved, 2);
+  val again = (take! second_result).unwrap();
+  val refused = await store.save(new Block(1), -1);
+  if refused.is_ok() do return -1; fi
+  return again.size + first - 8 + await store.size();
+}
+
+pub susp fnc main(): int {
+  val Slow store = new Slow();
+  return await twice(store);
+}

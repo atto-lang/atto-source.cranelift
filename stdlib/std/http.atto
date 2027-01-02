@@ -1,0 +1,179 @@
+// Shared AttoLang std source: stdlib/std/http.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+// A web page as text, from atto-spec language/hosted-async-http-fs-v1.md.
+//
+// The host decides which servers the program may call, for each call and each redirect anew.
+// The caller waits without holding a thread. Nothing is sent twice.
+//
+// host_http is the compiler's. Only this file can call it. Its answer is the status, the body,
+// and then the name and the value of each header. It fails with the name of an HttpErrorKind as
+// the message.
+define pub module http as
+  define pub enum HttpErrorKind {
+    permission_denied, invalid_request, not_resolved, transport, tls, timeout, invalid_utf8,
+    resource_limit, too_many_redirects, body_consumed
+  }
+
+  define pub class HttpError extends Error as
+    pub val HttpErrorKind kind;
+    pub val String url;
+  end
+
+  define pub class HttpHeader as
+    pub val String name;
+    pub val String value;
+  end
+
+  fnc http_error_kind(String name): HttpErrorKind {
+    if name == "permission_denied" do return HttpErrorKind.permission_denied; fi
+    if name == "invalid_request" do return HttpErrorKind.invalid_request; fi
+    if name == "not_resolved" do return HttpErrorKind.not_resolved; fi
+    if name == "tls" do return HttpErrorKind.tls; fi
+    if name == "timeout" do return HttpErrorKind.timeout; fi
+    if name == "invalid_utf8" do return HttpErrorKind.invalid_utf8; fi
+    if name == "resource_limit" do return HttpErrorKind.resource_limit; fi
+    if name == "too_many_redirects" do return HttpErrorKind.too_many_redirects; fi
+    if name == "body_consumed" do return HttpErrorKind.body_consumed; fi
+    return HttpErrorKind.transport;
+  }
+
+  fnc http_error(String url, String reason): HttpError {
+    return new HttpError("get " + url + ": " + reason, http_error_kind(reason), url);
+  }
+
+  fnc lower(int letter): int {
+    if letter >= 65 && letter <= 90 do return letter + 32; fi
+    return letter;
+  }
+
+  // Whether two names of a header or a scheme are the same. Only ASCII letters have a case there.
+  fnc same_name(String one, String other): bool {
+    if one.length != other.length do return false; fi
+    val left = one.codepoints();
+    val right = other.codepoints();
+    for (let int i = 0; i < left.size; i++) {
+      if lower(left.get(i)) != lower(right.get(i)) do return false; fi
+    }
+    return true;
+  }
+
+  // What a server answered. Every status is an answer, also 404 and 500.
+  define pub class HttpResponse as
+    pub val int status;
+    pub val bool ok;
+    pub val String url;
+    pub val Array<HttpHeader> headers;
+    let String body;
+    let bool consumed;
+
+    // All values of a header, in their order. Capital letters in the name make no difference.
+    pub fnc header_values(String name): Array<String> {
+      let mut Array<String> values = [];
+      for (const header of self.headers) {
+        if same_name(header.name, name) do values.add(header.value); fi
+      }
+      return values;
+    }
+
+    // The body. It can be taken once.
+    pub susp fnc text(): String {
+      if self.consumed do throw! http_error(self.url, "body_consumed"); fi
+      val text = self.body;
+      self.let_go();
+      return text;
+    }
+
+    // Lets go of a body that nobody needs. Once is enough, and more does no harm.
+    pub susp fnc close(): void { self.let_go(); }
+
+    fnc let_go(): void {
+      set self.consumed <- true;
+      set self.body <- "";
+    }
+  end
+
+  fnc is_redirect(int status): bool {
+    return status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
+  }
+
+  // The path without . and .. in it, as RFC 3986, 5.2.4.
+  fnc plain_path(String path): String {
+    val parts = path.split_literal("/");
+    let mut Array<String> kept = [];
+    for (let int i = 1; i < parts.size; i++) {
+      val part = parts.get(i);
+      val bool last = i == parts.size - 1;
+      val bool dots = part == "." || part == "..";
+      if part == ".." && kept.size > 0 do kept.pop(); fi
+      if !dots do kept.add(part); fi
+      if dots && last do kept.add(""); fi
+    }
+    let String out = "";
+    for (const part of kept) { set out <- out + "/" + part; }
+    return out == "" ? "/" : out;
+  }
+
+  // Where a redirect leads, as RFC 3986, 5.2, or an empty text if that is no web server.
+  fnc redirect_target(String base, String location): String {
+    val String to = location.split_literal("#").get(0);
+    val String page = base.split_literal("?").get(0);
+    val parts = page.split_literal("/");
+    val String scheme = parts.get(0);
+    val String origin = scheme + "//" + parts.get(2);
+    if to == "" do return base; fi
+    if to.starts_with("//") do return scheme + to; fi
+    if to.starts_with("?") do return page + to; fi
+    val String head = to.split_literal("?").get(0);
+    val String first = head.split_literal("/").get(0);
+    if first.contains_literal(":") {
+      val bool web = same_name(first, "http:") || same_name(first, "https:");
+      return web && head.starts_with(first + "//") ? to : "";
+    }
+    let String path = head;
+    if !head.starts_with("/") {
+      let String folder = "";
+      for (let int i = 3; i < parts.size - 1; i++) { set folder <- folder + "/" + parts.get(i); }
+      set path <- folder + "/" + head;
+    }
+    val asked = to.split_literal("?");
+    let String query = "";
+    for (let int i = 1; i < asked.size; i++) { set query <- query + "?" + asked.get(i); }
+    return origin + plain_path(path) + query;
+  }
+
+  fnc status_of(String text): int {
+    let int status = 0;
+    for (const digit of text.codepoints()) { set status <- status * 10 + digit - 48; }
+    return status;
+  }
+
+  // Gets a page, and follows at most ten redirects.
+  pub susp fnc get(String url): HttpResponse {
+    let String at = url.split_literal("#").get(0);
+    for (let int redirects = 0; redirects <= 10; redirects++) {
+      val answer = trap! await host_http.get(at);
+      do match answer over
+        on Ok(parts) -> {
+          val int status = status_of(parts.get(0));
+          let mut Array<HttpHeader> headers = [];
+          let String location = "";
+          for (let int i = 2; i + 1 < parts.size; set i <- i + 2) {
+            val name = parts.get(i);
+            val value = parts.get(i + 1);
+            if location == "" && same_name(name, "location") do set location <- value; fi
+            headers.add(new HttpHeader(name, value));
+          }
+          if !is_redirect(status) || location == "" {
+            val bool ok = status >= 200 && status <= 299;
+            return new HttpResponse(status, ok, at, take! headers, parts.get(1), false);
+          }
+          val String next = redirect_target(at, location);
+          if next == "" do throw! http_error(at, "invalid_request"); fi
+          set at <- next;
+        }
+        on Err(error) -> { throw! http_error(at, error.message); }
+      end
+    }
+    throw! http_error(at, "too_many_redirects");
+  }
+end

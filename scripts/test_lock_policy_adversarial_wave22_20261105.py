@@ -7,14 +7,14 @@ from check_lock_policy import REGISTRY, validate
 def fixture():
     manifest = {
         "package": {"name": "orescranelift", "version": "0.1.0"},
-        "dependencies": {"cranelift-codegen": "=0.137.0", "libc": "=0.2.191"},
+        "dependencies": {"cranelift-codegen": "=0.137.5", "libc": "=0.2.191"},
     }
     lock = {
         "version": 4,
         "package": [
             {"name": "orescranelift", "version": "0.1.0",
              "dependencies": ["cranelift-codegen", "libc"]},
-            {"name": "cranelift-codegen", "version": "0.137.0",
+            {"name": "cranelift-codegen", "version": "0.137.5",
              "source": REGISTRY, "checksum": "a" * 64},
             {"name": "libc", "version": "0.2.191",
              "source": REGISTRY, "checksum": "b" * 64},

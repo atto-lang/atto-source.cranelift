@@ -27,7 +27,10 @@ hold (`src/nominal_resume_check.rs`).
 2. No register and no stack slot is used after a resume unless this entry
    defined it.
 3. Every frame slot that is read was written on every path that leads to the
-   read, also through a suspension.
+   read, also through a suspension. A path that a test of a frame word rules
+   out does not count: behind `finally`, the code tests how the body ended, and
+   a path that last set that word to another number cannot be taken. An unclear
+   write in between ends this knowledge.
 4. No variable is used that this entry neither assigned nor restored.
 5. After the runtime accepted a suspension, the step returns without touching
    the frame. Another thread may already run it.
@@ -69,7 +72,11 @@ every pattern. A cancelled entry is the same argument with rule 7.
   and for a task with values, a prepare callback starts the array context
   before the first entry (`ARRAY_CONTEXT_START`).
 - **The code before the dispatcher gives the same values in every entry**: the
-  address of the frame, and whether an actor runs it.
+  address of the frame, and whether an actor runs it. The stack limit is the
+  exception. It belongs to the thread, so every entry asks for it again and it
+  must never be saved in the frame. The check does not look for that.
+- **A callee that gets an address in the frame writes only behind it**, not in
+  front of it.
 - **The list of requests is complete.** The lowering reports each request. A
   resume point without one is refused.
 - The step from CLIF to the finished program is correct: Cranelift's code
@@ -94,16 +101,16 @@ every pattern. A cancelled entry is the same argument with rule 7.
 `src/nominal_resume_check_test.rs` runs the finished CLIF and plays the
 runtime. Each entry starts with new registers and with garbage on the stack.
 
-- **Every small program, every answer.** 3,932 programs over output, waiting,
-  branches, loops, `break`, `return`, `throw!`, `try`, `finally`, `defer` and
-  a helper call. Up to six requests, all patterns of answers are tried. With
+- **Every small program, every answer.** 4,548 programs over output, waiting,
+  branches, loops, `break`, `return`, `throw!`, `try`, `try` values,
+  `finally`, `defer` and a helper call. Up to six requests, all patterns of answers are tried. With
   more, each single one, all, none and both alternations. Programs with cleanup
   are also cancelled at every request. The output must be what the source means,
-  which the test computes from the syntax alone. 83,527 runs.
-- **Broken code.** 15,441 variants of step functions, each with one change: a
+  which the test computes from the syntax alone. 105,747 runs.
+- **Broken code.** 20,295 variants of step functions, each with one change: a
   call or store left out, another number, another register, a branch turned
   round. Whatever the check still accepts must behave the same under every
-  answer. It refuses 4,023, and none of the others depends on the answers.
+  answer. It refuses 4,619, and none of the others depends on the answers.
 - **Every fixture.** All programs under `tests/fixtures` that suspend are
   compiled, and the check must not refuse any. It must never stand in the way of
   a correct program.

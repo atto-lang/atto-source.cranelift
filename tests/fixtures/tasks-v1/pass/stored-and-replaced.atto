@@ -1,0 +1,18 @@
+fnc later(Channel<int> out, int n): Future<int> {
+  return task { await sleep(1ms); writech out, n; return n; };
+}
+define class Alarm as
+  let mut Array<Future<int>> sleeps;
+  constructor() { self.sleeps = new Array<Future<int>>(); }
+  pub fnc keep(mut self)(rebind Future<int> f): void { self.sleeps.add(take! f); return; }
+  pub fnc forget(mut self)(): void { set self.sleeps <- new Array<Future<int>>(); return; }
+end
+pub susp fnc main(): int {
+  val Channel<int> out = Channel.new<int>(4);
+  let mut Alarm a = new Alarm();
+  a.keep(later(out, 20));
+  a.keep(later(out, 22));
+  val int x = readch out;
+  a.forget();
+  return x + readch out;
+}

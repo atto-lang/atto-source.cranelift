@@ -343,6 +343,8 @@ fn arithmetic(opcode: Opcode, args: &[i64]) -> Vec<i64> {
         } else {
             args[2]
         }],
+        // Far above the limit of the thread, which is a small number here.
+        Opcode::GetStackPointer => vec![STACK],
         // Addresses of data and code are only passed on.
         Opcode::SymbolValue | Opcode::FuncAddr => vec![5000],
         other => panic!("the executor does not know {other}"),
@@ -402,6 +404,9 @@ enum Code {
     Throw,
     Try(Vec<Code>, Vec<Code>),
     Finally(Vec<Code>, Vec<Code>),
+    /// Prints the value of a `try` with a `finally`: `a` behind the first body,
+    /// `b` behind the second. The third body is the cleanup.
+    TryValue(Vec<Code>, Vec<Code>, Vec<Code>),
     /// `a <- await helper(a)`: the helper waits, and defers a print of its own.
     Call,
 }
@@ -499,6 +504,17 @@ impl Meaning {
                     other => other,
                 }
             }
+            TryValue(body, catch, cleanup) => {
+                let (mut end, mut value) = (self.body(body), self.a);
+                if end == End::Threw {
+                    (end, value) = (self.body(catch), self.b);
+                }
+                match (end, self.body(cleanup)) {
+                    (End::Next, End::Next) => self.print(value),
+                    (end, End::Next) => end,
+                    (_, other) => other,
+                }
+            }
             Call => {
                 let given = self.a;
                 let mut end = self.print(50 + given);
@@ -584,6 +600,13 @@ impl Spelling {
             Finally(code, cleanup) => {
                 format!("try {{ {}}} finally {{ {}}} ", body(code), body(cleanup))
             }
+            TryValue(code, catch, cleanup) => format!(
+                "{}(try {}a catch (Error e{depth}) {}b finally {}end); ",
+                self.print,
+                body(code),
+                body(catch),
+                body(cleanup)
+            ),
             Call => "set a <- await helper(a); ".into(),
         }
     }
@@ -646,6 +669,12 @@ fn bodies(of: &[Code], length: usize) -> Vec<Vec<Code>> {
         all.extend(last.iter().cloned());
     }
     all
+}
+/// A `try` value that nowhere waits writes its output at once. Only one that
+/// waits asks the runtime for it, which is what these tests count.
+fn asks_for_all_output(bodies: &[Vec<Code>]) -> bool {
+    let has = |which: fn(&Code) -> bool| bodies.iter().flatten().any(which);
+    has(|one| matches!(one, Wait | Call)) || !has(|one| matches!(one, Print(_) | If(..)))
 }
 /// Statements that leave a loop in the middle of a body.
 fn leaves() -> Vec<Code> {
@@ -821,6 +850,18 @@ fn cleanup_and_handlers_mean_the_same_under_every_answer_and_cancellation() {
         for other in &after {
             blocks.push(Try(body.clone(), other.clone()));
             blocks.push(Finally(body.clone(), other.clone()));
+            // A `try` value cannot return from the function.
+            if !body.iter().any(|one| matches!(one, Return)) {
+                blocks.extend(
+                    [
+                        [body.clone(), other.clone(), vec![Bump]],
+                        [body.clone(), vec![Mix], other.clone()],
+                    ]
+                    .into_iter()
+                    .filter(|all| asks_for_all_output(all))
+                    .map(|[body, catch, cleanup]| TryValue(body, catch, cleanup)),
+                );
+            }
         }
     }
     let mut programs: Vec<Vec<Code>> = in_context(&blocks);
@@ -1057,7 +1098,12 @@ fn what_is_accepted_never_depends_on_the_answers() {
         &[While(vec![Print('b'), Mix])],
         &[While(vec![If(vec![Wait, Break], vec![Bump]), Mix])],
     ];
-    let more: [&[Code]; 4] = [
+    let more: [&[Code]; 6] = [
+        &[TryValue(vec![Throw], vec![Mix], vec![Bump]), Mix],
+        &[
+            Wait,
+            TryValue(vec![Wait, Mix], vec![Bump], vec![Print('b')]),
+        ],
         &[Call, Mix],
         &[Try(vec![Wait, Throw], vec![Wait, Mix])],
         &[Finally(vec![Mix, Wait], vec![Print('b')])],

@@ -81,8 +81,11 @@ fn fields(module: &mut ObjectModule, name: &str, fields: &[MailField]) -> Result
         let Some(default) = &field.default else {
             continue;
         };
-        put64(&mut table.bytes, base + 24, 1);
+        // Older programs refuse an image in which an array has a default.
+        let has_default = *default != MailDefault::Empty;
+        put64(&mut table.bytes, base + 24, u64::from(has_default));
         match default {
+            MailDefault::Empty => put64(&mut table.bytes, base + 32, 1),
             MailDefault::Word(value) => put64(&mut table.bytes, base + 32, *value as u64),
             MailDefault::Text(text) => {
                 table.text(module, &format!("{name}_{index}_default"), base + 40, text)?;
@@ -118,7 +121,7 @@ pub(super) fn emit(
             blocks.data.push((offset + 8, header));
             put64(&mut blocks.bytes, offset + 16, block.fields.len() as u64);
             let task = block.task;
-            let prepare = *graph.task_v2_prepare.get(&task).ok_or("E_TASK_PREPARE")?;
+            let (prepare, _) = *graph.task_v2_prepare.get(&task).ok_or("E_TASK_PREPARE")?;
             let (start, resume, retire) = *graph.tasks.get(&task).ok_or("E_TASK_CALLBACK")?;
             for (slot, function) in [prepare, start, resume, retire].into_iter().enumerate() {
                 blocks.functions.push((offset + 24 + slot * 8, function));

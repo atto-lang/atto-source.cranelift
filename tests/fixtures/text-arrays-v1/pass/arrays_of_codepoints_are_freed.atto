@@ -1,0 +1,26 @@
+// More arrays from codepoints() than one invocation has array slots.
+fnc size_of(String text): int { return text.codepoints().size; }
+fnc first_of(String text): int {
+  val Array<int> points = text.codepoints();
+  return points[0];
+}
+fnc points_of(String text): Array<int> { return text.codepoints(); }
+fnc in_calls(int rounds): int {
+  let int total = 0;
+  for (let int i = 0; i < rounds; set i <- i + 1) { set total <- total + size_of("AB") + first_of("A"); }
+  return total;
+}
+fnc in_rounds(int rounds): int {
+  let int total = 0;
+  for (let int i = 0; i < rounds; set i <- i + 1) {
+    val Array<int> points = "ABC".codepoints();
+    val Array<int> made = points_of("DE");
+    set total <- total + points.size + made[1];
+  }
+  return total;
+}
+pub susp fnc main(): int {
+  if in_calls(20000) != 1340000 do return 1; fi
+  if in_rounds(20000) != 1440000 do return 2; fi
+  return 42;
+}

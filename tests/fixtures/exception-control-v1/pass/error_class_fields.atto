@@ -45,7 +45,7 @@ pub susp fnc main(): int {
   val b = task<int> { val t = task<int> { return await later(2); }; return await t.get_ready(); };
   val r = trap! await b.get_ready();
   try {
-    do match r over
+    do match take! r over
       on Ok(v) -> { stdio.println("WRONG"); }
       on Err(e) -> { throw! e; }
     end

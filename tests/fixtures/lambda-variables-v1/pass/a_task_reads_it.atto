@@ -1,0 +1,12 @@
+// exit 42
+pub susp fnc main(): int {
+  let int n = 10;
+  val f = susp || : int -> {
+    set n <- n + 1;
+    val t = task<int> { return n * 2; };
+    val got = await t;
+    return got - n;
+  };
+  val first = await f();
+  return first + await f() + 19;
+}

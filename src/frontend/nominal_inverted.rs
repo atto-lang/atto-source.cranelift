@@ -93,11 +93,7 @@ impl Parser {
     /// `define struct Name as fields end`. Methods come from `mtd` and `impl`.
     pub(super) fn structure(&mut self, public: Visibility) -> Result<RawClass, String> {
         let name = self.name()?;
-        if self.peek() == "<" {
-            return Err(error(
-                "E_GENERIC: a struct has no type parameters yet; use a class",
-            ));
-        }
+        let type_parameters = self.type_parameters()?;
         let mut implements = Vec::new();
         if self.eat("implements") {
             loop {
@@ -126,6 +122,7 @@ impl Parser {
                 ))
             })?;
             self.need(";")?;
+            self.names_declares(&name, &field);
             if fields.len() == MAX_FIELDS {
                 return Err(error("struct field limit"));
             }
@@ -144,7 +141,7 @@ impl Parser {
         Ok(RawClass {
             extends: None,
             name,
-            type_parameters: Vec::new(),
+            type_parameters,
             copy: false,
             public,
             value_type: true,
@@ -242,7 +239,7 @@ impl Parser {
 }
 
 /// The hidden class behind `InvertedArray<class>`.
-fn store_class(class: &RawClass) -> RawClass {
+fn store_class(class: &RawClass, orders: &[RawFunction]) -> RawClass {
     let int = || syntax("int", vec![]);
     let method = |name: &str, params: Vec<(TypeSyntax, String)>, body| RawFunction {
         name: name.into(),
@@ -311,6 +308,13 @@ fn store_class(class: &RawClass) -> RawClass {
         erase.push(invoke(column.clone(), "set", vec![local("$row"), last]));
         erase.push(invoke(column.clone(), "pop", vec![]));
     }
+    let (insert, remove) = ordered_edits(&columns, &values);
+    let mut sorting = orders.to_vec();
+    if !sorting.is_empty() {
+        let order = (syntax("Array", vec![int()]), "$order".to_owned());
+        let reorder = sort::reorder(&columns, &values);
+        sorting.push(method("$reorder", vec![order], reorder));
+    }
     let mut row_values = vec![(int(), "$row".to_owned())];
     row_values.extend(values.iter().cloned());
     RawClass {
@@ -335,20 +339,84 @@ fn store_class(class: &RawClass) -> RawClass {
                 }
             })
             .collect(),
-        methods: vec![
+        methods: [
             method("$push", values, push),
-            method("$replace", row_values, replace),
+            method("$replace", row_values.clone(), replace),
+            method("$insert", row_values, insert),
             method("erase_swap", vec![(int(), "$row".into())], erase),
-        ],
+            method("remove_at", vec![(int(), "$row".into())], remove),
+        ]
+        .into_iter()
+        .chain(sorting)
+        .collect(),
         constructor: None,
         extends: None,
         implements: Vec::new(),
     }
 }
 
+/// The bodies of `insert` and `remove_at`, which keep the order of the rows.
+/// Both read row `$row` first, so a wrong index fails before anything moves.
+fn ordered_edits(columns: &[Expr], values: &[(TypeSyntax, String)]) -> (Vec<Stmt>, Vec<Stmt>) {
+    let Some(first) = columns.first() else {
+        return (Vec::new(), Vec::new());
+    };
+    let operation = |op: &str, left: Expr, right: Expr| {
+        Expr::Binary(op.into(), Box::new(left), Box::new(right))
+    };
+    let beside = |op: &str| operation(op, local("$at"), Expr::Int(1));
+    let at = |column: &Expr, index| Expr::Index(Box::new(column.clone()), Box::new(index));
+    let bind = |name: &str, value| Stmt::Let(name.into(), None, value, BindingFlavor::Read);
+    let size = || member(first.clone(), "size");
+    // Each column moves on its own, one cell after the other.
+    let shift = |column: &Expr, start: Expr, more: Expr, step: &str, source: &str| {
+        Stmt::For(
+            Box::new(Stmt::Let("$at".into(), None, start, BindingFlavor::Rebind)),
+            more,
+            vec![Stmt::Set(local("$at"), beside(step))],
+            vec![invoke(
+                column.clone(),
+                "set",
+                vec![local("$at"), at(column, beside(source))],
+            )],
+        )
+    };
+    let mut insert = vec![
+        bind("$size", size()),
+        Stmt::If(
+            operation("!=", local("$row"), local("$size")),
+            vec![bind("$found", at(first, local("$row")))],
+            Vec::new(),
+        ),
+    ];
+    let mut remove = vec![
+        bind("$found", at(first, local("$row"))),
+        bind("$last", operation("-", size(), Expr::Int(1))),
+    ];
+    for (column, (_, value)) in columns.iter().zip(values) {
+        insert.push(invoke(column.clone(), "add", vec![local(value)]));
+        let more = operation(">", local("$at"), local("$row"));
+        insert.push(shift(column, local("$size"), more, "-", "-"));
+        insert.push(invoke(
+            column.clone(),
+            "set",
+            vec![local("$row"), local(value)],
+        ));
+        let more = operation("<", local("$at"), local("$last"));
+        remove.push(shift(column, local("$row"), more, "+", "+"));
+        remove.push(invoke(column.clone(), "pop", vec![]));
+    }
+    (insert, remove)
+}
+
 /// Adds one store for each inverted class and for each other class written
 /// as `InvertedArray<T>`, beside the class it stores.
-pub(super) fn add_store_classes(units: &mut [RawUnit]) {
+pub(super) fn add_store_classes(units: &mut [RawUnit]) -> Result<(), String> {
+    let orders = if units.iter().any(|unit| unit.sorts) {
+        sort::orders()?
+    } else {
+        Vec::new()
+    };
     let mut stored: Vec<(usize, String)> = Vec::new();
     for (unit, raw) in units.iter().enumerate() {
         stored.extend(
@@ -379,10 +447,11 @@ pub(super) fn add_store_classes(units: &mut [RawUnit]) {
         }
         // An unknown name is reported where its type is resolved.
         if let Some(class) = classes.iter().find(|class| class.name == name) {
-            let class = store_class(class);
+            let class = store_class(class, &orders);
             classes.push(class);
         }
     }
+    Ok(())
 }
 
 impl Declarations {
@@ -532,6 +601,7 @@ impl Declarations {
             signature: Rc::new(Signature {
                 copy: signature.copy,
                 checked_on_call: false,
+                instance_receiver: signature.instance_receiver,
                 implicit_receiver: false,
                 name: format!("{} on stored rows", signature.name),
                 unit: signature.unit,
@@ -797,13 +867,14 @@ impl Checker<'_> {
     }
     /// `for (const row of rows)`: the name is a row place, so the body is
     /// ordinary object code over the columns. The loan of the store lasts for
-    /// the whole loop, so its size cannot change.
+    /// the whole loop, so its size cannot change. The store may be a field of
+    /// a local: then only that field is lent.
     pub(super) fn row_statement(
         &mut self,
         scope: &mut Scope,
         name: &str,
         exclusive: bool,
-        store: TypedValue,
+        (store, lent_field): (TypedValue, Option<usize>),
         class: usize,
         body: &[Stmt],
     ) -> Result<Instruction, String> {
@@ -826,15 +897,18 @@ impl Checker<'_> {
             flavor,
             store.root,
         )?;
+        if let Some(row) = loop_scope.get_mut(name) {
+            row.loan_field = lent_field;
+        }
         self.bind_row_index(class, bound)?;
         self.enter_loop_edges();
-        let (body, terminates) = self.arm(&mut loop_scope, body)?;
+        let (mut body, terminates) = self.arm(&mut loop_scope, body)?;
         let edges = self.leave_loop_edges(terminates)?;
         if !terminates {
-            self.check_loop_backedge(scope, &loop_scope)?;
+            body.extend(self.check_loop_backedge(scope, &loop_scope)?);
         }
         if let Some(continuing) = &edges.continues {
-            self.check_loop_backedge(scope, continuing)?;
+            self.check_loop_continue(scope, continuing)?;
         }
         if let Some(breaking) = &edges.breaks {
             Self::merge_moves(scope, breaking);
@@ -956,8 +1030,14 @@ impl Checker<'_> {
         let Expr::Variant(callee, _) = expr else {
             return Ok(None);
         };
-        let path = match callee.as_ref() {
-            Expr::Name(name) => vec![name.clone()],
+        let named = |name| TypeSyntax {
+            name,
+            args: Vec::new(),
+            lifetime: None,
+        };
+        let syntax = match callee.as_ref() {
+            Expr::Type(ty) => ty.clone(),
+            Expr::Name(name) => named(vec![name.clone()]),
             Expr::Member(module, name) => match module.as_ref() {
                 Expr::Name(module)
                     if self.declarations.units[self.signature.unit]
@@ -969,16 +1049,11 @@ impl Checker<'_> {
                                 .contains_key(&(*unit, name.clone()))
                         }) =>
                 {
-                    vec![module.clone(), name.clone()]
+                    named(vec![module.clone(), name.clone()])
                 }
                 _ => return Ok(None),
             },
             _ => return Ok(None),
-        };
-        let syntax = TypeSyntax {
-            name: path,
-            args: Vec::new(),
-            lifetime: None,
         };
         let ty = self
             .declarations
@@ -1189,27 +1264,36 @@ impl Checker<'_> {
                 let set = self.set_row_field(scope, row, &field, value, previous_reads)?;
                 TypedValue::plain(Ty::Void, Value::Block(vec![set], Box::new(Value::Int(0))))
             }
+            ("insert", [index, row @ ..]) if !row.is_empty() => {
+                self.uses_arrays = true;
+                self.store_row(scope, take(receiver), "$insert", index, row, previous_reads)?
+            }
             ("set", [index, row]) => {
-                let mut code = Vec::new();
-                let index = self.expression(scope, index)?.expect(Ty::Int, false)?;
-                let at = self.hidden_local(Ty::Int)?;
-                code.push(Instruction::Let(at, index));
-                let values = self.row_values(scope, class, std::slice::from_ref(row), &mut code)?;
-                let receiver = self.acquire_write(scope, take(receiver), previous_reads)?;
-                let replace = self.store_method(store, "$replace", values.len() + 1);
-                let mut actuals = vec![receiver.value, Value::Local(at)];
-                actuals.extend(values);
-                TypedValue::plain(
-                    Ty::Void,
-                    Value::Block(code, Box::new(Value::Call(replace, actuals))),
-                )
+                let row = std::slice::from_ref(row);
+                self.store_row(
+                    scope,
+                    take(receiver),
+                    "$replace",
+                    index,
+                    row,
+                    previous_reads,
+                )?
             }
             ("snapshot", [index]) => {
                 let index = self.expression(scope, index)?.expect(Ty::Int, false)?;
                 let row = self.row_place(take(receiver), class, index, false)?;
                 self.snapshot(class, row.value)?
             }
-            ("erase_swap", [_]) => {
+            ("sort_by_key", [_]) => {
+                return Err(error(
+                    "E_SORT_KEY: sort_by_key is a statement on a variable or a field that holds the rows",
+                ));
+            }
+            (
+                "erase_swap" | "remove_at" | "$reorder" | "$ordered_int" | "$ordered_bool"
+                | "$ordered_double" | "$ordered_text",
+                _,
+            ) => {
                 // An ordinary method; its bodies are declared with the store.
                 self.uses_arrays = true;
                 return Ok(None);
@@ -1221,6 +1305,38 @@ impl Checker<'_> {
                 )));
             }
         }))
+    }
+    /// Calls `method` of the store with an index and the fields of one row.
+    fn store_row(
+        &mut self,
+        scope: &mut Scope,
+        receiver: TypedValue,
+        method: &str,
+        index: &Expr,
+        row: &[Expr],
+        previous_reads: &HashSet<usize>,
+    ) -> Result<TypedValue, String> {
+        let (Some(store), Some(class)) = (
+            match receiver.ty {
+                Ty::Class(store) => Some(store),
+                _ => None,
+            },
+            self.declarations.stored_rows(receiver.ty),
+        ) else {
+            return Err(error("row store"));
+        };
+        let index = self.expression(scope, index)?.expect(Ty::Int, false)?;
+        let at = self.hidden_local(Ty::Int)?;
+        let mut code = vec![Instruction::Let(at, index)];
+        let values = self.row_values(scope, class, row, &mut code)?;
+        let receiver = self.acquire_write(scope, receiver, previous_reads)?;
+        let method = self.store_method(store, method, values.len() + 1);
+        let mut actuals = vec![receiver.value, Value::Local(at)];
+        actuals.extend(values);
+        Ok(TypedValue::plain(
+            Ty::Void,
+            Value::Block(code, Box::new(Value::Call(method, actuals))),
+        ))
     }
     fn append_row(
         &mut self,

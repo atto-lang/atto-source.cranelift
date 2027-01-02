@@ -1,0 +1,29 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// order: closes | cancelled | inner | closed | over
+// never: goes on
+// A task is already in its finally, which its body came to by itself, when it is
+// cancelled. That cleanup ends, with the task it started, and then the task stops.
+susp fnc work(): int {
+  try { await process.sleep_async(1); }
+  finally {
+    stdio.println("closes");
+    val t = task<int> { await process.sleep_async(600); return 1; };
+    val n = await t;
+    stdio.println("inner");
+    await process.sleep_async(1);
+    stdio.println("closed");
+  }
+  await process.sleep_async(1);
+  stdio.println("goes on");
+  return 1;
+}
+pub susp fnc main(): int {
+  val w = task<int> { return await work(); };
+  await process.sleep_async(300);
+  w.cancel_task();
+  stdio.println("cancelled");
+  val r = trap! await w;
+  stdio.println("over");
+  return r.is_ok() ? 1 : 42;
+}

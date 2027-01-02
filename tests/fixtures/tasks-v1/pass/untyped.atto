@@ -1,0 +1,37 @@
+// flags: --carriers 1
+// scheduled: yes
+// flags: --carriers 4
+// order: 42 | 7 | true | 3 | done | 5
+// A task without a result type takes it from the Future that it is given to. A
+// task that returns nothing needs no type at all.
+susp fnc later<T: Sendable>(T value): T {
+  val Future<T> kept = task { return value; };
+  return await kept;
+}
+pub susp fnc main(): int {
+  val Future<int> number = task { return 42; };
+  val first = await number;
+  stdio.println(to_string(first));
+  let Future<int> again = task {
+    if 1 > 2; do return 6; fi
+    return 7;
+  };
+  val second = await again;
+  stdio.println(to_string(second));
+  val third = await later<bool>(true);
+  stdio.println(to_string(third));
+  val Channel<int> numbers = Channel.new<int>(3);
+  val writer = task {
+    for (let int i = 1; i <= 3; set i <- i + 1) { writech numbers, i; }
+    return;
+  };
+  await writer;
+  stdio.println(to_string(numbers.depth));
+  val Future<void> nothing = task { stdio.println("done"); };
+  await nothing;
+  val Channel<int> other = new Channel<int>(1);
+  writech other, 5;
+  val five = readch other;
+  stdio.println(to_string(five));
+  return 42;
+}

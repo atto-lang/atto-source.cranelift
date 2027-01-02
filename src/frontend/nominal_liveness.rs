@@ -130,6 +130,7 @@ fn scan_statement(statement: &Stmt, name: &str, ways: Ways) -> Scan {
         Stmt::Let(_, _, value, _)
         | Stmt::TupleLet(_, value, _)
         | Stmt::InitField(_, value)
+        | Stmt::Give(value)
         | Stmt::Eval(value) => when(uses(value), true),
         Stmt::Set(place, value) | Stmt::WriteChannel(place, value) => {
             when(uses(place) || uses(value), true)
@@ -242,7 +243,8 @@ fn names(value: &Expr, name: &str) -> bool {
         | Expr::Cover(_, value) => inside(value),
         Expr::Index(left, right)
         | Expr::Binary(_, left, right)
-        | Expr::TryChannelWrite(left, right) => inside(left) || inside(right),
+        | Expr::TryChannelWrite(left, right)
+        | Expr::StartChannelWrite(left, right) => inside(left) || inside(right),
         Expr::Call(callee, values) => inside(callee) || values.iter().any(inside),
         Expr::New(_, values) | Expr::Spawn(_, values, _, _) | Expr::List(values) => {
             values.iter().any(inside)
@@ -253,6 +255,7 @@ fn names(value: &Expr, name: &str) -> bool {
         }
         Expr::Task(_, body) => body_names(body, name),
         Expr::Arm(before, value) => body_names(before, name) || inside(value),
+        Expr::Try(attempt) => body_names(attempt, name),
         Expr::Function(lambda) => body_names(&lambda.body, name),
         Expr::SelectStatic(_, arms) => arms
             .iter()
@@ -283,6 +286,7 @@ fn statement_names(statement: &Stmt, name: &str) -> bool {
         | Stmt::Panic(value)
         | Stmt::Throw(value)
         | Stmt::Raise(value)
+        | Stmt::Give(value)
         | Stmt::Eval(value) => inside(value),
         Stmt::Set(place, value) | Stmt::WriteChannel(place, value) => {
             inside(place) || inside(value)
@@ -386,6 +390,18 @@ impl<'s> Stores<'_, 's> {
         if held.0.is_empty() {
             return held;
         }
+        // A `try` value runs before the statement does anything with it.
+        let held = match statement {
+            Stmt::Let(_, _, value, _)
+            | Stmt::Set(_, value)
+            | Stmt::Eval(value)
+            | Stmt::Give(value)
+            | Stmt::Return(Some(value)) => match only_choice(value) {
+                Some(Expr::Try(attempt)) => self.block(attempt, held),
+                _ => held,
+            },
+            _ => held,
+        };
         match statement {
             Stmt::Set(Expr::Name(target), value) if target == self.name => Held(vec![Some(value)]),
             Stmt::Break => {
@@ -437,6 +453,64 @@ fn stored_for_next_round<'s>(body: &'s [Stmt], step: &'s [Stmt], name: &str) -> 
     stores.block(step, end).0.into_iter().flatten().collect()
 }
 
+/// Whether the value is an `if`, `match` or `try`, of which one arm gives it.
+fn chooses(value: &Expr) -> bool {
+    matches!(value, Expr::Choose(..) | Expr::Match(..) | Expr::Try(..))
+}
+/// The parts of a value that are all worked out, whatever the others give.
+fn operands(value: &Expr) -> Option<Vec<&Expr>> {
+    Some(match value {
+        Expr::Member(value, _) | Expr::Prefix(_, value) | Expr::NamedArg(_, value) => vec![value],
+        Expr::Call(callee, values) => std::iter::once(callee.as_ref()).chain(values).collect(),
+        Expr::New(_, values) => values.iter().collect(),
+        Expr::Binary(op, left, right) if op != "&&" && op != "||" => vec![left, right],
+        _ => return None,
+    })
+}
+/// The one `if` or `match` of a value, or nothing if it may have several.
+fn only_choice(value: &Expr) -> Option<&Expr> {
+    if chooses(value) {
+        return Some(value);
+    }
+    let mut found = None;
+    for part in operands(value)? {
+        if matches!(
+            part,
+            Expr::Name(_) | Expr::Int(_) | Expr::Double(_) | Expr::Bool(_) | Expr::Text(_)
+        ) {
+            continue;
+        }
+        match (only_choice(part), may_choose(part)) {
+            (Some(choice), _) if found.is_none() => found = Some(choice),
+            (None, false) => {}
+            _ => return None,
+        }
+    }
+    found
+}
+/// Whether there may be an `if` or `match` somewhere in the value.
+fn may_choose(value: &Expr) -> bool {
+    match value {
+        Expr::Name(_)
+        | Expr::Int(_)
+        | Expr::Double(_)
+        | Expr::Bool(_)
+        | Expr::Text(_)
+        | Expr::Symbol(_)
+        | Expr::Type(_) => false,
+        value => operands(value).is_none_or(|parts| parts.into_iter().any(may_choose)),
+    }
+}
+/// Whether `value` names `name` outside `choice`, which is a part of it.
+fn names_beside(value: &Expr, choice: &Expr, name: &str) -> bool {
+    !std::ptr::eq(value, choice)
+        && match operands(value) {
+            Some(parts) => parts
+                .into_iter()
+                .any(|part| names_beside(part, choice, name)),
+            None => names(value, name),
+        }
+}
 impl Binding {
     fn open_loan(&self) -> bool {
         self.named_loan && self.lends()
@@ -485,21 +559,54 @@ impl Checker<'_> {
         let (statement, rest) = from.split_first().expect("a statement");
         let (arms, nested) = self.needs_inside(scope, statement, rest);
         self.handler_needs = self.needs_of_handler(scope, statement, rest);
+        self.value_needs = match statement {
+            Stmt::Let(_, _, value, _)
+            | Stmt::Set(Expr::Name(_), value)
+            | Stmt::Eval(value)
+            | Stmt::Give(value)
+            | Stmt::Return(Some(value)) => only_choice(value).map(|choice| {
+                let needed = Self::may_lend(scope, statement).filter(|name| {
+                    let outer = self.needs.of(name);
+                    outer.any() || needed(rest, name, outer) || names_beside(value, choice, name)
+                });
+                needed.cloned().collect()
+            }),
+            _ => None,
+        };
         self.arm_needs = arms;
-        self.needs = nested;
+        self.around_value = std::mem::replace(&mut self.needs, nested);
+    }
+    /// Check an arm of an `if` or `match` that gives a value. If that is the only
+    /// one in the statement, `after` is what the rest of the statement and the
+    /// code after it need, and a loan ends here unless this arm uses it.
+    pub(super) fn value_arm(
+        &mut self,
+        scope: &mut Scope,
+        arm: &Expr,
+        expected: Option<Ty>,
+        after: &Option<BTreeSet<String>>,
+    ) -> Result<TypedValue, String> {
+        if let Some(after) = after {
+            Self::end_loans_unless(scope, |name, _| after.contains(name) || names(arm, name));
+        }
+        self.value_needs = after.clone().filter(|_| chooses(arm));
+        let value = self.expression_expected(scope, arm, expected);
+        if value.is_err()
+            && let Some(audit) = &mut self.audit
+        {
+            // Other loans are open here than around the statement.
+            audit.stopped(scope);
+        }
+        value
     }
     /// The names that hold a loan, or that a block of `statement` may set to one.
+    /// A `try` value is such a block too.
     fn may_lend<'s>(scope: &'s Scope, statement: &'s Stmt) -> impl Iterator<Item = &'s String> {
-        let blocks = !matches!(
-            statement,
-            Stmt::Let(..) | Stmt::Set(..) | Stmt::Eval(..) | Stmt::Return(..)
-        );
         scope
             .iter()
             .filter(move |(name, binding)| {
                 binding.open_loan()
-                    || blocks
-                        && binding.flavor.rebinds()
+                    || binding.flavor.rebinds()
                         && binding.ty.owner()
                         && statement_names(statement, name)
             })
@@ -655,7 +762,48 @@ impl Checker<'_> {
         });
         let used = scope.keys().chain(bound).filter(|name| names(value, name));
         needs.after.extend(used.cloned());
-        Ok(self.block(scope, before, needs)?.0)
+        Ok(self.argument_block(scope, before, needs)?.0)
+    }
+    /// The statement of a `try` value. If that value is all that the statement
+    /// around it has left to do, only the code after it needs loans.
+    pub(super) fn nested_statements(
+        &mut self,
+        scope: &mut Scope,
+        body: &[Stmt],
+    ) -> Result<(Vec<Instruction>, bool), String> {
+        let needs = match self.value_needs.take() {
+            Some(after) => Needs {
+                after,
+                ..self.around_value.clone()
+            },
+            None => self.needs.clone(),
+        };
+        self.argument_block(scope, body, needs)
+    }
+    /// Statements inside an expression. The loans of the calls around them stay.
+    pub(super) fn argument_block(
+        &mut self,
+        scope: &mut Scope,
+        body: &[Stmt],
+        needs: Needs,
+    ) -> Result<(Vec<Instruction>, bool), String> {
+        let loans = (
+            self.temporary_loans.clone(),
+            self.temporary_field_loans.clone(),
+            self.temporary_exclusive.clone(),
+        );
+        let outer = std::mem::replace(&mut self.enclosing_loans, loans);
+        let checked = self.block(scope, body, needs);
+        self.end_call_loans();
+        self.enclosing_loans = outer;
+        checked
+    }
+    /// Ends the loans of the calls in one statement.
+    pub(super) fn end_call_loans(&mut self) {
+        let (reads, fields, writes) = &self.enclosing_loans;
+        self.temporary_loans.clone_from(reads);
+        self.temporary_field_loans.clone_from(fields);
+        self.temporary_exclusive.clone_from(writes);
     }
     fn block(
         &mut self,

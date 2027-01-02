@@ -51,7 +51,7 @@ end
 pub susp fnc main(): int {
   val p = await spawn Peer();
   await p.get_ready();
-  for (let int kind = 1; kind < 8; kind = kind + 1) {
+  for (let int kind = 1; kind < 8; set kind <- kind + 1) {
     val b = await spawn Bank(p, kind);
     b.send(kind); b.send(0);
   }

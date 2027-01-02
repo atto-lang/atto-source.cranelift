@@ -1,0 +1,16 @@
+// A field gets a new list after a select that read a number.
+define class Alarm as
+  let mut Array<int> times;
+  pub val Channel<int> rings;
+  constructor() { self.times = [1]; self.rings = Channel.new<int>(1); }
+  pub fnc rang(mut self)(): void { self.times = [1, 2, 3]; return; }
+  pub fnc size(): int { return self.times.size; }
+end
+pub susp fnc main(): int {
+  val Channel<int> ch = Channel.new<int>(1);
+  let mut Alarm alarm = new Alarm();
+  writech ch, 39;
+  val int item = await select<int> { when readch ch: int v -> v, when readch alarm.rings: int ring -> 0 };
+  alarm.rang();
+  return item + alarm.size();
+}

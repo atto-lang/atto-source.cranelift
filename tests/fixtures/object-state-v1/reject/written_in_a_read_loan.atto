@@ -1,0 +1,13 @@
+// expect: E_MUTABILITY
+define class Point as
+  pub let int x;
+  constructor(int x) { self.x = x; }
+end
+define actor Keeper as
+  state { let Point at = new Point(1); }
+  receive(ActorMail<int> mail): void using state.read, state.write {
+    val int n = mail.value;
+    self.handle_state(critical-read |s| -> { s.at.x = n; });
+  }
+end
+pub fnc main(): int { val k = spawn Keeper(); k.send(1); return 0; }

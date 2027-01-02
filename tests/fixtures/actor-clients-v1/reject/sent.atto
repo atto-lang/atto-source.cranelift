@@ -1,0 +1,18 @@
+// expect: E_TYPE: unsupported ActorMail payload
+// Not supported here yet. The runtime lets only the turn that started a request actor use it.
+define class Add implements UnaryRequest<int> as pub val int n; end
+define actor Adder receives Add sends int as
+  receive(ActorMail<Add> mail): void { mail.respond_with(mail.value.n + 2).unwrap(); }
+end
+define actor Client as
+  susp receive(ActorMail<ActorRef<Adder>> mail): void {
+    val adder = mail.value;
+    val got = await adder.request(new Add(1));
+  }
+end
+pub susp fnc main(): int {
+  val adder = await spawn Adder();
+  val client = await spawn Client();
+  client.send(adder).unwrap();
+  return 42;
+}

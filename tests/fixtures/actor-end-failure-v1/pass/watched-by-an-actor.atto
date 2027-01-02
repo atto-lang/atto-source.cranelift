@@ -1,0 +1,32 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// exit: 2
+// order: watcher: actor Worker failed: in tear_down | down
+// never: fine
+// Another actor waits for the end. The failure reaches its receive as an error, which it handles.
+define actor Worker as
+  receive(ActorMail<int> mail): void { }
+  tear_down(): void { throw! new Error("in tear_down"); }
+end
+define enum Job { Nothing, Watch { worker: ActorRef<Worker> } }
+define actor Watcher as
+  susp receive(ActorMail<Job> mail): void {
+    do match mail.value over
+      on Job.Nothing -> { }
+      on Job.Watch { worker } -> {
+        val outcome = trap! await worker.get_done();
+        do match outcome over on Err(e) -> { stdio.println("watcher: " + e.message); } on _ -> { stdio.println("fine"); } end
+      }
+    end
+  }
+  tear_down(): void { stdio.println("down"); }
+end
+pub susp fnc main(): int {
+  val w = await spawn Worker();
+  val watcher = await spawn Watcher();
+  watcher.send(Job.Watch { worker: w });
+  stop! w;
+  stop! watcher;
+  await watcher.get_done();
+  return 7;
+}

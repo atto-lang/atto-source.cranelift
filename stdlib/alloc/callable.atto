@@ -1,0 +1,15 @@
+// alloc/callable: join two functions into one.
+// These are the bodies of outer::compose inner and first::and_then second, for any types.
+// The result keeps both functions after the call returns, so it may need storage. That is why
+// this unit is in alloc and not in core. It takes them over, so pass a function that you
+// have in a variable with take!.
+define pub module callable as
+  // compose(outer, inner)(x) is outer(inner(x)).
+  pub fnc compose<A, B, C>(rebind (fnc(B) => C) outer, rebind (fnc(A) => B) inner): (fnc(A) => C) {
+    return |A value| -> outer(inner(value));
+  }
+  // and_then(first, second)(x) is second(first(x)).
+  pub fnc and_then<A, B, C>(rebind (fnc(A) => B) first, rebind (fnc(B) => C) second): (fnc(A) => C) {
+    return |A value| -> second(first(value));
+  }
+end

@@ -117,7 +117,7 @@ fn modifiers_stay_in_front_of_either_order() {
         42,
     );
     lists(
-        "fnc up($1): int { n = n + 1; return n; } pub fnc main(): int { return up(41); }",
+        "fnc up($1): int { set n <- n + 1; return n; } pub fnc main(): int { return up(41); }",
         "rebind int n",
         "rebind n: int",
         42,

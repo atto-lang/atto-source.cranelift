@@ -1,0 +1,32 @@
+// Rounds that add more text to the rows of inverted arrays than one invocation may hold.
+define inverted class Named as
+  pub let String name;
+  pub let int number;
+end
+define class Shelf as
+  pub let mut InvertedArray<Named> rows = new InvertedArray<Named>();
+  pub fill(mut self)(String text): void {
+    for (let int i = 0; i < 20; set i <- i + 1) { self.rows.push(text + "a", i); }
+    self.rows.remove_at(3);
+    self.rows.insert(0, text + "b", 4);
+  }
+end
+fnc local_rows(int round): int {
+  const mut rows = new InvertedArray<Named>();
+  rows.push("n" + to_string(round), 1);
+  rows.push("plain", 2);
+  return rows.size;
+}
+fnc rows_of_an_object(): int {
+  const mut shelf = new Shelf();
+  shelf.fill("row");
+  return shelf.rows[0].number + shelf.rows.size;
+}
+pub susp fnc main(): int {
+  const mut kept = new InvertedArray<Named>();
+  for (let int i = 0; i < 300; set i <- i + 1) { kept.push("k" + to_string(i), i); }
+  for (let int i = 0; i < 100000; set i <- i + 1) { if local_rows(i) != 2 do return 1; fi }
+  for (let int i = 0; i < 10000; set i <- i + 1) { if rows_of_an_object() != 24 do return 2; fi }
+  for (let int i = 0; i < 300; set i <- i + 1) { if kept[i].name != "k" + to_string(i) do return 3; fi }
+  return 42;
+}

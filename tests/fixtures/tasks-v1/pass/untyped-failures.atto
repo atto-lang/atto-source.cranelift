@@ -1,0 +1,15 @@
+// flags: --carriers 1
+// scheduled: yes
+// flags: --carriers 4
+// order: closed | 2 | end
+// A task that fails passes its error on when its Future is awaited.
+define class Closed extends Error as end
+pub susp fnc main(): int {
+  val Future<int> fails = task { if 1 < 2; do throw! new Closed(); fi return 1; };
+  try { val n = await fails; stdio.println(to_string(n)); } catch (Closed e) { stdio.println("closed"); }
+  val Future<int> again = task { return 2; };
+  val two = await again;
+  stdio.println(to_string(two));
+  stdio.println("end");
+  return 42;
+}

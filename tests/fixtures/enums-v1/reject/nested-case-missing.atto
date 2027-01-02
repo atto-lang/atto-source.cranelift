@@ -1,0 +1,5 @@
+// expect: E_EXHAUSTIVE
+fnc f(Result<Option<int>, string> r): int {
+  return match r over on Ok(Some(v)) -> v, on Err(e) -> 2 end;
+}
+pub fnc main(): int { return f(Ok(None)); }

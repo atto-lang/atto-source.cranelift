@@ -9,6 +9,64 @@
 use super::enums::Enum;
 use super::*;
 
+/// Whether this names a value that `hoist_early` gave its own step.
+pub(super) fn is_step(expr: &Expr) -> bool {
+    matches!(expr, Expr::Name(name) if name.starts_with("$early"))
+}
+
+/// `Some(x)`, `Ok(x)` and `Err(x)` run nothing of their own.
+fn wraps(expr: &Expr) -> bool {
+    matches!(expr, Expr::Call(callee, _)
+        if matches!(callee.as_ref(), Expr::Name(name) if matches!(name.as_str(), "Some" | "Ok" | "Err")))
+}
+
+/// The type of the named object that this argument or receiver lends.
+fn lent_name(scope: &Scope, expr: &Expr) -> Option<Ty> {
+    match expr {
+        Expr::Name(name) => scope
+            .get(name)
+            .map(|binding| binding.ty)
+            .filter(|ty| ty.owner()),
+        Expr::NamedArg(_, value) => lent_name(scope, value),
+        Expr::Prefix(op, value) if matches!(op.as_str(), "borrow!" | "borrow! mut" | "mut") => {
+            lent_name(scope, value)
+        }
+        _ => None,
+    }
+}
+
+/// Whether evaluating this waits, apart from the bodies of functions in it.
+fn waits(expr: &mut Expr) -> bool {
+    let (mut found, mut depth) = (false, 0usize);
+    let visited = generics::walk_expr(expr, &mut |node| {
+        match node {
+            generics::Node::Open => depth += 1,
+            generics::Node::Close => depth -= 1,
+            generics::Node::Expr(Expr::Prefix(op, _)) if depth == 0 => {
+                found |= matches!(op.as_str(), "await" | "readch");
+            }
+            _ => {}
+        }
+        Ok(())
+    });
+    visited.is_ok() && found
+}
+
+/// What `hoist_early` knows about the parts of a statement before this one.
+#[derive(Default)]
+struct Steps {
+    /// Something has its own step now.
+    moved: bool,
+    /// Something before this part had an effect, or read what can change.
+    effects: bool,
+    /// An object with a name is lent to the call that this is an argument of.
+    lent: bool,
+    /// Inside an operator that has to see a wait itself.
+    held: bool,
+    /// At the expression of the statement, which may wait as it is.
+    whole: bool,
+}
+
 pub(super) const MAX_TARGETS: i64 = 256;
 const ERRORS: [&str; 3] = ["DuplicateTarget", "InvalidTarget", "ResourceLimit"];
 /// Must match the characters written by ores_source_mail_broadcast.
@@ -90,7 +148,7 @@ impl Declarations {
         self.targets.statuses = add(Enum::plain(&STATUSES));
         self.targets.report = add(Enum::text_record());
         for (index, (unit, syntax)) in written.into_iter().enumerate() {
-            let message = self.resolve_member(unit, &syntax)?;
+            let message = self.resolve_sent(unit, &syntax)?;
             let copyable = matches!(message, Ty::Int | Ty::Double | Ty::Bool)
                 || self
                     .enum_cells(message)
@@ -140,7 +198,7 @@ impl Declarations {
             }
             return Ok(Some(Ty::Slot(actor)));
         }
-        let message = self.resolve_member(unit, argument)?;
+        let message = self.resolve_sent(unit, argument)?;
         let (_, list, class) = self
             .targets
             .lists
@@ -407,6 +465,7 @@ impl Checker<'_> {
             if name != "reserve" || !args.is_empty() {
                 return Err(error("ActorSlot<A> has reserve()"));
             }
+            self.spawned_without_host(actor)?;
             self.only_started(actor)?;
             let ordinal = self.declarations.mail_index(actor);
             let slot = self
@@ -497,7 +556,7 @@ impl Checker<'_> {
         // The payload is evaluated once, before the first admission.
         let once = self.hidden_local(message)?;
         let count = self.declarations.enum_cells(ty).map_or(0, <[Ty]>::len);
-        let targets = self.mail_state_read(index, ty).value;
+        let targets = self.mail_state_read(index, ty)?.value;
         let list = self.hidden_local(ty)?;
         let entries = enums::cell_of(ty, count, Value::Local(list), 1);
         let sent = self
@@ -730,20 +789,25 @@ impl Checker<'_> {
             result
         })
     }
-    /// Moves each `value?` that the statement always evaluates into its own
-    /// step before the statement.
+    /// Moves each `value?`, and each wait inside a larger expression, that the
+    /// statement always evaluates into its own step before the statement.
     pub(super) fn early_statement(
         &mut self,
         scope: &mut Scope,
         statement: &Stmt,
         code: &mut Vec<Instruction>,
     ) -> Result<Option<Stmt>, String> {
+        if let Some(steps) = self.sort_statement(scope, statement)? {
+            return Ok(Some(steps));
+        }
         let mut statement = statement.clone();
+        let ran = self.try_statement(scope, &mut statement, code)?;
         let (Stmt::Let(_, _, value, _)
         | Stmt::TupleLet(_, value, _)
         | Stmt::Set(_, value)
         | Stmt::InitField(_, value)
         | Stmt::Eval(value)
+        | Stmt::Give(value)
         | Stmt::Return(Some(value))
         | Stmt::Panic(value)
         | Stmt::Throw(value)
@@ -754,25 +818,36 @@ impl Checker<'_> {
         else {
             return Ok(None);
         };
-        let (mut moved, mut effects) = (false, false);
-        self.hoist_early(scope, value, code, &mut moved, &mut effects)?;
-        Ok(moved.then_some(statement))
+        self.await_workers(scope, value)?;
+        let mut steps = Steps {
+            whole: true,
+            moved: ran,
+            ..Steps::default()
+        };
+        self.hoist_early(scope, value, code, &mut steps)?;
+        Ok(steps.moved.then_some(statement))
     }
     fn hoist_early(
         &mut self,
         scope: &mut Scope,
         expr: &mut Expr,
         code: &mut Vec<Instruction>,
-        moved: &mut bool,
-        effects: &mut bool,
+        steps: &mut Steps,
     ) -> Result<(), String> {
-        let children: Vec<&mut Expr> = match expr {
+        // The statement itself may wait, and so may the operand of its `?`.
+        let whole = std::mem::take(&mut steps.whole);
+        let passes = matches!(
+            expr,
+            Expr::Call(..) | Expr::New(..) | Expr::Spawn(..) | Expr::Variant(..)
+        );
+        let mut children: Vec<&mut Expr> = match expr {
             Expr::Early(operand) => {
-                if *effects {
+                if steps.effects {
                     return Err(error("bind the result of this postfix ? to a local first"));
                 }
-                self.hoist_early(scope, operand, code, moved, effects)?;
-                (*moved, *effects) = (true, false);
+                steps.whole = true;
+                self.hoist_early(scope, operand, code, steps)?;
+                (steps.moved, steps.effects) = (true, false);
                 let (before, value) = self.early_return(scope, operand)?;
                 // The failure leaves the callable here.
                 self.require_consumed_try_writes(scope, 0)?;
@@ -781,29 +856,41 @@ impl Checker<'_> {
                     *expr = Expr::Int(0);
                     return Ok(());
                 }
-                let name = format!("$early{}", self.locals);
-                let owner = value.ty.owner();
-                let index = self.bind(
-                    scope,
-                    name.clone(),
-                    value.ty,
-                    if owner { Access::Own } else { Access::Copy },
-                    BindingFlavor::Read,
-                    None,
-                )?;
-                code.push(Instruction::Let(index, value.value));
-                *expr = Expr::Name(name);
-                if owner {
-                    *expr = Expr::Prefix("take!".into(), Box::new(expr.clone()));
+                *expr = self.named_step(scope, value, code)?;
+                return Ok(());
+            }
+            // Nothing that was computed before a wait may live only in a
+            // register, so a wait comes first, when nothing else did.
+            Expr::Prefix(op, operand)
+                if matches!(op.as_str(), "await" | "readch") && !whole && !steps.held =>
+            {
+                let first = !steps.effects && !steps.lent;
+                self.hoist_early(scope, operand, code, steps)?;
+                steps.effects = true;
+                if first {
+                    let value = self.expression(scope, expr)?;
+                    if value.ty != Ty::Void && value.access != Access::Read {
+                        *expr = self.named_step(scope, value, code)?;
+                        (steps.moved, steps.effects) = (true, false);
+                    }
                 }
                 return Ok(());
             }
             Expr::Member(receiver, _) => {
-                *effects |=
+                steps.effects |=
                     matches!(receiver.as_ref(), Expr::Name(name) if scope.contains_key(name));
                 vec![receiver]
             }
             Expr::Call(callee, args) => {
+                // A loan cannot cross a wait, so an object whose method is
+                // called cannot be lent before an argument waits.
+                steps.lent |= matches!(
+                    callee.as_ref(),
+                    Expr::Member(receiver, _) if matches!(
+                        lent_name(scope, receiver),
+                        Some(Ty::Class(_) | Ty::Interface(_))
+                    )
+                ) && args.iter_mut().any(waits);
                 let mut children = Vec::new();
                 // `builder.build()?` reads its receiver when it is called.
                 match callee.as_mut() {
@@ -815,12 +902,36 @@ impl Checker<'_> {
                 children.extend(args);
                 children
             }
+            Expr::Prefix(op, operand)
+                if !matches!(
+                    op.as_str(),
+                    "await" | "readch" | "take!" | "copy!" | "!" | "not" | "-"
+                ) =>
+            {
+                // `trap! await f()` has to see the failure of the wait.
+                let held = std::mem::replace(&mut steps.held, true);
+                self.hoist_early(scope, operand, code, steps)?;
+                steps.held = held;
+                return Ok(());
+            }
             Expr::Prefix(_, operand) | Expr::NamedArg(_, operand) => vec![operand],
             Expr::Index(left, right) => vec![left, right],
             Expr::Binary(op, left, right)
                 if !matches!(op.as_str(), "&&" | "and" | "||" | "or" | "|>" | "pipe") =>
             {
                 vec![left, right]
+            }
+            // Only the left side always runs.
+            Expr::Binary(op, left, _) if matches!(op.as_str(), "&&" | "and" | "||" | "or") => {
+                if waits(left) {
+                    self.hoist_early(scope, left, code, steps)?;
+                    steps.effects = true;
+                }
+                return Ok(());
+            }
+            Expr::Try(_) => {
+                steps.effects = true;
+                return Ok(());
             }
             // Only the condition always runs.
             Expr::Choose(test, _, _) => vec![test],
@@ -831,14 +942,76 @@ impl Checker<'_> {
             Expr::Variant(_, fields) => fields.iter_mut().map(|(_, value)| value).collect(),
             _ => return Ok(()),
         };
-        for child in children {
-            self.hoist_early(scope, child, code, moved, effects)?;
+        let last_wait = children.iter_mut().rposition(|child| waits(child));
+        for (position, child) in children.into_iter().enumerate() {
+            self.hoist_early(scope, child, code, steps)?;
+            if last_wait.is_none_or(|last| position >= last) || steps.held {
+                continue;
+            }
+            steps.lent |= passes && lent_name(scope, child).is_some();
+            if steps.effects && !steps.lent {
+                steps.effects = !self.settle(scope, child, code, steps)?;
+            }
         }
-        *effects |= matches!(
-            expr,
-            Expr::Call(..) | Expr::New(..) | Expr::Spawn(..) | Expr::Index(..)
-        ) || matches!(expr, Expr::Prefix(op, _) if op == "await" || op == "take!");
+        steps.effects |= matches!(expr, Expr::New(..) | Expr::Spawn(..) | Expr::Index(..))
+            || matches!(expr, Expr::Call(..)) && !wraps(expr)
+            || matches!(expr, Expr::Prefix(op, _) if op == "await" || op == "take!");
         Ok(())
+    }
+    /// Gives what comes before a wait its own step, so that it still runs first.
+    /// A loan cannot be kept across the wait: then the answer is false.
+    fn settle(
+        &mut self,
+        scope: &mut Scope,
+        expr: &mut Expr,
+        code: &mut Vec<Instruction>,
+        steps: &mut Steps,
+    ) -> Result<bool, String> {
+        if let Expr::NamedArg(_, value) = expr {
+            return self.settle(scope, value, code, steps);
+        }
+        if wraps(expr)
+            && let Expr::Call(_, args) = expr
+        {
+            // `Ok(f())` gets its type from where it is used, `f()` has its own.
+            let mut settled = true;
+            for value in args {
+                settled &= self.settle(scope, value, code, steps)?;
+            }
+            return Ok(settled);
+        }
+        let value = self.expression(scope, expr)?;
+        if value.ty == Ty::Void || value.ty.owner() && value.access != Access::Own {
+            return Ok(false);
+        }
+        *expr = self.named_step(scope, value, code)?;
+        steps.moved = true;
+        Ok(true)
+    }
+    /// Keeps a value in a local of its own, and names it for the statement.
+    fn named_step(
+        &mut self,
+        scope: &mut Scope,
+        value: TypedValue,
+        code: &mut Vec<Instruction>,
+    ) -> Result<Expr, String> {
+        let name = format!("$early{}", self.locals);
+        let owner = value.ty.owner();
+        let index = self.bind(
+            scope,
+            name.clone(),
+            value.ty,
+            if owner { Access::Own } else { Access::Copy },
+            BindingFlavor::MutableValue,
+            None,
+        )?;
+        code.push(Instruction::Let(index, value.value));
+        let name = Expr::Name(name);
+        Ok(if owner {
+            Expr::Prefix("take!".into(), Box::new(name))
+        } else {
+            name
+        })
     }
     fn hidden_sum(&mut self, ty: Ty, value: Value) -> Result<(Instruction, usize), String> {
         let local = self.bind(

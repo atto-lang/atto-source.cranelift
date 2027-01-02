@@ -1,0 +1,23 @@
+// exit 42
+// `rebind T` with T = int is the same parameter as `rebind int` and as `int`.
+define pub interface Sink<T> as
+  susp put(rebind T value): int;
+  twice(rebind T value): int;
+end
+
+define class Doubler implements Sink<int> as
+  pub susp fnc put(rebind int value): int { await sleep(1ms); set value <- value * 2; return value; }
+  pub twice(rebind int value): int { return value * 2; }
+end
+
+define class Halver implements Sink<int> as
+  pub susp fnc put(int value): int { return Integer.div_trunc(value, 2); }
+  pub twice(int value): int { return value; }
+end
+
+susp fnc ask(Sink<int> sink): int { return await sink.put(8) + sink.twice(1); }
+
+pub susp fnc main(): int {
+  val int both = await ask(new Doubler()) + await ask(new Halver());
+  return both + 19;
+}
