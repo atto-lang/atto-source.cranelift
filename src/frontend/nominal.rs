@@ -10969,6 +10969,13 @@ impl<'d> Checker<'d> {
                         .map(|ty| self.declarations.resolve_type(self.signature.unit, ty))
                         .transpose()?;
                     let value = self.expression_expected(scope, expression, annotation)?;
+                    if self.declarations.is_report(value.ty)
+                        && !liveness::reads_binding(&body[statement_index + 1..], name)
+                    {
+                        return Err(error(format!(
+                            "E_UNUSED: a DeliveryReport must be used (binding {name})"
+                        )));
+                    }
                     // The name keeps the task, and with it every rule about where
                     // a task may go. It only loses the controls.
                     let as_future = annotation.is_some_and(|ty| fresh_task_as_future(&value, ty));
