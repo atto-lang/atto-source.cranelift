@@ -1364,6 +1364,14 @@ impl Lower<'_, '_> {
                 let value = self.expression(operand)?;
                 match op {
                     Unary::Not => self.builder.ins().bxor_imm_s(value, 1),
+                    Unary::CheckWidth(width) => {
+                        let (lo, hi) = width.bounds();
+                        let below = self.builder.ins().icmp_imm_s(IntCC::SignedLessThan, value, lo);
+                        self.fault_if(below, control::OVERFLOW);
+                        let above = self.builder.ins().icmp_imm_s(IntCC::SignedGreaterThan, value, hi);
+                        self.fault_if(above, control::OVERFLOW);
+                        value
+                    }
                     Unary::Negate => {
                         let zero = constant(self.builder, 0);
                         let (result, overflow) = self.builder.ins().ssub_overflow(zero, value);

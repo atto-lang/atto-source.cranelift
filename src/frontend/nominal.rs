@@ -1561,9 +1561,23 @@ impl Parser {
                 continue;
             }
             if self.eat("[") {
-                let index = self.expr(0, depth + 1)?;
-                self.need("]")?;
-                value = Expr::Index(Box::new(value), Box::new(index));
+                let start = if self.peek() == ":" {
+                    Expr::Int(0)
+                } else {
+                    self.expr(0, depth + 1)?
+                };
+                if self.eat(":") {
+                    let mut bounds = vec![start];
+                    if self.peek() != "]" {
+                        bounds.push(self.expr(0, depth + 1)?);
+                    }
+                    self.need("]")?;
+                    let method = Expr::Member(Box::new(value), "#slice".into());
+                    value = Expr::Call(Box::new(method), bounds);
+                } else {
+                    self.need("]")?;
+                    value = Expr::Index(Box::new(value), Box::new(start));
+                }
                 continue;
             }
             if let Some(owner) = self.variant_owner(&value) {
@@ -1905,6 +1919,40 @@ impl Parser {
             self.names_let(head, std::slice::from_ref(&name), start, flavor);
             return Ok(Stmt::Let(name, None, value, flavor));
         }
+        // An immutable, nonempty fixed literal has the same bounded native
+        // layout as a homogeneous product. Retain both the declared element
+        // type and arity for checking before any object is emitted.
+        if self.peek() == "FixedArray" && self.tokens.get(self.at + 1).is_some_and(|t| t == "<") {
+            if flavor.rebinds() {
+                return Err(error("fixed array literals require a fixed binding"));
+            }
+            self.at += 2;
+            let element = self.ty(0)?;
+            self.need(",")?;
+            let count = self.peek().parse::<usize>().map_err(|_| error("fixed array length"))?;
+            if !(1..=MAX_FIELDS).contains(&count) {
+                return Err(error("fixed array outside native product capacity"));
+            }
+            self.at += 1;
+            self.need(">")?;
+            let name = self.name()?;
+            self.need("=")?;
+            let start = self.at;
+            let Expr::List(items) = self.expr(0, 0)? else {
+                return Err(error("fixed array requires an array literal"));
+            };
+            if items.len() != count {
+                return Err(error("fixed array initializer length mismatch"));
+            }
+            self.names_let(head, std::slice::from_ref(&name), start, flavor);
+            let ty = TypeSyntax {
+                name: vec!["$product".into()],
+                args: vec![element; count],
+                lifetime: None,
+            };
+            let value = Expr::Call(Box::new(Expr::Name("tuple".into())), items);
+            return Ok(Stmt::Let(name, Some(ty), value, BindingFlavor::Read));
+        }
         let annotation = self.tokens.get(self.at + 1).map(String::as_str);
         let (name, ty) = match annotation {
             Some("=" | "<-") => (self.name()?, None),
@@ -1959,6 +2007,18 @@ impl Parser {
     fn for_statement(&mut self, depth: usize, before: &mut Vec<Stmt>) -> Result<Stmt, String> {
         let header = self.at;
         let names = self.names_begin();
+        if self.peek() != "(" {
+            let name = self.name()?;
+            self.need("in")?;
+            let source = self.at;
+            let array = self.expr(0, 0)?;
+            self.cover_guard("for-in", header - 1, source);
+            self.names_element(&name, header, source);
+            let body = self.loop_body(depth)?;
+            self.names_end(names);
+            self.cover_close();
+            return Ok(Stmt::ForEach(name, false, array, body));
+        }
         self.need("(")?;
         if let Some((name, exclusive)) = self.element_loop()? {
             let source = self.at;
@@ -3739,9 +3799,58 @@ impl ModuleGraph {
     }
 }
 
+/// A distinct source integer whose entire range fits the signed runtime word.
+/// u64 needs unsigned comparisons and arithmetic and cannot use this lowering.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Narrow {
+    I8, I16, I32, U8, U16, U32,
+}
+
+impl Narrow {
+    pub(crate) fn bounds(self) -> (i64, i64) {
+        match self {
+            Self::I8 => (i8::MIN.into(), i8::MAX.into()),
+            Self::I16 => (i16::MIN.into(), i16::MAX.into()),
+            Self::I32 => (i32::MIN.into(), i32::MAX.into()),
+            Self::U8 => (0, u8::MAX.into()),
+            Self::U16 => (0, u16::MAX.into()),
+            Self::U32 => (0, u32::MAX.into()),
+        }
+    }
+
+    // Only contextually typed integer constants can acquire a narrower type.
+    // Check every intermediate, including unary minus on the minimum literal.
+    fn constant(self, expr: &Value) -> Result<i64, String> {
+        let range = || error(format!("E_INTEGER_RANGE: constant outside {self:?} range"));
+        let n = match expr {
+            Value::Int(n) => *n,
+            Value::Unary(Unary::Negate, inner) => {
+                let magnitude = match inner.as_ref() {
+                    Value::Int(n) if *n >= 0 => *n,
+                    other => self.constant(other)?,
+                };
+                magnitude.checked_neg().ok_or_else(range)?
+            }
+            Value::Binary(op, left, right) => {
+                let (a, b) = (self.constant(left)?, self.constant(right)?);
+                match op {
+                    Binary::Add => a.checked_add(b),
+                    Binary::Sub => a.checked_sub(b),
+                    Binary::Mul => a.checked_mul(b),
+                    _ => return Err(error("unsupported sized constant operation")),
+                }.ok_or_else(range)?
+            }
+            _ => return Err(error("implicit conversion between integer widths")),
+        };
+        let (lo, hi) = self.bounds();
+        (lo..=hi).contains(&n).then_some(n).ok_or_else(range)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Ty {
     Int,
+    Narrow(Narrow),
     /// IEEE 754 binary64, kept as its 64 bits wherever an int could be.
     Double,
     Bool,
@@ -3836,6 +3945,12 @@ pub(crate) enum Ty {
 fn primitive_type(name: &str) -> Option<Ty> {
     Some(match name {
         "int" => Ty::Int,
+        "i8" | "int8" => Ty::Narrow(Narrow::I8),
+        "i16" | "int16" => Ty::Narrow(Narrow::I16),
+        "i32" | "int32" => Ty::Narrow(Narrow::I32),
+        "u8" | "uint8" => Ty::Narrow(Narrow::U8),
+        "u16" | "uint16" => Ty::Narrow(Narrow::U16),
+        "u32" | "uint32" => Ty::Narrow(Narrow::U32),
         "double" | "f64" => Ty::Double,
         "bool" | "boolean" => Ty::Bool,
         "String" | "string" => Ty::Text,
@@ -3943,6 +4058,7 @@ enum Access {
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Unary {
+    CheckWidth(Narrow),
     Not,
     Negate,
     /// The nearest `double` to an `int`.
@@ -4156,7 +4272,7 @@ pub(crate) struct ArrayFreeTypes {
 impl ArrayFreeTypes {
     pub(crate) fn ty(&self, ty: Ty) -> bool {
         match ty {
-            Ty::Int | Ty::Double | Ty::Bool | Ty::Text | Ty::Void | Ty::Enum(_) => true,
+            Ty::Int | Ty::Narrow(_) | Ty::Double | Ty::Bool | Ty::Text | Ty::Void | Ty::Enum(_) => true,
             // The fields of an error are an int, a bool or a String.
             Ty::Error | Ty::ErrorClass(_) => true,
             // Numbers: which actor, and what became of a send.
@@ -4815,7 +4931,7 @@ impl Declarations {
                 }
                 return Ok(self.result_type(success, failure));
             }
-            if name == "Array" {
+            if name == "Array" || (name == "Vector" && !self.class_names.contains_key(&(unit, name.clone()))) {
                 let [element] = ty.args.as_slice() else {
                     return Err(error("Array requires one element type"));
                 };
@@ -4984,6 +5100,7 @@ impl Declarations {
                             visit(declarations, child, visiting, known)
                         }
                         Ty::Int
+                        | Ty::Narrow(_)
                         | Ty::Bool
                         | Ty::Double
                         | Ty::Text
@@ -6483,6 +6600,8 @@ struct ReceiverEffects {
 
 #[derive(Clone)]
 struct Binding {
+    // Absolute offset and checked length slots for a borrowed range.
+    window: Option<(usize, usize)>,
     ty: Ty,
     access: Access,
     index: usize,
@@ -6509,6 +6628,15 @@ struct Binding {
     returned_read_loan: bool,
 }
 type Scope = HashMap<String, Binding>;
+
+struct ArrayWindow {
+    owner: TypedValue,
+    element: Ty,
+    count: usize,
+    offset: Value,
+    length: Value,
+}
+
 /// Formals are bound first, so a method's receiver is always local 0.
 const RECEIVER: usize = 0;
 
@@ -6802,7 +6930,32 @@ impl<'d> Checker<'d> {
     fn can_suspend(&self) -> bool {
         self.member_suspends.unwrap_or(self.signature.suspends)
     }
+    fn narrow_binary(op: &str, width: Narrow, lhs: Value, rhs: Value) -> Result<TypedValue, String> {
+        let operation = match op {
+            "+" => Binary::Add,
+            "-" => Binary::Sub,
+            "*" => Binary::Mul,
+            "==" | "eq" => Binary::Eq,
+            "!=" | "neq" => Binary::Ne,
+            "<" => Binary::Lt,
+            "<=" => Binary::Le,
+            ">" => Binary::Gt,
+            ">=" => Binary::Ge,
+            _ => return Err(error("unsupported sized integer operator")),
+        };
+        let result = Value::Binary(operation, Box::new(lhs), Box::new(rhs));
+        if matches!(operation, Binary::Add | Binary::Sub | Binary::Mul) {
+            let checked = Value::Unary(Unary::CheckWidth(width), Box::new(result));
+            Ok(TypedValue::plain(Ty::Narrow(width), checked))
+        } else {
+            Ok(TypedValue::plain(Ty::Bool, result))
+        }
+    }
+
     fn coerce(&self, value: TypedValue, expected: Ty) -> Result<TypedValue, String> {
+        if let (Ty::Int, Ty::Narrow(width)) = (value.ty, expected) {
+            return Ok(TypedValue::plain(expected, Value::Int(width.constant(&value.value)?)));
+        }
         if value.ty == expected {
             return Ok(value);
         }
@@ -7130,6 +7283,7 @@ impl<'d> Checker<'d> {
         scope.insert(
             name,
             Binding {
+                window: None,
                 ty,
                 access,
                 index,
@@ -7154,6 +7308,13 @@ impl<'d> Checker<'d> {
         Ok(index)
     }
     fn local<'a>(scope: &'a Scope, name: &str) -> Result<&'a Binding, String> {
+        let binding = Self::live_binding(scope, name)?;
+        if binding.window.is_some() {
+            return Err(error("E_BORROW: cannot use a slice as its backing array"));
+        }
+        Ok(binding)
+    }
+    fn live_binding<'a>(scope: &'a Scope, name: &str) -> Result<&'a Binding, String> {
         let binding = scope
             .get(name)
             .ok_or_else(|| error(format!("unbound name {name}")))?;
@@ -7770,6 +7931,415 @@ impl<'d> Checker<'d> {
         }
         Ok(value)
     }
+    // Only pure integer arithmetic may be duplicated by the range checks.
+    fn window_operand(&mut self, scope: &mut Scope, expr: &Expr) -> Result<Value, String> {
+        fn pure(expr: &Expr) -> bool {
+            match expr {
+                Expr::Name(_) | Expr::Int(_) => true,
+                Expr::Prefix(op, v) if op == "-" => pure(v),
+                Expr::Binary(op, l, r) if matches!(op.as_str(), "+" | "-" | "*") => {
+                    pure(l) && pure(r)
+                }
+                _ => false,
+            }
+        }
+        fn scalar(v: &Value) -> bool {
+            match v {
+                Value::Int(_) | Value::Local(_) => true,
+                Value::Unary(Unary::Negate, v) => scalar(v),
+                Value::Binary(_, a, b) => scalar(a) && scalar(b),
+                _ => false,
+            }
+        }
+        if pure(expr) {
+            let v = self.expression(scope, expr)?.expect(Ty::Int, false)?;
+            if scalar(&v) {
+                return Ok(v);
+            }
+        }
+        Err(error("array window needs pure integer arithmetic"))
+    }
+
+    fn window_at(owner: &TypedValue, count: usize, index: Value) -> Value {
+        match owner.ty {
+            Ty::Array(_) => Value::ArrayGet(Box::new(owner.value.clone()), Box::new(index)),
+            Ty::Product(id) => Value::ProductIndex(
+                Declarations::product_schema(id),
+                count,
+                Box::new(owner.value.clone()),
+                Box::new(index),
+            ),
+            _ => unreachable!(),
+        }
+    }
+
+    // Walk outward from the backing local. Check each range against its
+    // immediate parent, even if a later projection would be empty.
+    fn window_plan(
+        &mut self,
+        scope: &mut Scope,
+        expr: &Expr,
+        operation: &str,
+    ) -> Result<Option<ArrayWindow>, String> {
+        let mut base = expr;
+        let mut ranges = Vec::new();
+        while let Expr::Call(callee, args) = base {
+            let Expr::Member(parent, method) = callee.as_ref() else {
+                return Ok(None);
+            };
+            match (method.as_str(), args.len()) {
+                ("slice_mut", 2) if operation == "bind" && ranges.is_empty() => {
+                    ranges.push((method.as_str(), args.as_slice()));
+                }
+                ("#slice", 1 | 2) | ("slice", 2) => ranges.push((method.as_str(), args.as_slice())),
+                _ => return Ok(None),
+            }
+            base = parent;
+        }
+        let Expr::Name(name) = base else {
+            return Ok(None);
+        };
+        let Some(binding) = scope.get(name) else {
+            return Ok(None);
+        };
+        let ty = binding.ty;
+        if !matches!(ty, Ty::Array(_) | Ty::Product(_)) {
+            return Ok(None);
+        }
+        let stored = binding.window;
+        if operation == "bind" && ranges.is_empty() && stored.is_some() && binding.access == Access::Write {
+            return Err(error("E_BORROW: cannot alias an exclusive slice"));
+        }
+        let exclusive = ranges.first().is_some_and(|(method, _)| *method == "slice_mut");
+        if exclusive {
+            if self.extension(ty, "slice_mut").is_some() {
+                return Ok(None);
+            }
+            if ranges.len() != 1 || stored.is_some() || !matches!(ty, Ty::Array(_)) {
+                return Err(error("E_BORROW: slice_mut needs a named array owner"));
+            }
+        }
+        if ranges.is_empty()
+            && stored.is_none()
+            && (matches!(operation, "bind" | "iterate")
+                || operation == "index"
+                || matches!(operation, "get_copy" | "first" | "last" | "to_array")
+                || (operation == "get" && matches!(ty, Ty::Array(_))))
+        {
+            return Ok(None);
+        }
+        if stored.is_none()
+            && (ranges.is_empty() && self.extension(ty, operation).is_some()
+                || ranges.iter().any(|(name, _)| *name == "slice")
+                    && self.extension(ty, "slice").is_some())
+        {
+            return Ok(None);
+        }
+        // Bound expression growth in the expression tree. Stored views
+        // materialize two scalar slots and reset the depth.
+        if ranges.len() > 2 {
+            return Err(error(
+                "bind an intermediate array slice before further slicing",
+            ));
+        }
+        let owner = if stored.is_some() {
+            let binding = Self::live_binding(scope, name)?;
+            if self
+                .capture_limit
+                .is_some_and(|limit| binding.index < limit)
+            {
+                return Err(error("E_BORROW: a slice cannot cross a task boundary"));
+            }
+            if let Some(audit) = &mut self.audit {
+                audit.read(binding);
+            }
+            if binding.loan_root.is_some_and(|root| self.temporary_exclusive.contains(&root)) {
+                return Err(error("E_BORROW: slice already used for writing in this call"));
+            }
+            let mut value = TypedValue::borrowed(ty, Value::Local(binding.index));
+            value.root = binding.loan_root;
+            value.place = Some(binding.index);
+            if let Some(root) = value.root {
+                self.temporary_loans.insert(root);
+            }
+            value
+        } else if exclusive {
+            let before = self.temporary_loans.clone();
+            let owner = self.expression(scope, base)?;
+            self.acquire_write(scope, owner, &before)?
+        } else {
+            self.expression(scope, base)?
+        };
+        let (element, count, size) = match ty {
+            Ty::Array(kind) => {
+                self.uses_arrays = true;
+                (
+                    self.declarations.array_element(kind),
+                    0,
+                    Value::ArraySize(Box::new(owner.value.clone())),
+                )
+            }
+            Ty::Product(id) => {
+                let (t, n) = self.declarations.product_types.borrow()[id];
+                (t, n, Value::Int(n as i64))
+            }
+            _ => unreachable!(),
+        };
+        if element.owner() && !(ranges.is_empty() && operation == "len") {
+            return Err(error("array window requires Copy elements"));
+        }
+        let (mut offset, mut length) = stored
+            .map(|(o, n)| (Value::Local(o), Value::Local(n)))
+            .unwrap_or((Value::Int(0), size));
+        let bin = |op, a, b| Value::Binary(op, Box::new(a), Box::new(b));
+        let choose = |test, a, b| Value::Choose(Box::new(test), Box::new(a), Box::new(b));
+        for (_, bounds) in ranges.into_iter().rev() {
+            let mut endpoint = |expr: &Expr| -> Result<Value, String> {
+                let x = self.window_operand(scope, expr)?;
+                Ok(match x {
+                    Value::Int(n) if n >= 0 => Value::Int(n),
+                    Value::Int(n) => bin(Binary::Add, length.clone(), Value::Int(n)),
+                    _ => choose(
+                        bin(Binary::Lt, x.clone(), Value::Int(0)),
+                        bin(Binary::Add, length.clone(), x.clone()),
+                        x,
+                    ),
+                })
+            };
+            let lo = endpoint(&bounds[0])?;
+            let hi = match bounds.get(1) {
+                Some(x) => endpoint(x)?,
+                None => length.clone(),
+            };
+            let valid = |v: &Value| {
+                bin(
+                    Binary::And,
+                    bin(Binary::Ge, v.clone(), Value::Int(0)),
+                    bin(Binary::Le, v.clone(), length.clone()),
+                )
+            };
+            let ok = bin(Binary::And, valid(&lo), valid(&hi));
+            let width = choose(
+                bin(Binary::Gt, hi.clone(), lo.clone()),
+                bin(Binary::Sub, hi, lo.clone()),
+                Value::Int(0),
+            );
+            length = choose(ok, width, Self::window_at(&owner, count, Value::Int(-1)));
+            offset = bin(Binary::Add, offset, lo);
+        }
+        Ok(Some(ArrayWindow {
+            owner,
+            element,
+            count,
+            offset,
+            length,
+        }))
+    }
+
+    // Validate both endpoints before the first iteration, including empty
+    // windows. A body may change the original bound variables.
+    fn window_traversal(
+        &mut self,
+        window: ArrayWindow,
+        counter: usize,
+        body: impl FnOnce(Value) -> Vec<Instruction>,
+    ) -> Result<Instruction, String> {
+        if self.locals + 2 > MAX_LOCALS {
+            return Err(error("array window traversal local limit"));
+        }
+        let length = self.locals;
+        let offset = length + 1;
+        self.locals += 2;
+        self.local_types.extend([Ty::Int, Ty::Int]);
+        let binary = |op, a, b| Value::Binary(op, Box::new(a), Box::new(b));
+        let absolute = binary(Binary::Add, Value::Local(offset), Value::Local(counter));
+        let item = Self::window_at(&window.owner, window.count, absolute);
+        Ok(Instruction::For(
+            vec![
+                Instruction::Let(length, window.length),
+                Instruction::Let(offset, window.offset),
+                Instruction::Let(counter, Value::Int(0)),
+            ],
+            binary(Binary::Lt, Value::Local(counter), Value::Local(length)),
+            vec![Instruction::Set(
+                counter,
+                binary(Binary::Add, Value::Local(counter), Value::Int(1)),
+            )],
+            body(item),
+            LoopScratch::None,
+        ))
+    }
+
+    fn copy_window(&mut self, window: ArrayWindow) -> Result<TypedValue, String> {
+        if self.locals + 2 > MAX_LOCALS || window.element.owner() {
+            return Err(error("to_array needs Copy elements and two locals"));
+        }
+        let ty = self.declarations.array_type(window.element);
+        let persistent = window.element.persistent_array_element();
+        let target = self.locals;
+        let counter = target + 1;
+        self.locals += 2;
+        self.local_types.extend([ty, Ty::Int]);
+        self.uses_arrays = true;
+        let traversal = self.window_traversal(window, counter, |item| {
+            vec![Instruction::Eval(Value::ArrayAdd(
+                Box::new(Value::Local(target)),
+                Box::new(item),
+                persistent,
+            ))]
+        })?;
+        Ok(TypedValue::owned(
+            ty,
+            Value::Block(
+                vec![Instruction::Let(target, Value::ArrayNew(Vec::new())), traversal],
+                Box::new(Value::Local(target)),
+            ),
+        ))
+    }
+
+    // Check the relative index before adding the offset. A miss must
+    // never wrap into an otherwise valid cell of the backing array.
+    fn window_index(offset: Value, length: Value, i: Value) -> Value {
+        let bin = |op, a, b| Value::Binary(op, Box::new(a), Box::new(b));
+        let within = bin(
+            Binary::And,
+            bin(Binary::Ge, i.clone(), Value::Int(0)),
+            bin(Binary::Lt, i.clone(), length),
+        );
+        Value::Choose(
+            Box::new(within),
+            Box::new(bin(Binary::Add, offset, i)),
+            Box::new(Value::Int(-1)),
+        )
+    }
+
+    fn window_store(
+        &mut self,
+        scope: &mut Scope,
+        base: &Expr,
+        index: &Expr,
+        rhs: &Expr,
+    ) -> Result<Option<TypedValue>, String> {
+        let Expr::Name(name) = base else { return Ok(None) };
+        let Some(binding) = scope.get(name).filter(|b| b.window.is_some()) else {
+            return Ok(None);
+        };
+        if binding.access != Access::Write {
+            return Err(error("E_BORROW: cannot write through a shared slice"));
+        }
+        let before = self.temporary_loans.clone();
+        let mut w = self.window_plan(scope, base, "set")?.expect("stored slice");
+        let i = self.window_operand(scope, index)?;
+        let absolute = Self::window_index(w.offset, w.length, i);
+        let value = self.expression_expected(scope, rhs, Some(w.element))?;
+        let value = self.expect_value(value, w.element, false)?;
+        w.owner.writable = true;
+        let receiver = self.acquire_write(scope, w.owner, &before)?;
+        self.audit_write(scope, base);
+        self.uses_array_set = true;
+        Ok(Some(TypedValue::plain(
+            Ty::Void,
+            Value::ArraySet(
+                Box::new(receiver.value),
+                Box::new(absolute),
+                Box::new(value),
+                w.element,
+            ),
+        )))
+    }
+
+    fn window_read(
+        &mut self,
+        scope: &mut Scope,
+        expr: &Expr,
+    ) -> Result<Option<TypedValue>, String> {
+        let (base, operation, index) = match expr {
+            Expr::Index(base, index) => (base.as_ref(), "index", Some(index.as_ref())),
+            Expr::Call(callee, args) => match (callee.as_ref(), args.as_slice()) {
+                (Expr::Member(base, m), []) if matches!(m.as_str(), "len" | "is_empty" | "first" | "last" | "to_array") => {
+                    (base.as_ref(), m.as_str(), None)
+                }
+                (Expr::Member(base, m), [index, rhs]) if m == "set" => {
+                    return self.window_store(scope, base, index, rhs);
+                }
+                (Expr::Member(base, m), [index]) if m == "get" || m == "get_copy" => {
+                    (base.as_ref(), m.as_str(), Some(index))
+                }
+                _ => return Ok(None),
+            },
+            _ => return Ok(None),
+        };
+        let Some(w) = self.window_plan(scope, base, operation)? else {
+            return Ok(None);
+        };
+        if operation == "to_array" {
+            return self.copy_window(w).map(Some);
+        }
+        let bin = |op, a, b| Value::Binary(op, Box::new(a), Box::new(b));
+        let result = if index.is_some() || matches!(operation, "first" | "last") {
+            let i = match index {
+                Some(index) => self.window_operand(scope, index)?,
+                None if operation == "last" => bin(Binary::Sub, w.length.clone(), Value::Int(1)),
+                None => Value::Int(0),
+            };
+            let absolute = Self::window_index(w.offset, w.length, i);
+            if operation == "index" {
+                TypedValue::plain(w.element, Self::window_at(&w.owner, w.count, absolute))
+            } else {
+                if !matches!(w.owner.ty, Ty::Array(_)) {
+                    return Err(error("optional window reads require an array"));
+                }
+                let option = self.declarations.option_type(w.element);
+                let schema = Declarations::sum_schema(option).expect("Option schema");
+                TypedValue::owned(
+                    option,
+                    Value::ArrayGetCopy(schema, Box::new(w.owner.value), Box::new(absolute)),
+                )
+            }
+        } else if operation == "is_empty" {
+            TypedValue::plain(Ty::Bool, bin(Binary::Eq, w.length, Value::Int(0)))
+        } else {
+            TypedValue::plain(Ty::Int, w.length)
+        };
+        Ok(Some(result))
+    }
+
+    fn bind_window(
+        &mut self,
+        scope: &mut Scope,
+        name: &str,
+        w: ArrayWindow,
+        result: &mut Vec<Instruction>,
+    ) -> Result<(), String> {
+        let root = w.owner.root;
+        if w.owner.ty.owner() && root.is_none() {
+            return Err(error("E_BORROW: array window needs a stable owner"));
+        }
+        if self.locals + 3 > MAX_LOCALS {
+            return Err(error("array window local limit"));
+        }
+        let length = self.locals;
+        let offset = length + 1;
+        self.locals += 2;
+        self.local_types.extend([Ty::Int, Ty::Int]);
+        // Validate before computing any absolute offsets, even for an unused binding.
+        result.push(Instruction::Let(length, w.length));
+        result.push(Instruction::Let(offset, w.offset));
+        let slot = self.bind(
+            scope,
+            name.to_owned(),
+            w.owner.ty,
+            if w.owner.access == Access::Write { Access::Write } else { Access::Read },
+            BindingFlavor::Read,
+            root,
+        )?;
+        let binding = scope.get_mut(name).expect("bound window");
+        binding.window = Some((offset, length));
+        binding.named_loan = root.is_some();
+        result.push(Instruction::Let(slot, w.owner.value));
+        Ok(())
+    }
+
     fn array_get(
         &mut self,
         scope: &mut Scope,
@@ -8482,6 +9052,9 @@ impl<'d> Checker<'d> {
         if let Some(value) = self.enum_literal(scope, expr)? {
             return Ok(value);
         }
+        if let Some(value) = self.window_read(scope, expr)? {
+            return Ok(value);
+        }
         let result = match expr {
             Expr::Match(..) | Expr::Arm(..) => {
                 return self.expression_expected(scope, expr, None);
@@ -9126,6 +9699,9 @@ impl<'d> Checker<'d> {
                     let inner = self.expression(scope, operand)?;
                     if inner.ty == Ty::Double {
                         double::negate(inner)
+                    } else if let Ty::Narrow(width) = inner.ty {
+                        let negated = Value::Unary(Unary::Negate, Box::new(inner.value));
+                        TypedValue::plain(inner.ty, Value::Unary(Unary::CheckWidth(width), Box::new(negated)))
                     } else {
                         let value = Box::new(inner.expect(Ty::Int, false)?);
                         TypedValue::plain(Ty::Int, Value::Unary(Unary::Negate, value))
@@ -9181,6 +9757,14 @@ impl<'d> Checker<'d> {
                     audit.enter(skip);
                     let skipped = audit.leave_branch(&before_right, &before_right);
                     audit.join(right, skipped);
+                }
+                if let Ty::Narrow(width) = lhs.ty {
+                    let rhs = self.coerce(rhs, lhs.ty)?;
+                    return Self::narrow_binary(op, width, lhs.value, rhs.value);
+                }
+                if let Ty::Narrow(width) = rhs.ty {
+                    let lhs = self.coerce(lhs, rhs.ty)?;
+                    return Self::narrow_binary(op, width, lhs.value, rhs.value);
                 }
                 if double::applies(op, lhs.ty, rhs.ty) {
                     return double::binary(op, lhs, rhs);
@@ -10005,7 +10589,7 @@ impl<'d> Checker<'d> {
                                     },
                                 ))
                             }
-                            "add" => {
+                            "add" | "push" => {
                                 let [element] = args else {
                                     return Err(error("Array.add arity"));
                                 };
@@ -10953,6 +11537,13 @@ impl<'d> Checker<'d> {
                     result.extend(self.destructure(scope, names, value, *flavor)?)
                 }
                 Stmt::Let(name, annotation, expression, flavor) => {
+                    if let Some(window) = self.window_plan(scope, expression, "bind")? {
+                        if annotation.is_some() || flavor.rebinds() {
+                            return Err(error("bind an array view with an inferred val"));
+                        }
+                        self.bind_window(scope, name, window, &mut result)?;
+                        continue;
+                    }
                     let (expression, lent) = arrow::lent(expression);
                     let projected = matches!(expression, Expr::Member(..) | Expr::Index(..))
                         || matches!(expression, Expr::Call(callee, _) if matches!(callee.as_ref(), Expr::Member(_, method) if method == "get" || method == "unwrap"));
@@ -11221,6 +11812,10 @@ impl<'d> Checker<'d> {
                         }
                     }
                     Expr::Index(rows, index) => {
+                        if let Some(write) = self.window_store(scope, rows, index, value)? {
+                            result.push(Instruction::Eval(write.value));
+                            continue;
+                        }
                         // `set rows[i] <- row` replaces every column of one row.
                         if let Some(audit) = &mut self.audit {
                             audit.unsupported("row store outside bounded ownership observation");
@@ -11308,7 +11903,15 @@ impl<'d> Checker<'d> {
                 Stmt::ForEach(name, exclusive, array, body) => {
                     self.loan_control_depth += 1;
                     let before = self.temporary_loans.clone();
-                    let mut array = self.expression(scope, array)?;
+                    let (mut array, range) = match self.window_plan(scope, array, "iterate")? {
+                        Some(w) => {
+                            if *exclusive {
+                                return Err(error("E_BORROW: cannot mutate a shared window"));
+                            }
+                            (w.owner, Some((w.element, w.count, w.offset, w.length)))
+                        }
+                        None => (self.expression(scope, array)?, None),
+                    };
                     if *exclusive {
                         array = self.acquire_write(scope, array, &before)?;
                     }
@@ -11319,10 +11922,11 @@ impl<'d> Checker<'d> {
                         result.push(code);
                         continue;
                     }
-                    let Ty::Array(kind) = array.ty else {
-                        return Err(error("for-of requires Array"));
+                    let element = match (&range, array.ty) {
+                        (Some((element, ..)), _) => *element,
+                        (None, Ty::Array(kind)) => self.declarations.array_element(kind),
+                        _ => return Err(error("for-of requires Array or a slice")),
                     };
-                    let element = self.declarations.array_element(kind);
                     if *exclusive && (!matches!(element, Ty::Class(_)) || array.root.is_none()) {
                         return Err(error(
                             "a `borrow! mut` element is an object of a named Array",
@@ -11379,14 +11983,23 @@ impl<'d> Checker<'d> {
                         self.check_request_join(scope, scope, breaking)?;
                         Self::merge_moves(scope, breaking);
                     }
-                    self.uses_arrays = true;
-                    result.push(Instruction::ForEach(
-                        array_index,
-                        counter_index,
-                        element_index,
-                        array.value,
-                        body,
-                    ));
+                    if let Some((element, count, offset, length)) = range {
+                        let window = ArrayWindow { owner: array, element, count, offset, length };
+                        result.push(self.window_traversal(window, counter_index, |item| {
+                            let mut iteration = vec![Instruction::Let(element_index, item)];
+                            iteration.extend(body);
+                            iteration
+                        })?);
+                    } else {
+                        self.uses_arrays = true;
+                        result.push(Instruction::ForEach(
+                            array_index,
+                            counter_index,
+                            element_index,
+                            array.value,
+                            body,
+                        ));
+                    }
                 }
                 Stmt::Loop(body) => {
                     self.loan_control_depth += 1;
