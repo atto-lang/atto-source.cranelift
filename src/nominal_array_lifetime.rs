@@ -242,6 +242,7 @@ fn copies_its_values(op: CliOp) -> bool {
         CliOp::Nio(NioOp::Sleep | NioOp::ReadText | NioOp::WriteText)
             | CliOp::Write(..)
             | CliOp::MailSend(..)
+            | CliOp::MailObserve(_)
             | CliOp::MailTimer(_)
             | CliOp::MailRestarted
             | CliOp::MailOutput(_)

@@ -621,6 +621,21 @@ impl Checker<'_> {
                     _ => Err(error("unknown task control method")),
                 }
             }
+            Ty::ActorWatch => {
+                if self.state_guard.is_some() || !args.is_empty() {
+                    return Err(error("E_ACTOR_WATCH: expected no arguments outside state guards"));
+                }
+                let (mode, ty) = match name {
+                    "logical_id" => (3, Ty::Int),
+                    "incarnation" => (4, Ty::Int),
+                    "reason" => (5, Ty::Int),
+                    "unwatch" => (6, Ty::Bool),
+                    "get_done" => (7, Ty::DoneFuture),
+                    _ => return Err(error("E_ACTOR_WATCH: unknown watch operation")),
+                };
+                let result = self.cli_value(ty, CliOp::MailObserve(mode), vec![receiver.value]);
+                Ok(if mode == 7 { TypedValue::owned(ty, result.value) } else { result })
+            }
             Ty::ActorRef(actor) if self.declarations.is_mail_actor(actor) => {
                 self.mail_method(scope, actor, receiver.value, name, args)
             }
