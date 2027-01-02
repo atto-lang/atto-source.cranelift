@@ -8,13 +8,30 @@ actor Till concurrent started
 var balance 0
 var last 0
 starting __again
+  handler __fault13 __f
   if __again
   else
     set balance 10
     set last 4
   end
+  handler none
+  goto __over13
+  label __fault13
+  if __f == 1
+    let __x13_0 1
+    let __x13_1 5
+  else
+    let __x13_0 1
+    let __x13_1 6
+  end
+  let __x13r 0
+  label __caught13
+  handler none
+  throw __x13_0, __x13_1
+  label __over13
 end
 receive __m0 __m1 __m2
+  handler __fault16 __f
   let __3_0_0 __m0
   let __3_0_1 __m1
   let __3_0_2 __m2
@@ -32,7 +49,7 @@ receive __m0 __m1 __m2
   end
   let __3_7 __3_6_0
   if (__3_7 == 13)
-    fail
+    fail 7
   else
   end
   let __3_8 balance
@@ -41,18 +58,18 @@ receive __m0 __m1 __m2
   let __4_1 __3_7
   if (__4_1 > __4_0)
     let __r4_0 0
-    goto __end12
+    goto __end18
   else
   end
   let __r4_0 (__4_0 - __4_1)
-  goto __end12
-  label __end12
+  goto __end18
+  label __end18
   let __3_9 __r4_0
   let __3_10_0 __3_3_0
   let __3_10_1 __3_3_1
   let __3_10_2 __3_3_2
   if (__3_10_0 == 0)
-    let __3_12_0 5
+    let __3_12_0 8
   else
     let __3_11 __3_10_2
     let __3_12_0 __3_11
@@ -61,6 +78,21 @@ receive __m0 __m1 __m2
   set balance __3_9
   set last __3_13
   print text __3_13, ": ", __3_9, "\n"
+  handler none
+  goto __over16
+  label __fault16
+  if __f == 1
+    let __x16_0 1
+    let __x16_1 5
+  else
+    let __x16_0 1
+    let __x16_1 6
+  end
+  let __x16r 0
+  label __caught16
+  handler none
+  throw __x16_0, __x16_1
+  label __over16
 end
 stopping
   let __5_0 last
@@ -71,32 +103,41 @@ text 1 "tea \h1"
 text 2 "cake"
 text 3 "pie"
 text 4 "nothing"
-text 5 "closing"
+text 5 "integer overflow"
+text 6 "division by zero"
+text 7 "unlucky"
+text 8 "closing"
 
 actor main serial program
 receive __start
   spawn __a1 Till 
-  await ready @__a1
+  await ready @__a1 told __t2 __t3
+  if __t2 == 1
+    throw 5, __t3
+  end
   let __1_0 __a1
   send Till@__1_0 1, 3, 1
   send Till@__1_0 1, 4, 2
   send Till@__1_0 1, 13, 3
   let __1_1_0 0
-  label __top2
+  label __top4
   if (__1_1_0 < 2)
   else
-    goto __done4
+    goto __done6
   end
   if (__1_1_0 == 1)
     send Till@__1_0 0, 0, 0
   else
   end
-  label __next3
+  label __next5
   let __1_1_0 (__1_1_0 + 1)
-  goto __top2
-  label __done4
+  goto __top4
+  label __done6
   stop @__1_0
-  await done @__1_0
+  await done @__1_0 told __t8 __t9
+  if __t8 != 0
+    throw 5, __t9
+  end
   print "closed\n"
   label __left
   await drain

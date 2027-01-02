@@ -7,161 +7,122 @@ fewer states
 actor Shelf serial started
 list parts_0
 starting __again
+  handler __fault14 __f
   if __again
   else
     new __l3_0
     copy parts_0 __l3_0
   end
+  handler none
+  goto __over14
+  label __fault14
+  if __f == 1
+    let __x14_0 1
+    let __x14_1 4
+  else
+    let __x14_0 1
+    let __x14_1 5
+  end
+  let __x14r 0
+  label __caught14
+  handler none
+  throw __x14_0, __x14_1
+  label __over14
 end
 receive __m0
+  handler __fault17 __f
   let __10_0 __m0
   let __10_3 __10_0
   push parts_0 __10_3
   let __10_5_0 0
   let __10_8_0 0
-  let __t12 parts_0.size
-  let __10_13 __t12
-  label __top13
+  let __t20 parts_0.size
+  let __10_13 __t20
+  label __top21
   if (__10_8_0 < __10_13)
   else
-    goto __done15
+    goto __done23
   end
-  let __e16_0 parts_0[__10_8_0]
-  let __10_9 __e16_0
+  let __e24_0 parts_0[__10_8_0]
+  let __10_9 __e24_0
   let __10_5_0 ((__10_5_0 * 100) + __10_9)
-  label __next14
+  label __next22
   let __10_8_0 (__10_8_0 + 1)
-  goto __top13
-  label __done15
+  goto __top21
+  label __done23
   let __10_10 __10_5_0
   print "shelf ", __10_10, "\n"
+  handler none
+  goto __over17
+  label __fault17
+  if __f == 1
+    let __x17_0 1
+    let __x17_1 4
+  else
+    let __x17_0 1
+    let __x17_1 5
+  end
+  let __x17r 0
+  label __caught17
+  handler none
+  throw __x17_0, __x17_1
+  label __over17
 end
 
 actor Boss concurrent started
 var shelf 0
 starting __again __a_0
+  handler __fault26 __f
   let __4_0 __a_0
   if __again
   else
     set shelf __4_0
-    goto __end18
+    goto __end27
   end
-  goto __end18
-  label __end18
+  goto __end27
+  label __end27
+  handler none
+  goto __over26
+  label __fault26
+  if __f == 1
+    let __x26_0 1
+    let __x26_1 4
+  else
+    let __x26_0 1
+    let __x26_1 5
+  end
+  let __x26r 0
+  label __caught26
+  handler none
+  throw __x26_0, __x26_1
+  label __over26
 end
 receive __m0
+  handler __fault30 __f
   let __5_0 __m0
   let __5_3 shelf
   let __5_4 __5_0
-  label __top21
+  label __top31
   if (__5_4 < 4)
   else
-    goto __done23
+    goto __done33
   end
-  spawn __a24 Worker __5_3
-  await ready @__a24
-  let __5_5 __a24
+  spawn __a34 Worker __5_3
+  await ready @__a34 told __t35 __t36
+  if __t35 == 1
+    let __x30_0 5
+    let __x30_1 __t36
+    let __x30r 0
+    goto __caught30
+  end
+  let __5_5 __a34
   send Worker@__5_5 __5_4
-  label __next22
+  label __next32
   let __5_4 (__5_4 + 1)
-  goto __top21
-  label __done23
-end
-
-actor Worker concurrent started
-var shelf 0
-starting __again __a_0
-  let __6_0 __a_0
-  if __again
-  else
-    set shelf __6_0
-    goto __end25
-  end
-  goto __end25
-  label __end25
-end
-receive __m0
-  let __7_0 __m0
-  let __7_3 __7_0
-  let __7_4 shelf
-  handler __fault28 __f
-  handler __fault29 __f
-  handler __fault30 __f
-  let __8_0 __7_3
-  handler __fault31 __f
-  let __c32 __8_0
-  task __j33 31
-    handler __fault34 __f
-    let __9_0 __c32
-    await
-    let __r36 (__9_0 * 10)
-    give __r36
-    label __fault34
-    if __f == 1
-      let __x34_0 1
-      let __x34_1 4
-    else
-      let __x34_0 1
-      let __x34_1 5
-    end
-    let __x34r 0
-    label __caught34
-    handler none
-    throw __x34r, __x34_0, __x34_1
-  end
-  let __8_1 __j33
-  if (__8_0 == 3)
-    join __s37 "no paint for ", __8_0
-    let __x31_0 0
-    let __x31_1 __s37
-    let __x31r 0
-    goto __caught31
-  else
-  end
-  await task __8_1 else __cancel28
-  take __8_1 __e38_0 else __lost39 __x39r __x39_0 __x39_1
-  goto __got39
-  label __lost39
-  let __x31_0 __x39_0
-  let __x31_1 __x39_1
-  let __x31r __x39r
-  goto __caught31
-  label __got39
-  let __r40 __e38_0
-  handler __fault30 __f
-  cancel-tasks 31
-  await tasks 31 else __cancel28
-  hear 31 else __lost31 __x31r __x31_0 __x31_1
-  goto __over31
-  label __lost31
-  let __x30_0 __x31_0
-  let __x30_1 __x31_1
-  let __x30r __x31r
-  goto __caught30
-  label __fault31
-  if __f == 1
-    let __x31_0 1
-    let __x31_1 4
-  else
-    let __x31_0 1
-    let __x31_1 5
-  end
-  let __x31r 0
-  label __caught31
-  handler __fault30 __f
-  cancel-tasks 31
-  await tasks 31 else __cancel28
-  hear 31 else __less31
-  label __less31
-  let __x30_0 __x31_0
-  let __x30_1 __x31_1
-  let __x30r __x31r
-  goto __caught30
-  label __over31
-  let __t41 __r40
-  handler __fault29 __f
-  await else __cancel28
-  goto __past30
+  goto __top31
+  label __done33
+  handler none
+  goto __over30
   label __fault30
   if __f == 1
     let __x30_0 1
@@ -172,61 +133,150 @@ receive __m0
   end
   let __x30r 0
   label __caught30
-  handler __fault29 __f
-  await else __cancel28
-  if __x30r
-    let __x28_0 __x30_0
-    let __x28_1 __x30_1
-    let __x28r 1
-    goto __caught28
-  else
-    let __x29_0 __x30_0
-    let __x29_1 __x30_1
-    let __x29r 0
-    goto __caught29
-  end
-  label __past30
-  let __7_7 __t41
-  send Shelf@__7_4 __7_7
-  handler __fault28 __f
-  goto __tried29
-  label __fault29
-  if __f == 1
-    let __x29_0 1
-    let __x29_1 4
-  else
-    let __x29_0 1
-    let __x29_1 5
-  end
-  let __x29r 0
-  label __caught29
-  handler __fault28 __f
-  let __7_8_0 __x29_0
-  let __7_8_1 __x29_1
-  print text __7_8_1, "\n"
-  label __tried29
-  let __k28 0
-  goto __clean28
-  label __fault28
-  if __f == 1
-    let __x28_0 1
-    let __x28_1 4
-  else
-    let __x28_0 1
-    let __x28_1 5
-  end
-  let __x28r 0
-  label __caught28
   handler none
-  let __k28 1000 + __x28r
-  goto __clean28
-  label __cancel28
-  let __k28 1002
-  label __clean28
+  throw __x30_0, __x30_1
+  label __over30
+end
+
+actor Worker concurrent started
+var shelf 0
+starting __again __a_0
+  handler __fault37 __f
+  let __6_0 __a_0
+  if __again
+  else
+    set shelf __6_0
+    goto __end38
+  end
+  goto __end38
+  label __end38
+  handler none
+  goto __over37
+  label __fault37
+  if __f == 1
+    let __x37_0 1
+    let __x37_1 4
+  else
+    let __x37_0 1
+    let __x37_1 5
+  end
+  let __x37r 0
+  label __caught37
+  handler none
+  throw __x37_0, __x37_1
+  label __over37
+end
+receive __m0
+  handler __fault41 __f
+  let __7_0 __m0
+  let __7_3 __7_0
+  let __7_4 shelf
+  handler __fault42 __f
   handler __fault43 __f
-  print "done ", __7_3, "\n"
-  handler none
-  goto __swept28
+  handler __fault44 __f
+  let __8_0 __7_3
+  handler __fault45 __f
+  let __c46 __8_0
+  task __j47 45
+    handler __fault48 __f
+    let __9_0 __c46
+    await
+    let __r50 (__9_0 * 10)
+    give __r50
+    label __fault48
+    if __f == 1
+      let __x48_0 1
+      let __x48_1 4
+    else
+      let __x48_0 1
+      let __x48_1 5
+    end
+    let __x48r 0
+    label __caught48
+    handler none
+    throw __x48r, __x48_0, __x48_1
+  end
+  let __8_1 __j47
+  if (__8_0 == 3)
+    join __s51 "no paint for ", __8_0
+    let __x45_0 0
+    let __x45_1 __s51
+    let __x45r 0
+    goto __caught45
+  else
+  end
+  await task __8_1 else __cancel42
+  take __8_1 __e52_0 else __lost53 __x53r __x53_0 __x53_1
+  goto __got53
+  label __lost53
+  let __x45_0 __x53_0
+  let __x45_1 __x53_1
+  let __x45r __x53r
+  goto __caught45
+  label __got53
+  let __r54 __e52_0
+  handler __fault44 __f
+  cancel-tasks 45
+  await tasks 45 else __cancel42
+  hear 45 else __lost45 __x45r __x45_0 __x45_1
+  goto __over45
+  label __lost45
+  let __x44_0 __x45_0
+  let __x44_1 __x45_1
+  let __x44r __x45r
+  goto __caught44
+  label __fault45
+  if __f == 1
+    let __x45_0 1
+    let __x45_1 4
+  else
+    let __x45_0 1
+    let __x45_1 5
+  end
+  let __x45r 0
+  label __caught45
+  handler __fault44 __f
+  cancel-tasks 45
+  await tasks 45 else __cancel42
+  hear 45 else __less45
+  label __less45
+  let __x44_0 __x45_0
+  let __x44_1 __x45_1
+  let __x44r __x45r
+  goto __caught44
+  label __over45
+  let __t55 __r54
+  handler __fault43 __f
+  await else __cancel42
+  goto __past44
+  label __fault44
+  if __f == 1
+    let __x44_0 1
+    let __x44_1 4
+  else
+    let __x44_0 1
+    let __x44_1 5
+  end
+  let __x44r 0
+  label __caught44
+  handler __fault43 __f
+  await else __cancel42
+  if __x44r
+    let __x42_0 __x44_0
+    let __x42_1 __x44_1
+    let __x42r 1
+    goto __caught42
+  else
+    let __x43_0 __x44_0
+    let __x43_1 __x44_1
+    let __x43r 0
+    goto __caught43
+  end
+  label __past44
+  let __7_7 __t55
+  send Shelf@__7_4 __7_7
+  handler __fault42 __f
+  goto __tried43
   label __fault43
   if __f == 1
     let __x43_0 1
@@ -237,15 +287,70 @@ receive __m0
   end
   let __x43r 0
   label __caught43
-  handler none
+  handler __fault42 __f
+  let __7_8_0 __x43_0
+  let __7_8_1 __x43_1
+  print text __7_8_1, "\n"
+  label __tried43
+  let __k42 0
+  goto __clean42
+  label __fault42
+  if __f == 1
+    let __x42_0 1
+    let __x42_1 4
+  else
+    let __x42_0 1
+    let __x42_1 5
+  end
+  let __x42r 0
+  label __caught42
+  handler __fault41 __f
+  let __k42 1000 + __x42r
+  goto __clean42
+  label __cancel42
+  let __k42 1002
+  label __clean42
+  handler __fault57 __f
+  print "done ", __7_3, "\n"
+  handler __fault41 __f
+  goto __swept42
+  label __fault57
+  if __f == 1
+    let __x57_0 1
+    let __x57_1 4
+  else
+    let __x57_0 1
+    let __x57_1 5
+  end
+  let __x57r 0
+  label __caught57
+  handler __fault41 __f
   fail
-  label __swept28
-  if __k28 == 1002
+  label __swept42
+  if __k42 == 1002
     quit
   end
-  if __k28 >= 1000
-    throw
+  if __k42 >= 1000
+    let __x41_0 __x42_0
+    let __x41_1 __x42_1
+    let __x41r (__k42 - 1000)
+    goto __caught41
   end
+  handler none
+  goto __over41
+  label __fault41
+  if __f == 1
+    let __x41_0 1
+    let __x41_1 4
+  else
+    let __x41_0 1
+    let __x41_1 5
+  end
+  let __x41r 0
+  label __caught41
+  handler none
+  throw __x41_0, __x41_1
+  label __over41
 end
 text 0 ""
 text 1 "FULL: mailbox of actor Boss is full"
@@ -257,16 +362,25 @@ text 5 "division by zero"
 actor main serial program
 receive __start
   spawn __a1 Shelf 
-  await ready @__a1
+  await ready @__a1 told __t2 __t3
+  if __t2 == 1
+    throw 5, __t3
+  end
   let __1_0 __a1
-  spawn __a2 Boss __1_0
-  await ready @__a2
-  let __1_1 __a2
+  spawn __a4 Boss __1_0
+  await ready @__a4 told __t5 __t6
+  if __t5 == 1
+    throw 5, __t6
+  end
+  let __1_1 __a4
   send Boss@__1_1 2
   stop @__1_1
-  await done @__1_1
-  try-send __q5 Boss@__1_1 2
-  if ((__q5 == 0) == 0)
+  await done @__1_1 told __t8 __t9
+  if __t8 != 0
+    throw 5, __t9
+  end
+  try-send __q11 Boss@__1_1 2
+  if ((__q11 == 0) == 0)
     print "the boss has left\n"
   else
   end

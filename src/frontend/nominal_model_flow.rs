@@ -3,7 +3,7 @@
 //! Every way out of protected code goes through one copy of its cleanup, as in the
 //! compiled program. A variable says how the code ended, and what follows the
 //! cleanup looks at it.
-use super::model::{ERROR, Item, Modelled, Number, Writer, refuse};
+use super::model::{ERROR, Item, Modelled, Number, Shape, Writer, refuse};
 use super::*;
 
 /// Calls inside calls. A recursive function is refused earlier.
@@ -11,8 +11,27 @@ const MAX_CALLS: usize = 64;
 /// How protected code ended, next to its jumps, which count from 1.
 const THREW: i64 = 1000;
 const CANCELLED: i64 = 1002;
+
+/// Whether this code can end with an error or a panic. Only plain code cannot.
+pub(super) fn can_fail(lines: &[String]) -> bool {
+    lines.iter().any(|line| {
+        let plain = ["let ", "set ", "print "]
+            .iter()
+            .any(|op| line.starts_with(op));
+        !plain
+            || [" + ", " - ", " * ", " / ", "["]
+                .iter()
+                .any(|op| line.contains(op))
+    })
+}
 /// Learned once the program cancels a task of its own.
 pub(super) const CANCELS: &str = "cancels";
+/// Learned once the program waits for an actor that can have failed for good.
+const ENDS: &str = "ends";
+/// Learned once the start of some actor can fail.
+pub(super) const STARTS: &str = "starts";
+/// What the runtime gives to those who wait for such an actor, `EIO`.
+const ACTOR_FAILED: i64 = 5;
 /// As the C library of the target has it.
 const ECANCELED: i64 = if cfg!(target_os = "linux") { 125 } else { 89 };
 
@@ -26,6 +45,10 @@ enum Around {
     Catch,
     /// `defer` or `finally`, with the jumps that leave it.
     Cleanup(Vec<(String, usize)>),
+    /// The same for a `task scope`. A failed task of it stops the code inside.
+    Block(Vec<(String, usize)>),
+    /// A receive or hook, whose errors others may ask for.
+    Root,
     /// The cleanup itself.
     Sweep,
     /// A suspending function: its end is also the end of a step.
@@ -95,7 +118,11 @@ impl Writer<'_> {
     }
     fn throw_to(&mut self, to: Option<usize>, error: Item, raised: Number) -> Modelled<()> {
         let Some(id) = to else {
-            self.line("throw");
+            let values = match self.learned.contains_key(ENDS) {
+                true => self.sent(ERROR, error)?,
+                false => String::new(),
+            };
+            self.line(format!("throw {values}").trim_end().to_owned());
             return Ok(());
         };
         self.keep_error(id, error)?;
@@ -191,7 +218,7 @@ impl Writer<'_> {
     /// Leaves the regions beyond `depth` for a label.
     fn jump(&mut self, label: String, depth: usize) {
         for region in self.regions[depth..].iter_mut().rev() {
-            if let Around::Cleanup(exits) = &mut region.kind {
+            if let Around::Cleanup(exits) | Around::Block(exits) = &mut region.kind {
                 exits.push((label, depth));
                 let (id, exit) = (region.id, exits.len());
                 self.line(format!("let __k{id} {exit}"));
@@ -258,8 +285,18 @@ impl Writer<'_> {
             }
             // A panic runs no cleanup in an actor. In `main` it ends the program.
             Instruction::Panic(value) => {
-                self.value(value)?;
-                self.line("fail");
+                let error = self.value(value)?;
+                // A panic that the compiler writes itself has no Error.
+                let written = !matches!(value, Value::Int(_) | Value::Text(_));
+                let why = match error {
+                    Item::Record(mut items)
+                        if written && items.len() > 1 && self.learned.contains_key(ENDS) =>
+                    {
+                        self.as_number(items.swap_remove(1))?.text
+                    }
+                    _ => String::new(),
+                };
+                self.line(format!("fail {why}").trim_end().to_owned());
                 return Ok(true);
             }
             Instruction::Throw(value) | Instruction::Raise(value) => {
@@ -298,7 +335,7 @@ impl Writer<'_> {
         finally: bool,
     ) -> Modelled<bool> {
         if let [Instruction::Eval(Value::Cli(CliOp::TaskScopeClose, _))] = cleanup {
-            return refuse("task scope");
+            return self.task_scope(body);
         }
         let id = self.enter(Around::Cleanup(vec![]));
         let leaves = self.code(body)?;
@@ -354,25 +391,105 @@ impl Writer<'_> {
             return Ok(true);
         }
         self.line(format!("label __swept{id}"));
+        self.go_on(id, exits, error)?;
+        Ok(leaves)
+    }
+    /// After a cleanup: what the protected code had been about to do.
+    fn go_on(&mut self, id: usize, exits: Vec<(String, usize)>, error: Item) -> Modelled<()> {
         for (at, (label, depth)) in exits.into_iter().enumerate() {
             self.line(format!("if __k{id} == {}", at + 1));
             self.jump(label, depth);
             self.line("end");
         }
         self.line(format!("if __k{id} == {CANCELLED}"));
-        match self.cleanup_around() {
-            Some(outer) => self.line(format!("goto __cancel{outer}")),
-            None => self.line("quit"),
-        }
+        self.cancel_on();
         self.line("end");
         self.line(format!("if __k{id} >= {THREW}"));
         self.throw(error, Number::named(format!("(__k{id} - {THREW})")))?;
         self.line("end");
-        Ok(leaves)
+        Ok(())
+    }
+    /// A cancellation goes on to the next cleanup, or ends the frame.
+    fn cancel_on(&mut self) {
+        match self.cleanup_around() {
+            Some(outer) => self.line(format!("goto __cancel{outer}")),
+            None => self.line("quit"),
+        }
     }
     fn cleanup_around(&self) -> Option<usize> {
-        let cleans = |region: &&Region| matches!(region.kind, Around::Cleanup(_));
+        let cleans =
+            |region: &&Region| matches!(region.kind, Around::Cleanup(_) | Around::Block(_));
         self.regions.iter().rev().find(cleans).map(|r| r.id)
+    }
+    /// Whether a failed task of a block can stop the code here. It cannot stop a
+    /// cleanup, unless the block is in that cleanup.
+    fn can_stop(&self) -> bool {
+        let ends = |region: &&Region| matches!(region.kind, Around::Block(_) | Around::Sweep);
+        let nearest = self.regions.iter().rev().find(ends);
+        nearest.is_some_and(|region| matches!(region.kind, Around::Block(_)))
+    }
+    /// Where such a failure sends the code: to the next cleanup.
+    fn stops(&self) -> String {
+        match self.cleanup_around() {
+            Some(id) if self.can_stop() => format!("stops {} __cancel{id}", self.cleaning),
+            _ => String::new(),
+        }
+    }
+    /// `task scope { }` waits for its tasks. The first that fails cancels the others
+    /// and stops the body, and the block throws what that task had thrown.
+    fn task_scope(&mut self, body: &[Instruction]) -> Modelled<bool> {
+        let id = self.number_of_name();
+        self.line(format!("open {id} {}", self.cleaning));
+        self.regions.push(Region {
+            id,
+            kind: Around::Block(vec![]),
+        });
+        self.handler();
+        let leaves = self.code(body)?;
+        let Some(Region {
+            kind: Around::Block(exits),
+            ..
+        }) = self.regions.pop()
+        else {
+            unreachable!("regions are closed in order");
+        };
+        if !leaves {
+            self.line(format!("let __k{id} 0"));
+            self.line(format!("goto __clean{id}"));
+        }
+        let (error, _) = self.catch(id)?;
+        self.line(format!("let __k{id} {THREW} + __x{id}r"));
+        self.line(format!("goto __clean{id}"));
+        self.line(format!("label __cancel{id}"));
+        self.line(format!("let __k{id} {CANCELLED}"));
+        self.line(format!("label __clean{id}"));
+        self.handler();
+        // Every scope inside this one has a number between the two.
+        let last = self.number_of_name();
+        self.line(format!("close {id} {last} (__k{id} >= {THREW})"));
+        let stops = match self.can_stop() {
+            true => format!("stops {} __again{id} ", self.cleaning),
+            false => String::new(),
+        };
+        let cancelled = match self.cleaning {
+            0 => format!("else __again{id}"),
+            _ => "kept".into(),
+        };
+        self.line(format!("await {stops}tasks {id} {cancelled}"));
+        let (failure, raised, all) = self.kept_error(last)?;
+        self.line(format!("hear {id} else __lost{id} {all}"));
+        self.go_on(id, exits, error)?;
+        self.line(format!("goto __closed{id}"));
+        self.line(format!("label __lost{id}"));
+        self.throw(failure, raised)?;
+        // Cancelled, or stopped by an outer block, while it waited for its tasks.
+        self.line(format!("label __again{id}"));
+        self.line(format!("close {id} {last} 1"));
+        self.line(format!("await tasks {id} kept"));
+        self.line(format!("forget {id}"));
+        self.cancel_on();
+        self.line(format!("label __closed{id}"));
+        Ok(leaves)
     }
     fn repeat(
         &mut self,
@@ -449,8 +566,13 @@ impl Writer<'_> {
 
     // ---- waiting ----
 
-    /// An `await`. Each ends a step of its actor, whether it has to wait or not.
+    /// An `await` that can suspend. A failed task of a `task scope` can end it.
     fn wait(&mut self, what: &str) {
+        let stops = self.stops();
+        self.step_ends(format!("{stops} {what}").trim());
+    }
+    /// Each `await` ends a step of its actor, whether it has to wait or not.
+    fn step_ends(&mut self, what: &str) {
         let space = if what.is_empty() { "" } else { " " };
         let end = if self.cleaning > 0 {
             " kept".into()
@@ -466,13 +588,13 @@ impl Writer<'_> {
             Value::Cli(CliOp::ActorAwaitSpawn, arguments) => {
                 let actor = self.number(&arguments[0])?;
                 let actor = self.single(actor);
-                self.wait(&format!("ready @{actor}"));
+                self.wait_for_actor("ready", &actor, "== 1")?;
                 Ok(Item::Number(Number::named(actor)))
             }
             Value::Cli(CliOp::ActorAwaitDone, arguments) => {
                 let actor = self.number(&arguments[0])?;
                 let actor = self.single(actor);
-                self.wait(&format!("done @{actor}"));
+                self.wait_for_actor("done", &actor, "!= 0")?;
                 Ok(Item::Nothing)
             }
             Value::Cli(CliOp::TaskAwait, arguments) => {
@@ -494,7 +616,7 @@ impl Writer<'_> {
                 if self.learned.contains_key(CANCELS) {
                     self.line(format!("if {} == 2", raised.text));
                     self.throw(
-                        Self::fault(ECANCELED, "task failed or cancelled"),
+                        Self::fault(ECANCELED, "task failed or cancelled: Operation canceled"),
                         Number::of(0),
                     )?;
                     self.line("end");
@@ -522,10 +644,26 @@ impl Writer<'_> {
                 let item = self.value(other)?;
                 let name = self.fresh("t");
                 let item = self.store(&name, item)?;
-                self.wait("");
+                self.step_ends("");
                 Ok(item)
             }
         }
+    }
+    /// Throws if the actor has failed for good.
+    fn wait_for_actor(&mut self, what: &str, actor: &str, failed: &str) -> Modelled<()> {
+        if what == "ready" && !self.learned.contains_key(STARTS) {
+            self.wait(&format!("ready @{actor}"));
+            return Ok(());
+        }
+        self.learn(ENDS, Shape::Nothing)?;
+        let (how, why) = (self.fresh("t"), self.fresh("t"));
+        self.wait(&format!("{what} @{actor} told {how} {why}"));
+        self.line(format!("if {how} {failed}"));
+        let code = Item::Number(Number::of(ACTOR_FAILED));
+        let error = Item::Record(vec![code, Item::Number(Number::named(why))]);
+        self.throw(error, Number::of(0))?;
+        self.line("end");
+        Ok(())
     }
     /// A call of a suspending function. What it did counts also if it throws.
     fn step(&mut self, node: &Value, function: usize, arguments: &[Value]) -> Modelled<Item> {
@@ -536,10 +674,10 @@ impl Writer<'_> {
         let item = self.store(&name, item)?;
         self.regions.pop();
         self.handler();
-        self.wait("");
+        self.step_ends("");
         self.line(format!("goto __past{id}"));
         let (error, raised) = self.catch(id)?;
-        self.wait("");
+        self.step_ends("");
         self.throw(error, raised)?;
         self.line(format!("label __past{id}"));
         Ok(item)
@@ -553,12 +691,16 @@ impl Writer<'_> {
         let signature = &program.tasks[task];
         let mut captures = vec![];
         for ((local, _), item) in signature.captures.iter().zip(items) {
+            if matches!(item, Item::Task(..)) {
+                return refuse("a task that another task takes");
+            }
             let name = self.fresh("c");
             captures.push((*local, self.store(&name, item)?));
         }
         let scope = self.scope();
         let name = self.fresh("j");
-        self.line(format!("task {name} {scope}"));
+        let stops = self.stops();
+        self.line(format!("task {name} {scope} {stops}").trim_end().to_owned());
         let outside = std::mem::take(&mut self.regions);
         let cleaning = std::mem::take(&mut self.cleaning);
         let id = self.enter(Around::Task);
@@ -576,8 +718,19 @@ impl Writer<'_> {
     }
     /// The scope of a task that starts here.
     fn scope(&self) -> usize {
-        let scopes = |region: &&Region| matches!(region.kind, Around::Scope);
+        let scopes = |region: &&Region| matches!(region.kind, Around::Scope | Around::Block(_));
         self.regions.iter().rev().find(scopes).map_or(0, |r| r.id)
+    }
+    /// A task that is stored in another value belongs to the nearest `task scope`,
+    /// or else to the whole receive.
+    pub(super) fn keep(&mut self, number: Number) -> Modelled<Number> {
+        // A `task scope` cancels its tasks when one fails, also those that are stored.
+        self.learn(CANCELS, Shape::Nothing)?;
+        let blocks = |region: &&Region| matches!(region.kind, Around::Block(_));
+        let block = self.regions.iter().rev().find(blocks).map_or(0, |r| r.id);
+        let number = self.single(number);
+        self.line(format!("keep {number} {block}"));
+        Ok(Number::named(number))
     }
     /// Ends the tasks of a function that returns or fails.
     fn end_scope(&mut self, id: usize) {
@@ -610,7 +763,23 @@ impl Writer<'_> {
     pub(super) fn root(&mut self, task: &TaskSignature, arguments: Vec<Item>) -> Modelled<()> {
         let locals = task.captures.iter().map(|capture| capture.0);
         let arguments = locals.zip(arguments).collect();
+        if self.actor.is_none() || !self.learned.contains_key(ENDS) {
+            self.body(task, &task.function, arguments, false)?;
+            return Ok(());
+        }
+        let first = self.lines.len();
+        let id = self.enter(Around::Root);
         self.body(task, &task.function, arguments, false)?;
+        self.regions.pop();
+        if !can_fail(&self.lines[first + 1..]) {
+            self.lines.remove(first);
+            return Ok(());
+        }
+        self.handler();
+        self.line(format!("goto __over{id}"));
+        let (error, raised) = self.catch(id)?;
+        self.throw(error, raised)?;
+        self.line(format!("label __over{id}"));
         Ok(())
     }
     pub(super) fn body<T>(

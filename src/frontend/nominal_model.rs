@@ -9,7 +9,7 @@
 //!
 //! This file has the values and the whole model, `nominal_model_flow.rs` the
 //! statements, cleanups and tasks.
-use super::model_flow::{CANCELS, Region};
+use super::model_flow::{CANCELS, Region, STARTS, can_fail};
 use super::*;
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -193,7 +193,6 @@ fn escaped(text: &str) -> String {
 /// What a value is, for the reason of a refusal.
 fn kind(value: &Value) -> String {
     match value {
-        Value::Cli(CliOp::TaskScopeOpen, _) => "task scope".into(),
         Value::Cli(op, _) => format!("the operation {op:?}"),
         Value::Process(op) => format!("the process value {op:?}"),
         Value::Http(..) | Value::HttpServe(..) => "HTTP".into(),
@@ -283,6 +282,8 @@ impl<'a> Writer<'a> {
     fn joined(&mut self, a: Shape, b: Shape) -> Modelled<Shape> {
         Ok(match (a, b) {
             (a, b) if a == b => a,
+            // One of the two has to win, or the passes never end.
+            (Shape::Unknown, Shape::Nothing) | (Shape::Nothing, Shape::Unknown) => Shape::Nothing,
             (Shape::Unknown | Shape::Nothing, other) | (other, Shape::Unknown | Shape::Nothing) => {
                 other
             }
@@ -1063,6 +1064,8 @@ impl<'a> Writer<'a> {
                 }
                 Ok(Item::Nothing)
             }
+            // The model names its blocks itself.
+            CliOp::TaskScopeOpen => Ok(Item::Number(Number::of(0))),
             CliOp::MailRestarted => Ok(Item::Number(Number::named("__again"))),
             CliOp::ActorStop => {
                 let target = self.number(&arguments[0])?;
@@ -1104,6 +1107,10 @@ impl<'a> Writer<'a> {
                 let accepted = Number::named(format!("({name} == 0)"));
                 Ok(Item::Sum(accepted, Box::new([refused, sent])))
             }
+            CliOp::TaskKeep => Ok(match self.value(&arguments[0])? {
+                Item::Task(task, number) => Item::Task(task, self.keep(number)?),
+                other => other,
+            }),
             // The failure of a task counts also when nobody wants its result.
             CliOp::TaskDiscard => {
                 self.value(&arguments[0])?;
@@ -1151,6 +1158,9 @@ impl<'a> Writer<'a> {
         let declared = &self.program.mail_actors[actor];
         if declared.hosted {
             return refuse("a durable actor, or one with outputs for the host");
+        }
+        if declared.converses {
+            return refuse("an actor that implements a protocol");
         }
         let kind = self.kinds.entry(actor).or_insert(Kind { mailbox });
         if kind.mailbox != mailbox {
@@ -1327,6 +1337,9 @@ impl Writer<'_> {
         };
         self.root(&program.tasks[declared.start], arguments)?;
         let starting = std::mem::take(&mut self.lines);
+        if can_fail(&starting) {
+            self.learn(STARTS, Shape::Nothing)?;
+        }
 
         let many = declared.messages.len() > 1;
         // Nobody sends it anything that this pass knows of.

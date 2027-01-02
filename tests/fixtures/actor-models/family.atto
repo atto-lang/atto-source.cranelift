@@ -33,7 +33,8 @@ pub susp fnc main(): int {
   parent.send(7);
   for (let int i = 0; i < 4; i++) { parent.send(0); }
   stop! parent;
-  await parent.get_done();
+  // If it ended by its failures, this says so.
+  try { await parent.get_done(); } catch (e) { stdio.println(e.message); }
   stdio.println("parent is gone");
   return 0;
 }

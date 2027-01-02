@@ -24,7 +24,7 @@ fn model(name: &str, source: &str) -> Result<String, String> {
 fn whole_programs() {
     let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/actor-models");
     let read = |name: &str| fs::read_to_string(base.join(name)).unwrap();
-    for name in ["till", "workshop", "broken", "family"] {
+    for name in ["till", "workshop", "broken", "family", "scopes"] {
         let printed = model(name, &read(&format!("{name}.atto"))).unwrap();
         let expected = read(&format!("{name}.actors"));
         assert_eq!(printed, expected, "the model of {name}.atto");
@@ -53,9 +53,23 @@ fn says_what_it_cannot_express() {
     assert!(model("plain", &program("", "stdio.println(\"got\");", send)).is_ok());
     for (name, source, reason) in [
         (
-            "scope",
-            program("", "task scope { val t = task<int> { return 1; }; }", send),
-            "task scope",
+            "recursion",
+            format!(
+                "fnc down(int n): int {{ if n eq 0 do return 0; fi return down(n - 1); }}\n{}",
+                program("", "stdio.println(down(mail.value));", send)
+            ),
+            "a recursive function",
+        ),
+        (
+            "captured-task",
+            program(
+                "",
+                "val Future<int> t = task<int> { return 1; };
+                 val u = task<int> { return await t; };
+                 stdio.println(await u);",
+                send,
+            ),
+            "a task that another task takes",
         ),
         (
             "characters",

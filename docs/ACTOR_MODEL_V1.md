@@ -39,12 +39,28 @@ A String is a number in a table, and an actor reference is the number of the act
   holds for an `await` of the program's own suspending functions
 - tasks: results, errors, panics, `cancel_task()`, tasks that a function returns, and
   what happens to tasks that are left when their receive or function ends
+- `task scope`, also nested, in a cleanup, and around tasks that are stored in an
+  Array: see below
 - `throw!`, `try`, `catch`, `trap!`, `defer` and `finally`, also after a cancellation
 - actors that are started anywhere, in a loop or by another actor, with `init`,
   `on_start` and a mailbox of a given size
 - refused mail: full, stopping and ended
-- `stop!`, `get_done()` and `tear_down`
+- `stop!`, `get_done()` and `tear_down`. `await spawn` and `get_done()` throw when the actor
+  has failed for good, with the text of its last error
 - the end of `main`: accepted mail is handled, then actors stop, newest first
+
+### Task scopes
+
+`scopes.atto` in `tests/fixtures/actor-models` shows them:
+
+- The first task that fails cancels the others and stops the body of the block. Its
+  cleanup runs, and the block throws what the task had thrown. After a panic of any
+  of its tasks nothing can be caught.
+- The body stops only at an `await` or where it starts a task. A result that was there
+  before the failure comes first, so the body can catch the error of a task it waits for.
+- A cleanup that is running ends first. A `try` inside the block does not catch the stop.
+- If the body fails by itself, its own error goes on, and the tasks are cancelled.
+- The block ends when all its tasks have. Tasks that are stored keep their results.
 
 ### Supervision
 
@@ -79,8 +95,8 @@ These make a result weaker than it looks:
 If `main` itself fails, the search stops with "inconclusive".
 
 A program that uses anything else is refused with `E_MODEL` and a reason. The
-most frequent reasons are `task scope`, input, recursive functions, objects that
-change, threads, `double`, the contents of a String, and broadcasts.
+most frequent reasons are input, recursive functions, objects that change, threads,
+`double`, the contents of a String, broadcasts, and actors that implement a protocol.
 
 A search stops at 200,000 states. A line `states 2000000` in the model allows more.
 

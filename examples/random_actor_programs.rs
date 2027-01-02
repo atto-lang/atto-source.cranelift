@@ -3,8 +3,8 @@
 //!
 //! Each program has a sender and one or two sinks. Their receives read and write
 //! state, wait, send, print, loop, call functions and fail, in any order, so the
-//! result often depends on the schedule. They also start tasks and other actors,
-//! clean up, catch errors, keep numbers in an Array and look at refused mail.
+//! result often depends on the schedule. They also start tasks, some of them in a
+//! `task scope`, and other actors, clean up, catch errors, keep numbers in an Array and look at refused mail.
 //! Some sinks take an enum with a String, some actors have hooks, some are started
 //! in a loop, some fail until they end, and some are stopped by `main`.
 
@@ -77,7 +77,7 @@ fn statements(r: &mut Random, at: &mut Place, names: &[String], count: u64) -> S
             at.used += 1;
             format!("v{}", at.used)
         };
-        let line = match r.below(if at.sender { 20 } else { 17 }) {
+        let line = match r.below(if at.sender { 22 } else { 19 }) {
             0 | 1 if at.state => {
                 let name = fresh(at);
                 let field = read(r.of(&["a", "b"]));
@@ -176,16 +176,62 @@ fn statements(r: &mut Random, at: &mut Place, names: &[String], count: u64) -> S
                 format!("val leaf{name} = await spawn Leaf({value});\n    leaf{name}.send({few});")
             }
             16 => format!("stdio.println(\"at \" + to_string({value}));"),
-            17 => {
+            17 | 18 if at.left > 0 && at.depth < 2 => scope(r, at, &names),
+            19 => {
                 let job = job(r, &value, at.jobs);
                 format!("if to.send({job}).is_err() do stdio.println(\"refused\"); fi")
             }
-            18 | 19 => format!("to.send({});", job(r, &value, at.jobs)),
+            20 | 21 => format!("to.send({});", job(r, &value, at.jobs)),
             _ => continue,
         };
         out += &format!("    {line}\n");
     }
     out
+}
+
+/// A `task scope` with one or two tasks. One of them can fail while the code of the
+/// scope waits, runs, has ended or has left.
+fn scope(r: &mut Random, at: &mut Place, names: &[String]) -> String {
+    at.left -= 1;
+    at.depth += 1;
+    let mut body = String::new();
+    for _ in 0..1 + r.below(2) {
+        at.used += 1;
+        let (task, value, few) = (at.used, number(r, names), r.below(3));
+        let waits = r.of(&[
+            "",
+            "await process.sleep_async(1);",
+            "await process.sleep_async(2);",
+        ]);
+        let fails = r.of(&[
+            "throw! new Error(\"lost\")",
+            "panic! new Error(\"planned\")",
+            "return 7",
+        ]);
+        let cleans = r.of(&["", "defer { stdio.println(\"task leaves\"); };"]);
+        body += &format!(
+            "    val t{task} = task<int> {{ {cleans} {waits} if n > {few} do {fails}; fi return {value}; }};\n"
+        );
+        body += &match r.below(5) {
+            0 => format!("    stdio.println(\"got \" + to_string(await t{task}));\n"),
+            1 => format!(
+                "    try {{ val int got{task} = await t{task}; stdio.println(\"got \" + to_string(got{task})); }} catch (e) {{ stdio.println(\"inside \" + e.message); }}\n"
+            ),
+            2 => format!("    t{task}.cancel_task();\n"),
+            _ => String::new(),
+        };
+    }
+    let count = r.below(3);
+    body += &statements(r, at, names, count);
+    if at.state && r.below(5) == 0 {
+        body += &format!("    if n eq {} do return; fi\n", r.below(4));
+    }
+    at.depth -= 1;
+    let scope = format!("task scope {{\n{body}    }}");
+    match r.below(3) {
+        0 => scope,
+        _ => format!("try {{ {scope} }} catch (e) {{ stdio.println(\"scope \" + e.message); }}"),
+    }
 }
 
 fn block(r: &mut Random, at: &mut Place, names: &[String]) -> String {
@@ -311,10 +357,12 @@ fn program(r: &mut Random) -> String {
         out += &format!("  sink.send({});\n", job(r, &value, jobs));
     }
     out += match r.below(4) {
-        0 => "  stop! sender;\n  await sender.get_done();\n  stdio.println(\"sender done\");\n",
+        0 => {
+            "  stop! sender;\n  try { await sender.get_done(); } catch (e) { stdio.println(e.message); }\n  stdio.println(\"sender done\");\n"
+        }
         // The sender may still be sending to it.
         1 => {
-            "  await process.sleep_async(2);\n  stop! sink;\n  sender.send(0);\n  await sink.get_done();\n  stdio.println(\"sink done\");\n"
+            "  await process.sleep_async(2);\n  stop! sink;\n  sender.send(0);\n  try { await sink.get_done(); } catch (e) { stdio.println(e.message); }\n  stdio.println(\"sink done\");\n"
         }
         _ => "",
     };
