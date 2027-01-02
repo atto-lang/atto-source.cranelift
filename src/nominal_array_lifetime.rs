@@ -34,7 +34,7 @@ struct Stores {
     parameters: BTreeSet<usize>,
     /// Text into a variable from before the round, which can keep it.
     texts: BTreeSet<usize>,
-    /// The same for an object of numbers and text.
+    /// The same for an object of numbers, text and arrays of numbers.
     objects: BTreeSet<usize>,
 }
 /// What one round of a loop can free.
@@ -611,13 +611,13 @@ impl<'a> Region<'a> {
                     let rebinds_parameter = self.whole && *local < self.function.parameters;
                     let outlives = !self.whole && !self.declared.contains(local);
                     if (rebinds_parameter || outlives) && !self.free(value) {
-                        let handles = outlives && self.lifetimes.kind == Kind::Handles;
+                        let handles = self.lifetimes.kind == Kind::Handles;
                         match self.function.local_types.get(*local) {
-                            Some(Ty::Text) if handles => {
+                            Some(Ty::Text) if outlives && handles => {
                                 stores.texts.insert(*local);
                             }
                             Some(Ty::Class(class))
-                                if handles && self.program.plain_classes[*class].is_some() =>
+                                if outlives && self.program.plain_classes[*class].is_some() =>
                             {
                                 stores.objects.insert(*local);
                             }
@@ -745,6 +745,19 @@ impl<'a> Region<'a> {
     }
 }
 
+fn kept_objects(program: &Program, function: &Function, stores: &Stores) -> Vec<KeptObject> {
+    let objects = stores.objects.iter().filter_map(|local| {
+        let Some(Ty::Class(class)) = function.local_types.get(*local) else {
+            return None;
+        };
+        Some(KeptObject {
+            local: *local,
+            class: *class,
+            plain: program.plain_classes[*class]?,
+        })
+    });
+    objects.collect()
+}
 fn is_plain_call(function: &Function) -> bool {
     !function.suspends && !function.spawns_tasks && function.actor.is_none()
 }
@@ -821,7 +834,8 @@ impl ArrayLifetimes {
             && self.nothing_escapes(program, index)
             && Region::new(program, self, &program.functions[index], None).makes_arrays()
     }
-    /// The loop makes arrays, and none can be reached after the round.
+    /// The loop makes arrays, and after a round none can be reached except in the
+    /// objects of these variables.
     pub(super) fn round_frees(
         &self,
         program: &Program,
@@ -829,13 +843,19 @@ impl ArrayLifetimes {
         condition: &Guest,
         step: &[Instruction],
         body: &[Instruction],
-    ) -> bool {
+    ) -> Option<Vec<KeptObject>> {
         let function = &program.functions[index];
         if !program.uses_arrays || !is_plain_call(function) {
-            return false;
+            return None;
         }
         let round = Region::new(program, self, function, Some((condition, step, body)));
-        round.makes_arrays() && round.stores() == Stores::default()
+        let stores = round.stores();
+        let kept = kept_objects(program, function, &stores);
+        let frees = round.makes_arrays()
+            && !stores.anywhere
+            && stores.parameters.is_empty()
+            && kept.len() <= MOST_KEPT_OBJECTS;
+        frees.then_some(kept)
     }
     /// The tables that some loop of the program empties.
     pub(super) fn tables(&self, program: &Program) -> u8 {
@@ -879,17 +899,7 @@ impl ArrayLifetimes {
     ) -> RoundFrees {
         let round = Region::new(program, self, function, Some((condition, step, body)));
         let stores = round.stores();
-        let objects = stores.objects.iter().filter_map(|local| {
-            let Some(Ty::Class(class)) = function.local_types.get(*local) else {
-                return None;
-            };
-            Some(KeptObject {
-                local: *local,
-                class: *class,
-                plain: program.plain_classes[*class]?,
-            })
-        });
-        let objects = objects.collect::<Vec<_>>();
+        let objects = kept_objects(program, function, &stores);
         let texts = stores.texts.len()
             + objects
                 .iter()
