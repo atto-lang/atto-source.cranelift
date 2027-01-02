@@ -556,7 +556,7 @@ impl Parser {
     /// The plan, while the statements of a function are read.
     fn naming(&mut self) -> Option<&mut Plan> {
         let plan = self.cover_all();
-        plan.filter(|plan| plan.current.is_some())
+        plan.filter(|plan| plan.current.is_some() && plan.files.is_empty())
     }
     /// The parentheses around the whole of some tokens say nothing.
     fn bare(&self, (mut from, mut to): Range) -> Range {

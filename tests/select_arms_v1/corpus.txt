@@ -236,11 +236,11 @@ pub susp fnc main(): int {
 }
 --- output
 fnc h0(int s0): int {
-  if s0 > 4 then return 1; fi
+  if s0 > 4 do return 1; fi
   return 0;
 }
 fnc h1(int s1): int {
-  if s1 == 1 then return 42; fi
+  if s1 == 1 do return 42; fi
   return 0;
 }
 pub fnc main(): int {
@@ -364,7 +364,7 @@ pub susp fnc main(): int {
 }
 --- output
 fnc h0(int s0, int s1): int {
-  if s0 == 1 then return (s1 + 1); fi
+  if s0 == 1 do return (s1 + 1); fi
   return (s1 - 1);
 }
 pub fnc main(): int {
@@ -388,7 +388,7 @@ pub susp fnc main(): int {
 }
 --- output
 fnc h0(int s0, int s1): int {
-  if s0 == 1 then return (s1 + 1); fi
+  if s0 == 1 do return (s1 + 1); fi
   return (s1 - 1);
 }
 pub fnc main(): int {
@@ -462,7 +462,7 @@ pub susp fnc main(): int {
 }
 --- output
 fnc h0(int s0, int s1): int {
-  if s1 == 1 then return 3; fi
+  if s1 == 1 do return 3; fi
   return (s0 + 2);
 }
 pub fnc main(): int {
@@ -523,7 +523,7 @@ pub susp fnc main(): int {
 }
 --- output
 fnc h0(int s0): int {
-  if s0 < 5 then return 0; fi
+  if s0 < 5 do return 0; fi
   return (s0 + 37);
 }
 pub fnc main(): int {
@@ -572,11 +572,11 @@ pub susp fnc main(): int {
 }
 --- output
 fnc h0(int s0): int {
-  if (s0 + 1) > 0 then return 0; fi
+  if (s0 + 1) > 0 do return 0; fi
   return 42;
 }
 fnc h1(int s0): int {
-  if s0 < 0 then return h0(s0); fi
+  if s0 < 0 do return h0(s0); fi
   return 42;
 }
 pub fnc main(): int {
@@ -598,11 +598,11 @@ pub susp fnc main(): int {
 }
 --- output
 fnc h0(int s0): int {
-  if (s0 + 1) > 0 then return 42; fi
+  if (s0 + 1) > 0 do return 42; fi
   return 0;
 }
 fnc h1(int s0): int {
-  if s0 > 0 then return 42; fi
+  if s0 > 0 do return 42; fi
   return h0(s0);
 }
 pub fnc main(): int {
@@ -624,19 +624,19 @@ pub susp fnc main(): int {
 }
 --- output
 fnc h0(int s0): int {
-  if s0 == 5 then return 42; fi
+  if s0 == 5 do return 42; fi
   return 0;
 }
 fnc h1(int s0): int {
-  if s0 == 0 then return 42; fi
+  if s0 == 0 do return 42; fi
   return h0(s0);
 }
 fnc h2(int s0): int {
-  if s0 < 9 then return h1(s0); fi
+  if s0 < 9 do return h1(s0); fi
   return 0;
 }
 fnc h3(int s0): int {
-  if s0 > 1 then return h2(s0); fi
+  if s0 > 1 do return h2(s0); fi
   return 0;
 }
 pub fnc main(): int {
@@ -658,7 +658,7 @@ pub susp fnc main(): int {
 }
 --- output
 fnc h0(int s0): int {
-  if s0 == 9223372036854775807 then return 42; fi
+  if s0 == 9223372036854775807 do return 42; fi
   return (s0 + 1);
 }
 pub fnc main(): int {
@@ -682,27 +682,27 @@ pub susp fnc main(): int {
 }
 --- output
 fnc h0(int s0): int {
-  if s0 == 3 then return 1; fi
+  if s0 == 3 do return 1; fi
   return 0;
 }
 fnc h1(int s0): int {
-  if s0 == 4 then return 0; fi
+  if s0 == 4 do return 0; fi
   return 2;
 }
 fnc h2(int s0): int {
-  if s0 < 4 then return 4; fi
+  if s0 < 4 do return 4; fi
   return 0;
 }
 fnc h3(int s0): int {
-  if s0 > 3 then return 0; fi
+  if s0 > 3 do return 0; fi
   return 8;
 }
 fnc h4(int s0): int {
-  if s0 > 2 then return 16; fi
+  if s0 > 2 do return 16; fi
   return 0;
 }
 fnc h5(int s0): int {
-  if s0 < 3 then return 0; fi
+  if s0 < 3 do return 0; fi
   return 32;
 }
 pub fnc main(): int {
@@ -723,23 +723,23 @@ pub susp fnc main(): int {
 }
 --- output
 fnc h0(int s0): int {
-  if s0 == 1 then return 1; fi
+  if s0 == 1 do return 1; fi
   return 0;
 }
 fnc h1(int s0): int {
-  if s0 == 1 then return h0(s0); fi
+  if s0 == 1 do return h0(s0); fi
   return 0;
 }
 fnc h2(int s1): int {
-  if s1 == 1 then return 1; fi
+  if s1 == 1 do return 1; fi
   return 0;
 }
 fnc h3(int s1): int {
-  if s1 == 1 then return h2(s1); fi
+  if s1 == 1 do return h2(s1); fi
   return s1;
 }
 fnc h4(int s2): int {
-  if s2 == 1 then return 42; fi
+  if s2 == 1 do return 42; fi
   return 0;
 }
 pub fnc main(): int {
@@ -824,7 +824,7 @@ pub susp fnc main(): int {
 }
 --- output
 fnc h0(int s0): int {
-  if s0 == 1 then return s0; fi
+  if s0 == 1 do return s0; fi
   return 0;
 }
 pub fnc main(): int {
@@ -2048,6 +2048,257 @@ pub fnc main(): int {
   val int s18 = (s13 + s17);
   val int s19 = ((s14 * 10) + s16 + 2);
   return s19;
+}
+=== do-arm
+--- result 57
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 5;
+  const int r = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do ^ x; fi if selected(y) do ^ y; fi ^ 0; }; };
+  b << 7;
+  const int q = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do ^ x; fi if selected(y) do ^ y; fi ^ 0; }; };
+  return r * 10 + q;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 5;
+  val int s1 = s0;
+  val int s2 = 7;
+  val int s3 = s2;
+  return ((s1 * 10) + s3);
+}
+=== do-else
+--- result 57
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 5;
+  const int r = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do ^ x; else ^ 7; fi }; };
+  b << 7;
+  const int q = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do ^ x; else ^ 7; fi }; };
+  return r * 10 + q;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 5;
+  val int s1 = s0;
+  val int s2 = 7;
+  val int s3 = 7;
+  return ((s1 * 10) + s3);
+}
+=== do-else-do
+--- result 57
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 5;
+  const int r = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do ^ x; else do ^ 7; fi }; };
+  b << 7;
+  const int q = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do ^ x; else do ^ 7; fi }; };
+  return r * 10 + q;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 5;
+  val int s1 = s0;
+  val int s2 = 7;
+  val int s3 = 7;
+  return ((s1 * 10) + s3);
+}
+=== do-else-do-nested
+--- result 57
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 5;
+  const int r = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do ^ x; else do
+      if selected(y) do ^ y; fi
+      ^ 0; fi }; };
+  b << 7;
+  const int q = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do ^ x; else do
+      if selected(y) do ^ y; fi
+      ^ 0; fi }; };
+  return r * 10 + q;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 5;
+  val int s1 = s0;
+  val int s2 = 7;
+  val int s3 = s2;
+  return ((s1 * 10) + s3);
+}
+=== do-else-prefixed
+--- result 57
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 5;
+  const int r = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do ^ x; else do if selected(y) then ^ y; fi ^ 0; fi }; };
+  b << 7;
+  const int q = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do ^ x; else do if selected(y) then ^ y; fi ^ 0; fi }; };
+  return r * 10 + q;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 5;
+  val int s1 = s0;
+  val int s2 = 7;
+  val int s3 = s2;
+  return ((s1 * 10) + s3);
+}
+=== do-else-line-prefixed
+--- result 57
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 5;
+  const int r = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do ^ x; else
+      do if selected(y) then ^ y; fi ^ 0; fi }; };
+  b << 7;
+  const int q = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do ^ x; else
+      do if selected(y) then ^ y; fi ^ 0; fi }; };
+  return r * 10 + q;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 5;
+  val int s1 = s0;
+  val int s2 = 7;
+  val int s3 = s2;
+  return ((s1 * 10) + s3);
+}
+=== do-prefixed
+--- result 57
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 5;
+  const int r = await select<int> { when<any>(a >> val x, b >> val y) -> { do if selected(x) then ^ x; fi ^ 7; }; };
+  b << 7;
+  const int q = await select<int> { when<any>(a >> val x, b >> val y) -> { do if selected(x) then ^ x; fi ^ 7; }; };
+  return r * 10 + q;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 5;
+  val int s1 = s0;
+  val int s2 = 7;
+  val int s3 = 7;
+  return ((s1 * 10) + s3);
+}
+=== do-then-else-prefixed
+--- result 57
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 5;
+  const int r = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) then ^ x; else do if selected(y) then ^ y; fi ^ 0; fi }; };
+  b << 7;
+  const int q = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) then ^ x; else do if selected(y) then ^ y; fi ^ 0; fi }; };
+  return r * 10 + q;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 5;
+  val int s1 = s0;
+  val int s2 = 7;
+  val int s3 = s2;
+  return ((s1 * 10) + s3);
+}
+=== do-inside-then
+--- result 57
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 5;
+  const int r = await select<int> { when<any>(a >> val x, b >> val y) -> { if !selected(x) then if selected(y) do ^ y; fi ^ 0; else ^ x; fi }; };
+  b << 7;
+  const int q = await select<int> { when<any>(a >> val x, b >> val y) -> { if !selected(x) then if selected(y) do ^ y; fi ^ 0; else ^ x; fi }; };
+  return r * 10 + q;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 5;
+  val int s1 = s0;
+  val int s2 = 7;
+  val int s3 = s2;
+  return ((s1 * 10) + s3);
+}
+=== do-break
+--- result 3
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  for i in 0..9 { if i == 3 do break; fi set total += await select<int> { default: -> 1; }; }
+  return total;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 0;
+  val int s1 = 0;
+  val int s2 = 1;
+  val int s3 = (s0 + s2);
+  val int s4 = 1;
+  val int s5 = 1;
+  val int s6 = (s3 + s5);
+  val int s7 = 2;
+  val int s8 = 1;
+  val int s9 = (s6 + s8);
+  val int s10 = 3;
+  return s9;
+}
+=== do-continue
+--- result 8
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  for i in 0..9 { if i == 3 do continue; fi; set total += await select<int> { default: -> 1; }; }
+  return total;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 0;
+  val int s1 = 0;
+  val int s2 = 1;
+  val int s3 = (s0 + s2);
+  val int s4 = 1;
+  val int s5 = 1;
+  val int s6 = (s3 + s5);
+  val int s7 = 2;
+  val int s8 = 1;
+  val int s9 = (s6 + s8);
+  val int s10 = 3;
+  val int s11 = 4;
+  val int s12 = 1;
+  val int s13 = (s9 + s12);
+  val int s14 = 5;
+  val int s15 = 1;
+  val int s16 = (s13 + s15);
+  val int s17 = 6;
+  val int s18 = 1;
+  val int s19 = (s16 + s18);
+  val int s20 = 7;
+  val int s21 = 1;
+  val int s22 = (s19 + s21);
+  val int s23 = 8;
+  val int s24 = 1;
+  val int s25 = (s22 + s24);
+  return s25;
 }
 === overflow-add
 --- fault overflow
@@ -3658,3 +3909,171 @@ pub susp fnc main(): int {
 }
 --- output
 E_SELECT_ARMS_TYPE: a guard is a bool, and a comparison with > needs parentheses at 6:61
+=== reject-do-else-next-line
+--- reject SYNTAX
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 5;
+  const int r = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do ^ x; else
+      do ^ 7; fi }; };
+  b << 7;
+  const int q = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do ^ x; else
+      do ^ 7; fi }; };
+  return r * 10 + q;
+}
+--- output
+E_SELECT_ARMS_SYNTAX: do after else belongs on the same line at 7:7
+=== reject-do-after-then-else
+--- reject SYNTAX
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 5;
+  const int r = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) then ^ x; else do ^ 7; fi }; };
+  b << 7;
+  const int q = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) then ^ x; else do ^ 7; fi }; };
+  return r * 10 + q;
+}
+--- output
+E_SELECT_ARMS_SYNTAX: else do needs if ... do at 6:106
+=== reject-do-twice-after-else
+--- reject SYNTAX
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 5;
+  const int r = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do ^ x; else do do ^ 7; fi }; };
+  b << 7;
+  const int q = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do ^ x; else do do ^ 7; fi }; };
+  return r * 10 + q;
+}
+--- output
+E_SELECT_ARMS_SYNTAX: arm block must end every path with ^ value or return value at 6:107
+=== reject-do-prefixed-do
+--- reject SYNTAX
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 5;
+  const int r = await select<int> { when<any>(a >> val x, b >> val y) -> { do if selected(x) do ^ x; fi ^ 7; }; };
+  b << 7;
+  const int q = await select<int> { when<any>(a >> val x, b >> val y) -> { do if selected(x) do ^ x; fi ^ 7; }; };
+  return r * 10 + q;
+}
+--- output
+E_SELECT_ARMS_SYNTAX: expected then at 6:94
+=== reject-do-prefixed-do-break
+--- reject SYNTAX
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 1; a << 2;
+  let total = 0;
+  for i in 0..2 { do if i == 1 do break; fi await select<int> { default: -> 1; }; }
+  return total;
+}
+--- output
+E_SELECT_ARMS_SYNTAX: expected then at 7:32
+=== reject-do-and-then
+--- reject SYNTAX
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 5;
+  const int r = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do then ^ x; fi ^ 7; }; };
+  b << 7;
+  const int q = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do then ^ x; fi ^ 7; }; };
+  return r * 10 + q;
+}
+--- output
+E_SELECT_ARMS_SYNTAX: arm block must end every path with ^ value or return value at 6:94
+=== reject-do-value-if
+--- reject SYNTAX
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 5;
+  const int r = await select<int> { when<any>(a >> val x, b >> val y) -> if selected(x) do x else 7 fi; };
+  b << 7;
+  const int q = await select<int> { when<any>(a >> val x, b >> val y) -> if selected(x) do x else 7 fi; };
+  return r * 10 + q;
+}
+--- output
+E_SELECT_ARMS_SYNTAX: expected then at 6:89
+=== reject-do-no-opener
+--- reject SYNTAX
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 5;
+  const int r = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) ^ x; fi ^ 7; }; };
+  b << 7;
+  const int q = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) ^ x; fi ^ 7; }; };
+  return r * 10 + q;
+}
+--- output
+E_SELECT_ARMS_SYNTAX: expected do or then at 6:91
+=== reject-do-unproven-after
+--- reject UNPROVEN
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 5;
+  const int r = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do ^ x; fi ^ x; }; };
+  b << 7;
+  const int q = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do ^ x; fi ^ x; }; };
+  return r * 10 + q;
+}
+--- output
+E_SELECT_ARMS_UNPROVEN: x may be absent, guard it with selected(x) at 6:104
+=== reject-do-unproven-else
+--- reject UNPROVEN
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 5;
+  const int r = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do ^ x; else do ^ x; fi }; };
+  b << 7;
+  const int q = await select<int> { when<any>(a >> val x, b >> val y) -> { if selected(x) do ^ x; else do ^ x; fi }; };
+  return r * 10 + q;
+}
+--- output
+E_SELECT_ARMS_UNPROVEN: x may be absent, guard it with selected(x) at 6:109
+=== reject-do-not-bool
+--- reject TYPE
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 5;
+  const int r = await select<int> { when<any>(a >> val x, b >> val y) -> { if 1 do ^ 1; fi ^ 7; }; };
+  b << 7;
+  const int q = await select<int> { when<any>(a >> val x, b >> val y) -> { if 1 do ^ 1; fi ^ 7; }; };
+  return r * 10 + q;
+}
+--- output
+E_SELECT_ARMS_TYPE: expected bool, got int at 6:79
+=== reject-do-other-statement
+--- reject UNSUPPORTED
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 1; a << 2;
+  let total = 0;
+  for i in 0..2 { if i == 1 do a << 1; fi await select<int> { default: -> 1; }; }
+  return total;
+}
+--- output
+E_SELECT_ARMS_UNSUPPORTED: a statement if can only break or continue in this profile at 7:32

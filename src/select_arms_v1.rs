@@ -572,6 +572,35 @@ impl Compiler {
         Ok(e)
     }
 
+    // A `do if` on one line, which opens its body with `then`.
+    fn prefixed(&self) -> bool {
+        self.is("do") && self.next_is(1, "if") && self.peek().line == self.tokens[self.at + 1].line
+    }
+    // Opens the body of an `if`. True for `do`, false for the older `then`.
+    fn opener(&mut self, prefixed: bool) -> R<bool> {
+        if prefixed {
+            self.need("then")?;
+        } else if self.eat("do") {
+            return Ok(true);
+        } else if !self.eat("then") {
+            return self.fail("SYNTAX", "expected do or then");
+        }
+        Ok(false)
+    }
+    // The optional `do` of `else do`, which belongs to `if ... do` only.
+    fn else_do(&mut self, marked: bool) -> R<()> {
+        if !self.is("do") || self.prefixed() {
+            return Ok(());
+        }
+        if !marked {
+            return self.fail("SYNTAX", "else do needs if ... do");
+        }
+        if self.peek().line != self.tokens[self.at - 1].line {
+            return self.fail("SYNTAX", "do after else belongs on the same line");
+        }
+        self.at += 1;
+        Ok(())
+    }
     // Statements of a braced arm body. Every path must return a value.
     fn block(&mut self) -> R<Expr> {
         self.enter()?;
@@ -579,14 +608,18 @@ impl Compiler {
             let e = self.expr()?;
             self.need(";")?;
             e
-        } else if self.eat("if") {
+        } else if self.is("if") || self.prefixed() {
+            let prefixed = self.eat("do");
+            self.at += 1;
             let cond = self.condition()?;
-            self.need("then")?;
+            let marked = self.opener(prefixed)?;
             let saved = self.assume(&cond, true);
             let yes = self.block()?;
             self.restore(saved);
             let has_else = self.eat("else");
-            if !has_else {
+            if has_else {
+                self.else_do(marked)?;
+            } else {
                 self.need("fi")?;
             }
             let saved = self.assume(&cond, false);
@@ -967,7 +1000,7 @@ impl Compiler {
     }
     fn branch(&mut self, l: Code, op: &str, r: Code, yes: Code, no: Code) -> R<Code> {
         let text = format!(
-            "  if {} {op} {} then return {}; fi\n  return {};\n",
+            "  if {} {op} {} do return {}; fi\n  return {};\n",
             l.text, r.text, yes.text, no.text
         );
         let vars = &(&l.vars | &r.vars) | &(&yes.vars | &no.vars);
@@ -1412,13 +1445,13 @@ impl Compiler {
             return self.exit(true);
         }
         if self.is("if") || (self.is("do") && self.next_is(1, "if")) {
-            self.eat("do");
+            let prefixed = self.eat("do");
             self.at += 1;
             let from = self.at;
             let cond = self.condition()?;
             let close = if self.eat("{") { "}" } else { "fi" };
             if close == "fi" {
-                self.need("then")?;
+                self.opener(prefixed)?;
             }
             if !self.is("break") && !self.is("continue") {
                 return self.fail("UNSUPPORTED", "a statement if can only break or continue in this profile");

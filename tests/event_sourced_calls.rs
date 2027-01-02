@@ -1,5 +1,5 @@
 //! What a program sees of a file with an event-sourced actor: a class that names one
-//! actor and makes commands for it (atto-spec architecture/actor-transactions-v1.md).
+//! actor, and makes commands for it and questions for its state (atto-spec architecture/actor-transactions-v1.md).
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -148,6 +148,62 @@ fn commands_that_are_plain_values() {
         let imports = "import class Plain from \"./bank.atto\";\n";
         let main = format!("return Plain.ref_for(\"a\").command({written}).text.length;");
         assert_eq!(check(&bank, imports, &main), Ok(()), "{stored}");
+    }
+}
+
+const READ: &str = r#"
+    const now = await transaction.read([BankAccount.ref_for("a").state(), BankAccount.ref_for("b").state()]);
+    return match now over
+      on Read { states } -> states.get(0).balance + states.get(1).balance,
+      on Fault { reason } -> reason.length,
+      on Unavailable { reason } -> reason.length
+    end;"#;
+
+#[test]
+fn a_program_reads_a_state_that_is_public() {
+    let both = BANK.replace("define record", "define pub record");
+    assert_eq!(check(&both, IMPORTS, READ), Ok(()));
+    assert_eq!(
+        check(
+            &both.replace("define pub record", "pub define record"),
+            IMPORTS,
+            READ
+        ),
+        Ok(())
+    );
+    refused(BANK, READ, "state");
+    refused(&both, &READ.replace("(1).balance", "(1).wrong"), "wrong");
+    // The program gets a copy, and cannot change it.
+    let changed = READ.replace("return match now over", "do match now over on Read { states } -> { set states.get(0).balance <- 1; } on _ -> {} end\n    return match now over");
+    assert_ne!(changed, READ);
+    refused(&both, &changed, "");
+}
+
+#[test]
+fn states_that_are_plain_values_or_enums() {
+    for (state, first, used) in [
+        ("int", "0", "states.get(0) + 1"),
+        ("bool", "false", "if states.get(0) then 1 else 0 fi"),
+        ("string", "\"\"", "states.get(0).length"),
+        ("Door", "Door.Shut", "times(states.get(0))"),
+    ] {
+        let bank = format!(
+            "use namespace demo.plain;\ndefine pub enum Door {{ Shut, Open {{ times: int, by: string, now: bool }} }}\n\
+             define pub durable actor Plain implements EventSourced<{state}, int, int> as\n\
+             state {{ let {state} now = {first}; }}\n\
+             pure decide({state} now, int command): Result<Array<int>, string> {{ return Ok([1]); }}\n\
+             pure apply_event({state} now, int event): {state} {{ return now; }}\nend\n"
+        );
+        let mut imports = "import class Plain from \"./bank.atto\";\nimport module transaction from std.distributed.transaction;\n".to_owned();
+        if state == "Door" {
+            imports += "import enum Door from \"./bank.atto\";\n\
+                        fnc times(Door door): int { return match door over on Shut -> 0, on Open { times, by, now } -> times + by.length end; }\n";
+        }
+        let main = format!(
+            "const now = await transaction.read([Plain.ref_for(\"a\").state()]);\n\
+             do match now over on Read {{ states }} -> {{ return {used}; }} on _ -> {{ return 2; }} end"
+        );
+        assert_eq!(check(&bank, &imports, &main), Ok(()), "{state}");
     }
 }
 
