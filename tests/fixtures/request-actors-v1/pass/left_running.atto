@@ -8,7 +8,7 @@ define serial actor Adder receives Add sends int as
 end
 pub susp fnc main(): int {
   val adder = await spawn Adder();
-  val got = (await adder.request(new Add(7))).unwrap();
+  val got = (await adder.send(new Add(7))).unwrap();
   stdio.println(to_string(got));
   return 42;
 }

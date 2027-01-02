@@ -31,8 +31,8 @@ define unary actor World receives Tick sends int as
 end
 pub susp fnc main(): int {
   val world = await spawn World(4) under workers;
-  val a = await world.request(new Tick(10));
-  val b = await world.request(new Tick(1));
+  val a = await world.send(new Tick(10));
+  val b = await world.send(new Tick(1));
   stop! world;
   await world.get_done();
   stdio.println(a.unwrap());

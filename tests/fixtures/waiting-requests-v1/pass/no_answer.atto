@@ -11,9 +11,9 @@ define serial actor Slow receives Add sends int as
 end
 pub susp fnc main(): int {
   val slow = await spawn Slow();
-  val none = await slow.request(new Add(0));
+  val none = await slow.send(new Add(0));
   stdio.println(none.is_err() ? "no answer" : "answered");
-  val three = await slow.request(new Add(3));
+  val three = await slow.send(new Add(3));
   stdio.println(to_string(three.unwrap()));
   stop! slow;
   await slow.get_done();

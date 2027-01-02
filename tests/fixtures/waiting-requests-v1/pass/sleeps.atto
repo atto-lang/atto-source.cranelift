@@ -14,8 +14,8 @@ define serial actor Slow receives Add sends int as
 end
 pub susp fnc main(): int {
   val slow = await spawn Slow();
-  val one = await slow.request(new Add(40));
-  val two = await slow.request(new Add(2));
+  val one = await slow.send(new Add(40));
+  val two = await slow.send(new Add(2));
   stop! slow;
   await slow.get_done();
   val sum = two.unwrap();

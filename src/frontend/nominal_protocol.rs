@@ -481,7 +481,7 @@ impl Protocol {
                  susp fnc {step} ( rebind {a}${from} $from , rebind {message} $message )
                    : Result < {step}$step , RequestError > {{
                    val $actor = $from . $actor ;
-                   val $result = await $actor . request ( take! $message ) ;
+                   val $result = await $actor . send ( take! $message ) ;
                    if $result . is_err ( ) do stop! $actor ; fi
                    val $answer = ( take! $result ) ? ;
                    return Ok ( new {step}$step ( take! $answer , new {a}${to} ( $actor ) ) ) ; }}\n"
