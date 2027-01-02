@@ -5133,6 +5133,13 @@ impl Declarations {
                     future => future,
                 });
             }
+            if name == protocol::SENT_REQUEST {
+                let reply = self.resolve_sent(unit, &ty.args[0])?;
+                let Ty::Result(result) = self.result_type(reply, Ty::RequestError) else {
+                    unreachable!("result type")
+                };
+                return Ok(Ty::RequestFutureV2(result));
+            }
             if name == "ActorRef" {
                 let [actor] = ty.args.as_slice() else {
                     return Err(error("ActorRef requires one actor"));
@@ -6625,6 +6632,7 @@ impl Declarations {
                 }
             }
         }
+        result.settle_step_futures();
         result.refuse_kept_handles()?;
         result.check_sendable()?;
         result.infer_kept_parameters();

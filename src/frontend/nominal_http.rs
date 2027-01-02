@@ -583,7 +583,9 @@ impl Checker<'_> {
                 let index = owner.index;
                 self.record_exceptional_ownership(scope);
                 TypedValue::owned(Ty::TaskReady(payload), Value::Local(index))
-            } else if Self::local(scope, name)?.ty.awaited() {
+            } else if let ty = Self::local(scope, name)?.ty
+                && (ty.awaited() || self.declarations.step_future(ty).is_some())
+            {
                 self.consume(scope, name)?
             } else {
                 self.expression(scope, expression)?
@@ -602,6 +604,11 @@ impl Checker<'_> {
             }
         };
         self.expire_local_loans(scope)?;
+        let value = if self.declarations.step_future(value.ty).is_some() {
+            self.await_step(scope, value)?
+        } else {
+            value
+        };
         // A call gives its declared result. If that is a Future, this `await`
         // opens it, as it does for a function that does not suspend.
         let value = match value.ty {

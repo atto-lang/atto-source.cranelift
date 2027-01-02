@@ -1,0 +1,70 @@
+// order: sent | sum 42 | typed 49 | helper 50 | sum 50
+// flags: --threads 1
+// flags: --threads 8
+// A step is a Future, so it can be awaited later than it is sent. Its type
+// names the actor, the protocol, the state it was sent in and the message.
+define protocol Counting as
+  initial Idle
+  state Idle as
+    on Start -> Running replies bool
+  end
+  state Running as
+    on Add -> Running replies int
+    on Finish -> Done replies String
+  end
+  terminal state Done
+end
+define class Start implements UnaryRequest<bool> as pub val int base; end
+define class Add implements UnaryRequest<int> as pub val int n; end
+define class Finish implements UnaryRequest<String> as pub val int code; end
+define actor Counter implements Counting as
+  state { let int sum = 0; }
+  receive(ActorMail<Start | Add | Finish> mail): void using state.read, state.write {
+    do match mail.value over
+      on is Start as val start -> {
+        val first = start.base;
+        self.handle_state(critical-write |s| -> { s.sum = first; });
+        mail.respond_with(true).unwrap();
+      }
+      on is Add as val add -> {
+        val more = add.n;
+        val sum = self.handle_state(critical-write |s| -> { s.sum = s.sum + more; return s.sum; });
+        mail.respond_with(sum).unwrap();
+      }
+      on is Finish as val finish -> {
+        val sum = self.handle_state(critical-read |s| -> s.sum);
+        mail.respond_with("sum " + to_string(sum)).unwrap();
+      }
+    end
+  }
+end
+// An ordinary function can send the step and give its future.
+fnc ask(rebind ProtocolHandle<Counter, Counting, Running> handle, int n): ProtocolFuture<Counter, Counting, Running, Add> {
+  return handle.send(new Add(n));
+}
+susp fnc finish_add(rebind ProtocolFuture<Counter, Counting, Running, Add> sent): Result<ProtocolHandle<Counter, Counting, Running>, RequestError> {
+  val (sum, next) = (await sent)?;
+  stdio.println("helper " + to_string(sum));
+  return Ok(take! next);
+}
+susp fnc talk(): Result<int, RequestError> {
+  val idle = await spawn Counter();
+  val (started, running) = (await idle.send(new Start(40)))?;
+  val adding = running.send(new Add(2));
+  stdio.println("sent");
+  val (sum, second) = (await adding)?;
+  stdio.println("sum " + to_string(sum));
+  val ProtocolFuture<Counter, Counting, Running, Add> typed = second.send(new Add(7));
+  val (more, third) = (await typed)?;
+  stdio.println("typed " + to_string(more));
+  val asked = ask(take! third, 1);
+  val fourth = (await finish_add(take! asked))?;
+  val (text, ended) = (await fourth.send(new Finish(0)))?;
+  stdio.println(text);
+  ended.complete_protocol();
+  return Ok(sum);
+}
+pub susp fnc main(): int {
+  val result = await talk();
+  return result.unwrap();
+}

@@ -1,0 +1,55 @@
+// order: received 2 | the client did other work | sum 42
+// flags: --threads 1
+// flags: --threads 8
+// The message goes out at `send`, and `await` only takes the answer.
+define protocol Counting as
+  initial Idle
+  state Idle as
+    on Start -> Running replies bool
+  end
+  state Running as
+    on Add -> Running replies int
+    on Finish -> Done replies String
+  end
+  terminal state Done
+end
+define class Start implements UnaryRequest<bool> as pub val int base; end
+define class Add implements UnaryRequest<int> as pub val int n; end
+define class Finish implements UnaryRequest<String> as pub val int code; end
+define actor Counter implements Counting as
+  state { let int sum = 0; }
+  receive(ActorMail<Start | Add | Finish> mail): void using state.read, state.write {
+    do match mail.value over
+      on is Start as val start -> {
+        val first = start.base;
+        self.handle_state(critical-write |s| -> { s.sum = first; });
+        mail.respond_with(true).unwrap();
+      }
+      on is Add as val add -> {
+        stdio.println("received " + to_string(add.n));
+        val more = add.n;
+        val sum = self.handle_state(critical-write |s| -> { s.sum = s.sum + more; return s.sum; });
+        mail.respond_with(sum).unwrap();
+      }
+      on is Finish as val finish -> {
+        val sum = self.handle_state(critical-read |s| -> s.sum);
+        mail.respond_with("sum " + to_string(sum)).unwrap();
+      }
+    end
+  }
+end
+susp fnc talk(): Result<int, RequestError> {
+  val idle = await spawn Counter();
+  val (started, running) = (await idle.send(new Start(40)))?;
+  val adding = running.send(new Add(2));
+  await process.sleep_async(300);
+  stdio.println("the client did other work");
+  val (sum, next) = (await adding)?;
+  stdio.println("sum " + to_string(sum));
+  next.abort_protocol();
+  return Ok(sum);
+}
+pub susp fnc main(): int {
+  val result = await talk();
+  return result.unwrap();
+}

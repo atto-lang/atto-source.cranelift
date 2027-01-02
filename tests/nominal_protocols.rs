@@ -110,6 +110,7 @@ fn a_function_value_cannot_keep_a_handle() {
         "val shut = await spawn Door(); val kept = Some(take! shut); val look = |int n| : int -> { return kept.is_some() ? n : 0; }; return look(42);",
         "val shut = await spawn Door(); val close = susp |int n| : int -> { shut.abort_protocol(); return n; }; return 42;",
         "val shut = await spawn Door(); val step = susp |int n| : int -> { val got = await shut.send(new Open(n)); return 1; }; return await step(42);",
+        "val shut = await spawn Door(); val sent = shut.send(new Open(1)); val step = susp |int n| : int -> { val got = await sent; return n; }; return await step(42);",
     ] {
         let main = format!("{DOOR} pub susp fnc main(): int {{ {body} }}");
         let error = refused(&main, &[]);
@@ -152,4 +153,40 @@ fn other_generated_classes_are_not_handles() {
         end
         pub fnc main(): int { val world = new World(); return 42; }";
     compile_package(main, &[]).expect(main);
+}
+
+/// The type of a future names the actor, the protocol, the state in which the
+/// message was sent, and the message.
+#[test]
+fn the_type_of_a_future_is_checked() {
+    for (ty, code) in [
+        (
+            "ProtocolFuture<Door, Opening, Shut>",
+            "E_TYPE: write ProtocolFuture<Actor, Protocol, State, Message>",
+        ),
+        (
+            "ProtocolFuture<Door, Closing, Shut, Open>",
+            "E_TYPE: actor Door implements Opening",
+        ),
+        (
+            "ProtocolFuture<Door, Opening, Gone, Open>",
+            "E_PROTOCOL_STATE",
+        ),
+        (
+            "ProtocolFuture<Door, Opening, Wide, Open>",
+            "E_PROTOCOL_ILLEGAL_MESSAGE_STATE",
+        ),
+        ("ProtocolHandle<Door, Opening, Shut>", "type mismatch"),
+    ] {
+        let main = format!(
+            "{DOOR} pub susp fnc main(): int {{
+               val shut = await spawn Door();
+               val {ty} sent = shut.send(new Open(1));
+               val (answer, wide) = (await sent).unwrap();
+               wide.complete_protocol();
+               return answer; }}"
+        );
+        let error = refused(&main, &[]);
+        assert!(error.contains(code), "{ty}: {error}");
+    }
 }
