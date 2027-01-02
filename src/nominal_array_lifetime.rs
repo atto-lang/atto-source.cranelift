@@ -93,7 +93,7 @@ fn walk_code<'a>(code: &'a [Instruction], visit: &mut dyn FnMut(Node<'a>)) {
                 walk_code(body, visit);
                 walk_code(catch, visit);
             }
-            Instruction::Protect(body, _, _, cleanup) => {
+            Instruction::Protect(body, _, _, cleanup, _) => {
                 walk_code(body, visit);
                 walk_code(cleanup, visit);
             }
@@ -235,6 +235,92 @@ fn not_followed(kind: Kind, value: &Guest) -> bool {
     )
 }
 
+/// Whether a frame can ever have an array: one that its code or a function in
+/// `reached` makes, or one in a value that the runtime gives it, which is then the
+/// type of a local. What this does not know may have one.
+pub(super) fn can_hold_arrays(
+    program: &Program,
+    reached: &BTreeSet<usize>,
+    function: &Function,
+) -> bool {
+    // A reference to an actor and what a send returns are numbers.
+    let number = |ty: &Ty| {
+        matches!(
+            ty,
+            Ty::ActorRef(_) | Ty::MailToken | Ty::SendAck | Ty::SendError
+        )
+    };
+    let free = |ty: &Ty| number(ty) || program.array_free.ty(*ty);
+    let reached = reached.iter().map(|index| &program.functions[*index]);
+    std::iter::once(function).chain(reached).any(|function| {
+        let mut found = function.local_types.len() != function.locals
+            || !free(&function.result)
+            || !function.local_types.iter().all(free);
+        walk_code(&function.body, &mut |node| {
+            if let Node::Value(value) = node {
+                found |= !makes_no_array(program, value);
+            }
+        });
+        found
+    })
+}
+/// The operation itself makes no array and gets none from the runtime.
+fn makes_no_array(program: &Program, value: &Guest) -> bool {
+    match value {
+        Guest::Await(ty, _) => program.array_free.ty(*ty),
+        Guest::Cli(op, _) => matches!(
+            op,
+            CliOp::Nio(NioOp::Sleep)
+                | CliOp::Write(..)
+                | CliOp::TaskScopeOpen
+                | CliOp::TaskScopeClose
+                | CliOp::MailSpawn(..)
+                | CliOp::MailSend(..)
+                | CliOp::MailReserve(_)
+                | CliOp::MailStart(_)
+                | CliOp::MailSlotDrop
+                | CliOp::MailRestarted
+                | CliOp::MailOutput(_)
+                | CliOp::MailStateGet(_)
+                | CliOp::MailStateSet(_)
+        ),
+        Guest::Int(_)
+        | Guest::Text(_)
+        | Guest::Local(_)
+        | Guest::Viewed(_)
+        | Guest::Process(_)
+        | Guest::Unary(..)
+        | Guest::Binary(..)
+        | Guest::Choose(..)
+        | Guest::New(..)
+        | Guest::Field(..)
+        | Guest::TextField(..)
+        | Guest::Call(..)
+        | Guest::CallOrdered(..)
+        | Guest::SuspCall(..)
+        | Guest::InterfaceCall(..)
+        | Guest::InterfaceCast(_)
+        | Guest::Replace(..)
+        | Guest::TextLength(_)
+        | Guest::StartsWith(..)
+        | Guest::TextContains(..)
+        | Guest::Product(..)
+        | Guest::ProductIndex(..)
+        | Guest::Sum(..)
+        | Guest::SumTest(..)
+        | Guest::SumUnwrap(..)
+        | Guest::SumUnwrapOr(..)
+        | Guest::Print(..)
+        | Guest::ToText(..)
+        | Guest::TrapCall(..)
+        | Guest::TrapFlat(..)
+        | Guest::StateGuard(..)
+        | Guest::ActorInline(..)
+        | Guest::Block(..) => true,
+        _ => false,
+    }
+}
+
 /// The runtime keeps no handle that it is given: it copies text and messages.
 fn copies_its_values(op: CliOp) -> bool {
     matches!(
@@ -316,7 +402,7 @@ impl<'a> Region<'a> {
                     bindings.insert(*failure, false);
                 }
                 // How the body ended, and the value it returned or threw.
-                Node::Code(Instruction::Protect(_, kind, value, _)) => {
+                Node::Code(Instruction::Protect(_, kind, value, _, _)) => {
                     region.declared.extend([*kind, *value]);
                     bindings.insert(*kind, false);
                     bindings.insert(*value, false);

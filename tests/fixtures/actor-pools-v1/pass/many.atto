@@ -5,7 +5,7 @@
 // More isolated actors than may live at once, each in turn: the place of one
 // that has ended is free at once. They talk to each other and a shared actor.
 define actor Sum as
-  let int total = 0;
+  state { let int total = 0; }
   receive(ActorMail<int> mail): void using state.write {
     self.handle_state(critical-write |s| -> { set s.total <- s.total + mail.value; });
   }
@@ -15,7 +15,7 @@ define actor Sum as
   }
 end
 define isolated actor Relay as
-  val ActorRef<Sum> sum;
+  state { val ActorRef<Sum> sum; }
   init(ActorRef<Sum> sum): void using state.write {
     self.handle_state(critical-write |s| -> { set s.sum <- sum; });
   }
@@ -26,7 +26,7 @@ define isolated actor Relay as
   }
 end
 define isolated actor First as
-  val ActorRef<Relay> next;
+  state { val ActorRef<Relay> next; }
   init(ActorRef<Relay> next): void using state.write {
     self.handle_state(critical-write |s| -> { set s.next <- next; });
   }

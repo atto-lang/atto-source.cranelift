@@ -1,4 +1,4 @@
-; Canonical moving_average.atto blob 82383c52ee509a95df805c33d498d3dc2f4b6a7c.
+; Canonical moving_average.atto blob 3a4c34e49784e5105dc9f712a5fd7aa3d5153da1.
 ; Abstract quotient decisions against mathematical floor, not compiler refinement.
 (set-logic QF_LIA)
 (declare-const target Int)

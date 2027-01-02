@@ -4,7 +4,7 @@
 // expect-stdout: 40
 // expect-stdout: 42
 define actor Counter as
-    let int total = 0;
+    state { let int total = 0; }
 
     receive(ActorMail<int> mail): void {
         self.total = self.total + mail.value;

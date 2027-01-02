@@ -532,7 +532,7 @@
     "sat": 3
   },
   "dsp-greedy-quotient-v1.smt2": {
-    "blob": "942ad4e229d2c0cbd827b9b6060bda75f880b360",
+    "blob": "8cc050563cc6d5c38a5718dba13394d9025d1599",
     "unsat": 4,
     "sat": 2,
     "outcomes": [
@@ -545,7 +545,7 @@
     ]
   },
   "dsp-product-comparison-v1.smt2": {
-    "blob": "678a308d5d7e6f9fd8892e09ef9dba3a750b3aad",
+    "blob": "efd223c0b83c74c3fb7b18876160f13202813513",
     "unsat": 4,
     "sat": 2,
     "outcomes": [
@@ -558,7 +558,7 @@
     ]
   },
   "dsp-rolling-bounds-v1.smt2": {
-    "blob": "8a8884b6bc73621d711434463faec9ffc422abd7",
+    "blob": "6a47a9743ad75ab53dc3d6b681d7d8e8bdf907bc",
     "unsat": 5,
     "sat": 2,
     "outcomes": [

@@ -4,18 +4,18 @@ import module sharded_counter from "atto.std/sharded_counter";
 pub async fnc main(): void {
   val requests = sharded_counter.new_int(1);
   val Future<void> left = cpu task {
-    for (let i = 0; i < 8000; i = i + 1) {
+    for (let i = 0; i < 8000; set i <- i + 1) {
       sharded_counter.add_int(requests, 1);
     }
     return;
   };
   val Future<void> right = cpu task {
-    for (let i = 0; i < 8000; i = i + 1) {
+    for (let i = 0; i < 8000; set i <- i + 1) {
       sharded_counter.add_int(requests, 2);
     }
     return;
   };
-  for (let i = 0; i < 32; i = i + 1) {
+  for (let i = 0; i < 32; set i <- i + 1) {
     if !sharded_counter.resize_int(requests, 8) then stdio.stdout.write("grow failed"); fi
     val sample = sharded_counter.value_int(requests);
     if sample < 0 || sample > 24000 then stdio.stdout.write("bad sample"); fi

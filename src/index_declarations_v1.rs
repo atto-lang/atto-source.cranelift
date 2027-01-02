@@ -397,7 +397,7 @@ mod tests {
 
     #[test]
     fn mutable_local_provenance_and_write_order() {
-        let src = "fnc main(): int { let int x = 10; set x = x + x; return x; }";
+        let src = "fnc main(): int { let int x = 10; set x <- x + x; return x; }";
         let text = emit(src, "logical").unwrap();
         assert_eq!(text.lines().count(), 10);
         assert_eq!(
@@ -423,7 +423,7 @@ mod tests {
         assert!(text.contains(r#""dst":"main/0#return","src":"main/0#x@0","rel":"COPIED_FROM""#));
         assert_eq!(text, emit(src, "logical").unwrap());
         let copy = emit(
-            "fnc main(): int { let int x = 10; val int y = x; set x = y; return x; }",
+            "fnc main(): int { let int x = 10; val int y = x; set x <- y; return x; }",
             "logical",
         )
         .unwrap();
@@ -431,8 +431,8 @@ mod tests {
         assert!(copy.contains(r#""name":"y","type":"int","mutable":false"#));
         assert!(copy.contains(r#""dst":"main/0#x@0","src":"main/0#y@0","rel":"COPIED_FROM""#));
         for src in [
-            "fnc main(): int { val int x = 10; set x = 1; return x; }",
-            "fnc main(): int { set x = 1; return x; }",
+            "fnc main(): int { val int x = 10; set x <- 1; return x; }",
+            "fnc main(): int { set x <- 1; return x; }",
             "fnc main(): int { let int x = x; return x; }",
         ] {
             assert!(emit(src, "logical").is_err(), "{src}");

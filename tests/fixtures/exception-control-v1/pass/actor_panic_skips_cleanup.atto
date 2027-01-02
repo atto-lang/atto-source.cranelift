@@ -4,7 +4,7 @@
 fnc stop(): void { defer { stdio.println("WRONG shared"); }; panic! new Error("stop"); }
 fnc up(): void { defer { stdio.println("raise cleanup"); }; raise! new Error("up"); }
 define actor A as
-  let int n = 0;
+  state { let int n = 0; }
   susp receive(ActorMail<int> mail): void using state.read, state.write {
     val int v = mail.value;
     if v eq 2 do up(); fi

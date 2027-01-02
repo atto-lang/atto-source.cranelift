@@ -1,5 +1,5 @@
 define actor Counter as
-  let int count = 0;
+  state { let int count = 0; }
   receive(ActorMail<int> mail): void {
     self.handle_state(critical-write |s| -> { s.count = 1; });
   }

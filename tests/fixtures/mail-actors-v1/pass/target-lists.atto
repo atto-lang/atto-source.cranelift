@@ -44,7 +44,7 @@ pub fnc main(): Result<int, TargetsError> {
   fan.send(0);
   slot.spawn(sinks(3)?);
   let x = 3;
-  x = x + 1;
+  set x <- x + 1;
   x++;
   stdio.println(x);
   return Ok(7);

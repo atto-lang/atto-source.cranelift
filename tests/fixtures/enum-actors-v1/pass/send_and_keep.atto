@@ -3,7 +3,7 @@
 // order: n3 | n3
 define enum Level { Low, High { by: int, note: String } }
 define actor Meter as
-  let Level level = Level.Low;
+  state { let Level level = Level.Low; }
   receive(ActorMail<Level> mail): void using state.read, state.write {
     val got = mail.value;
     self.handle_state(critical-write |s| -> { s.level = got; });

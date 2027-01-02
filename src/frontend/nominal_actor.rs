@@ -599,6 +599,11 @@ impl Checker<'_> {
                     .find(|(_, b)| b.index == place && b.access == Access::Own)
                     .map(|(name, _)| name.clone())
                     .ok_or_else(|| error("task control requires owned handle"))?;
+                if scope[&name_of_owner].task_as_future {
+                    return Err(error(format!(
+                        "a Future has no {name}; declare {name_of_owner} without a type, or as a TaskFuture"
+                    )));
+                }
                 if !args.is_empty() {
                     return Err(error("task control arity"));
                 }
@@ -636,9 +641,19 @@ impl Checker<'_> {
                     .as_ref()
                     .ok_or_else(|| error("generic actor reference contract"))?;
                 match name {
-                    "request" => {
-                        let [message] = args else {
-                            return Err(error("actor request arity"));
+                    "request" | "ask" => {
+                        let (message, timeout) = match args {
+                            [message] => (message, None),
+                            [message, Expr::NamedArg(label, value)]
+                                if name == "ask" && label == "timeout_ms" =>
+                            {
+                                (message, Some(value))
+                            }
+                            _ => {
+                                return Err(error(
+                                    "expected message and optional timeout_ms on ask",
+                                ));
+                            }
                         };
                         let message = self.expression(scope, message)?;
                         let Ty::Class(class) = message.ty else {
@@ -657,6 +672,10 @@ impl Checker<'_> {
                         else {
                             unreachable!()
                         };
+                        let mut operands = vec![receiver.value, message];
+                        if let Some(timeout) = timeout {
+                            operands.push(self.expression(scope, timeout)?.expect(Ty::Int, false)?);
+                        }
                         Ok(self.cli_value(
                             if contract.v2 {
                                 Ty::RequestFutureV2(result)
@@ -668,7 +687,7 @@ impl Checker<'_> {
                             } else {
                                 CliOp::ActorRequest
                             },
-                            vec![receiver.value, message],
+                            operands,
                         ))
                     }
                     "get_done" => {
@@ -682,7 +701,7 @@ impl Checker<'_> {
                     )),
                 }
             }
-            Ty::GenericMail(_) | Ty::UnionMail(_) if name == "respond_with" => {
+            Ty::GenericMail(_) | Ty::UnionMail(_) if matches!(name, "respond_with" | "reply") => {
                 let actor = self
                     .signature
                     .actor
@@ -725,13 +744,12 @@ impl Checker<'_> {
     pub(super) fn generic_task(
         &mut self,
         scope: &mut Scope,
-        ty: &TypeSyntax,
+        result: Ty,
         body: &[Stmt],
     ) -> Result<TypedValue, String> {
         if !self.can_suspend() || self.state_guard.is_some() {
             return Err(error("task admission requires suspendable owner scope"));
         }
-        let result = self.declarations.resolve_type(self.signature.unit, ty)?;
         let shape = self.declarations.actor_value_shape(result).ok();
         let layout = self.declarations.actor_value_layout(result)?;
         let signature = Signature {

@@ -22,11 +22,15 @@ pub(super) const HOST_FAILURE: i64 = 0;
 pub(super) const OVERFLOW: i64 = -1;
 pub(super) const ZERO_DIVISOR: i64 = -2;
 pub(super) const SHIFT_COUNT: i64 = -3;
+const OPTION_UNWRAP: i64 = -4;
+const RESULT_UNWRAP: i64 = -5;
 const HOST_MESSAGE: &str = "source callable failed";
-const FAULTS: [(i64, &str); 3] = [
+const FAULTS: [(i64, &str); 5] = [
     (OVERFLOW, "integer overflow"),
     (ZERO_DIVISOR, "division by zero"),
     (SHIFT_COUNT, "shift count out of range"),
+    (OPTION_UNWRAP, "called Option::unwrap() on a None value"),
+    (RESULT_UNWRAP, "called Result::unwrap() on an Err value"),
 ];
 
 /// Why a statement fails, for atto_source_mail_fault_v1 in an object for
@@ -189,11 +193,18 @@ impl<'b> Lower<'_, 'b> {
         let reason = match fault {
             OVERFLOW => Reason::Overflow,
             ZERO_DIVISOR => Reason::ZeroDivisor,
-            _ => Reason::ShiftCount,
+            SHIFT_COUNT => Reason::ShiftCount,
+            _ => Reason::Throw,
         };
         let fault = constant(self.builder, fault);
         let (target, args) = self.edge(self.exception, fault);
         self.check_or(valid, reason, target, &args);
+    }
+    /// A failed `unwrap()` is an ordinary throw.
+    pub(super) fn unwrap_or_throw(&mut self, valid: Value, schema: i64) {
+        let option = schema < crate::nominal_frontend::RESULT_SCHEMAS;
+        let fault = if option { OPTION_UNWRAP } else { RESULT_UNWRAP };
+        self.fault_unless(valid, fault);
     }
     pub(super) fn fault_if(&mut self, invalid: Value, fault: i64) {
         let valid = self.builder.ins().icmp_imm_s(IntCC::Equal, invalid, 0);
@@ -504,6 +515,7 @@ pub(super) trait Control<'a, 'b: 'a> {
         kind: usize,
         value: usize,
         cleanup: &[Instruction],
+        finally: bool,
     ) -> Result<bool, String> {
         let region = self.protected_body(body, kind, value)?;
         if let [Instruction::Eval(Guest::Cli(CliOp::TaskScopeClose, operands))] = cleanup {
@@ -518,12 +530,14 @@ pub(super) trait Control<'a, 'b: 'a> {
             self.close_task_scope(&operands[0], cancel)?;
             return self.resume_exit(&region, kind, value, false);
         }
-        // An error that escapes the cleanup is a panic.
+        // An error that escapes a `defer` is a panic, one of a `finally` is not
+        // always: see `second_error`.
         let core = self.core();
         let escaped = core.error_block();
         let broken = core.builder.create_block();
-        core.exception = Some(escaped);
-        core.raised = Some(escaped);
+        let [thrown, raised] = [(); 2].map(|()| if finally { core.error_block() } else { escaped });
+        core.exception = Some(thrown);
+        core.raised = Some(raised);
         core.fail = broken;
         self.cleanup_running(true);
         let cleanup_ends = self.run(cleanup)?;
@@ -544,6 +558,11 @@ pub(super) trait Control<'a, 'b: 'a> {
         core.builder.seal_block(broken);
         let error = constant(core.builder, HOST_FAILURE);
         core.builder.ins().jump(escaped, &[BlockArg::Value(error)]);
+        if finally {
+            self.second_error(thrown, THREW, (kind, value), escaped)?;
+            self.second_error(raised, RAISED, (kind, value), escaped)?;
+        }
+        let core = self.core();
         core.builder.switch_to_block(escaped);
         core.builder.seal_block(escaped);
         self.cleanup_running(false);
@@ -561,6 +580,63 @@ pub(super) trait Control<'a, 'b: 'a> {
         core.builder.switch_to_block(after);
         core.builder.seal_block(after);
         self.resume_exit(&region, kind, value, cleanup_ends)
+    }
+    /// An error left a `finally` through `block`. It goes on in place of how the
+    /// statements had ended, but a panic or a cancellation stays the outcome.
+    /// When another error was on its way, the new one is a panic inside an
+    /// actor. Outside, it replaces the first, unless that was raised and this
+    /// one is only thrown.
+    fn second_error(
+        &mut self,
+        block: Block,
+        exit: i64,
+        (kind, value): (usize, usize),
+        escaped: Block,
+    ) -> Result<(), String> {
+        let core = self.core();
+        core.builder.switch_to_block(block);
+        core.builder.seal_block(block);
+        let error = core.builder.block_params(block)[0];
+        let pending = core.load_local(kind)?;
+        let in_actor = self.panics_skip_cleanup();
+        let core = self.core();
+        let in_actor = core.builder.ins().icmp_imm_s(IntCC::NotEqual, in_actor, 0);
+        let second = core
+            .builder
+            .ins()
+            .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, pending, THREW);
+        let second = core.builder.ins().band(in_actor, second);
+        let stopped =
+            core.builder
+                .ins()
+                .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, pending, PANICKED);
+        let panics = core.builder.ins().bor(second, stopped);
+        let goes_on = core.builder.create_block();
+        core.builder
+            .ins()
+            .brif(panics, escaped, &[BlockArg::Value(error)], goes_on, &[]);
+        core.builder.switch_to_block(goes_on);
+        core.builder.seal_block(goes_on);
+        self.cleanup_running(false);
+        let core = self.core();
+        if exit == RAISED {
+            core.raise(error);
+            return Ok(());
+        }
+        let keeps = core.builder.create_block();
+        let replaces = core.builder.create_block();
+        let was_raised = core.builder.ins().icmp_imm_s(IntCC::Equal, pending, RAISED);
+        core.builder
+            .ins()
+            .brif(was_raised, keeps, &[], replaces, &[]);
+        core.builder.switch_to_block(keeps);
+        core.builder.seal_block(keeps);
+        let first = core.load_local(value)?;
+        core.raise(first);
+        core.builder.switch_to_block(replaces);
+        core.builder.seal_block(replaces);
+        core.throw(error);
+        Ok(())
     }
     /// Lowers statements whose every exit arrives at one cleanup, and goes on
     /// where that cleanup begins.

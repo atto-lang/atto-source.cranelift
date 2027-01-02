@@ -1,6 +1,6 @@
 // expect: E_UPGRADE_STATE_DUPLICATED: field 'sum' is assigned twice
 define serial actor Counter as
-  let int sum = 0;
+  state { let int sum = 0; }
 
   upgrade from (int total) as |old, s| -> { s.sum = old.total; s.sum = 1; }
 

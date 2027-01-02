@@ -242,7 +242,7 @@ fn a_local_with_the_same_name_is_nearer() {
             43,
         ),
         (
-            "define const int n = 3; pub fnc main(): int { let mut int sum = 0; if sum == 0 { val int n = 7; sum = n; } return sum * 10 + n; }",
+            "define const int n = 3; pub fnc main(): int { let mut int sum = 0; if sum == 0 { val int n = 7; set sum <- n; } return sum * 10 + n; }",
             73,
         ),
         (
@@ -320,7 +320,7 @@ fn wrong_constants_are_refused() {
             "E_DUPLICATE",
         ),
         (
-            "define const int a = 1; pub fnc main(): int { a = 2; return a; }",
+            "define const int a = 1; pub fnc main(): int { set a <- 2; return a; }",
             "E_ASSIGN_CONST",
         ),
         (
@@ -449,7 +449,7 @@ fn constants_are_shared_and_imported() {
         ),
         (
             &folder,
-            "import const most from \"./limits.atto\";\npub fnc main(): int { most = 1; return most; }",
+            "import const most from \"./limits.atto\";\npub fnc main(): int { set most <- 1; return most; }",
             "E_ASSIGN_CONST",
         ),
         (

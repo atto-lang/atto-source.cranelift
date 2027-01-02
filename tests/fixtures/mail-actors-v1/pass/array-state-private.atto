@@ -18,8 +18,8 @@ define actor Cells as
     val int sum = self.handle_state(critical-read |s| -> {
       let int total = s.size * 1000;
       for (let int i = 0; i < s.marks.size; i++) {
-        if (s.marks[i]) { total = total + 1; }
-        if (s.colors[i] == Color.Green) { total = total + 100; }
+        if (s.marks[i]) { set total <- total + 1; }
+        if (s.colors[i] == Color.Green) { set total <- total + 100; }
       }
       return total;
     });

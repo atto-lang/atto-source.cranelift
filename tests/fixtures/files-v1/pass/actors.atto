@@ -7,7 +7,7 @@
 // never: WRONG
 import namespace fs from std.fs;
 define actor Notes as
-  let int count = 0;
+  state { let int count = 0; }
   susp receive(ActorMail<int> mail): void using state.write {
     val id = mail.value;
     val path = "note-" + to_string(id);
@@ -19,7 +19,7 @@ define actor Notes as
   }
 end
 define actor Counter as
-  let int count = 0;
+  state { let int count = 0; }
   receive(ActorMail<int> mail): void using state.write {
     self.handle_state(critical-write |s| -> { set s.count <- s.count + mail.value; });
   }

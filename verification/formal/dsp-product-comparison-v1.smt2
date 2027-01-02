@@ -1,4 +1,4 @@
-; Canonical DSP fixture blob 82383c52ee509a95df805c33d498d3dc2f4b6a7c.
+; Canonical DSP fixture blob 3a4c34e49784e5105dc9f712a5fd7aa3d5153da1.
 ; Mathematical integer refinement of the comparison used in greedy quotient.
 ; No backend machine-code or parser refinement claim.
 (set-logic QF_NIA)

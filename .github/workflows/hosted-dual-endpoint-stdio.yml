@@ -1,8 +1,18 @@
 name: Hosted dual and triple endpoint guest qualification
+# Runs nightly, and on a change to its own files. ci.yml and nominal-native-guests.yml test every change.
 on:
   pull_request:
-    paths: ['src/**','Cargo.toml','Cargo.lock','tests/hosted*stdio*v1.sh','tests/fixtures/stdio-dual-endpoint-v1/**','.github/workflows/hosted-dual-endpoint-stdio.yml']
+    paths:
+      - tests/hosted*stdio*v1.sh
+      - tests/fixtures/stdio-dual-endpoint-v1/**
+      - .github/workflows/hosted-dual-endpoint-stdio.yml
+      - tests/hosted-dual-endpoint-stdio-v1.sh
+      - tests/hosted-static-stdio-v1.sh
+      - tests/hosted-triple-endpoint-stdio-v1.sh
+  schedule:
+    - cron: 53 11 * * *
   workflow_dispatch:
+
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

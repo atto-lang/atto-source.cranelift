@@ -8,14 +8,14 @@ fnc price(int n): int { return n * rate(); }
 fnc label(int n): string { return "item " + to_string(n); }
 fnc unused(int n): int { return n + 1; }
 define actor Stock as
-  let int left = 9;
+  state { let int left = 9; }
   receive(ActorMail<int> mail): void using state.write {
     val int rest = self.handle_state(critical-write |s| -> { set s.left <- s.left - mail.value; return s.left; });
     stdio.println(label(rest));
   }
 end
 define actor Cart as
-  let int total = 0;
+  state { let int total = 0; }
   receive(ActorMail<int> mail): void using state.write {
     val int sum = self.handle_state(critical-write |s| -> { set s.total <- s.total + price(mail.value); return s.total; });
     stdio.println(label(sum));

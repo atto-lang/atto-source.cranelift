@@ -13,6 +13,7 @@ const CONTRACT: usize = 56;
 #[derive(Clone, Copy)]
 pub(super) struct MailImports<T> {
     spawn: T,
+    bounded_spawn: T,
     send: T,
     reserve: T,
     restarted: T,
@@ -44,6 +45,7 @@ impl MailImports<FuncId> {
         let mut import = |name, count| declare(module, name, Linkage::Import, count, &[I32]);
         Ok(Self {
             spawn: import("ores_source_mail_spawn", 6)?,
+            bounded_spawn: import("ores_source_mail_spawn_bounded", 7)?,
             send: import("ores_source_mail_send", 6)?,
             restarted: import("ores_source_mail_restarted", 1)?,
             commit: import("ores_source_mail_commit", 1)?,
@@ -92,6 +94,7 @@ impl MailImports<FuncId> {
         let mut r = |id| module.declare_func_in_func(id, &mut ctx.func);
         MailImports {
             spawn: r(self.spawn),
+            bounded_spawn: r(self.bounded_spawn),
             send: r(self.send),
             restarted: r(self.restarted),
             commit: r(self.commit),
@@ -208,7 +211,7 @@ impl Lower<'_, '_> {
     pub(super) fn mail_operation(&mut self, op: CliOp, args: Vec<Value>) -> Result<Value, String> {
         let runtime = self.imports.mail.ok_or("E_MAIL_ACTOR_RUNTIME")?;
         match op {
-            CliOp::MailSpawn(ordinal, selection, site) => {
+            CliOp::MailSpawn(ordinal, selection, site, capacity) => {
                 self.mail_site(site)?;
                 let access = self.value_access()?;
                 let ptr = if args.is_empty() {
@@ -222,7 +225,13 @@ impl Lower<'_, '_> {
                     self.builder,
                     i64::from(selection == SupervisorSelection::Workers),
                 );
-                Ok(self.http_out(runtime.spawn, vec![ordinal, ptr, count, access, workers]))
+                let mut values = vec![ordinal, ptr, count, access, workers];
+                if let Some(capacity) = capacity {
+                    values.push(constant(self.builder, i64::from(capacity)));
+                    Ok(self.http_out(runtime.bounded_spawn, values))
+                } else {
+                    Ok(self.http_out(runtime.spawn, values))
+                }
             }
             CliOp::MailSend(_, ordinal, schema, site) => {
                 self.mail_site(site)?;
@@ -375,22 +384,28 @@ pub(super) fn emit_code(module: &mut ObjectModule, program: &Program) -> Result<
     Ok(code)
 }
 
-/// AttoSourceMailArgumentsV1: one text.
-const ARGUMENTS: usize = 16;
+/// AttoSourceMailArgumentsV1 and AttoSourceMailOutsideV1: one text.
+const TEXT: usize = 16;
 
 /// The names and types of each actor's constructor arguments, in the same order
 /// as the descriptors. The names are not part of the contract: a version that
 /// only renames an argument still fits.
 fn emit_arguments(module: &mut ObjectModule, program: &Program) -> Result<(), String> {
-    let actors = &program.mail_actors;
-    let mut bytes = vec![0; actors.len() * ARGUMENTS];
+    let actors = program.mail_actors.iter();
+    let texts: Vec<_> = actors.map(|actor| actor.arguments.as_str()).collect();
+    emit_texts(module, "arguments", &texts)
+}
+
+/// One text for each descriptor, in the same order.
+fn emit_texts(module: &mut ObjectModule, name: &str, rows: &[&str]) -> Result<(), String> {
+    let mut bytes = vec![0; rows.len() * TEXT];
     let mut texts = Vec::new();
-    for (index, actor) in actors.iter().enumerate() {
-        let base = index * ARGUMENTS;
-        let mut text = actor.arguments.clone().into_bytes();
+    for (index, text) in rows.iter().enumerate() {
+        let base = index * TEXT;
         put64(&mut bytes, base + 8, text.len() as u64);
+        let mut text = text.as_bytes().to_vec();
         text.resize(text.len().max(1), 0);
-        let id = data(module, &format!("atto_mail_arguments_{index}"), text)?;
+        let id = data(module, &format!("atto_mail_{name}_{index}"), text)?;
         texts.push((base, id));
     }
     let mut table = DataDescription::new();
@@ -399,7 +414,7 @@ fn emit_arguments(module: &mut ObjectModule, program: &Program) -> Result<(), St
         let value = module.declare_data_in_data(id, &mut table);
         table.write_data_addr(offset as u32, value, 0);
     }
-    export(module, "atto_source_mail_arguments_v1", &mut table)
+    export(module, &format!("atto_source_mail_{name}_v1"), &mut table)
 }
 
 /// One contract for each descriptor, in the same order. Only a program that
@@ -516,6 +531,12 @@ pub(super) fn emit_descriptors(
     export(module, "oreslang_source_mail_actor_table_v1", &mut table)?;
     emit_contracts(module, program)?;
     emit_arguments(module, program)?;
+    // Why a receive must not run on a hidden copy of its actor, empty if it may.
+    emit_texts(
+        module,
+        "outside",
+        &crate::nominal_frontend::actor_outside(program),
+    )?;
     mail_schema::emit(module, graph, program)?;
     let mut count = DataDescription::new();
     count.define(

@@ -1,0 +1,22 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// order: caught called Option::unwrap() on a None value | got 3 | ended
+// order: task called Option::unwrap() on a None value
+// never: WRONG
+fnc find(int n): Option<int> { if n == 2 { return None; } return Some(n); }
+define serial actor Worker as
+  susp receive(ActorMail<int> mail): void {
+    try { stdio.println("got " + to_string(find(mail.value).unwrap())); }
+    catch (e) { stdio.println("caught " + e.message); }
+  }
+end
+susp fnc failing(): int { await process.sleep_async(1); return find(2).unwrap(); }
+pub susp fnc main(): int {
+  val t = task<int> { return await failing(); };
+  try { val n = await t.get_ready(); stdio.println("WRONG"); } catch (e) { stdio.println("task " + e.message); }
+  val w = await spawn Worker();
+  w.send(1); w.send(2); w.send(3);
+  stop! w; await w.get_done();
+  stdio.println("ended");
+  return 42;
+}
