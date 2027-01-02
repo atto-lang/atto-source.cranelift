@@ -1,0 +1,6 @@
+// expect: write Fnc<(T)>
+pub susp fnc main(): int {
+  val Channel<int> ch = Channel<int>.bounded(1);
+  do readch ch, { err -> } as Fnc<void>;
+  return 42;
+}

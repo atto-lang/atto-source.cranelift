@@ -1,0 +1,6 @@
+// expect: E_CALLBACK_VALUE
+pub susp fnc main(): int {
+  val Channel<int> ch = Channel<int>.bounded(1);
+  do writech ch, 1, { err -> }, { val -> };
+  return 42;
+}

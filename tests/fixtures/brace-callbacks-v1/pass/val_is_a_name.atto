@@ -1,0 +1,14 @@
+// order: got 5
+// `val` names a parameter here, and still starts a binding in the same body.
+define class Box as
+  pub let int n;
+  pub constructor(int n) { self.n = n; }
+  pub show(): void { stdio.println("got " + to_string(self.n)); }
+end
+pub susp fnc main(): int {
+  val f = { |int val|: int -> val int more = val + 1; ^ more * val; };
+  val g = |int val|: int -> val - 2;
+  val show = { |Box val|: void -> val.show(); };
+  show(new Box(5));
+  return f(6) + g(2);
+}

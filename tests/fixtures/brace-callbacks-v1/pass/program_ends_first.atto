@@ -1,0 +1,9 @@
+// order: main is done
+// never: callback
+// A read that never ends does not keep the program from ending.
+pub susp fnc main(): int {
+  val Channel<int> ch = Channel<int>.bounded(1);
+  do readch ch, { err -> stdio.println("error callback"); }, { val -> stdio.println("value callback"); };
+  stdio.println("main is done");
+  return 42;
+}

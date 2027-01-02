@@ -1,0 +1,20 @@
+// order: started | other | value 40 | error waited
+// A callback marked susp may wait, and the other one need not be marked.
+susp fnc slow(int n): int { await process.sleep_async(10); return n; }
+pub susp fnc main(): int {
+  val Channel<int> ch = Channel<int>.bounded(2);
+  val Channel<int> out = Channel<int>.bounded(2);
+  do readch ch, { err -> stdio.println("no"); }, susp { val ->
+    val int n = await slow(val);
+    stdio.println("value " + to_string(n));
+    writech out, n;
+  };
+  stdio.println("started");
+  writech ch, 40;
+  await process.sleep_async(2);
+  stdio.println("other");
+  val int got = readch out;
+  ch.close();
+  do readch ch, susp { |err|: void -> val int n = await slow(2); stdio.println("error waited"); writech out, n; } as Fnc<(void)>, susp { val -> writech out, val; } as Fnc<(void)>;
+  return got + readch out;
+}

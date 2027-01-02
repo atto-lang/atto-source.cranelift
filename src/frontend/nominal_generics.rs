@@ -560,7 +560,7 @@ fn walk_statement(statement: &mut Stmt, visit: &mut Visit<'_>) -> Result<(), Str
             walk_body(body, visit)?;
             walk_scope([&*name], catch, visit)
         }
-        Stmt::TaskScope(body) => walk_body(body, visit),
+        Stmt::TaskScope(body) | Stmt::Callback(_, body) => walk_body(body, visit),
         Stmt::Protect(body, cleanup) => {
             walk_body(body, visit)?;
             for (_, ty, value) in &mut cleanup.captures {

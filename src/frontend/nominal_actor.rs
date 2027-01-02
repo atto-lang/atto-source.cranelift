@@ -1152,6 +1152,7 @@ impl Checker<'_> {
             value_needs: None,
             around_value: liveness::Needs::default(),
             cleanup_suspends: true,
+            callback_waits: true,
             uses_cleanup: false,
             in_cleanup: false,
             loan_control_depth: 0,

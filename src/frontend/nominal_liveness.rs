@@ -193,6 +193,7 @@ fn scan_statement(statement: &Stmt, name: &str, ways: Ways) -> Scan {
             // What follows the cleanup follows the exits of the body.
             scan(body, name, ways)
         }
+        Stmt::Callback(_, body) => scan(body, name, ways),
         // Its tasks run until the end of the scope.
         Stmt::TaskScope(body) => when(body_names(body, name), true),
     }
@@ -298,7 +299,7 @@ fn statement_names(statement: &Stmt, name: &str) -> bool {
                 || body_inside(body)
         }
         Stmt::ForEach(_, _, values, body) => inside(values) || body_inside(body),
-        Stmt::Loop(body) | Stmt::TaskScope(body) => body_inside(body),
+        Stmt::Loop(body) | Stmt::TaskScope(body) | Stmt::Callback(_, body) => body_inside(body),
         Stmt::Break | Stmt::Continue | Stmt::Cooperate | Stmt::Cover(_) => false,
         Stmt::Protect(body, cleanup) => {
             body_inside(body)
@@ -433,7 +434,7 @@ impl<'s> Stores<'_, 's> {
                 let end = self.block(body, held);
                 self.block(&cleanup.body, end)
             }
-            Stmt::TaskScope(body) => self.block(body, held),
+            Stmt::TaskScope(body) | Stmt::Callback(_, body) => self.block(body, held),
             Stmt::Loop(body) => self.rounds([body, &[]], held, true),
             Stmt::ForEach(_, _, _, body) => self.rounds([body, &[]], held, false),
             Stmt::For(_, _, step, body) => self.rounds([body, step], held, false),

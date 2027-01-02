@@ -1,0 +1,5 @@
+// expect: E_LAMBDA_RESULT
+pub susp fnc main(): int {
+  val f = { |int n| -> ^ n; } as Fnc<int, (bool)>;
+  return 42;
+}

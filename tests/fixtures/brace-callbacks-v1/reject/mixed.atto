@@ -1,0 +1,6 @@
+// expect: E_LAMBDA_HEAD
+pub susp fnc main(): int {
+  val Channel<int> ch = Channel<int>.bounded(1);
+  do readch ch, |err| -> { }, { val -> };
+  return 42;
+}
