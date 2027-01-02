@@ -1,0 +1,45 @@
+main:35
+main:36
+main:37
+Box.grow:4 by=4 < main:37
+Box.grow:5 by=4 < main:37
+Box.grow:6 by=4 more=7 < main:37
+main:38 total=7
+pick:9 first=1 < main:38
+pick:10 first=1 < main:38
+pick:11 first=1 < main:38
+main:39 total=7
+pick:9 first=0 < main:39
+pick:10 first=0 < main:39
+pick:13 first=0 < main:39
+main:41 total=9
+main:41 total=9
+main:42 total=9 n=1
+guarded:21 n=1 < main:42
+guarded:22 n=1 < main:42
+guarded:23 n=1 result=0 < main:42
+guarded:24 n=1 result=0 < main:42
+risky:15 n=1 < guarded:24 < main:42
+risky:16 n=1 < guarded:24 < main:42
+risky:19 n=1 < guarded:24 < main:42
+guarded:28 n=1 result=1 < main:42
+guarded:30 n=1 result=10 < main:42
+main:41 total=19 n=1
+main:42 total=19 n=2
+guarded:21 n=2 < main:42
+guarded:22 n=2 < main:42
+guarded:23 n=2 result=0 < main:42
+guarded:24 n=2 result=0 < main:42
+risky:15 n=2 < guarded:24 < main:42
+risky:16 n=2 < guarded:24 < main:42
+risky:17 n=2 < guarded:24 < main:42
+guarded:26 n=2 result=0 < main:42
+guarded:28 n=2 result=-1 < main:42
+guarded:30 n=2 result=-10 < main:42
+main:41 total=9 n=2
+main:44 total=9
+main:45 total=9 step=9
+twice:32 n=9 < main:45
+twice:33 n=9 < main:45
+main:45 x=9 step=9 < twice:33 < main:45
+main:45 x=18 step=9 < twice:33 < main:45

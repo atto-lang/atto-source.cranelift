@@ -1,0 +1,46 @@
+// What a debugger sees in methods, generic functions, function values and after errors.
+define class Box as
+  pub val int size;
+  pub grow(int by): int {
+    val more = self.size + by;
+    return more;
+  }
+end
+fnc pick<T>(T left, T right, bool first): T {
+  if first {
+    return left;
+  }
+  return right;
+}
+fnc risky(int n): int {
+  if n > 1 {
+    throw new Error("large");
+  }
+  return n;
+}
+fnc guarded(int n): int {
+  let result = 0;
+  try {
+    set result <- risky(n);
+  } catch (e) {
+    set result <- -1;
+  } finally {
+    set result <- result * 10;
+  }
+  return result;
+}
+fnc twice((int) => int change, int n): int {
+  return change(change(n));
+}
+pub fnc main(): int {
+  val box = new Box(3);
+  let total = box.grow(4);
+  if pick(true, false, total == 7) {
+    set total <- total + pick(1, 2, false);
+  }
+  for (let n = 1; n < 3; set n <- n + 1) {
+    set total <- total + guarded(n);
+  }
+  val step = total;
+  return twice(|int x| -> x + step, total);
+}

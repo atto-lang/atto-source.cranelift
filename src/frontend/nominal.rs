@@ -19,8 +19,8 @@ mod cli;
 #[path = "nominal_coverage.rs"]
 mod coverage;
 pub(crate) use coverage::{
-    CallTarget, Called, CoverCall, CoverGuard, CoverSite, Inventory, Says, actor_sites,
-    named_values, parse_covered, parse_linked, placed_sites, resolved_calls,
+    CallTarget, Called, CoverCall, CoverGuard, CoverSite, Inventory, Readable, Says, actor_sites,
+    named_values, parse_covered, parse_linked, placed_sites, readable_sites, resolved_calls,
 };
 pub(crate) use double::DoubleOp;
 #[path = "nominal_nio.rs"]
@@ -4302,8 +4302,8 @@ pub(crate) enum Instruction {
     Return(Option<Value>),
     If(Value, Vec<Instruction>, Vec<Instruction>),
     Eval(Value),
-    /// Counts one coverage site.
-    Cover(u32),
+    /// Counts one coverage site. A debugger can read these variables here.
+    Cover(u32, Vec<Readable>),
 }
 pub(crate) fn loop_can_exit(body: &[Instruction]) -> bool {
     body.iter().any(|instruction| match instruction {
@@ -11824,6 +11824,12 @@ impl<'d> Checker<'d> {
                 Some(Stmt::Cover(site)) => (Some(*site), body.get(statement_index + 2)),
                 next => (None, next),
             };
+            let counts = counter.is_some() || matches!(statement, Stmt::Cover(_));
+            let before = if counts {
+                self.readable(scope)
+            } else {
+                Vec::new()
+            };
             let start = result.len();
             // An exchange belongs to the second statement, as its counter does.
             let enclosing = self.site;
@@ -11831,7 +11837,7 @@ impl<'d> Checker<'d> {
             let exchange = self.exchange_field(scope, statement, next, &mut result)?;
             if exchange {
                 exchanged = if let Some(site) = counter {
-                    result.insert(start, Instruction::Cover(site));
+                    result.insert(start, Instruction::Cover(site, before));
                     2
                 } else {
                     1
@@ -11842,7 +11848,7 @@ impl<'d> Checker<'d> {
             match statement {
                 Stmt::Cover(site) => {
                     self.site = Some(*site);
-                    result.push(Instruction::Cover(*site));
+                    result.push(Instruction::Cover(*site, before));
                 }
                 Stmt::TupleLet(names, value, flavor) => {
                     result.extend(self.destructure(scope, names, value, *flavor)?)
@@ -12823,7 +12829,7 @@ impl<'d> Checker<'d> {
             // A counter must not decide when the object is allocated.
             if let Stmt::Cover(site) = stmt {
                 self.site = Some(*site);
-                body.push(Instruction::Cover(*site));
+                body.push(Instruction::Cover(*site, self.readable(scope)));
                 continue;
             }
             self.temporary_loans.clear();

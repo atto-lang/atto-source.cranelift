@@ -1,0 +1,336 @@
+//! `emit-breakpoint-nominal-object-v1`: a debugger stops a running program at a line
+//! (docs/LIVE_BREAKPOINTS.md). The debugger here is a small agent in C. The full one is
+//! atto-debug-native in atto-debugger.rs.
+//! `fixtures/breakpoints/*.expected` has a line for each statement that ran: where it
+//! is, its variables, and the callers. Where several threads run, the lines are sorted by
+//! the outermost caller.
+#![cfg(all(unix, target_pointer_width = "64"))]
+#[path = "support/nominal_guest.rs"]
+mod nominal_guest;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+};
+
+/// Arms the line `ARM_LINE`, or all. `ARM_LATE` does so from another thread while the
+/// program runs, and then the first stop ends it. Each stop is written to `TRACE` with
+/// its frames and values, behind the table.
+const AGENT: &str = r#"
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+typedef struct Frame { const struct Frame *previous; uint32_t function_site, current_site; } Frame;
+typedef struct { uint32_t abi_version, site_count; uint8_t *armed; const char *manifest; uint64_t manifest_len; } Image;
+static const Image *image;
+static FILE *out;
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static void arm(const char *line) {
+    char key[32]; snprintf(key, sizeof key, "\"line\":%s,", line);
+    const char *at = image->manifest;
+    for (uint32_t site = 0; site < image->site_count; site++) {
+        at = strstr(at, "{\"ordinal\":");
+        const char *next = strstr(at + 1, "{\"ordinal\":"), *hit = strstr(at, key);
+        if (!strcmp(line, "all") || (hit && (!next || hit < next))) __atomic_store_n(&image->armed[site], 1, __ATOMIC_RELAXED);
+        at++;
+    }
+}
+static void *late(void *line) { usleep(50000); arm(line); return NULL; }
+void __atto_dbg_start_v1(const Image *given) {
+    if (image || given->abi_version != 1 || strlen(given->manifest) != given->manifest_len) abort();
+    image = given;
+    for (uint32_t site = 0; site < given->site_count; site++) if (given->armed[site]) abort();
+    if (!getenv("TRACE")) return;
+    out = fopen(getenv("TRACE"), "w");
+    fprintf(out, "%s\n", given->manifest); fflush(out);
+    if (getenv("ARM_LINE")) arm(getenv("ARM_LINE"));
+    pthread_t thread;
+    if (getenv("ARM_LATE") && pthread_create(&thread, NULL, late, getenv("ARM_LATE"))) abort();
+}
+void __atto_dbg_fire_v1(uint32_t site, const int64_t *values, uint32_t count, const Frame *frame) {
+    pthread_mutex_lock(&lock);
+    fprintf(out, "%u", site);
+    for (const Frame *f = frame; f; f = f->previous) fprintf(out, " %u:%u", f->function_site, f->current_site);
+    for (uint32_t i = 0; i < count; i++) fprintf(out, " =%lld", (long long)values[i]);
+    fputc('\n', out); fflush(out);
+    if (getenv("ARM_LATE")) _exit(77);
+    pthread_mutex_unlock(&lock);
+}
+"#;
+
+struct Dir(PathBuf);
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+impl Dir {
+    fn new(name: &str, source: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("atto-breaks-{name}-{}", std::process::id()));
+        fs::create_dir(&path).expect("exclusive test directory");
+        fs::write(path.join("p.atto"), source).unwrap();
+        Dir(path)
+    }
+    fn run(&self, program: &str, args: &[&str]) -> Output {
+        let mut command = Command::new(program);
+        command.current_dir(&self.0).args(args).output().unwrap()
+    }
+    fn compiler(&self, args: &[&str]) -> Output {
+        self.run(env!("CARGO_BIN_EXE_orescranelift"), args)
+    }
+    fn object(&self) -> Vec<u8> {
+        ok(self.compiler(&["emit-breakpoint-nominal-object-v1", "p.atto", "shop/p.atto"]))
+    }
+    /// The program with the agent, as `guest`.
+    fn build(&self) {
+        fs::write(self.0.join("guest.o"), self.object()).unwrap();
+        fs::write(self.0.join("host.c"), nominal_guest::HOST).unwrap();
+        fs::write(self.0.join("agent.c"), AGENT).unwrap();
+        let args = ["host.c", "agent.c", "guest.o", "-pthread", "-o", "guest"];
+        ok(self.run("cc", &args));
+    }
+}
+fn ok(out: Output) -> Vec<u8> {
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{error}");
+    out.stdout
+}
+fn fixture(name: &str) -> String {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/breakpoints");
+    fs::read_to_string(base.join(name)).unwrap()
+}
+
+/// One site of the table.
+struct Site {
+    kind: String,
+    symbol: String,
+    line: String,
+    fields: Vec<String>,
+}
+fn sites(manifest: &str) -> Vec<Site> {
+    let text = |part: &str, name: &str| {
+        let value = part.split_once(&format!("\"{name}\":")).expect(name).1;
+        let value = value.trim_start_matches('"');
+        value[..value.find(['"', ',', '}']).unwrap()].to_owned()
+    };
+    let parts = manifest.split("{\"ordinal\":").skip(1).enumerate();
+    parts
+        .map(|(at, part)| {
+            assert!(part.starts_with(&format!("{at},")), "{part}");
+            assert_eq!(text(part, "file"), "shop/p.atto");
+            let fields = part.split("{\"name\":").skip(1);
+            Site {
+                kind: text(part, "kind"),
+                symbol: text(part, "symbol"),
+                line: text(part, "line"),
+                fields: fields
+                    .map(|one| one.split('"').nth(1).unwrap().into())
+                    .collect(),
+            }
+        })
+        .collect()
+}
+/// `SYMBOL:LINE NAME=VALUE… < CALLER:LINE…` for each stop of a trace.
+fn stops(trace: &str) -> Vec<String> {
+    let (manifest, rows) = trace.split_once('\n').unwrap();
+    let sites = sites(manifest);
+    let site = |number: &str| &sites[number.parse::<usize>().unwrap()];
+    let rows = rows.lines().map(|row| {
+        let mut words = row.split(' ');
+        let here = words.next().unwrap();
+        let (mut values, mut frames) = (Vec::new(), Vec::new());
+        for word in words {
+            match word.split_once(':') {
+                None => values.push(word.trim_start_matches('=')),
+                Some((function, current)) => {
+                    assert_eq!(site(function).symbol, site(current).symbol, "{row}");
+                    assert_ne!(site(function).kind, "statement", "{row}");
+                    if frames.is_empty() {
+                        assert_eq!(current, here, "{row}");
+                    }
+                    frames.push(format!("{}:{}", site(current).symbol, site(current).line));
+                }
+            }
+        }
+        let fields = &site(here).fields;
+        assert_eq!(fields.len(), values.len(), "{row}");
+        let mut text = frames.remove(0);
+        for (name, value) in fields.iter().zip(values) {
+            text += &format!(" {name}={value}");
+        }
+        frames
+            .iter()
+            .for_each(|caller| text += &format!(" < {caller}"));
+        text
+    });
+    rows.collect()
+}
+/// What the program prints with this line armed, and its stops.
+fn stopped(dir: &Dir, line: &str) -> (String, Vec<String>) {
+    let mut guest = Command::new(dir.0.join("guest"));
+    let out = guest.env("TRACE", dir.0.join("t")).env("ARM_LINE", line);
+    let out = String::from_utf8(ok(out.output().unwrap())).unwrap();
+    (out, stops(&fs::read_to_string(dir.0.join("t")).unwrap()))
+}
+
+const SHOP: &str = "fnc shipping(int subtotal, bool member): int {
+  if (subtotal > 5000) {
+    return 0;
+  }
+  let fee = 500;
+  if (member) {
+    set fee <- 250;
+  }
+  return fee;
+}
+pub fnc main(): int {
+  let total = 0;
+  for (let i = 0; i < 4; i++) {
+    set total <- total + shipping(4990 + i * 5, i == 1);
+  }
+  return total;
+}
+";
+
+#[test]
+fn a_line_stops_with_its_variables_and_callers() {
+    let dir = Dir::new("shop", SHOP);
+    dir.build();
+    let (out, hits) = stopped(&dir, "7");
+    let expected = ["shipping:7 subtotal=4995 member=1 fee=500 < main:14"];
+    assert_eq!(
+        (out.as_str(), &hits[..]),
+        ("1250\n", &expected.map(String::from)[..])
+    );
+    let (_, hits) = stopped(&dir, "3");
+    assert_eq!(hits, ["shipping:3 subtotal=5005 member=0 < main:14"]);
+    // A line without a statement.
+    assert_eq!(stopped(&dir, "4"), ("1250\n".into(), vec![]));
+    // Nothing is armed without a debugger.
+    assert_eq!(ok(dir.run("./guest", &[])), b"1250\n");
+}
+
+/// The byte is read again in each round of a loop, so arming it reaches a loop that
+/// has been running for a while.
+#[test]
+fn a_line_can_be_armed_while_the_program_runs() {
+    let source = "pub fnc main(): int {
+  let n = 0;
+  while (n < 4000000000000) {
+    set n <- n + 1;
+  }
+  return n;
+}
+";
+    let dir = Dir::new("late", source);
+    dir.build();
+    let mut guest = Command::new(dir.0.join("guest"));
+    let guest = guest.env("TRACE", dir.0.join("t")).env("ARM_LATE", "4");
+    assert_eq!(guest.status().unwrap().code(), Some(77));
+    let hits = stops(&fs::read_to_string(dir.0.join("t")).unwrap());
+    let n: i64 = hits[0].strip_prefix("main:4 n=").unwrap().parse().unwrap();
+    assert!(hits.len() == 1 && n > 0, "{hits:?}");
+}
+
+/// Methods, both copies of a generic function, function values, and the frames after an
+/// error left a function.
+#[test]
+fn every_statement_names_its_place() {
+    let dir = Dir::new("calls", &fixture("calls.atto"));
+    dir.build();
+    let (out, hits) = stopped(&dir, "all");
+    assert_eq!(out, "27\n");
+    assert_eq!(hits.join("\n") + "\n", fixture("calls.expected"));
+}
+
+#[test]
+fn ordinary_objects_have_no_breakpoints() {
+    let dir = Dir::new("plain", SHOP);
+    let plain = ok(dir.compiler(&["emit-hosted-nominal-object-v1", "p.atto"]));
+    let has = |object: &[u8]| object.windows(11).any(|part| part == b"__atto_dbg_");
+    assert!(has(&dir.object()) && !has(&plain));
+}
+
+#[test]
+fn what_has_no_sites_is_refused() {
+    let source = format!("import {{ Box }} from \"./box.atto\";\n{SHOP}");
+    let dir = Dir::new("refused", &source);
+    let usage = ["emit-breakpoint-nominal-object-v1", "p.atto"];
+    for (args, code) in [
+        (
+            &[usage[0], usage[1], "p.atto"][..],
+            "E_COVERAGE_UNSUPPORTED",
+        ),
+        (&[usage[0], usage[1], "../p.atto"], "logical unit"),
+        (&usage, "<source.atto> <logical-unit>"),
+    ] {
+        fs::write(
+            dir.0.join("p.atto"),
+            if args.len() == 3 && args[2] == "p.atto" {
+                &source
+            } else {
+                SHOP
+            },
+        )
+        .unwrap();
+        let out = dir.compiler(args);
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success() && out.stdout.is_empty());
+        assert!(error.contains(code), "{error}");
+    }
+}
+
+/// Builds the program with the scheduler of atto-source.llvm, and the agent if it has one.
+fn native(dir: &Dir, name: &str, object: Vec<u8>, agent: bool) -> PathBuf {
+    let builder = std::env::var("ATTO_NATIVE_BUILDER")
+        .expect("ATTO_NATIVE_BUILDER: path of atto-source.llvm/scripts/build-native-source-cli.sh");
+    let file = |end: &str| format!("{name}{end}");
+    fs::write(dir.0.join(file(".o")), object).unwrap();
+    if agent {
+        fs::write(dir.0.join("agent.c"), AGENT).unwrap();
+        ok(dir.run("cc", &["-c", "agent.c", "-o", "agent.o"]));
+        fs::rename(dir.0.join(file(".o")), dir.0.join("alone.o")).unwrap();
+        ok(dir.run("ld", &["-r", "alone.o", "agent.o", "-o", &file(".o")]));
+    }
+    ok(dir.run("bash", &[&builder, &file(".o"), &file("-out")]));
+    dir.0.join(file("-out")).join("native-cli")
+}
+
+/// A waiting function goes on in a new call, often on another thread. Its frames, those
+/// of the code it runs in place, and the variables are then the same as before.
+#[test]
+#[ignore = "needs ATTO_NATIVE_BUILDER, the runtime linker of atto-source.llvm"]
+fn waiting_functions_keep_their_frames() {
+    let cancelled = "../exception-control-v1/pass/cancel_when_the_parent_ends.atto";
+    for (name, source, code) in [
+        ("nested", fixture("nested.atto"), 1),
+        ("cancelled", fixture(cancelled), 1),
+    ] {
+        let dir = Dir::new(name, &source);
+        let plain = ok(dir.compiler(&["emit-hosted-nominal-object-v1", "p.atto"]));
+        let plain = native(&dir, "plain", plain, false);
+        let probed = native(&dir, "probed", dir.object(), true);
+        for carriers in ["1", "4"] {
+            let run = |program: &Path| {
+                let mut command = Command::new(program);
+                command.args(["--carriers", carriers, "--"]);
+                command.env("TRACE", dir.0.join("t")).env("ARM_LINE", "all");
+                let out = command.output().unwrap();
+                assert_eq!(out.status.code(), Some(code), "{name}");
+                String::from_utf8(out.stdout).unwrap()
+            };
+            assert_eq!(run(&probed), run(&plain), "{name}");
+            let mut hits = stops(&fs::read_to_string(dir.0.join("t")).unwrap());
+            // Actors and tasks may interleave, but not what one place of them runs.
+            hits.sort_by_key(|hit| {
+                let outermost = hit.rsplit(" < ").next().unwrap();
+                outermost.split(' ').next().unwrap().to_owned()
+            });
+            let expected = fixture(&format!("{name}.expected"));
+            assert_eq!(hits.join("\n") + "\n", expected, "{name} {carriers}");
+        }
+    }
+}

@@ -107,6 +107,9 @@ pub(super) struct Statement {
     named: Option<Block>,
 }
 
+/// What `end_statements` goes back to.
+pub(super) type Enclosing = (Statement, Block, super::probes::Mark);
+
 /// The texts that building a caught error may need.
 pub(super) fn error_texts(texts: &mut BTreeMap<String, ()>) {
     texts.insert(HOST_MESSAGE.into(), ());
@@ -172,15 +175,17 @@ impl<'b> Lower<'_, 'b> {
         }
     }
     /// Enters a list of statements. `end_statements` takes the result.
-    pub(super) fn begin_statements(&mut self) -> (Statement, Block) {
+    pub(super) fn begin_statements(&mut self) -> Enclosing {
         let enclosing = self.statement;
         self.statement.outside = Some(self.fail);
         self.statement.named = None;
-        (enclosing, self.fail)
+        (enclosing, self.fail, self.frames.begin())
     }
-    pub(super) fn end_statements(&mut self, enclosing: (Statement, Block)) {
+    pub(super) fn end_statements(&mut self, enclosing: Enclosing) {
         self.seal_statement();
-        (self.statement, self.fail) = enclosing;
+        let frames;
+        (self.statement, self.fail, frames) = enclosing;
+        self.frames.end(frames);
     }
     fn seal_statement(&mut self) {
         if let Some(block) = self.statement.named.take() {

@@ -240,6 +240,84 @@ pub(crate) fn emit_actor_sites(source: &str, unit: &str) -> Result<(Vec<u8>, Str
     Ok((object, map))
 }
 
+/// The object of `emit-breakpoint-nominal-object-v1`: a debugger can stop it at each
+/// statement while it runs. Its table of sites is inside (docs/LIVE_BREAKPOINTS.md).
+pub(crate) fn emit_breakpoints(source: &str, unit: &str) -> Result<Vec<u8>, String> {
+    let (program, inventory) = instrument_nominal(source, unit)?;
+    let (sites, signatures) = (inventory.sites, inventory.signatures);
+    let entry = |site: &nominal_frontend::CoverSite| site.kind == "function";
+    // In the order of the source, so that a line stops at its first statement.
+    let mut placed = nominal_frontend::readable_sites(&program);
+    placed.retain(|&site, _| entry(&sites[site as usize]) || sites[site as usize].is_statement());
+    let mut keys = std::collections::HashSet::new();
+    if !placed
+        .keys()
+        .all(|&site| keys.insert(&sites[site as usize].key))
+    {
+        return Err("E_DEBUG_UNSUPPORTED: two functions share a name and arity".into());
+    }
+    let entries: std::collections::HashMap<_, _> = (0..)
+        .zip(placed.keys().map(|&site| &sites[site as usize]))
+        .filter(|(_, site)| entry(site))
+        .map(|(at, site)| (site.function.as_str(), at))
+        .collect();
+    let receives: std::collections::HashSet<_> = signatures
+        .iter()
+        .filter(|one| one.receives())
+        .map(|one| one.function.as_str())
+        .collect();
+    let unit = unit.replace('"', "\\\"");
+    let mut manifest = format!(
+        r#"{{"format":"atto-debug-image-v1","compiler":"atto-source.cranelift","file":"{unit}","source_sha256":"{}","sites":["#,
+        hex_digest(source.as_bytes()),
+    );
+    let mut rows: Vec<_> = sites.iter().map(|_| None).collect();
+    for (at, (&number, readable)) in placed.iter().enumerate() {
+        let site = &sites[number as usize];
+        let kind = match (entry(site), receives.contains(site.function.as_str())) {
+            (true, true) => "actor_receive",
+            (true, false) => "fn_entry",
+            (false, _) => "statement",
+        };
+        let readable = &readable[..readable.len().min(nominal_native::MAX_FIELDS)];
+        let fields: Vec<_> = readable
+            .iter()
+            .map(|(name, bool)| {
+                let ty = if *bool { "bool" } else { "int" };
+                format!(r#"{{"name":"{name}","ty":"{ty}"}}"#)
+            })
+            .collect();
+        let symbol = site.function.rsplit_once('/');
+        write!(
+            manifest,
+            r#"{}{{"ordinal":{at},"semantic_id":"{}","kind":"{kind}","symbol":"{}","file":"{unit}","line":{},"fields":[{}]}}"#,
+            if at == 0 { "" } else { "," },
+            site.key,
+            symbol.map_or(site.function.as_str(), |(name, _)| name),
+            site.begins,
+            fields.join(","),
+        )
+        .map_err(|e| e.to_string())?;
+        rows[number as usize] = Some(nominal_native::ProbeRow {
+            ordinal: at as u32,
+            function: entries
+                .get(site.function.as_str())
+                .copied()
+                .unwrap_or(at as u32),
+            entry: entry(site),
+            fields: readable.iter().map(|(name, _)| name.clone()).collect(),
+        });
+    }
+    manifest.push_str("]}");
+    let count = placed.len();
+    let table = nominal_native::ProbeTable {
+        rows,
+        count,
+        manifest,
+    };
+    nominal_native::emit_probed(&program, &table)
+}
+
 /// As `emit`, for the nominal lane (`emit-hosted-nominal-object-v1`).
 pub(crate) fn emit_nominal(source: &str, unit: &str) -> Result<(Vec<u8>, String), String> {
     let (program, inventory) = instrument_nominal(source, unit)?;
@@ -337,11 +415,11 @@ pub(crate) fn capabilities() -> String {
         "boundary.db",
     ];
     let mut hooks = String::from(
-        r#"    "fn.enter": {"index": "partial", "coverage": "supported", "profiler": "supported", "*": "unsupported"},
+        r#"    "fn.enter": {"index": "partial", "coverage": "supported", "profiler": "supported", "debugger": "supported", "*": "unsupported"},
     "fn.exit.normal": {"profiler": "supported", "*": "unsupported"},
     "fn.exit.throw": {"profiler": "partial", "*": "unsupported"},
     "fn.exit.panic": {"profiler": "partial", "debugger": "partial", "*": "unsupported"},
-    "stmt": {"index": "partial", "coverage": "supported", "*": "unsupported"},
+    "stmt": {"index": "partial", "coverage": "supported", "debugger": "supported", "*": "unsupported"},
     "branch.arm": {"index": "partial", "coverage": "supported", "*": "unsupported"},
     "branch.else_implicit": {"coverage": "supported", "*": "unsupported"},
     "call": {"index": "partial", "*": "unsupported"},
@@ -367,7 +445,7 @@ pub(crate) fn capabilities() -> String {
   "backend": "atto-source.cranelift",
   "compiler_version": "{}",
   "contract": "atto.tool-hooks.v1",
-  "scope": "native scalar and nominal objects; index facts of closed scalar programs (--index-facts-v1) hold declarations and calls without positions; those of nominal programs (--index-nominal-facts-v1) hold functions and actor members, parameters, locals, references, value flows, guards, statement sites and resolved calls, spawns, sends and built-in calls with positions (--check SOURCE --index FILE --index-unit UNIT also takes sources with imports, modules or no main, and gives functions and calls without statements where a statement has no counter yet); coverage compiles counters into the AOT object of one closed source: int/bool programs (emit-coverage-object-v1), and nominal programs with classes, actors, enums, options, loops, match, tasks, channels, lambdas, try and generic declarations (emit-coverage-nominal-object-v1); it refuses imports, modules and recover with E_COVERAGE_UNSUPPORTED; the profiler counts calls, normal exits and failing exits of the functions, methods, actor hooks and actor members of the same nominal programs (emit-profile-nominal-object-v1), without telling a throw from a checked failure or a panic; an object for debugging (emit-debug-nominal-object-v1) names the statement of each spawn and send, and the statement and reason of each failure of an actor or of main, where such a failure is caught, and where an actor or main waits, in the actor events that the native runtime records on request, and atto-debugger adds the identity of the build; receives, restarts and ends name the actor but no site, and the waits of a task are not recorded; no tracer probes are emitted",
+  "scope": "native scalar and nominal objects; index facts of closed scalar programs (--index-facts-v1) hold declarations and calls without positions; those of nominal programs (--index-nominal-facts-v1) hold functions and actor members, parameters, locals, references, value flows, guards, statement sites and resolved calls, spawns, sends and built-in calls with positions (--check SOURCE --index FILE --index-unit UNIT also takes sources with imports, modules or no main, and gives functions and calls without statements where a statement has no counter yet); coverage compiles counters into the AOT object of one closed source: int/bool programs (emit-coverage-object-v1), and nominal programs with classes, actors, enums, options, loops, match, tasks, channels, lambdas, try and generic declarations (emit-coverage-nominal-object-v1); it refuses imports, modules and recover with E_COVERAGE_UNSUPPORTED; the profiler counts calls, normal exits and failing exits of the functions, methods, actor hooks and actor members of the same nominal programs (emit-profile-nominal-object-v1), without telling a throw from a checked failure or a panic; an object for debugging (emit-debug-nominal-object-v1) names the statement of each spawn and send, and the statement and reason of each failure of an actor or of main, where such a failure is caught, and where an actor or main waits, in the actor events that the native runtime records on request, and atto-debugger adds the identity of the build; receives, restarts and ends name the actor but no site, and the waits of a task are not recorded; an object with live breakpoints (emit-breakpoint-nominal-object-v1) can be stopped at each statement of the same programs while it runs, with the int and bool variables and the call stack (docs/LIVE_BREAKPOINTS.md); no tracer probes are emitted",
   "flags": {{"index": "--check SOURCE.atto --index FILE --index-unit UNIT", "coverage": "emit-coverage-nominal-object-v1 SOURCE.atto UNIT MAP.json", "profiler": "emit-profile-nominal-object-v1 SOURCE.atto UNIT MAP.json", "debugger": "emit-debug-nominal-object-v1 SOURCE.atto UNIT MAP.json"}},
   "tools": {{
     "index": {{"modes": ["aot"], "level": "L1"}},

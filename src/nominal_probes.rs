@@ -1,0 +1,368 @@
+//! Line breakpoints of a running program (docs/LIVE_BREAKPOINTS.md).
+//!
+//! In front of each statement the program reads one byte. An agent in the same
+//! process sets that byte to arm the statement. Only then does the program copy
+//! its readable variables and call the agent, which may hold the thread.
+//!
+//! The layouts and the two calls are those of `runtime/debug_probes_v1.h` in
+//! atto-source.llvm, so the agent of atto-debugger works for both compilers.
+use super::{Counters, LocalStorage, Lower, ObjectModule};
+use crate::nominal_frontend::Readable;
+use cranelift_codegen::cursor::{Cursor, FuncCursor};
+use cranelift_codegen::ir::types::{I32, I64};
+use cranelift_codegen::ir::{
+    AbiParam, Function, GlobalValue, InstBuilder, MemFlagsData, Opcode, StackSlot, StackSlotData,
+    StackSlotKey, StackSlotKind, types,
+};
+use cranelift_codegen::{Context, ir::FuncRef};
+use cranelift_frontend::FunctionBuilder;
+use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module};
+
+const ABI_VERSION: u32 = 1;
+/// The most variables of one site.
+pub(crate) const MAX_FIELDS: usize = 64;
+
+/// What a site is for the agent.
+pub(crate) struct ProbeRow {
+    /// Its position in the table.
+    pub(crate) ordinal: u32,
+    /// The site that names its function.
+    pub(crate) function: u32,
+    /// The function begins here.
+    pub(crate) entry: bool,
+    /// The variables that the table lists for it, at most `MAX_FIELDS`.
+    pub(crate) fields: Vec<String>,
+}
+pub(crate) struct ProbeTable {
+    /// By the number that `Instruction::Cover` has.
+    pub(crate) rows: Vec<Option<ProbeRow>>,
+    /// How many of them there are.
+    pub(crate) count: usize,
+    /// The table for the agent, as JSON.
+    pub(crate) manifest: String,
+}
+
+// `AttoDbgFrameV1`, then a word of this compiler.
+const PREVIOUS: i32 = 0;
+const FUNCTION_SITE: i32 = 8;
+const CURRENT_SITE: i32 = 12;
+const FRAME_BYTES: u32 = 16;
+/// Where the thread keeps its innermost frame. Only the frame of a native function has it.
+const TOP: i32 = 16;
+/// Marks the frame of a native function for `link_frame`.
+const NATIVE_FRAME: u64 = u64::from_be_bytes(*b"attodbgf");
+
+/// The data of an object with line breakpoints.
+#[derive(Clone, Copy)]
+pub(super) struct Places<T> {
+    armed: T,
+    top: T,
+    image: T,
+}
+impl<T> Places<T> {
+    pub(super) fn map<U>(self, mut each: impl FnMut(T) -> U) -> Places<U> {
+        Places {
+            armed: each(self.armed),
+            top: each(self.top),
+            image: each(self.image),
+        }
+    }
+}
+/// The calls that the agent answers.
+#[derive(Clone, Copy)]
+pub(super) struct Hooks<T> {
+    start: T,
+    fire: T,
+}
+impl Hooks<FuncId> {
+    pub(super) fn declare(module: &mut ObjectModule) -> Result<Self, String> {
+        let mut import = |name, arguments: &[types::Type]| {
+            let mut signature = module.make_signature();
+            let arguments = arguments.iter().map(|ty| AbiParam::new(*ty).uext());
+            signature.params.extend(arguments);
+            module
+                .declare_function(name, Linkage::Import, &signature)
+                .map_err(|e| e.to_string())
+        };
+        Ok(Self {
+            start: import("__atto_dbg_start_v1", &[I64])?,
+            fire: import("__atto_dbg_fire_v1", &[I32, I64, I32, I64])?,
+        })
+    }
+    pub(super) fn references(self, module: &mut ObjectModule, ctx: &mut Context) -> Hooks<FuncRef> {
+        Hooks {
+            start: module.declare_func_in_func(self.start, &mut ctx.func),
+            fire: module.declare_func_in_func(self.fire, &mut ctx.func),
+        }
+    }
+}
+
+/// Defines the armed bytes, the table and the list of frames.
+pub(super) fn define(
+    module: &mut ObjectModule,
+    table: &ProbeTable,
+) -> Result<Places<DataId>, String> {
+    let mut add = |name, (writable, tls), align, data: &mut DataDescription| {
+        data.set_align(align);
+        let id = module.declare_data(name, Linkage::Local, writable, tls);
+        let id = id.map_err(|e| e.to_string())?;
+        module.define_data(id, data).map_err(|e| e.to_string())?;
+        Ok::<_, String>(id)
+    };
+    let mut armed = DataDescription::new();
+    armed.define_zeroinit(table.count.max(1));
+    let armed = add("__atto_dbg_armed", (true, false), 1, &mut armed)?;
+    let mut top = DataDescription::new();
+    top.define_zeroinit(8);
+    let top = add("__atto_dbg_top", (true, true), 8, &mut top)?;
+    let mut manifest = DataDescription::new();
+    // Its length does not count the zero, which keeps it apart from what follows.
+    manifest.define(table.manifest.bytes().chain([0]).collect());
+    let manifest = add("__atto_dbg_manifest", (false, false), 1, &mut manifest)?;
+    // `AttoDbgImageV1`. The two addresses are filled in when the program is loaded.
+    let mut words = [0; 32];
+    words[..4].copy_from_slice(&ABI_VERSION.to_ne_bytes());
+    words[4..8].copy_from_slice(&(table.count as u32).to_ne_bytes());
+    words[24..].copy_from_slice(&(table.manifest.len() as u64).to_ne_bytes());
+    let mut image = DataDescription::new();
+    image.define(words.into());
+    image.set_align(8);
+    for (offset, data) in [(8, armed), (16, manifest)] {
+        let data = module.declare_data_in_data(data, &mut image);
+        image.write_data_addr(offset, data, 0);
+    }
+    // Writable, because the loader writes the addresses.
+    let id = module.declare_data("__atto_dbg_image_v1", Linkage::Local, true, false);
+    let id = id.map_err(|e| e.to_string())?;
+    module.define_data(id, &image).map_err(|e| e.to_string())?;
+    module.keep_frames(top);
+    Ok(Places {
+        armed,
+        top,
+        image: id,
+    })
+}
+
+/// Hands the table to the agent. This comes before all code of the program.
+pub(super) fn start(
+    module: &mut ObjectModule,
+    builder: &mut FunctionBuilder<'_>,
+    imports: Option<Hooks<FuncRef>>,
+    counters: Counters<'_, DataId>,
+) {
+    if let (Some(hooks), Counters::Probes(places, _)) = (imports, counters) {
+        let image = module.declare_data_in_func(places.image, builder.func);
+        let image = builder.ins().symbol_value(I64, image);
+        builder.ins().call(hooks.start, &[image]);
+    }
+}
+
+/// A function in the list of frames. Code that is part of a larger native function
+/// has one of its own there.
+#[derive(Clone, Copy)]
+struct Frame {
+    slot: StackSlot,
+    function: u32,
+    current: u32,
+}
+/// The frames around the code that is being lowered.
+#[derive(Default)]
+pub(super) struct Frames {
+    /// The first is that of the native function.
+    open: Vec<Frame>,
+    /// How many were open when these statements began.
+    outside: usize,
+    /// The stack slots of `open`, which later frames use again.
+    slots: Vec<StackSlot>,
+    /// Where the variables are copied to, and how many fit.
+    values: Option<(StackSlot, usize)>,
+}
+/// What the frames were when a list of statements began.
+pub(super) struct Mark {
+    outside: usize,
+    current: Option<u32>,
+}
+impl Frames {
+    pub(super) fn begin(&mut self) -> Mark {
+        let outside = std::mem::replace(&mut self.outside, self.open.len());
+        let current = self.open.last().map(|frame| frame.current);
+        Mark { outside, current }
+    }
+    pub(super) fn end(&mut self, mark: Mark) {
+        // The native function keeps its frame until it returns.
+        self.open.truncate(self.outside.max(1));
+        self.outside = mark.outside;
+        if let (Some(frame), Some(current)) = (self.open.last_mut(), mark.current) {
+            frame.current = current;
+        }
+    }
+}
+
+impl Lower<'_, '_> {
+    /// Lets a debugger stop here, in front of a statement or at the start of a function.
+    pub(super) fn probe(
+        &mut self,
+        places: Places<GlobalValue>,
+        row: &ProbeRow,
+        readable: &[Readable],
+    ) -> Result<(), String> {
+        let frame = self.frame_of(row);
+        let address = self.builder.ins().symbol_value(I64, places.armed);
+        let flags = MemFlagsData::new();
+        let armed = self
+            .builder
+            .ins()
+            .load(types::I8, flags, address, row.ordinal as i32);
+        let hit = self.builder.create_block();
+        let go = self.builder.create_block();
+        self.builder.set_cold_block(hit);
+        self.builder.ins().brif(armed, hit, &[], go, &[]);
+        self.builder.switch_to_block(hit);
+        self.builder.seal_block(hit);
+        let values = self.values_slot(row.fields.len());
+        for (at, name) in row.fields.iter().enumerate() {
+            let variable = readable.iter().find(|one| one.name == *name);
+            let variable = variable.ok_or("E_DEBUG_INVENTORY: no such variable (compiler bug)")?;
+            let value = self.load_local(variable.local)?;
+            self.builder
+                .ins()
+                .stack_store(I64, value, values, (at * 8) as i32);
+        }
+        let fire = self.imports.probes.ok_or("E_DEBUG_INVENTORY")?.fire;
+        let site = self.builder.ins().iconst(I32, i64::from(row.ordinal));
+        let values = self.builder.ins().stack_addr(I64, values, 0);
+        let count = self.builder.ins().iconst(I32, row.fields.len() as i64);
+        let frame = self.builder.ins().stack_addr(I64, frame.slot, 0);
+        self.builder.ins().call(fire, &[site, values, count, frame]);
+        self.builder.ins().jump(go, &[]);
+        self.builder.switch_to_block(go);
+        self.builder.seal_block(go);
+        Ok(())
+    }
+    /// The frame that this site is in, which the program has on its list from here on.
+    fn frame_of(&mut self, row: &ProbeRow) -> Frame {
+        let depth = match self.frames.open.len() {
+            0 => 0,
+            // One frame can run two functions in turn: `init`, then `on_start`.
+            open if row.entry && open > self.frames.outside => open - 1,
+            open if row.entry => open,
+            open => {
+                let frame = &mut self.frames.open[open - 1];
+                frame.current = row.ordinal;
+                let frame = *frame;
+                self.write_site(CURRENT_SITE, frame.current, frame.slot);
+                self.back_in_frame();
+                return frame;
+            }
+        };
+        let frame = Frame {
+            slot: self.frame_slot(depth),
+            function: row.function,
+            current: row.ordinal,
+        };
+        self.frames.open.truncate(depth);
+        self.frames.open.push(frame);
+        self.enter(depth);
+        self.back_in_frame();
+        frame
+    }
+    fn frame_slot(&mut self, depth: usize) -> StackSlot {
+        if let Some(slot) = self.frames.slots.get(depth) {
+            return *slot;
+        }
+        let mut data = StackSlotData::new(StackSlotKind::ExplicitSlot, FRAME_BYTES, 3);
+        if depth == 0 {
+            data.size += 8;
+            data.key = Some(StackSlotKey::new(NATIVE_FRAME));
+        }
+        let slot = self.builder.create_sized_stack_slot(data);
+        self.frames.slots.push(slot);
+        slot
+    }
+    /// A slot for the variables of one site. All sites of the function share it.
+    fn values_slot(&mut self, fields: usize) -> StackSlot {
+        let fields = fields.max(1);
+        let (slot, fit) = self.frames.values.unwrap_or_else(|| {
+            let data = StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 3);
+            (self.builder.create_sized_stack_slot(data), 1)
+        });
+        let fit = fit.max(fields);
+        self.builder.func.sized_stack_slots[slot].size = fit as u32 * 8;
+        self.frames.values = Some((slot, fit));
+        slot
+    }
+    fn write_site(&mut self, offset: i32, site: u32, slot: StackSlot) {
+        let site = self.builder.ins().iconst(I32, i64::from(site));
+        self.builder.ins().stack_store(I64, site, slot, offset);
+    }
+    /// Writes the frame at this depth.
+    fn enter(&mut self, depth: usize) {
+        let frame = self.frames.open[depth];
+        self.write_site(FUNCTION_SITE, frame.function, frame.slot);
+        self.write_site(CURRENT_SITE, frame.current, frame.slot);
+        if depth > 0 {
+            let outer = self.frames.open[depth - 1].slot;
+            let outer = self.builder.ins().stack_addr(I64, outer, 0);
+            self.builder
+                .ins()
+                .stack_store(I64, outer, frame.slot, PREVIOUS);
+        }
+    }
+    /// Code that was called in place is done, or an error left it.
+    pub(super) fn back_in_frame(&mut self) {
+        let in_place = matches!(self.locals, LocalStorage::Root(..)) || self.frames.slots.len() > 1;
+        if let (true, [native, ..]) = (in_place, &self.frames.open[..]) {
+            let (native, frame) = (
+                native.slot,
+                self.frames.open[self.frames.open.len() - 1].slot,
+            );
+            let flags = MemFlagsData::new();
+            let top = self.builder.ins().stack_load(I64, I64, native, TOP);
+            let frame = self.builder.ins().stack_addr(I64, frame, 0);
+            self.builder.ins().store(flags, frame, top, 0);
+        }
+    }
+    /// The program goes on here in a new call of the native function.
+    pub(super) fn resumed(&mut self) {
+        for depth in 0..self.frames.open.len() {
+            self.enter(depth);
+        }
+        self.back_in_frame();
+    }
+}
+
+/// Puts the frame of this native function on the list of its thread, from its start to
+/// each of its returns.
+pub(super) fn link_frame(function: &mut Function, top: GlobalValue) {
+    let key = Some(StackSlotKey::new(NATIVE_FRAME));
+    let mut slots = function.sized_stack_slots.iter();
+    let Some(slot) = slots.find_map(|(slot, data)| (data.key == key).then_some(slot)) else {
+        return;
+    };
+    let flags = MemFlagsData::new();
+    let mut cursor = FuncCursor::new(function);
+    let Some(entry) = cursor.layout().entry_block() else {
+        return;
+    };
+    cursor.goto_first_insertion_point(entry);
+    let top = cursor.ins().tls_value(I64, top);
+    let previous = cursor.ins().load(I64, flags, top, 0);
+    cursor.ins().stack_store(I64, previous, slot, PREVIOUS);
+    cursor.ins().stack_store(I64, top, slot, TOP);
+    let none = cursor.ins().iconst(I64, 0);
+    cursor.ins().stack_store(I64, none, slot, FUNCTION_SITE);
+    let frame = cursor.ins().stack_addr(I64, slot, 0);
+    cursor.ins().store(flags, frame, top, 0);
+    let blocks: Vec<_> = cursor.layout().blocks().collect();
+    for block in blocks {
+        let Some(last) = cursor.layout().last_inst(block) else {
+            continue;
+        };
+        if cursor.func.dfg.insts[last].opcode() == Opcode::Return {
+            cursor.goto_inst(last);
+            let previous = cursor.ins().stack_load(I64, I64, slot, PREVIOUS);
+            let top = cursor.ins().stack_load(I64, I64, slot, TOP);
+            cursor.ins().store(flags, previous, top, 0);
+        }
+    }
+}

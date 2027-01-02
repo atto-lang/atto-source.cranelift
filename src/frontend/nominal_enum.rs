@@ -1605,7 +1605,8 @@ impl Checker<'_> {
             }
             let enclosing = self.site;
             let body = if let Expr::Cover(site, body) = body {
-                code.insert(0, Instruction::Cover(*site));
+                let readable = self.readable(scope);
+                code.insert(0, Instruction::Cover(*site, readable));
                 self.site = Some(*site);
                 body.as_ref()
             } else {

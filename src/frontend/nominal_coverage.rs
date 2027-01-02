@@ -15,6 +15,8 @@ pub(crate) struct CoverSite {
     pub(crate) key: String,
     pub(crate) line: usize,
     pub(crate) column: usize,
+    /// The line that the statement begins on. `line` may be a later one.
+    pub(crate) begins: usize,
     /// The innermost guard around the site, by its number in the function.
     pub(crate) guard: Option<usize>,
 }
@@ -28,6 +30,15 @@ impl CoverSite {
     pub(crate) fn is_catch(&self) -> bool {
         self.kind == "error" && !self.is_statement()
     }
+}
+
+/// A variable that a debugger can read at a site.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Readable {
+    pub(crate) name: String,
+    pub(crate) local: usize,
+    /// It is a `bool`, and not an `int`.
+    pub(crate) bool: bool,
 }
 
 /// The condition of an arm, a loop or a match: `<fn>/g<number>`.
@@ -299,6 +310,7 @@ impl Plan {
             key: format!("{}{key}", self.function),
             line,
             column,
+            begins: line,
             guard: self.open.last().map(|&open| self.guards[open].number),
         });
         // MAX_TOKENS bounds the number of sites.
@@ -700,6 +712,29 @@ impl Parser {
     }
 }
 
+impl Checker<'_> {
+    /// The `int` and `bool` variables in scope, in the order of their declarations.
+    /// Those that a function value keeps are in its record and not in a local.
+    pub(super) fn readable(&self, scope: &super::Scope) -> Vec<Readable> {
+        let mut found: Vec<_> = scope
+            .iter()
+            .filter(|(name, binding)| {
+                matches!(binding.ty, Ty::Int | Ty::Bool)
+                    && !binding.moved
+                    && !name.contains(['$', '\0'])
+                    && !self.kept_variables.contains(&binding.index)
+            })
+            .map(|(name, binding)| Readable {
+                name: name.clone(),
+                local: binding.index,
+                bool: binding.ty == Ty::Bool,
+            })
+            .collect();
+        found.sort_unstable_by_key(|variable| variable.local);
+        found
+    }
+}
+
 /// The same program as `parse`, with an `Instruction::Cover` at every site.
 pub(crate) fn parse_covered(source: &str) -> Result<(Program, Inventory), String> {
     let (tokens, starts) = lex_at(source)?;
@@ -847,6 +882,31 @@ pub(crate) fn placed_sites(program: &Program) -> BTreeSet<u32> {
     placed.collect()
 }
 
+/// The placed sites with the variables that a debugger can read there, by name and
+/// whether it is a `bool`. Code that the program has several times, such as a generic
+/// function, lists those that all of its copies have.
+#[allow(dead_code)] // used by the CLI, not the library build
+pub(crate) fn readable_sites(program: &Program) -> BTreeMap<u32, Vec<(String, bool)>> {
+    let mut sites = BTreeMap::new();
+    let functions = program.functions.iter();
+    let functions = functions.map(|function| (function, BTreeSet::new()));
+    let tasks = program.tasks.iter().map(|task| {
+        let captures = task.captures.iter().map(|(local, _)| *local);
+        (&task.function, captures.collect())
+    });
+    for (function, mut given) in functions.chain(tasks) {
+        given.extend(0..function.parameters);
+        for (site, readable) in purity::readable(&function.body, given) {
+            let here = || readable.iter().map(|one| (one.name.clone(), one.bool));
+            sites
+                .entry(site)
+                .and_modify(|known: &mut Vec<_>| known.retain(|one| here().any(|it| it == *one)))
+                .or_insert_with(|| here().collect());
+        }
+    }
+    sites
+}
+
 /// A function that counts its entry must count all of its sites. Otherwise a
 /// lost site would read as "never ran".
 /// Only the first `own` sites are of this source.
@@ -902,7 +962,7 @@ pub(crate) fn actor_sites(program: &Program, sites: &[CoverSite]) -> Result<Vec<
 /// itself have none.
 pub(crate) fn entry_sites(program: &Program, sites: &[CoverSite]) -> Vec<Option<usize>> {
     let entry = |instruction: &Instruction| match instruction {
-        Instruction::Cover(site) if sites[*site as usize].kind == "function" => {
+        Instruction::Cover(site, _) if sites[*site as usize].kind == "function" => {
             Some(*site as usize)
         }
         _ => None,
