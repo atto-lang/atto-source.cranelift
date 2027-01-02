@@ -2184,7 +2184,7 @@ fn native_scalar_and_unsupported_actor_guest_parity() {
     );
     fixture_requires_diagnostic(
         include_str!("parity/reject_async.ores"),
-        "E_CALLABLE_MODIFIERS",
+        "E_SUSPENDS_UNSUPPORTED",
     );
 }
 

@@ -5,6 +5,7 @@ use crate::nominal_frontend::{
     Binary, DoubleOp, FlatShape, Function, HttpOp, Instruction, LoopScratch, ProcessOp, Program,
     Ty, Unary, Value as Guest, loop_can_exit,
 };
+use array_lifetime::{KeptObject, RoundFrees};
 use cranelift_codegen::ir::{
     AbiParam, AliasRegionData, Block, BlockArg, FuncRef, InstBuilder, MemFlagsData, StackSlotData,
     StackSlotKind, Value,
@@ -901,6 +902,12 @@ struct ArrayFrame<'a> {
     /// Where a return goes when it has arrays to free first.
     exit: Option<Block>,
 }
+/// The low bits of a handle count its place, those above name the region.
+const REGION_SLOT_BITS: i64 = 17;
+fn text_fields(object: &KeptObject) -> impl Iterator<Item = usize> {
+    let plain = object.plain;
+    (0..plain.fields).filter(move |field| plain.text & (1 << field) != 0)
+}
 /// The array slots that were in use at some point, and the list of free ones.
 #[derive(Clone, Copy)]
 struct ArrayMark {
@@ -912,8 +919,7 @@ struct ArrayMark {
 struct Round {
     arrays: Option<ArrayMark>,
     handles: [Option<Value>; 2],
-    /// Variables from before the loop that keep their text.
-    kept: Vec<usize>,
+    frees: RoundFrees,
 }
 impl Round {
     fn frees(&self) -> bool {
@@ -2475,7 +2481,7 @@ impl Lower<'_, '_> {
         Round {
             arrays: arrays.map(|context| array_mark(self.builder, context)),
             handles,
-            kept: frees.kept,
+            frees,
         }
     }
     fn end_round(&mut self, round: Round) -> Result<(), String> {
@@ -2484,7 +2490,7 @@ impl Lower<'_, '_> {
             let arrays = self.imports.arrays.as_ref().ok_or("E_NOMINAL_ARRAY_ABI")?;
             release_arrays_to(self.builder, arrays, context, mark);
         }
-        self.release_handles(round.handles, &round.kept)
+        self.release_handles(round.handles, &round.frees)
     }
     /// After a loop, also one that a `break` left: nothing that a round made is
     /// reachable, and the slots that were free before can be used again.
@@ -2510,10 +2516,24 @@ impl Lower<'_, '_> {
     fn release_handles(
         &mut self,
         [text, records]: [Option<Value>; 2],
-        kept: &[usize],
+        frees: &RoundFrees,
     ) -> Result<(), String> {
+        // The fields of an object that stays are read before its round goes, and
+        // a new object takes them afterwards.
+        let mut objects = Vec::new();
+        for object in &frees.objects {
+            let mark = records.ok_or("E_NOMINAL_ROUND_MARK")?;
+            objects.push(self.take_apart(object, mark)?);
+        }
         let rounds = self.imports.text.as_ref().and_then(|text| text.rounds);
         if let (Some(mark), Some(RoundImports { release, .. })) = (text, rounds) {
+            let mut kept = Vec::new();
+            for local in &frees.kept {
+                kept.push(self.load_local(*local)?);
+            }
+            for (object, (.., fields)) in frees.objects.iter().zip(&objects) {
+                kept.extend(text_fields(object).map(|field| fields[field]));
+            }
             let count = constant(self.builder, kept.len() as i64);
             if kept.is_empty() {
                 call(self.builder, release, &[mark, count, count]);
@@ -2523,24 +2543,114 @@ impl Lower<'_, '_> {
                     kept.len() as u32 * 8,
                     3,
                 ));
-                for (at, local) in kept.iter().enumerate() {
-                    let value = self.load_local(*local)?;
+                for (at, value) in kept.iter().enumerate() {
                     self.builder
                         .ins()
-                        .stack_store(I64, value, slot, at as i32 * 8);
+                        .stack_store(I64, *value, slot, at as i32 * 8);
                 }
                 let values = self.builder.ins().stack_addr(I64, slot, 0);
                 call(self.builder, release, &[mark, values, count]);
-                for (at, local) in kept.iter().enumerate() {
-                    let value = self.builder.ins().stack_load(I64, I64, slot, at as i32 * 8);
+                let mut at = 0;
+                let mut moved = |lower: &mut Self| {
+                    at += 8;
+                    lower.builder.ins().stack_load(I64, I64, slot, at - 8)
+                };
+                for local in &frees.kept {
+                    let value = moved(self);
                     self.store_local(*local, value)?;
+                }
+                for (object, (.., fields)) in frees.objects.iter().zip(&mut objects) {
+                    for field in text_fields(object) {
+                        fields[field] = moved(self);
+                    }
                 }
             }
         }
         if let (Some(mark), Some(rounds)) = (records, self.imports.rounds) {
             call(self.builder, rounds.release, &[mark]);
         }
+        let mut built = Vec::new();
+        for (object, (old, made, fields)) in frees.objects.iter().zip(&objects) {
+            let new = self.build_again(object, *old, *made, fields, &built)?;
+            self.store_local(object.local, new)?;
+            built.push((object.class, *old, new));
+        }
         Ok(())
+    }
+    /// The object in a variable, whether it was made after the mark, and if so its
+    /// fields. The fields are 0 otherwise.
+    fn take_apart(
+        &mut self,
+        object: &KeptObject,
+        mark: Value,
+    ) -> Result<(Value, Value, Vec<Value>), String> {
+        let old = self.load_local(object.local)?;
+        let between = self.builder.ins().bxor(old, mark);
+        let between = self.builder.ins().ushr_imm_s(between, REGION_SLOT_BITS);
+        let same_region = self.builder.ins().icmp_imm_s(IntCC::Equal, between, 0);
+        let later = self
+            .builder
+            .ins()
+            .icmp(IntCC::UnsignedGreaterThan, old, mark);
+        let made = self.builder.ins().band(same_region, later);
+        let read = self.builder.create_block();
+        let done = self.builder.create_block();
+        for _ in 0..object.plain.fields {
+            self.builder.append_block_param(done, I64);
+        }
+        let zero = constant(self.builder, 0);
+        let none = vec![zero.into(); object.plain.fields];
+        self.builder.ins().brif(made, read, &[], done, &none);
+        self.builder.switch_to_block(read);
+        self.builder.seal_block(read);
+        let schema = constant(self.builder, object.class as i64 + 1);
+        let status = call(self.builder, self.imports.check, &[old, schema]);
+        zero_guard(self.builder, status, self.fail);
+        let get_text = self.imports.cli.as_ref().map(|cli| cli.get_text);
+        let mut fields = Vec::new();
+        for field in 0..object.plain.fields {
+            let text = object.plain.text & (1 << field) != 0;
+            let get = get_text.filter(|_| text).unwrap_or(self.imports.get);
+            let index = constant(self.builder, field as i64);
+            fields.push(call(self.builder, get, &[old, schema, index]).into());
+        }
+        self.builder.ins().jump(done, &fields);
+        self.builder.switch_to_block(done);
+        self.builder.seal_block(done);
+        let fields = self.builder.block_params(done).to_vec();
+        Ok((old, made, fields))
+    }
+    /// Variables that shared an object share the new one too.
+    fn build_again(
+        &mut self,
+        object: &KeptObject,
+        old: Value,
+        made: Value,
+        fields: &[Value],
+        built: &[(usize, Value, Value)],
+    ) -> Result<Value, String> {
+        let done = self.builder.create_block();
+        let result = self.builder.append_block_param(done, I64);
+        let mut next = self.builder.create_block();
+        self.builder
+            .ins()
+            .brif(made, next, &[], done, &[old.into()]);
+        for (_, other, new) in built.iter().filter(|(class, ..)| *class == object.class) {
+            self.builder.switch_to_block(next);
+            self.builder.seal_block(next);
+            next = self.builder.create_block();
+            let shared = self.builder.ins().icmp(IntCC::Equal, old, *other);
+            let new = [(*new).into()];
+            self.builder.ins().brif(shared, done, &new, next, &[]);
+        }
+        self.builder.switch_to_block(next);
+        self.builder.seal_block(next);
+        let schema = object.class as i64 + 1;
+        let new = self.allocate_record(schema, object.plain.writable, fields)?;
+        self.builder.ins().jump(done, &[new.into()]);
+        self.builder.switch_to_block(done);
+        self.builder.seal_block(done);
+        Ok(result)
     }
     fn statements(&mut self, code: &[Instruction]) -> Result<bool, String> {
         let enclosing = self.begin_statements();

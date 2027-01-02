@@ -144,6 +144,76 @@ fn names_with_dots_can_be_imported() {
     }
 }
 
+/// The bare name is the name of the file, whatever its module is called
+/// (atto-spec language/static-imports-v2.md, 2.3). `task { }` needs no import.
+#[test]
+fn std_task_has_its_own_name() {
+    for (import, name) in [
+        ("import task from std.task;", "task"),
+        ("import task from \"std.task\";", "task"),
+        ("import namespace task from std.task;", "task"),
+        ("import ns task from std.task;", "task"),
+        ("import task as tasks from std.task;", "tasks"),
+        ("import module task_api from std.task;", "task_api"),
+        ("import module task_api from \"atto.std/task\";", "task_api"),
+        ("import module task_api from alloc.task;", "task_api"),
+    ] {
+        accepts(&format!(
+            "{import}\n\
+             fnc admit(mut {name}.GroupPolicy group): bool {{ return group.try_admit(1); }}\n\
+             pub susp fnc main(): int {{\n\
+               let mut {name}.GroupPolicy group = {name}.group_policy(1, 2);\n\
+               val t = task<int> {{ return {name}.remaining_slots(0, 42); }};\n\
+               if !admit(borrow! group); do return 1; fi\n\
+               if !{name}.can_admit(1, 2) do return 2; fi\n\
+               return await t;\n\
+             }}\n"
+        ));
+    }
+    accepts(
+        "import fnc can_admit from std.task;\n\
+         pub fnc main(): int { return can_admit(0, 4) ? 42 : 1; }\n",
+    );
+    // Another file whose module has its own name.
+    accepts(
+        "import path_posix from std.path_posix;\n\
+         pub fnc main(): int { return path_posix.separator_code() == 47 ? 42 : 1; }\n",
+    );
+    accepts(include_str!("fixtures/tasks-v1/pass/library-policy.atto"));
+}
+
+/// Both names are the same file, so its class stays one type.
+#[test]
+fn std_task_and_alloc_task_are_one_file() {
+    accepts(
+        "import task from std.task;\n\
+         import module task_api from alloc.task;\n\
+         pub fnc main(): int {\n\
+           let mut task_api.GroupPolicy group = task.group_policy(1, 2);\n\
+           if group.try_admit(1) do return 42; fi\n\
+           return 1;\n\
+         }\n",
+    );
+}
+
+#[test]
+fn wrong_names_for_std_task_are_refused() {
+    let main = "pub fnc main(): int { return task.can_admit(0, 4) ? 42 : 1; }";
+    let other_name = "namespace selector does not match";
+    for (import, code) in [
+        ("", "unbound name task"),
+        ("import task as tasks from std.task;", "unbound name task"),
+        ("import tasks from std.task;", other_name),
+        ("import task from std.tasks;", other_name),
+    ] {
+        refuses(&format!("{import}\n{main}\n"), code);
+    }
+    refuses(
+        "import task from std.task;\npub fnc main(): int { return task.missing(0); }\n",
+        "unknown imported member",
+    );
+}
+
 /// `deque` implements an interface of `collection`, which the program imports too.
 #[test]
 fn a_type_that_arrives_twice_stays_one_type() {

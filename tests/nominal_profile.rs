@@ -168,15 +168,11 @@ pub fnc main(): int { return down(0); }
 fn refused_programs_write_nothing_and_maps_are_not_overwritten() {
     let refused = dir(
         "refused",
-        "define module m as
-  pub fnc one(): int { return 1; }
-end
-pub fnc main(): int { return m.one(); }
-",
+        include_str!("fixtures/exception-control-v1/http/failures.atto"),
     );
     let out = emit(&refused, "emit-profile-nominal-object-v1");
     assert!(!out.status.success() && out.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("E_COVERAGE_UNSUPPORTED"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("E_PROFILE_UNSUPPORTED"));
     assert!(!refused.0.join("map.json").exists());
 
     let dir = dir("plain", "pub fnc main(): int { return 4; }\n");
