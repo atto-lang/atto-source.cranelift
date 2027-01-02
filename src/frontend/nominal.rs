@@ -10333,7 +10333,9 @@ impl<'d> Checker<'d> {
                             if receiver.access == Access::Own
                                 && let Some(unused) = self.unfinished(receiver.ty)
                             {
-                                return Err(error(format!("{unused}, and {name} only looks at it")));
+                                return Err(error(format!(
+                                    "{unused}, and {name} only looks at it"
+                                )));
                             }
                             return Ok(TypedValue::plain(
                                 Ty::Bool,
