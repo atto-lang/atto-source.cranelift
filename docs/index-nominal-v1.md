@@ -68,9 +68,10 @@ subject of a `match` under the guard of that match, although it is read before.
 
 **Tasks and suspending calls.** What a `task<T> { ... }` returns goes into the
 task, a `Future<T>`, as `DERIVED_FROM`, and never into `#return` of the function
-around it. `await f(x)` is `RETURNED_FROM` the result of `f`. Without the `await` the
-value is a future, which is `DERIVED_FROM` that result and the arguments. So is the
-value of an `await` of a local from that local.
+around it. A call of a suspending `f` is `RETURNED_FROM` the result of `f`, with or
+without an `await`. If `f` gives a `Future`, the `await` opens it, and that value is
+`DERIVED_FROM` the result and the arguments. So is the value of an `await` of a local
+from that local.
 
 **Lambdas.** The parameters and locals of a lambda are locals of the function that
 it is written in. The value of a lambda is `DERIVED_FROM` the locals from outside

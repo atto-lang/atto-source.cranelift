@@ -994,7 +994,7 @@ pub(crate) struct CallTarget {
     pub(crate) kind: &'static str,
     /// More than one for an interface method.
     pub(crate) reached: Vec<(Option<PathBuf>, String)>,
-    /// It suspends, so that the call itself is a future of the result.
+    /// It suspends and gives no `Future`, so an `await` before the call is part of it.
     pub(crate) waits: bool,
 }
 
@@ -1065,7 +1065,12 @@ pub(crate) fn resolved_calls(
     let own = HashMap::new();
     let written_as = |(_, key): &(Option<PathBuf>, String)| call_name(key, &own);
     let target = |reach: purity::Reach| {
-        let waits = matches!(reach, purity::Reach::Suspending(_));
+        // An `await` opens the `Future` that a function gives, which is another value.
+        let waits = match reach {
+            purity::Reach::Suspending(target) => (program.functions.get(target))
+                .is_some_and(|f| !matches!(f.result, Ty::Future(_) | Ty::TaskFuture(_))),
+            _ => false,
+        };
         let (kind, written, mut reached) = match reach {
             purity::Reach::Suspending(target) => {
                 let key = names.get(target).cloned().flatten()?;

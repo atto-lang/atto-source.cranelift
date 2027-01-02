@@ -157,7 +157,7 @@ fn incomplete_or_mistyped_matches_are_rejected() {
         ),
     ] {
         let error = compile(&format!(
-            "susp fnc later(): int {{ return 1; }} pub fnc main(): int {{ {body} }}"
+            "fnc later(): Future<int> {{ return task {{ return 1; }}; }} pub fnc main(): int {{ {body} }}"
         ))
         .expect_err(body);
         assert!(

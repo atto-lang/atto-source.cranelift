@@ -1069,7 +1069,7 @@ susp fnc both(int a, bool quick): int {
     return await twice(b);
   };
   val later = twice(a);
-  val got = await twice(await later);
+  val got = await twice(later);
   return got + await task_result;
 }
 pub susp fnc main(): int { return await both(3, false); }
@@ -1082,7 +1082,7 @@ pub susp fnc main(): int { return await both(3, false); }
             "quick@0 bool param false",
             "b@0 int local false",
             "task_result@0 Future<int> local false",
-            "later@0 Future<int> local false",
+            "later@0 int local false",
             "got@0 int local false",
             "read a@0 4:13 null",
             "write b@0 4:5 null",
@@ -1092,21 +1092,20 @@ pub susp fnc main(): int { return await both(3, false); }
             "write task_result@0 3:3 null",
             "read a@0 8:21 null",
             "write later@0 8:3 null",
-            "read later@0 9:31 null",
+            "read later@0 9:25 null",
             "write got@0 9:3 null",
             "read got@0 10:10 null",
             "read task_result@0 10:22 null",
             "b@0 <- a@0 DERIVED_FROM 4:5 null",
             "task_result@0 <- b@0 DERIVED_FROM 3:3 null",
             "task_result@0 <- twice/1#return DERIVED_FROM 3:3 null",
-            "later@0 <- a@0 DERIVED_FROM 8:3 null",
-            "later@0 <- twice/1#return DERIVED_FROM 8:3 null",
+            "later@0 <- twice/1#return RETURNED_FROM 8:3 null",
             "got@0 <- twice/1#return RETURNED_FROM 9:3 null",
             "return <- got@0 DERIVED_FROM 10:3 null",
             "return <- task_result@0 DERIVED_FROM 10:3 null",
             "twice/1#param0 <- b@0 PASSED_AS 6:18 null",
             "twice/1#param0 <- a@0 PASSED_AS 8:15 null",
-            "twice/1#param0 <- later@0 PASSED_DERIVED 9:19 null",
+            "twice/1#param0 <- later@0 PASSED_AS 9:19 null",
         ]
     );
     assert_eq!(
@@ -1115,6 +1114,28 @@ pub susp fnc main(): int { return await both(3, false); }
     );
     for function in ["both/2", "main/0"] {
         assert_eq!(gaps_of(&facts, function), "[]", "{function}");
+    }
+}
+
+/// An `await` opens the `Future` that a call gives, suspending or not.
+#[test]
+fn an_awaited_call_that_gives_a_future() {
+    let facts = facts(
+        "opened",
+        "susp fnc next(int n): Future<int> { return task { return n; }; }
+pub susp fnc main(): int {
+  val a = next(1);
+  val b = await next(2);
+  return b + await a;
+}
+",
+    );
+    let main = named(&facts, "main/0");
+    for flow in [
+        "a@0 <- next/1#return RETURNED_FROM 3:3 null",
+        "b@0 <- next/1#return DERIVED_FROM 4:3 null",
+    ] {
+        assert!(main.iter().any(|one| one == flow), "{flow}: {main:?}");
     }
 }
 
