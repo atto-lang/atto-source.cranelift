@@ -357,7 +357,8 @@ impl ScalarActorV1 {
 }
 
 /// Host-owned, serial supervision. A failed turn returns its original error.
-/// No mailbox, outputs or mutable state cross the incarnation boundary.
+/// On replacement, restore committed scalar values into freshly initialized
+/// storage. Mailboxes, output queues and staged writes belong to the old turn.
 pub struct SupervisedScalarV1 {
     child: Option<ScalarActorV1>,
     snapshot: Box<[i64]>,
@@ -395,7 +396,12 @@ impl SupervisedScalarV1 {
                     if self.remaining == 0 || next.is_err() {
                         self.snapshot = Box::default();
                     }
-                    self.child = Some(next?);
+                    // dispatch_next publishes its staged fields only after
+                    // the handler and output both succeed. The retired worker
+                    // therefore still holds exactly its last committed state.
+                    let mut next = next?;
+                    next.state.copy_from_slice(&child.state);
+                    self.child = Some(next);
                 } else {
                     self.snapshot = Box::default();
                 }

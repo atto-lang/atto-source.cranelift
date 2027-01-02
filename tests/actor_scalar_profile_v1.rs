@@ -272,23 +272,46 @@ fn runtime_startup_snapshot_is_typed_and_private() {
 }
 
 #[test]
-fn replay_binds_original_slots_and_releases_the_snapshot() {
+fn recovery_preserves_successful_turns_and_releases_the_snapshot() {
     use orescranelift::actor_scalar_profile_v1::SupervisedScalarV1;
     let src = "define actor Work as init { int seed; int delta; } let int count;
     on_start(): void {const data=self.take_init();self.count=data.seed-data.delta;return;}
     receive(ActorMail<int> mail): void {self.count=self.count+mail.value;self.send(self.count);return;} end";
     let code = ActorGenerationV1::compile(src).unwrap();
-    let mut args = [("delta", 2), ("seed", 44)];
+    // Only the committed positive count overflows on MAX. Restarting
+    // from the original negative seed would incorrectly accept that turn.
+    let mut args = [("delta", 2), ("seed", -2)];
     let mut worker = SupervisedScalarV1::start(code.clone(), &args, 16).unwrap();
     args[1].1 = i64::MIN;
     assert!(SupervisedScalarV1::start(code, &args, 16).is_err());
-    assert_eq!(worker.deliver(4).unwrap(), Some(46));
-    for _ in 0..16 {
+    assert_eq!(worker.deliver(48).unwrap(), Some(44));
+    for restart in 1..=16 {
         assert_eq!(worker.retained_bytes(), 16);
         assert_eq!(worker.deliver(i64::MAX).unwrap_err(), "i64 arithmetic overflow");
-        assert_eq!(worker.deliver(2).unwrap(), Some(44));
+        assert_eq!(worker.deliver(2).unwrap(), Some(44 + 2 * restart));
     }
     assert_eq!(worker.retained_bytes(), 0);
     assert!(worker.deliver(i64::MAX).is_err());
     assert_eq!(worker.deliver(2).unwrap_err(), "actor retired");
+}
+
+#[test]
+fn output_overflow_rolls_back_both_staged_fields() {
+    use orescranelift::actor_scalar_profile_v1::SupervisedScalarV1;
+    let src = "define actor Work as init { int seed; } let int count; let int turns = 0;
+    on_start(): void {const data=self.take_init();self.count=data.seed;return;}
+    receive(ActorMail<int> mail): void {
+        self.count=self.count+mail.value;
+        self.turns=self.turns+1;
+        self.send(self.count+self.turns);
+        return;
+    } end";
+    let code = ActorGenerationV1::compile(src).unwrap();
+    let mut worker = SupervisedScalarV1::start(code, &[("seed", -4)], 1).unwrap();
+    assert_eq!(worker.deliver(44).unwrap(), Some(41));
+    // The staged count is MAX-1 and the turn counter is 2. Only send fails.
+    assert_eq!(worker.deliver(i64::MAX - 41).unwrap_err(), "i64 arithmetic overflow");
+    assert_eq!(worker.retained_bytes(), 0);
+    assert_eq!(worker.deliver(0).unwrap(), Some(42));
+    assert_eq!(worker.deliver(-3).unwrap(), Some(40));
 }
