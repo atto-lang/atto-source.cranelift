@@ -846,6 +846,791 @@ pub fnc main(): int {
   val int s15 = 16;
   return (h0(s0) + s1 + s2 + s3 + s4 + s5 + s6 + s7 + s8 + s9 + s10 + s11 + s12 + s13 + s14 + s15);
 }
+=== loop-for-range
+--- result 6
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  for i in 0..3 { a << i + 1; set total += await select<int> { case a >> val n -> n; }; }
+  return total;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 0;
+  val int s1 = 0;
+  val int s2 = (s1 + 1);
+  val int s3 = s2;
+  val int s4 = (s0 + s3);
+  val int s5 = 1;
+  val int s6 = (s5 + 1);
+  val int s7 = s6;
+  val int s8 = (s4 + s7);
+  val int s9 = 2;
+  val int s10 = (s9 + 1);
+  val int s11 = s10;
+  val int s12 = (s8 + s11);
+  return s12;
+}
+=== loop-for-inclusive
+--- result 10
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  for i in 1..=4 { a << i; set total += await select<int> { case a >> val n -> n; }; }
+  return total;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 0;
+  val int s1 = 1;
+  val int s2 = s1;
+  val int s3 = s2;
+  val int s4 = (s0 + s3);
+  val int s5 = 2;
+  val int s6 = s5;
+  val int s7 = s6;
+  val int s8 = (s4 + s7);
+  val int s9 = 3;
+  val int s10 = s9;
+  val int s11 = s10;
+  val int s12 = (s8 + s11);
+  val int s13 = 4;
+  val int s14 = s13;
+  val int s15 = s14;
+  val int s16 = (s12 + s15);
+  return s16;
+}
+=== loop-for-empty
+--- result 5
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  for i in 3..3 { a << i; set total += await select<int> { case a >> val n -> n; }; }
+  set total <- 5;
+  return total;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 0;
+  val int s1 = 5;
+  return s1;
+}
+=== loop-while
+--- result 3
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  while total < 3 { a << 1; set total += await select<int> { case a >> val n -> n; }; }
+  return total;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 0;
+  val int s1 = 1;
+  val int s2 = s1;
+  val int s3 = (s0 + s2);
+  val int s4 = 1;
+  val int s5 = s4;
+  val int s6 = (s3 + s5);
+  val int s7 = 1;
+  val int s8 = s7;
+  val int s9 = (s6 + s8);
+  return s9;
+}
+=== loop-until-break
+--- result 6
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 1; a << 2; a << 3; ok << true;
+  let total = 0;
+  loop {
+    const int n = await select<int> first { case a >> val n -> n; upon ok >> _ -> -1; };
+    if n == -1 then break; fi
+    set total += n;
+  }
+  return total;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 1;
+  val int s1 = 2;
+  val int s2 = 3;
+  val int s3 = 1;
+  val int s4 = 0;
+  val int s5 = s0;
+  val int s6 = s5;
+  val int s7 = (s4 + s6);
+  val int s8 = s1;
+  val int s9 = s8;
+  val int s10 = (s7 + s9);
+  val int s11 = s2;
+  val int s12 = s11;
+  val int s13 = (s10 + s12);
+  val int s14 = (0 - 1);
+  return s13;
+}
+=== loop-continue
+--- result 4
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  for i in 0..3 {
+    a << i + 1;
+    const int n = await select<int> { case a >> val n -> n; };
+    if n == 2 { continue; }
+    set total += n;
+  }
+  return total;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 0;
+  val int s1 = 0;
+  val int s2 = (s1 + 1);
+  val int s3 = s2;
+  val int s4 = s3;
+  val int s5 = (s0 + s4);
+  val int s6 = 1;
+  val int s7 = (s6 + 1);
+  val int s8 = s7;
+  val int s9 = 2;
+  val int s10 = (s9 + 1);
+  val int s11 = s10;
+  val int s12 = s11;
+  val int s13 = (s5 + s12);
+  return s13;
+}
+=== loop-do-end
+--- result 3
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  for i in 0..3 do a << 1; set total += await select<int> { case a >> val n -> n; }; end
+  return total;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 0;
+  val int s1 = 0;
+  val int s2 = 1;
+  val int s3 = s2;
+  val int s4 = (s0 + s3);
+  val int s5 = 1;
+  val int s6 = 1;
+  val int s7 = s6;
+  val int s8 = (s4 + s7);
+  val int s9 = 2;
+  val int s10 = 1;
+  val int s11 = s10;
+  val int s12 = (s8 + s11);
+  return s12;
+}
+=== loop-do-done
+--- result 2
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  while total < 2 do a << 1; set total += await select<int> { case a >> val n -> n; }; done;
+  return total;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 0;
+  val int s1 = 1;
+  val int s2 = s1;
+  val int s3 = (s0 + s2);
+  val int s4 = 1;
+  val int s5 = s4;
+  val int s6 = (s3 + s5);
+  return s6;
+}
+=== loop-do-if
+--- result 1
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  loop do { a << 1; set total += await select<int> { case a >> val n -> n; }; do if total == 1 then break; fi; }
+  return total;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 0;
+  val int s1 = 1;
+  val int s2 = s1;
+  val int s3 = (s0 + s2);
+  return s3;
+}
+=== loop-set-forms
+--- result 18
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  set total++; set ++total; set total--; set --total;
+  set total <- 5; set total -= 2; set total *= 6;
+  const int r = await select<int> { default: -> 0; };
+  set total += r;
+  return total;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 0;
+  val int s1 = (s0 + 1);
+  val int s2 = (s1 + 1);
+  val int s3 = (s2 - 1);
+  val int s4 = (s3 - 1);
+  val int s5 = 5;
+  val int s6 = 2;
+  val int s7 = (s5 - s6);
+  val int s8 = 6;
+  val int s9 = (s7 * s8);
+  val int s10 = 0;
+  val int s11 = s10;
+  val int s12 = (s9 + s11);
+  return s12;
+}
+=== loop-set-keeps-capture
+--- result 1
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  set total <- 1;
+  const Future<int> f = select<int> { case a >> _ -> total; };
+  set total <- 9;
+  a << 5;
+  set total <- await f;
+  return total;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 0;
+  val int s1 = 1;
+  val int s2 = 9;
+  val int s3 = 5;
+  val int s4 = s1;
+  return s4;
+}
+=== loop-fair-alternates
+--- result 33
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 1; a << 2; a << 3; b << 10; b << 20; b << 30;
+  let total = 0;
+  for i in 0..4 { set total += await select<int> { case a >> val n -> n; case b >> val n -> n; }; }
+  return total;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 1;
+  val int s1 = 2;
+  val int s2 = 3;
+  val int s3 = 10;
+  val int s4 = 20;
+  val int s5 = 30;
+  val int s6 = 0;
+  val int s7 = 0;
+  val int s8 = s0;
+  val int s9 = (s6 + s8);
+  val int s10 = 1;
+  val int s11 = s3;
+  val int s12 = (s9 + s11);
+  val int s13 = 2;
+  val int s14 = s1;
+  val int s15 = (s12 + s14);
+  val int s16 = 3;
+  val int s17 = s4;
+  val int s18 = (s15 + s17);
+  return s18;
+}
+=== loop-fair-written
+--- result 33
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 1; a << 2; a << 3; b << 10; b << 20; b << 30;
+  let total = 0;
+  for i in 0..4 { set total += await select<int> fair { case a >> val n -> n; case b >> val n -> n; }; }
+  return total;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 1;
+  val int s1 = 2;
+  val int s2 = 3;
+  val int s3 = 10;
+  val int s4 = 20;
+  val int s5 = 30;
+  val int s6 = 0;
+  val int s7 = 0;
+  val int s8 = s0;
+  val int s9 = (s6 + s8);
+  val int s10 = 1;
+  val int s11 = s3;
+  val int s12 = (s9 + s11);
+  val int s13 = 2;
+  val int s14 = s1;
+  val int s15 = (s12 + s14);
+  val int s16 = 3;
+  val int s17 = s4;
+  val int s18 = (s15 + s17);
+  return s18;
+}
+=== loop-first-restarts
+--- result 16
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 1; a << 2; a << 3; b << 10; b << 20; b << 30;
+  let total = 0;
+  for i in 0..4 { set total += await select<int> first { case a >> val n -> n; case b >> val n -> n; }; }
+  return total;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 1;
+  val int s1 = 2;
+  val int s2 = 3;
+  val int s3 = 10;
+  val int s4 = 20;
+  val int s5 = 30;
+  val int s6 = 0;
+  val int s7 = 0;
+  val int s8 = s0;
+  val int s9 = (s6 + s8);
+  val int s10 = 1;
+  val int s11 = s1;
+  val int s12 = (s9 + s11);
+  val int s13 = 2;
+  val int s14 = s2;
+  val int s15 = (s12 + s14);
+  val int s16 = 3;
+  val int s17 = s3;
+  val int s18 = (s15 + s17);
+  return s18;
+}
+=== loop-default-keeps-turn
+--- result 31
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 1; b << 10;
+  let total = 0;
+  for i in 0..3 {
+    if i == 2 then break; fi
+    set total += await select<int> { case a >> val n -> n; case b >> val n -> n; default: -> 100; };
+  }
+  for i in 0..2 {
+    const int r = await select<int> { case a >> val n -> n; case b >> val n -> n; default: -> 10; };
+    set total += r;
+  }
+  return total;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 1;
+  val int s1 = 10;
+  val int s2 = 0;
+  val int s3 = 0;
+  val int s4 = s0;
+  val int s5 = (s2 + s4);
+  val int s6 = 1;
+  val int s7 = s1;
+  val int s8 = (s5 + s7);
+  val int s9 = 2;
+  val int s10 = 0;
+  val int s11 = 10;
+  val int s12 = s11;
+  val int s13 = (s8 + s12);
+  val int s14 = 1;
+  val int s15 = 10;
+  val int s16 = s15;
+  val int s17 = (s13 + s16);
+  return s17;
+}
+=== loop-once
+--- result 121
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 1; a << 9; b << 2; b << 1;
+  let total = 0;
+  for i in 0..3 {
+    set total *= 10;
+    set total += await select<int> first { once a >> val n -> n; case b >> val n -> n; };
+  }
+  return total;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 1;
+  val int s1 = 9;
+  val int s2 = 2;
+  val int s3 = 1;
+  val int s4 = 0;
+  val int s5 = 0;
+  val int s6 = 10;
+  val int s7 = (s4 * s6);
+  val int s8 = s0;
+  val int s9 = (s7 + s8);
+  val int s10 = 1;
+  val int s11 = 10;
+  val int s12 = (s9 * s11);
+  val int s13 = s2;
+  val int s14 = (s12 + s13);
+  val int s15 = 2;
+  val int s16 = 10;
+  val int s17 = (s14 * s16);
+  val int s18 = s3;
+  val int s19 = (s17 + s18);
+  return s19;
+}
+=== loop-once-count
+--- result 112
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 1; a << 1; a << 1; b << 2;
+  let total = 0;
+  for i in 0..3 {
+    set total *= 10;
+    set total += await select<int> first { once<count=2> a >> _ -> 1; case<limit=1> b >> _ -> 2; };
+  }
+  return total;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 1;
+  val int s1 = 1;
+  val int s2 = 1;
+  val int s3 = 2;
+  val int s4 = 0;
+  val int s5 = 0;
+  val int s6 = 10;
+  val int s7 = (s4 * s6);
+  val int s8 = 1;
+  val int s9 = (s7 + s8);
+  val int s10 = 1;
+  val int s11 = 10;
+  val int s12 = (s9 * s11);
+  val int s13 = 1;
+  val int s14 = (s12 + s13);
+  val int s15 = 2;
+  val int s16 = 10;
+  val int s17 = (s14 * s16);
+  val int s18 = 2;
+  val int s19 = (s17 + s18);
+  return s19;
+}
+=== loop-once-group
+--- result 15
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 1; a << 4; b << 10; b << 10;
+  let total = 0;
+  for i in 0..2 {
+    set total += await select<int> first { once<all>(a >> val x, b >> val y) -> x + y; case a >> val n -> n; };
+  }
+  return total;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 1;
+  val int s1 = 4;
+  val int s2 = 10;
+  val int s3 = 10;
+  val int s4 = 0;
+  val int s5 = 0;
+  val int s6 = (s0 + s2);
+  val int s7 = (s4 + s6);
+  val int s8 = 1;
+  val int s9 = s1;
+  val int s10 = (s7 + s9);
+  return s10;
+}
+=== loop-nested-once-resets
+--- result 12
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 1; a << 1; a << 1; a << 1;
+  let total = 0;
+  for i in 0..2 {
+    for j in 0..2 {
+      set total += await select<int> first { once a >> _ -> 1; default: -> 5; };
+    }
+  }
+  return total;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 1;
+  val int s1 = 1;
+  val int s2 = 1;
+  val int s3 = 1;
+  val int s4 = 0;
+  val int s5 = 0;
+  val int s6 = 0;
+  val int s7 = 1;
+  val int s8 = (s4 + s7);
+  val int s9 = 1;
+  val int s10 = 5;
+  val int s11 = (s8 + s10);
+  val int s12 = 1;
+  val int s13 = 0;
+  val int s14 = 1;
+  val int s15 = (s11 + s14);
+  val int s16 = 1;
+  val int s17 = 5;
+  val int s18 = (s15 + s17);
+  return s18;
+}
+=== loop-outer-once-spans-inner
+--- result 16
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 1; a << 1;
+  let total = 0;
+  for i in 0..2 {
+    for j in 0..2 { set total += 2; }
+    set total += await select<int> first { once a >> _ -> 1; default: -> 7; };
+  }
+  return total;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 1;
+  val int s1 = 1;
+  val int s2 = 0;
+  val int s3 = 0;
+  val int s4 = 0;
+  val int s5 = 2;
+  val int s6 = (s2 + s5);
+  val int s7 = 1;
+  val int s8 = 2;
+  val int s9 = (s6 + s8);
+  val int s10 = 1;
+  val int s11 = (s9 + s10);
+  val int s12 = 1;
+  val int s13 = 0;
+  val int s14 = 2;
+  val int s15 = (s11 + s14);
+  val int s16 = 1;
+  val int s17 = 2;
+  val int s18 = (s15 + s17);
+  val int s19 = 7;
+  val int s20 = (s18 + s19);
+  return s20;
+}
+=== loop-pending-in-pass
+--- result 6
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  for i in 1..=3 {
+    const Future<int> f = select<int> { case a >> val n -> n; };
+    a << i;
+    set total += await f;
+  }
+  return total;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 0;
+  val int s1 = 1;
+  val int s2 = s1;
+  val int s3 = s2;
+  val int s4 = (s0 + s3);
+  val int s5 = 2;
+  val int s6 = s5;
+  val int s7 = s6;
+  val int s8 = (s4 + s7);
+  val int s9 = 3;
+  val int s10 = s9;
+  val int s11 = s10;
+  val int s12 = (s8 + s11);
+  return s12;
+}
+=== loop-future-from-outside
+--- result 6
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  const Future<int> f = select<int> { case a >> val n -> n; };
+  for i in 1..=2 { a << i * 2; }
+  set total += await f;
+  set total += await select<int> { case a >> val n -> n; };
+  return total;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 0;
+  val int s1 = 1;
+  val int s2 = (s1 * 2);
+  val int s3 = 2;
+  val int s4 = (s3 * 2);
+  val int s5 = s2;
+  val int s6 = (s0 + s5);
+  val int s7 = s4;
+  val int s8 = (s6 + s7);
+  return s8;
+}
+=== loop-local-channel
+--- result 3
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  for i in 0..3 {
+    val Channel<int> c = Channel.new<int>(1);
+    c << 1;
+    set total += await select<int> { case c >> val n -> n; };
+  }
+  return total;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 0;
+  val int s1 = 0;
+  val int s2 = 1;
+  val int s3 = s2;
+  val int s4 = (s0 + s3);
+  val int s5 = 1;
+  val int s6 = 1;
+  val int s7 = s6;
+  val int s8 = (s4 + s7);
+  val int s9 = 2;
+  val int s10 = 1;
+  val int s11 = s10;
+  val int s12 = (s8 + s11);
+  return s12;
+}
+=== loop-break-inner-only
+--- result 3
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  for i in 0..3 {
+    loop { if i >= 0 then break; fi }
+    a << 1;
+    set total += await select<int> { case a >> val n -> n; };
+  }
+  return total;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 0;
+  val int s1 = 0;
+  val int s2 = 1;
+  val int s3 = s2;
+  val int s4 = (s0 + s3);
+  val int s5 = 1;
+  val int s6 = 1;
+  val int s7 = s6;
+  val int s8 = (s4 + s7);
+  val int s9 = 2;
+  val int s10 = 1;
+  val int s11 = s10;
+  val int s12 = (s8 + s11);
+  return s12;
+}
+=== loop-range-limits
+--- result 1
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  for i in 9223372036854775807..=9223372036854775807 { set total++; }
+  for i in 0..-9223372036854775808 { set total++; }
+  await select<int> { default: -> 0; };
+  return total;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 0;
+  val int s1 = 9223372036854775807;
+  val int s2 = (s0 + 1);
+  val int s3 = 0;
+  return s2;
+}
+=== loop-names-free-after
+--- result 42
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  for i in 0..1 { const int x = 1; a << x; }
+  const int i = 20; const int x = 21;
+  set total <- await select<int> { case a >> val n -> n + i + x; };
+  return total;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 0;
+  val int s1 = 0;
+  val int s2 = 1;
+  val int s3 = s2;
+  val int s4 = 20;
+  val int s5 = 21;
+  val int s6 = (s3 + s4 + s5);
+  return s6;
+}
+=== loop-select-never-run
+--- result 0
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  while false { await select<int> { case a >> val n -> n; }; }
+  return total;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 0;
+  return s0;
+}
 === overflow-add
 --- fault overflow
 pub susp fnc main(): int {
@@ -933,6 +1718,29 @@ pub fnc main(): int {
   val int s1 = (s0 + 1);
   val int s2 = 1;
   return s2;
+}
+=== loop-overflow
+--- fault overflow
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  for i in 0..2 { set total += 9223372036854775807; await select<int> { default: -> 0; }; }
+  return total;
+}
+--- output
+pub fnc main(): int {
+  val int s0 = 0;
+  val int s1 = 0;
+  val int s2 = 9223372036854775807;
+  val int s3 = (s0 + s2);
+  val int s4 = 0;
+  val int s5 = 1;
+  val int s6 = 9223372036854775807;
+  val int s7 = (s3 + s6);
+  val int s8 = 0;
+  return s7;
 }
 === reject-spaced-receive
 --- reject SYNTAX
@@ -1851,3 +2659,377 @@ pub susp fnc main(): int {
 }
 --- output
 E_SELECT_ARMS_LIMIT: integer out of range at 2:41
+=== reject-loop-once-exhausted
+--- reject EXHAUSTED
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 1; a << 2;
+  let total = 0;
+  for i in 0..2 { set total += await select<int> { once a >> val n -> n; }; }
+  return total;
+}
+--- output
+E_SELECT_ARMS_EXHAUSTED: every arm of this select has reached its limit at 7:32
+=== reject-loop-limits-exhausted
+--- reject EXHAUSTED
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 1; a << 2; a << 3; b << 10; b << 20; b << 30;
+  let total = 0;
+  for i in 0..3 { set total += await select<int> { once a >> val n -> n; case<limit=1> b >> val n -> n; }; }
+  return total;
+}
+--- output
+E_SELECT_ARMS_EXHAUSTED: every arm of this select has reached its limit at 7:32
+=== reject-loop-never-ready
+--- reject NEVER_READY
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 1; a << 2;
+  let total = 0;
+  for i in 0..2 { set total += await select<int> { case b >> val n -> n; }; }
+  return total;
+}
+--- output
+E_SELECT_ARMS_NEVER_READY: no arm of this select can ever commit at 7:32
+=== reject-loop-runs-dry
+--- reject NEVER_READY
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 1;
+  let total = 0;
+  loop { set total += await select<int> { case a >> val n -> n; }; }
+  return total;
+}
+--- output
+E_SELECT_ARMS_NEVER_READY: no arm of this select can ever commit at 7:23
+=== reject-loop-would-block
+--- reject WOULD_BLOCK
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  for i in 0..5 { a << i; }
+  await select<int> { case a >> val n -> n; };
+  return total;
+}
+--- output
+E_SELECT_ARMS_WOULD_BLOCK: this write can never complete, the channel is full at 6:19
+=== reject-loop-endless
+--- reject LIMIT
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  loop { }
+  await select<int> { default: -> 0; };
+  return total;
+}
+--- output
+E_SELECT_ARMS_LIMIT: loops run more than 256 statements at 6:8
+=== reject-loop-too-long
+--- reject LIMIT
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  for i in 0..1000000 { set total++; }
+  await select<int> { default: -> 0; };
+  return total;
+}
+--- output
+E_SELECT_ARMS_LIMIT: loops run more than 256 statements at 6:25
+=== reject-loop-rate
+--- reject UNSUPPORTED
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 1; a << 2;
+  let total = 0;
+  for i in 0..2 { set total += await select<int> { ready<rl=3, per=1s> a >> val n -> n; }; }
+  return total;
+}
+--- output
+E_SELECT_ARMS_UNSUPPORTED: rl in a loop depends on time, which this profile does not know at 7:58
+=== reject-loop-cooldown
+--- reject UNSUPPORTED
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 1; a << 2;
+  let total = 0;
+  for i in 0..2 { set total += await select<int> { case<cooldown=1s> a >> val n -> n; }; }
+  return total;
+}
+--- output
+E_SELECT_ARMS_UNSUPPORTED: cooldown in a loop depends on time, which this profile does not know at 7:57
+=== reject-loop-await-outer
+--- reject SCOPE
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 1;
+  let total = 0;
+  const Future<int> f = select<int> { case a >> val n -> n; };
+  for i in 0..1 { set total += await f; }
+  return total;
+}
+--- output
+E_SELECT_ARMS_SCOPE: f would be awaited on every pass of this loop at 8:38
+=== reject-loop-unused-future
+--- reject UNUSED_FUTURE
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 1; a << 2;
+  let total = 0;
+  for i in 0..2 { const Future<int> f = select<int> { case a >> val n -> n; }; }
+  return total;
+}
+--- output
+E_SELECT_ARMS_UNUSED_FUTURE: this Future is never awaited at 7:37
+=== reject-loop-break-drops-future
+--- reject UNUSED_FUTURE
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 1; a << 2;
+  let total = 0;
+  for i in 0..2 { const Future<int> f = select<int> { case a >> val n -> n; }; if i == 1 then break; fi set total += await f; }
+  return total;
+}
+--- output
+E_SELECT_ARMS_UNUSED_FUTURE: this Future is never awaited at 7:37
+=== reject-loop-checks-skipped-code
+--- reject TYPE
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  while false { set total <- true; }
+  await select<int> { default: -> 0; };
+  return total;
+}
+--- output
+E_SELECT_ARMS_TYPE: expected int, got bool at 6:30
+=== reject-loop-checks-after-break
+--- reject SCOPE
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 1; a << 2;
+  let total = 0;
+  for i in 0..2 { if true then break; fi set total += missing; await select<int> { default: -> 0; }; }
+  return total;
+}
+--- output
+E_SELECT_ARMS_SCOPE: unknown name missing at 7:55
+=== reject-loop-name-escapes
+--- reject SCOPE
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  for i in 0..1 { }
+  set total <- i;
+  return total;
+}
+--- output
+E_SELECT_ARMS_SCOPE: unknown name i at 7:16
+=== reject-loop-variable-fixed
+--- reject TYPE
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 1; a << 2;
+  let total = 0;
+  for i in 0..2 { set i++; }
+  return total;
+}
+--- output
+E_SELECT_ARMS_TYPE: i is not a let value at 7:23
+=== reject-loop-set-const
+--- reject TYPE
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  const int x = 1;
+  set x <- 2;
+  return total;
+}
+--- output
+E_SELECT_ARMS_TYPE: x is not a let value at 7:7
+=== reject-loop-set-val
+--- reject TYPE
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  val int x = 1;
+  set x++;
+  return total;
+}
+--- output
+E_SELECT_ARMS_TYPE: x is not a let value at 7:7
+=== reject-loop-set-equals
+--- reject SYNTAX
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  set total = 2;
+  return total;
+}
+--- output
+E_SELECT_ARMS_SYNTAX: set needs <-, +=, -=, *=, ++ or -- at 6:13
+=== reject-loop-set-bool-add
+--- reject TYPE
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  let t = true;
+  set t += 1;
+  return total;
+}
+--- output
+E_SELECT_ARMS_TYPE: expected int, got bool at 7:7
+=== reject-loop-condition-int
+--- reject TYPE
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  while total { }
+  return total;
+}
+--- output
+E_SELECT_ARMS_TYPE: expected bool, got int at 6:9
+=== reject-loop-range-bool
+--- reject TYPE
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  for i in 0..true { }
+  return total;
+}
+--- output
+E_SELECT_ARMS_TYPE: expected int, got bool at 6:15
+=== reject-loop-condition-overflows
+--- reject UNSUPPORTED
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  while 9223372036854775807 + 1 > 0 { }
+  return total;
+}
+--- output
+E_SELECT_ARMS_UNSUPPORTED: this value overflows, so the loop cannot be followed at 6:9
+=== reject-loop-break-outside
+--- reject SYNTAX
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  break;
+  return total;
+}
+--- output
+E_SELECT_ARMS_SYNTAX: break outside a loop at 6:3
+=== reject-loop-return-inside
+--- reject UNSUPPORTED
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 1; a << 2;
+  let total = 0;
+  for i in 0..2 { return 1; }
+  return total;
+}
+--- output
+E_SELECT_ARMS_UNSUPPORTED: return inside a loop is not in this profile, use break at 7:19
+=== reject-loop-conditional-write
+--- reject UNSUPPORTED
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  a << 1; a << 2;
+  let total = 0;
+  for i in 0..2 { if i == 1 then a << 1; fi }
+  return total;
+}
+--- output
+E_SELECT_ARMS_UNSUPPORTED: a statement if can only break or continue in this profile at 7:34
+=== reject-loop-counted-for
+--- reject UNSUPPORTED
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  for let i = 0; i < 2; set i++ { }
+  return total;
+}
+--- output
+E_SELECT_ARMS_UNSUPPORTED: only for name in start..end is in this profile at 6:7
+=== reject-loop-trailing-while
+--- reject UNSUPPORTED
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  let total = 0;
+  loop { break; } while (total < 3);
+  return total;
+}
+--- output
+E_SELECT_ARMS_UNSUPPORTED: loop with a trailing while is not in this profile, end the loop with ; at 6:19
+=== reject-loop-unclosed
+--- reject SYNTAX
+pub susp fnc main(): int {
+  loop {
+--- output
+E_SELECT_ARMS_SYNTAX: expected a declaration, write, await or return at 3:1
+=== reject-loop-reserved-name
+--- reject SYNTAX
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(4);
+  val Channel<int> b = Channel.new<int>(4);
+  val Channel<bool> ok = Channel.new<bool>(2);
+  const int loop = 1;
+}
+--- output
+E_SELECT_ARMS_SYNTAX: expected a name at 5:13

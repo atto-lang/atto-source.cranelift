@@ -6404,6 +6404,8 @@ struct Checker<'a> {
     member_suspends: Option<bool>,
     loop_edges: Vec<LoopOwnershipEdges>,
     exceptional_ownership: Vec<Scope>,
+    /// The loans of the calls around a statement that is part of an argument.
+    enclosing_loans: EnclosingLoans,
     /// The named loans that the code around the current block still needs, and
     /// the same for the arms and the handler of the current statement.
     needs: liveness::Needs,
@@ -6523,6 +6525,7 @@ impl<'d> Checker<'d> {
             member_suspends: None,
             loop_edges: Vec::new(),
             exceptional_ownership: Vec::new(),
+            enclosing_loans: EnclosingLoans::default(),
             needs: Default::default(),
             arm_needs: Default::default(),
             handler_needs: Default::default(),
@@ -6967,7 +6970,7 @@ impl<'d> Checker<'d> {
             },
         );
         if let Some(audit) = &mut self.audit {
-            audit.bind(index, ty, access, loan_root);
+            audit.bind(index, ty, access, loan_root, flavor.rebinds());
         }
         Ok(index)
     }
@@ -8123,7 +8126,8 @@ impl<'d> Checker<'d> {
         self.state_taken.clear();
         let lowered = (|| {
             let mut guard_scope = scope.clone();
-            let (body, returned) = self.statements(&mut guard_scope, body)?;
+            let needs = self.needs.clone();
+            let (body, returned) = self.argument_block(&mut guard_scope, body, needs)?;
             if returned {
                 return Err(error("critical state arm cannot return from receive"));
             }
@@ -10811,17 +10815,7 @@ impl<'d> Checker<'d> {
             self.end_unused_loans(scope, &body[statement_index..]);
             self.enter_statement(scope, &body[statement_index..]);
             self.widen_for_rounds(scope, statement);
-            if let Some(audit) = &mut self.audit
-                && scope.values().any(|binding| binding.widened)
-            {
-                // It may borrow before the graph gets to what makes it borrow.
-                audit.unsupported(
-                    "local that borrows after a round outside ownership graph profile",
-                );
-            }
-            self.temporary_loans.clear();
-            self.temporary_field_loans.clear();
-            self.temporary_exclusive.clear();
+            self.end_call_loans();
             if returned {
                 return Err(error("unreachable statement"));
             }
@@ -11156,9 +11150,7 @@ impl<'d> Checker<'d> {
                     let (init, _) =
                         self.statements(&mut loop_scope, std::slice::from_ref(init.as_ref()))?;
                     Self::merge_moves(scope, &loop_scope);
-                    self.temporary_loans.clear();
-                    self.temporary_field_loans.clear();
-                    self.temporary_exclusive.clear();
+                    self.end_call_loans();
                     let before = loop_scope.clone();
                     let condition = self
                         .expression(&mut loop_scope, condition)?

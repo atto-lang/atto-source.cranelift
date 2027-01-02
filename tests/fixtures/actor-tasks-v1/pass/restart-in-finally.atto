@@ -1,0 +1,26 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// order: closes | next
+// says: actor Worker restarted after a failure
+// never: closed
+// A receive is already in its own cleanup when another one panics. What it waits
+// for ends with the actor, and the program ends normally.
+define actor Worker as
+  susp receive(ActorMail<int> mail): void {
+    if mail.value == 1 do
+      try { await process.sleep_async(1); }
+      finally { stdio.println("closes"); await process.sleep_async(600000); stdio.println("closed"); }
+      return;
+    fi
+    if mail.value == 2 do panic! new Error("asked"); fi
+    stdio.println("next");
+  }
+end
+pub susp fnc main(): int {
+  val worker = await spawn Worker();
+  worker.send(1);
+  await process.sleep_async(300);
+  worker.send(2);
+  worker.send(3);
+  return 42;
+}

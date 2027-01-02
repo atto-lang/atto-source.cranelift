@@ -1,0 +1,143 @@
+// Shared AttoLang alloc source: stdlib/alloc/replay_stream.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+//
+// alloc/replay_stream: keeps the last bytes of a stream, so that a receiver that lost its
+// connection can continue where it stopped. Positions count bytes from the start of the
+// stream. One owner, normally an actor, holds the window.
+//
+// The window trusts its caller. The transport must check who sends an acknowledgement and
+// which stream it belongs to. The generation tells two streams with the same name apart:
+// every call with another generation is refused.
+define module replay_stream as
+  // The positions of a window at one moment. It holds no bytes and is not saved anywhere.
+  pub define class ReplayCheckpoint as
+    pub val int generation;
+    pub val int capacity_bytes;
+    pub val int retained_from;
+    pub val int produced_until;
+    pub val int sent_until;
+    pub val int acked_until;
+
+    pub constructor(int generation, int capacity_bytes, int retained_from,
+                    int produced_until, int sent_until, int acked_until) {
+      self.generation = generation;
+      self.capacity_bytes = capacity_bytes;
+      self.retained_from = retained_from;
+      self.produced_until = produced_until;
+      self.sent_until = sent_until;
+      self.acked_until = acked_until;
+    }
+  end
+
+  // Always: floor_offset <= next_offset, acked_offset <= sent_offset <= next_offset, and
+  // bytes that are not acknowledged are never overwritten.
+  pub define class ReplayWindow as
+    let int generation;
+    let int capacity;
+    let mut Array<int> slots = new Array<int>();
+    let mut int floor_offset = 0;
+    let mut int next_offset = 0;
+    let mut int sent_offset = 0;
+    let mut int acked_offset = 0;
+
+    // The memory grows with the stream up to capacity_bytes elements. An element of an
+    // Array<int> takes more than one byte.
+    pub constructor(int generation, int capacity_bytes) {
+      if generation < 1 || capacity_bytes < 1 || capacity_bytes > 2097152 do
+        throw! new Error("replay_stream: invalid incarnation or capacity");
+      fi
+      self.generation = generation;
+      self.capacity = capacity_bytes;
+    }
+
+    // Adds up to 65536 bytes and answers the new end of the stream. An Err changes
+    // nothing. "Backpressure": wait for an acknowledgement first.
+    pub append(mut self)(int generation, Array<int> bytes): Result<int, String> {
+      if generation != self.generation do return Err("StaleGeneration"); fi
+      val int count = bytes.size;
+      if count < 1 || count > 65536 do return Err("InvalidChunkSize"); fi
+      if self.next_offset > 2147483647 - count do return Err("OffsetExhausted"); fi
+      if count > self.capacity - (self.next_offset - self.acked_offset) do
+        return Err("Backpressure");
+      fi
+      for (let int i = 0; i < count; set i <- i + 1) {
+        val int value = bytes.get(i);
+        if value < 0 || value > 255 do return Err("InvalidByte"); fi
+      }
+      for (let int i = 0; i < count; set i <- i + 1) {
+        val int index = Integer.rem(self.next_offset + i, self.capacity);
+        if index == self.slots.size do
+          self.slots.add(bytes.get(i));
+        else
+          self.slots.set(index, bytes.get(i));
+        fi
+      }
+      val int end_offset = self.next_offset + count;
+      set self.next_offset <- end_offset;
+      if end_offset - self.floor_offset > self.capacity do
+        set self.floor_offset <- end_offset - self.capacity;
+      fi
+      return Ok(end_offset);
+    }
+
+    // The transport has accepted every byte before end_offset for sending, in order. This
+    // does not mean that they arrived.
+    pub mark_sent(mut self)(int generation, int end_offset): bool {
+      if generation != self.generation || end_offset < self.sent_offset ||
+         end_offset > self.next_offset do
+        return false;
+      fi
+      set self.sent_offset <- end_offset;
+      return true;
+    }
+
+    // The receiver has every byte before end_offset. False changes nothing.
+    pub acknowledge(mut self)(int generation, int end_offset): bool {
+      if generation != self.generation || end_offset < self.acked_offset ||
+         end_offset > self.sent_offset do
+        return false;
+      fi
+      set self.acked_offset <- end_offset;
+      return true;
+    }
+
+    // A copy of up to maximum bytes from offset on. An empty answer means that there are
+    // no bytes yet, not that the stream has ended. "ReplayWindowExpired": the bytes are
+    // gone, so the receiver has to start again.
+    pub replay_from(int generation, int offset, int maximum): Result<Array<int>, String> {
+      if generation != self.generation do return Err("StaleGeneration"); fi
+      if maximum < 1 || maximum > 65536 do return Err("InvalidReadSize"); fi
+      if offset < self.floor_offset do return Err("ReplayWindowExpired"); fi
+      if offset > self.next_offset do return Err("OffsetNotProduced"); fi
+      val int available = self.next_offset - offset;
+      val int count = maximum > available ? available : maximum;
+      let mut Array<int> result = new Array<int>();
+      for (let int i = 0; i < count; set i <- i + 1) {
+        result.add(self.slots.get(Integer.rem(offset + i, self.capacity)));
+      }
+      return Ok(take! result);
+    }
+
+    pub checkpoint(): ReplayCheckpoint {
+      return new ReplayCheckpoint(self.generation, self.capacity, self.floor_offset,
+                                  self.next_offset, self.sent_offset, self.acked_offset);
+    }
+
+    pub retained_from(): int { return self.floor_offset; }
+    pub produced_until(): int { return self.next_offset; }
+    pub sent_until(): int { return self.sent_offset; }
+    pub acked_until(): int { return self.acked_offset; }
+    pub unacked_bytes(): int { return self.next_offset - self.acked_offset; }
+    pub capacity_bytes(): int { return self.capacity; }
+    pub incarnation(): int { return self.generation; }
+  end
+
+  pub fnc new_window(int generation, int capacity_bytes): ReplayWindow {
+    return new ReplayWindow(generation, capacity_bytes);
+  }
+
+  // A window of 2 MiB.
+  pub fnc default_window(int generation): ReplayWindow {
+    return new ReplayWindow(generation, 2097152);
+  }
+end

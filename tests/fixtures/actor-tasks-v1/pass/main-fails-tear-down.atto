@@ -1,0 +1,23 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// exit: 1
+// order: old cleanup | young down | old down
+// order: young cleanup | young down
+// says: source root failed: asked
+// When main fails, the receives that wait run their cleanup first. Then the
+// actors tear down, the newest first, and a tear_down may wait.
+define actor Old as
+  susp receive(ActorMail<int> mail): void { try { await process.sleep_async(600000); } finally { stdio.println("old cleanup"); } }
+  susp tear_down(): void { await process.sleep_async(20); stdio.println("old down"); }
+end
+define actor Young as
+  susp receive(ActorMail<int> mail): void { try { await process.sleep_async(600000); } finally { await process.sleep_async(10); stdio.println("young cleanup"); } }
+  tear_down(): void { stdio.println("young down"); }
+end
+pub susp fnc main(): int {
+  val a = await spawn Old();
+  val b = await spawn Young();
+  a.send(1); b.send(1);
+  await process.sleep_async(300);
+  throw! new Error("asked");
+}

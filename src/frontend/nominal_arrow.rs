@@ -137,7 +137,7 @@ impl Binding {
     pub(super) fn borrows(&self, root: usize) -> bool {
         self.loan_root == Some(root) || self.lenders.contains(&root)
     }
-    fn lent_by(&self) -> impl Iterator<Item = usize> + '_ {
+    pub(super) fn lent_by(&self) -> impl Iterator<Item = usize> + '_ {
         let single = self.loan_root.filter(|root| *root != self.index);
         single.into_iter().chain(self.lenders.iter().copied())
     }
@@ -261,7 +261,12 @@ impl Checker<'_> {
                 Value::Local(source) => Some(*source),
                 _ => None,
             };
-            audit.replace(&scope[name], source, value.access == Access::Own);
+            audit.replace(
+                &scope[name],
+                source,
+                value.access == Access::Own,
+                value.root.filter(|_| value.access == Access::Read),
+            );
         }
         if let Some(borrower) = Self::lent_to(scope, index) {
             return Err(error(format!(

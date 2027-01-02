@@ -4,6 +4,8 @@
 //! publication. A rejected function can contribute its checked counterexample
 //! prefix, but unsupported operations must produce an unavailable report.
 use super::{Access, Binding, BorrowReport, Scope, Ty};
+#[path = "nominal_borrow_cells.rs"]
+mod cells;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 
@@ -14,6 +16,8 @@ enum Op {
     Borrow(u32, u32, bool),
     ReadThrough(u32, u32),
     EndBorrow(u32),
+    /// A cell stops borrowing. `cells` resolves it.
+    Release(u32),
     Move(u32, u32),
     Drop(u32),
     /// Loans that are still open here, although no read below shows why.
@@ -51,6 +55,9 @@ struct Alias {
     handle: Option<u32>,
     /// The local whose changing loan this one goes through.
     through: Option<usize>,
+    /// `set` may change what this local holds. `loan` then stands for whichever
+    /// loan it has, and the local also owns: its value, or the place for a loan.
+    cell: bool,
 }
 struct CallLoan {
     lender: u32,
@@ -68,6 +75,8 @@ pub(super) struct Audit {
     next_loan: u32,
     aliases: HashMap<usize, Alias>,
     handles: HashSet<u32>,
+    /// The loan of each cell, and the owner that the cell is.
+    cells: HashMap<u32, u32>,
     task_results: HashMap<usize, u32>,
     pending_moves: Vec<(usize, u32)>,
     call_loans: Vec<CallLoan>,
@@ -94,6 +103,7 @@ impl Audit {
             next_loan: 1,
             aliases: HashMap::new(),
             handles: HashSet::new(),
+            cells: HashMap::new(),
             task_results: HashMap::new(),
             pending_moves: Vec::new(),
             call_loans: Vec::new(),
@@ -136,7 +146,15 @@ impl Audit {
         self.push(Op::Borrow(owner, id, mutable));
         id
     }
-    pub(super) fn bind(&mut self, index: usize, ty: Ty, access: Access, root: Option<usize>) {
+    /// `rebinds` says whether `set` may give the local another value.
+    pub(super) fn bind(
+        &mut self,
+        index: usize,
+        ty: Ty,
+        access: Access,
+        root: Option<usize>,
+        rebinds: bool,
+    ) {
         let source = self.next_bind_from.take();
         if !ty.owner() {
             return;
@@ -149,7 +167,11 @@ impl Audit {
             self.unsupported("owner type outside nominal borrow observation profile");
         }
         let owner = Self::owner(index);
+        let rebinds = rebinds && matches!(ty, Ty::Class(_));
         if access == Access::Own {
+            if rebinds {
+                self.new_cell(index, owner);
+            }
             if let Some(from) = source.and_then(|source| {
                 self.pending_moves
                     .iter()
@@ -173,6 +195,12 @@ impl Audit {
                 self.push(Op::Init(owner));
                 (owner, None)
             };
+            if rebinds && access == Access::Read && root.is_some() {
+                self.push(Op::Init(owner));
+                let loan = self.new_cell(index, lender);
+                self.push(Op::Borrow(lender, loan, false));
+                return;
+            }
             let loan = self.borrow(lender, access == Access::Write);
             let handle = (access == Access::Write).then(|| self.fresh_owner());
             if let Some(handle) = handle {
@@ -185,9 +213,32 @@ impl Audit {
                 loan,
                 handle,
                 through,
+                cell: false,
             };
             self.aliases.insert(index, alias);
         }
+    }
+    /// `lender` is what the local borrows at first, or the local itself.
+    fn new_cell(&mut self, index: usize, lender: u32) -> u32 {
+        let loan = self.next_loan;
+        self.next_loan += 1;
+        self.named_loans.insert(loan);
+        self.cells.insert(loan, Self::owner(index));
+        let alias = Alias {
+            lender,
+            loan,
+            handle: None,
+            through: None,
+            cell: true,
+        };
+        self.aliases.insert(index, alias);
+        if self.handles.contains(&lender) {
+            self.unsupported("changing loan lent to a local that set may change");
+        }
+        loan
+    }
+    fn is_cell(&self, local: usize) -> bool {
+        self.aliases.get(&local).is_some_and(|alias| alias.cell)
     }
     /// What a loan of `local` borrows, and the local that it goes through if
     /// that one holds a loan. A loan of something else is a loan of `root`.
@@ -200,8 +251,11 @@ impl Audit {
         {
             self.unsupported("part of a changing loan outside ownership graph profile");
         }
-        let local = local.unwrap_or(root);
+        // A cell lends what it has borrowed from one lender, which `root` names.
+        // If it has several, or a value, `root` is the cell.
+        let local = local.filter(|local| !self.is_cell(*local)).unwrap_or(root);
         match self.aliases.get(&local) {
+            Some(alias) if alias.cell => (Self::owner(local), Some(local)),
             Some(alias) => (alias.handle.unwrap_or(alias.lender), Some(local)),
             None => (Self::owner(local), None),
         }
@@ -236,6 +290,12 @@ impl Audit {
     /// not show, needs the loans that are open.
     pub(super) fn stopped(&mut self, scope: &Scope) {
         if !std::mem::replace(&mut self.stopped, true) {
+            if scope.values().any(|binding| binding.widened) {
+                // The reason may be a later statement of the loop.
+                self.unsupported(
+                    "local that borrows after a round outside ownership graph profile",
+                );
+            }
             let open = self.open_loans(scope);
             self.push(Op::Hold(open));
             // The call that they belong to does not get done.
@@ -260,7 +320,10 @@ impl Audit {
             return;
         }
         if let Some(alias) = self.aliases.get(&binding.index) {
-            let handle = alias.handle;
+            let handle = match alias.cell {
+                true => Some(Self::owner(binding.index)),
+                false => alias.handle,
+            };
             self.read_through(binding.index);
             if let Some(handle) = handle {
                 self.push(Op::Read(handle));
@@ -270,10 +333,13 @@ impl Audit {
         }
     }
     pub(super) fn take(&mut self, binding: &Binding) {
-        let owner = self
-            .chain(binding.index)
-            .last()
-            .map_or(Self::owner(binding.index), |alias| alias.lender);
+        let owner = if self.is_cell(binding.index) {
+            Self::owner(binding.lent_by().next().unwrap_or(binding.index))
+        } else {
+            self.chain(binding.index)
+                .last()
+                .map_or(Self::owner(binding.index), |alias| alias.lender)
+        };
         let into = self.fresh_owner();
         self.push(Op::Move(owner, into));
         self.pending_moves.push((binding.index, into));
@@ -287,7 +353,7 @@ impl Audit {
     /// A receive owns its message of type `ty`, which is in `local`.
     pub(super) fn message(&mut self, local: usize, ty: Ty) {
         if ty.owner() {
-            self.bind(local, ty, Access::Own, None);
+            self.bind(local, ty, Access::Own, None, false);
             self.message = Some(local);
         }
     }
@@ -328,19 +394,54 @@ impl Audit {
     /// `name`: nothing else may use it at this moment.
     pub(super) fn write(&mut self, binding: &Binding) {
         if binding.ty.owner() {
+            let root = match self.is_cell(binding.index) {
+                true => binding.loan_root.unwrap_or(binding.index),
+                false => binding.index,
+            };
+            if binding.access != Access::Own && root == binding.index && self.is_cell(root) {
+                self.unsupported("write through one of several loans");
+            }
             let mark = self.call_begin();
-            self.call_borrow(Some(binding.index), binding.index, true);
+            self.call_borrow(Some(binding.index), root, true);
             self.call_end(mark, None, true);
         }
     }
-    /// `set name <- value;` for an owner. `source` is the local that `take!`
-    /// moved, if the value is one.
-    pub(super) fn replace(&mut self, binding: &Binding, source: Option<usize>, owned: bool) {
-        if !owned || binding.access != Access::Own || self.aliases.contains_key(&binding.index) {
+    /// `set name <- value;` for an owner. `source` is the local that the value
+    /// is in, if it is one. `root` is what the value borrows, unless it is owned.
+    pub(super) fn replace(
+        &mut self,
+        binding: &Binding,
+        source: Option<usize>,
+        owned: bool,
+        root: Option<usize>,
+    ) {
+        let owner = Self::owner(binding.index);
+        let cell = self
+            .aliases
+            .get(&binding.index)
+            .filter(|alias| alias.cell)
+            .map(|alias| alias.loan);
+        if !owned {
+            let root = root.filter(|root| *root < super::MAX_LOCALS && *root != binding.index);
+            let (Some(cell), Some(root)) = (cell, root) else {
+                self.unsupported("set to a loan outside bounded ownership observation");
+                return;
+            };
+            let (lender, _) = self.lender(source, root);
+            if self.handles.contains(&lender) {
+                self.unsupported("changing loan lent to a local that set may change");
+            }
+            self.push(Op::Drop(owner));
+            self.push(Op::Init(owner));
+            self.push(Op::Borrow(lender, cell, false));
+            return;
+        }
+        if let Some(cell) = cell {
+            self.push(Op::Release(cell));
+        } else if binding.access != Access::Own || self.aliases.contains_key(&binding.index) {
             self.unsupported("set of a local that borrows outside bounded ownership observation");
             return;
         }
-        let owner = Self::owner(binding.index);
         self.push(Op::Drop(owner));
         let moved = source.and_then(|source| {
             self.pending_moves
@@ -428,11 +529,13 @@ impl Audit {
             .collect::<Vec<_>>();
         locals.sort_by_key(|binding| std::cmp::Reverse(binding.index));
         for binding in locals.into_iter().filter(|_| drop) {
-            if let Some(alias) = self.aliases.get(&binding.index) {
+            if let Some(alias) = self.aliases.get(&binding.index).filter(|alias| !alias.cell) {
                 if let Some(handle) = alias.handle {
                     self.push(Op::Drop(handle));
                 }
-            } else if binding.ty.owner() && binding.access == Access::Own {
+            } else if binding.ty.owner()
+                && (binding.access == Access::Own || self.is_cell(binding.index))
+            {
                 if let Some(&result) = self.task_results.get(&binding.index) {
                     self.push(Op::Drop(result));
                 }
@@ -630,7 +733,7 @@ impl Audit {
     }
     fn step_back(&self, op: &Op, needed: &mut BTreeSet<u32>) {
         match op {
-            Op::Borrow(_, loan, _) => {
+            Op::Borrow(_, loan, _) | Op::Release(loan) => {
                 needed.remove(loan);
             }
             op => needed.extend(self.named_uses(op)),
@@ -692,6 +795,7 @@ impl Audit {
                 break;
             }
         }
+        let calls = self.open_call_loans(&reachable);
         let (mut result, mut edges) = (Vec::new(), Vec::new());
         for (id, block) in self.blocks.iter().enumerate() {
             if !reachable.contains(&id) {
@@ -731,10 +835,12 @@ impl Audit {
                     .last()
                     .is_some_and(|node| matches!(node.op, Op::Return))
             {
-                nodes.push(Node {
+                // The call that an argument was for does not get done here.
+                let ended = calls[id].iter().rev().map(|loan| Op::EndBorrow(*loan));
+                nodes.extend(ended.chain([Op::Return]).map(|op| Node {
                     source: self.node,
-                    op: Op::Return,
-                });
+                    op,
+                }));
             }
             let mut successors = Vec::new();
             for &next in block.successors.iter().filter(|id| reachable.contains(id)) {
@@ -757,6 +863,33 @@ impl Audit {
         result.extend(edges);
         result
     }
+    /// The loans of unfinished calls at the end of each block.
+    fn open_call_loans(&self, reachable: &HashSet<usize>) -> Vec<BTreeSet<u32>> {
+        let mut ends = vec![BTreeSet::new(); self.blocks.len()];
+        let mut work = vec![(0, BTreeSet::new())];
+        let mut seen = HashSet::new();
+        while let Some((id, mut open)) = work.pop() {
+            // Every path to a block has the same calls around it.
+            if !reachable.contains(&id) || !seen.insert(id) {
+                continue;
+            }
+            for node in &self.blocks[id].nodes {
+                match node.op {
+                    Op::Borrow(_, loan, _) if !self.named_loans.contains(&loan) => {
+                        open.insert(loan);
+                    }
+                    Op::EndBorrow(loan) => {
+                        open.remove(&loan);
+                    }
+                    _ => {}
+                }
+            }
+            let next = self.blocks[id].successors.iter();
+            work.extend(next.map(|next| (*next, open.clone())));
+            ends[id] = open;
+        }
+        ends
+    }
     fn needed_after(block: &Block, needed: &[BTreeSet<u32>]) -> BTreeSet<u32> {
         block
             .successors
@@ -765,7 +898,7 @@ impl Audit {
             .collect()
     }
     pub(super) fn report(
-        self,
+        mut self,
         name: &str,
         function_id: usize,
         identity: &BorrowReport<'_>,
@@ -812,6 +945,7 @@ impl Audit {
             quoted(name),
             local
         );
+        self.resolve_cells();
         // Refused for the kind of access that a value has or a parameter takes,
         // before the operation could have an effect on an owner.
         let kind_of_access = message.contains("result requires an owned value")
@@ -899,7 +1033,7 @@ impl Op {
             ),
             Self::Suspend => ("Suspension", "{\"op\":\"Suspend\"}".to_owned()),
             Self::Return => ("Control", "{\"op\":\"Return\"}".to_owned()),
-            Self::Hold(_) => unreachable!("lowered hold"),
+            Self::Hold(_) | Self::Release(_) => unreachable!("lowered"),
         };
         (effect, op)
     }
