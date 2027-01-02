@@ -1956,7 +1956,7 @@ impl Parser {
             }
             for token in [",", "restart", ":", "#"] { self.need(token)?; }
             let allowed = match self.name()?.as_str() {
-                "temporary" => 0,
+                "temporary" => -1, // A zero transient budget still escalates.
                 "transient" => limit,
                 _ => return Err(error("E_SUPERVISOR_CHILD: unsupported restart mode")),
             };
