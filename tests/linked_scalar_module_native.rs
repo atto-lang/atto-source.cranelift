@@ -229,15 +229,15 @@ fn canonical_package_resolves_local_modules_within_declared_source_roots() {
         "elsewhere/value.atto",
         "define pub module value as pub fnc answer(): int { return 0; } end",
     );
-    for spec in ["../src/value", "+/src/value.atto"] {
-        let file = if spec.starts_with("..") {
-            "relative"
-        } else {
-            "root"
-        };
+    for (file, literal) in [
+        ("relative", "\"../src/value\""),
+        ("root", "\"+/src/value.atto\""),
+        ("relative_single", "'../src/value'"),
+        ("root_single", "'+/src/value.atto'"),
+    ] {
         let entry = project.write(
             &format!("verification/{file}.atto"),
-            &format!("import module value from \"{spec}\";\npub fnc main(): int {{ return value.answer(); }}\n"),
+            &format!("import module value from {literal};\npub fnc main(): int {{ return value.answer(); }}\n"),
         );
         let result = invoke("run", &entry);
         assert!(
@@ -266,6 +266,30 @@ fn canonical_package_resolves_local_modules_within_declared_source_roots() {
     fallback.write(".atto.pkg.toml", "schema_version = \"unexpected\"\n");
     let entry = fallback.write("src/main.atto", ROOT_MAIN);
     reject_all(&entry, "E_LINK_INVALID_MANIFEST");
+}
+
+#[test]
+fn single_quoted_function_import_never_falls_back_to_a_legacy_sibling() {
+    let project = Project::new();
+    project.write(
+        ".atto.pkg.toml",
+        "schema_version = \"1\"\n[project]\nname = \"single-quote-test\"\nroot = \".\"\n[source]\nroots = [\"src\"]\nimport_paths = []\n",
+    );
+    let entry = project.write(
+        "src/main.atto",
+        "import fnc value from './dep';\npub fnc main(): int { return value(); }\n",
+    );
+    project.write("src/dep.ores", "pub fnc value(): int { return 7; }\n");
+    reject_all(&entry, "E_LINK_SOURCE_OPEN");
+    project.write("src/dep.atto", "pub fnc value(): int { return 42; }\n");
+    let run = invoke("run", &entry);
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"42\n");
+    assert!(run.stderr.is_empty());
 }
 
 #[test]
