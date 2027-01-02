@@ -6256,8 +6256,9 @@ impl Declarations {
                         "actor {qualified}: only a general actor, whose receive takes ActorMail<T>, can migrate its state yet"
                     )));
                 }
-                if actor.isolated {
-                    // Never run it on the shared carriers instead.
+                // General mail was registered above. ActorMail<String> in an HTTP graph
+                // uses a claim ticket instead, and its descriptor carries isolation.
+                if actor.isolated && !(http_graph && actor.is_mail(false)) {
                     return Err(error(format!(
                         "actor {qualified}: only a general actor, whose receive takes ActorMail<T>, can be isolated yet"
                     )));
