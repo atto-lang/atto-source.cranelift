@@ -9312,6 +9312,13 @@ impl<'d> Checker<'d> {
         if let Some(value) = self.mail_output(scope, callee, args)? {
             return Ok(value);
         }
+        if let Expr::Member(receiver, method) = callee
+            && matches!(receiver.as_ref(), Expr::Name(alias) if alias == "self")
+            && self.mail_actor().is_some()
+            && matches!(method.as_str(), "send_after" | "send_every" | "set_timer" | "cancel_timer" | "set_receive_timeout" | "end")
+        {
+            return self.mail_timer(scope, method, args);
+        }
         if let Some(method) = self.mail_method_callee(callee, args.len())? {
             return self.call(scope, &method, args, immediately_awaited);
         }

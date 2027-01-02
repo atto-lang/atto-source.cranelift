@@ -16,6 +16,7 @@ pub(super) struct MailImports<T> {
     bounded_spawn: T,
     send: T,
     reserve: T,
+    timer: T,
     restarted: T,
     commit: T,
     start: T,
@@ -47,6 +48,7 @@ impl MailImports<FuncId> {
             spawn: import("ores_source_mail_spawn", 6)?,
             bounded_spawn: import("ores_source_mail_spawn_bounded", 7)?,
             send: import("ores_source_mail_send", 6)?,
+            timer: import("ores_source_mail_timer", 5)?,
             restarted: import("ores_source_mail_restarted", 1)?,
             commit: import("ores_source_mail_commit", 1)?,
             reserve: import("ores_source_mail_reserve", 2)?,
@@ -96,6 +98,7 @@ impl MailImports<FuncId> {
             spawn: r(self.spawn),
             bounded_spawn: r(self.bounded_spawn),
             send: r(self.send),
+            timer: r(self.timer),
             restarted: r(self.restarted),
             commit: r(self.commit),
             reserve: r(self.reserve),
@@ -247,6 +250,11 @@ impl Lower<'_, '_> {
                     SEND_ERROR_SCHEMA,
                     true,
                 )
+            }
+            CliOp::MailTimer(mode) => {
+                let mut values = vec![constant(self.builder, i64::from(mode))];
+                values.extend(args);
+                Ok(self.http_out(runtime.timer, values))
             }
             CliOp::MailRestarted => Ok(self.http_out(runtime.restarted, vec![])),
             CliOp::MailReserve(ordinal) => {
