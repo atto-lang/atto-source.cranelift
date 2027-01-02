@@ -17,11 +17,11 @@ fnc start(int i): Future<int> {
 }
 pub susp fnc main(): int {
   let mut int sum = 0;
-  for (let mut int i = 0; i < 6; i = i + 1) {
+  for (let mut int i = 0; i < 6; set i <- i + 1) {
     val p = start(i);
     val Array<int> noise = [9, 9];
     val int got = await p;
-    sum = sum + got + noise.size;
+    set sum <- sum + got + noise.size;
   }
   return sum - 3;
 }

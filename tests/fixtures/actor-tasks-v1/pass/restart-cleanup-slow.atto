@@ -1,0 +1,28 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// order: cleanup 2 | cleanup 1 | done 1 | actor Worker restarted after a failure | next
+// never: late
+// The cleanup before a restart has a time limit. What still waits then is dropped.
+define actor Worker as
+  susp receive(ActorMail<int> mail): void {
+    if mail.value == 3 do throw! new Error("asked"); fi
+    if mail.value == 4 do stdio.println("next"); return; fi
+    try { await process.sleep_async(600000); stdio.println("late"); }
+    finally {
+      stdio.println("cleanup " + to_string(mail.value));
+      if mail.value == 2 do await process.sleep_async(600000); stdio.println("late"); fi
+      await process.sleep_async(5);
+      stdio.println("done 1");
+    }
+  }
+end
+pub susp fnc main(): int {
+  val w = await spawn Worker() under workers;
+  w.send(1);
+  w.send(2);
+  w.send(3);
+  w.send(4);
+  stop! w;
+  await w.get_done();
+  return 42;
+}

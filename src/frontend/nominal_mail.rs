@@ -127,14 +127,18 @@ impl Parser {
             op @ ("+" | "-" | "*" | "/") if token(self.at + 4) == "=" => Some(op.to_owned()),
             _ => return Ok(None),
         };
+        let head = self.at;
         let binding = self.name()?;
         self.need(".")?;
-        let target = Expr::Member(Box::new(Expr::Name(binding)), self.name()?);
+        let field = self.name()?;
+        let target = Expr::Member(Box::new(Expr::Name(binding)), field.clone());
         if operator.is_some() {
             self.at += 1;
         }
         self.need("=")?;
+        let start = self.at;
         let value = self.expr(0, 0)?;
+        self.names_field(head, &field, start, operator.is_some());
         self.need(";")?;
         let value = match operator {
             Some(op) => Expr::Binary(op, Box::new(target.clone()), Box::new(value)),
@@ -1205,12 +1209,15 @@ impl Checker<'_> {
         let mut chain = vec![Instruction::Panic(Value::Text("invalid match tag".into()))];
         let mut all_return = true;
         let mut continuing: Option<Scope> = None;
+        let reply_before = self.claimed_http;
+        let mut continuing_reply = false;
         let mut ends = Vec::new();
         let (mut left, mut audit_ends) = (arms.len(), Vec::new());
         if let Some(audit) = &mut self.audit {
             audit.statement_end();
         }
         for (condition, bindings, body) in arms.into_iter().rev() {
+            self.claimed_http = reply_before;
             left -= 1;
             // One of the arms runs, so the last one needs no branch of its own.
             let other = self.audit.as_mut().filter(|_| left > 0).map(|audit| {
@@ -1267,6 +1274,7 @@ impl Checker<'_> {
             all_return &= returned;
             if !returned {
                 self.require_consumed_try_writes(&arm_scope, payload)?;
+                continuing_reply |= self.claimed_http;
                 if let Some(previous) = &continuing {
                     self.check_request_join(scope, previous, &arm_scope)?;
                 }
@@ -1275,6 +1283,7 @@ impl Checker<'_> {
             }
             chain = vec![Instruction::If(condition, selected, chain)];
         }
+        self.claimed_http = continuing_reply;
         if let Some(audit) = &mut self.audit {
             audit.join_all(&audit_ends);
         }

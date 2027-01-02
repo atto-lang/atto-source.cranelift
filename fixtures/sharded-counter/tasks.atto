@@ -5,13 +5,13 @@ pub async fnc main(): void {
   val requests: ShardedCounter<int> = sharded_counter.new_int(8);
   stdio.stdout.write(sharded_counter.value_int(requests));
   val Future<void> left = cpu task {
-    for (let i = 0; i < 4000; i = i + 1) {
+    for (let i = 0; i < 4000; set i <- i + 1) {
       sharded_counter.add_int(requests, 3);
     }
     return;
   };
   val Future<void> right = cpu task {
-    for (let i = 0; i < 4000; i = i + 1) {
+    for (let i = 0; i < 4000; set i <- i + 1) {
       sharded_counter.add_int(requests, -1);
     }
     return;

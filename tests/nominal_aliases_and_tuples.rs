@@ -96,7 +96,7 @@ fn a_tuple_literal_is_a_value_and_can_be_taken_apart() {
         fnc names(): (String, String, String) { return (\"a\", \"bb\", \"ccc\"); }
         pub fnc main(): int {
           let (low, high) = order(9, 4);
-          low = low * 10;
+          set low <- low * 10;
           val (x, y, z) = names();
           const (p, q) = (true, false);
           if !p || q do return 0; fi

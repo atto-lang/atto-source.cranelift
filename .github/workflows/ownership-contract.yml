@@ -1,0 +1,17 @@
+name: Call-site ownership
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: call-site-ownership-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  ownership:
+    uses: atto-lang/atto-platform-conformance/.github/workflows/compiler-ownership.yml@c5b1f53748bc04392e5fc4cfae1586ca190bc875
+    with:
+      backend: cranelift

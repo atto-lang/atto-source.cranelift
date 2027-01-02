@@ -718,7 +718,7 @@ pub(super) fn rebinds_outer_text(
             rebinds_outer_text(yes, local_start, local_types)
                 || rebinds_outer_text(no, local_start, local_types)
         }
-        Instruction::Protect(body, _, _, cleanup) => {
+        Instruction::Protect(body, _, _, cleanup, _) => {
             rebinds_outer_text(body, local_start, local_types)
                 || rebinds_outer_text(cleanup, local_start, local_types)
         }
