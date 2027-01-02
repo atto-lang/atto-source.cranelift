@@ -8,7 +8,7 @@ fnc numbers(int count): Source {
   let int left = count;
   return new Source(susp || : int -> {
     if left == 0 { return 0; }
-    left = left - 1;
+    set left <- left - 1;
     await process.sleep_async(1);
     return left + 1;
   });
@@ -19,7 +19,7 @@ pub susp fnc main(): int {
   while true {
     val n = await s.pull();
     if n == 0 { break; }
-    sum = sum + n;
+    set sum <- sum + n;
   }
   return sum + 6 + await s.pull();
 }

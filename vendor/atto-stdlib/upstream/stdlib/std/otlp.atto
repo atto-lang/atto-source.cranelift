@@ -1,0 +1,56 @@
+// Shared AttoLang std source: stdlib/std/otlp.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+//
+// A batch of spans as the JSON that an OpenTelemetry collector takes at `/v1/traces`.
+// This file does not send it: POST the text with content type `application/json`, and
+// clear the batch when the answer is 200 and its `partialSuccess` names no rejected spans.
+import module json_text_object from std.json_text_object;
+import module spans from alloc.spans;
+import module string_builder from alloc.string_builder;
+
+define pub module otlp as
+  fnc append_quoted(mut string_builder.StringBuilder out, String text): void {
+    let mut Array<int> quoted = new Array<int>();
+    json_text_object.append_quoted(borrow! quoted, text);
+    for (const scalar of quoted) { out.append_scalar(scalar); }
+  }
+
+  // Times are 64-bit, which JSON numbers cannot hold exactly, so they are text.
+  fnc append_span(mut string_builder.StringBuilder out, spans.FinishedSpan span): void {
+    out.append("{\"traceId\":\"");
+    out.append(span.trace_id);
+    out.append("\",\"spanId\":\"");
+    out.append(span.span_id);
+    if span.parent_id != "" do
+      out.append("\",\"parentSpanId\":\"");
+      out.append(span.parent_id);
+    fi
+    out.append("\",\"name\":");
+    append_quoted(borrow! out, span.name);
+    out.append(",\"kind\":");
+    out.append_int(span.kind);
+    out.append(",\"startTimeUnixNano\":\"");
+    out.append_int(span.start_ns);
+    out.append("\",\"endTimeUnixNano\":\"");
+    out.append_int(span.end_ns);
+    out.append("\"");
+    if span.failed do out.append(",\"status\":{\"code\":2}"); fi
+    out.append("}");
+  }
+
+  // `service` is the name under which the collector shows the spans.
+  pub fnc traces_json(spans.SpanBatch batch, String service): String {
+    val int count = batch.count();
+    let mut string_builder.StringBuilder out = string_builder.builder(192 + count * 256);
+    out.append("{\"resourceSpans\":[{\"resource\":{\"attributes\":[{\"key\":\"service.name\",\"value\":{\"stringValue\":");
+    append_quoted(borrow! out, service);
+    out.append("}}]},\"scopeSpans\":[{\"scope\":{\"name\":\"atto.std/otlp\"},\"spans\":[");
+    for (let int i = 0; i < count; set i <- i + 1) {
+      if i > 0 do out.append(","); fi
+      val spans.FinishedSpan span = batch.at(i);
+      append_span(borrow! out, span);
+    }
+    out.append("]}]}]}");
+    return out.to_string();
+  }
+end

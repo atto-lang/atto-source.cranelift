@@ -1,0 +1,15 @@
+// expect: E_NON_PERSISTABLE_STATE
+// A saved actor cannot keep a reference, not inside an object either.
+define actor Log as
+  receive(ActorMail<int> mail): void { val int n = mail.value; stdio.println(n); }
+end
+define class Target as
+  pub val ActorRef<Log> log;
+  constructor(ActorRef<Log> log) { self.log = log; }
+end
+define durable actor Writer as
+  state { let Target target; }
+  init(ActorRef<Log> log) using state.write { self.handle_state(critical-write |s| -> { s.target = new Target(log); }); }
+  receive(ActorMail<int> mail): void { val int n = mail.value; stdio.println(n); }
+end
+pub fnc main(): int { return 0; }

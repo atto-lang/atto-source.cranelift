@@ -1,0 +1,8 @@
+fnc wrap(Sendable<fnc(int) -> int> f, int with): Sendable<fnc(int) -> int> {
+  return |int n| -> with + f(n);
+}
+pub susp fnc main(): int {
+  val g = wrap(|int n| -> n * 2, 1);
+  val Future<int> a = task { return g(3); };
+  return g(17) + await a;
+}

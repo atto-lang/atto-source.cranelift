@@ -1,0 +1,34 @@
+// says: 127
+// says: a task or an operation: 42
+// says: not used: 3
+// A function can start an operation and give its Future to the caller, which then
+// decides when to wait. It need not be a susp function.
+fnc next(Channel<int> ch): Future<int> { return nb readch ch; }
+fnc later(Channel<int> ch, int n): Future<void> { return nb writech ch, n; }
+fnc twice_removed(Channel<int> ch): Future<int> { return next(ch); }
+fnc one(Channel<int> ch, bool work): Future<int> {
+  if work do return task<int> { await process.sleep_async(5); return 20; }; fi
+  return nb readch ch;
+}
+fnc fire(Channel<int> ch, int n): int { nb writech ch, n; return n; }
+pub susp fnc main(): int {
+  val Channel<int> ch = Channel<int>.bounded(1);
+  val Future<int> a = next(ch);
+  val b = twice_removed(ch);
+  writech ch, 1; writech ch, 2;
+  val int x = await a; val int y = await b;
+  val w = later(ch, 7);
+  val int z = readch ch;
+  await w;
+  stdio.println(to_string(x * 100 + y * 10 + z));
+  val t = one(ch, true); val o = one(ch, false);
+  writech ch, 22;
+  val int first = await t; val int second = await o;
+  stdio.println("a task or an operation: " + to_string(first + second));
+  next(ch);
+  val int n = fire(ch, 1);
+  writech ch, 2 + n;
+  val int left = readch ch;
+  stdio.println("not used: " + to_string(left));
+  return 42;
+}

@@ -1,0 +1,14 @@
+// order: 7 | ended
+// The program ends while an actor that answers requests still runs. That is a normal end: the
+// actor stops, its tear_down runs, and the exit status is the value of main.
+define class Add implements UnaryRequest<int> as pub val int n; end
+define serial actor Adder receives Add sends int as
+  receive(ActorMail<Add> mail): void { mail.respond_with(mail.value.n).unwrap(); }
+  tear_down(): void { stdio.println("ended"); }
+end
+pub susp fnc main(): int {
+  val adder = await spawn Adder();
+  val got = (await adder.request(new Add(7))).unwrap();
+  stdio.println(to_string(got));
+  return 42;
+}

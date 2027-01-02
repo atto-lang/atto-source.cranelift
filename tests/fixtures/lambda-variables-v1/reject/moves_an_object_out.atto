@@ -1,0 +1,6 @@
+// E_CAPTURE: kept belongs to the function value, which may be called again
+fnc bad(): (fnc() => Array<int>) {
+  let mut Array<int> kept = new Array<int>();
+  return || : Array<int> -> { kept.add(1); return take! kept; };
+}
+pub fnc main(): int { val f = bad(); return f().size; }

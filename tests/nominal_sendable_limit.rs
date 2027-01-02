@@ -100,3 +100,76 @@ fn a_program_cannot_declare_it_or_ask_for_two_limits() {
         assert!(error.contains(message), "{source}: {error}");
     }
 }
+
+/// A suspended frame may go on in another thread.
+#[test]
+fn a_suspending_signature_needs_the_limit() {
+    for (source, what, name) in [
+        ("susp fnc give<T>(T v): int { return 1; }", "function", "T"),
+        (
+            "susp fnc give<T: Sendable, U>(T v, Array<U> all): int { return 1; }",
+            "function",
+            "U",
+        ),
+        (
+            "susp fnc make<T>(): Option<T> { return None; }",
+            "function",
+            "T",
+        ),
+        (
+            "fnc keep<T>(rebind T v): int { val f = susp |int n| : Option<T> -> { return None; }; return 1; }",
+            "lambda",
+            "T",
+        ),
+        (
+            "fnc keep<T>(rebind T v): int { val f = susp |T n| : int -> { return 1; }; return 1; }",
+            "lambda",
+            "T",
+        ),
+    ] {
+        let source = format!("{source} pub fnc main(): int {{ return 1; }}");
+        let error = compile(&source).expect_err(&source);
+        let expected =
+            format!("E_GENERIC_BOUND: a suspending {what} takes or returns a value of type {name}");
+        assert!(error.contains(&expected), "{source}: {error}");
+    }
+    compile("susp fnc count<T>(int n): int { return n; } pub susp fnc main(): int { return await count<int>(1); }").unwrap();
+}
+
+/// Classes and methods cannot state the limit, so the call proves it.
+#[test]
+fn a_call_of_a_suspending_method_proves_the_type_arguments() {
+    let source = |main: &str| {
+        format!(
+            "{TYPES}
+            define class Shelf<T> as
+              pub let T item;
+              pub constructor(rebind T item) {{ self.item = take! item; }}
+              pub fnc count(): int {{ return 1; }}
+              pub susp fnc wait(): int {{ return 1; }}
+              pub susp fnc with<U>(U other): int {{ return 1; }}
+            end
+            fnc handler(): Handler {{ return new Handler(|x| -> x); }}
+            pub susp fnc main(): int {{ {main} }}"
+        )
+    };
+    for main in [
+        "return await new Shelf<int>(1).wait();",
+        "val s = new Shelf<Array<Point>>(new Array<Point>()); return await s.with(\"a\");",
+        "val s = new Shelf<Handler>(handler()); return s.count();",
+    ] {
+        let source = source(main);
+        compile(&source).unwrap_or_else(|error| panic!("{source}: {error}"));
+    }
+    for main in [
+        "val s = new Shelf<Handler>(handler()); return await s.wait();",
+        "val s = new Shelf<int>(1); return await s.with(handler());",
+    ] {
+        let source = source(main);
+        let error = compile(&source).expect_err(&source);
+        let expected = ["E_GENERIC_BOUND", "needs a Sendable type", "Handler"];
+        for part in expected {
+            assert!(error.contains(part), "{source}: {error}");
+        }
+    }
+}

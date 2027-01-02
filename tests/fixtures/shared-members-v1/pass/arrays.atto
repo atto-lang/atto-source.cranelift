@@ -1,0 +1,32 @@
+// exit 42
+// The array is only lent, so its name stays usable, also for an array of objects.
+define class Box as
+  pub val int size;
+  constructor(int size) { self.size = size; }
+end
+
+define class Shelf as
+  val Array<Box> boxes;
+  constructor() { self.boxes = [new Box(3), new Box(4), new Box(5)]; }
+  pub sizes(): Array<int> { return self.boxes.map(|Box box| -> box.size); }
+end
+
+fnc is_odd(int n): bool { return (n & 1) != 0; }
+fnc numbers(): Array<int> { return [1, 2, 3, 4, 5]; }
+fnc total(Array<int> values): int { return values.reduce(0, |int sum, int n| -> sum + n); }
+
+pub fnc main(): int {
+  val Array<int> all = numbers();
+  val int limit = 3;
+  val Array<int> big = all.filter(|int n| -> n > limit);
+  if big.size != 2 || big[0] != 4 || all.size != 5 do return 1; fi
+  if numbers().filter(is_odd).map(|int n| -> n * 10).reduce(1, |int sum, int n| -> sum + n) != 91 do return 2; fi
+  val Shelf shelf = new Shelf();
+  if total(shelf.sizes()) != 12 || total(shelf.sizes()) != 12 do return 3; fi
+  val Array<Box> boxes = all.map(|int n| -> new Box(n));
+  if boxes.size != 5 || boxes[4].size != 5 do return 4; fi
+  val Array<String> names = all.map(|int n| -> n == 1 ? "one" : "many");
+  if names[0] != "one" || names[1] != "many" do return 5; fi
+  val Array<int> none = new Array<int>();
+  return none.map(is_odd).size + none.reduce(42, |int sum, int n| -> 0);
+}

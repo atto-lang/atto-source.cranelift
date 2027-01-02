@@ -1,0 +1,18 @@
+// Objects, arrays and options as parts; the tuple owns them.
+define class Box as pub let int n; pub constructor(int n) { self.n = n; } end
+fnc pair<A, B>(rebind A a, rebind B b): (A, B) { return (take! a, take! b); }
+fnc split(bool ok): (Box, Option<Array<int>>) {
+  if ok; do return (new Box(40), Some([1, 2])); fi
+  return (new Box(0), None);
+}
+fnc look((Box, Array<int>) t): int { return t[0].n + t[1].size; }
+pub susp fnc main(): int {
+  val (b, xs) = split(true);
+  val t = pair(take! b, (take! xs).unwrap());
+  val int one = look(t);
+  let mut (c, ys) = take! t;
+  set c.n <- 100;
+  ys.add(3);
+  val (d, none) = split(false);
+  return if one == 42 && ys.size == 3 && c.n == 100 && d.n == 0 && none.is_none() then 42 else one fi;
+}

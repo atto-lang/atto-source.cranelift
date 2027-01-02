@@ -1,0 +1,43 @@
+// Sources that wait and streams, each as the other.
+//
+// std/async_io says how one item is read. std/stream has the operators. With this
+// file every source can use them, and a stream can go wherever a source is asked for:
+//
+//   val lines = stream_io.from_readable<string>(take! source);
+//   val long = stream.filter<string>(lines, |string line| -> line.size > 80);
+import module io from core.io;
+import module async_io from std.async_io;
+import module stream from std.stream;
+define module stream_io as
+  // Every item of `source`. A read that fails makes the stream fail, and the
+  // message of the Error ends with the code.
+  pub fnc from_readable<T: Sendable>(rebind async_io.Readable<T> source): stream.Stream<T> {
+    return stream.from_pull<T>(susp || : stream.Step<T> -> {
+      match await source.read() over
+        on Ok(item) -> {
+          match item over
+            on Some(value) -> { return stream.yielded<T>(take! value); }
+            on None -> { return stream.ended<T>(); }
+          end
+        }
+        on Err(code) -> { throw! new Error("E_READ: " + code.to_string()); }
+      end
+    });
+  }
+
+  // A stream as a source. A stream has no error codes, so one that failed reads
+  // as Err(io_failure()), now and every time after.
+  define pub class StreamSource<T> implements async_io.Readable<T> as
+    val stream.Stream<T> items;
+    pub constructor(rebind stream.Stream<T> items) { self.items = take! items; }
+    pub susp fnc read(): Result<Option<T>, int> {
+      try {
+        val step = await self.items.next();
+        match take! step.item over
+          on Some(value) -> { return Ok(Some(take! value)); }
+          on None -> { return Ok(None); }
+        end
+      } catch (e) { return Err(io.io_failure()); }
+    }
+  end
+end

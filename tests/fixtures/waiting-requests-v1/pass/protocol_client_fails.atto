@@ -1,0 +1,54 @@
+// order: provider ended | next
+// says: actor Client restarted after a failure
+// flags: --threads 1
+// flags: --threads 8
+// An actor fails in the middle of a conversation and restarts. Nobody else can reach the
+// provider, so the provider is stopped, and its tear_down runs.
+define protocol Counting as
+  initial Idle
+  state Idle as
+    on Start -> Running replies int
+  end
+  state Running as
+    on Finish -> Done replies int
+  end
+  terminal state Done
+end
+define class Start implements UnaryRequest<int> as pub val int base; end
+define class Finish implements UnaryRequest<int> as pub val int code; end
+define actor Counter implements Counting as
+  susp receive(ActorMail<Start | Finish> mail): void {
+    do match mail.value over
+      on is Start as val start -> {
+        val first = start.base;
+        await process.sleep_async(1);
+        mail.respond_with(first).unwrap();
+      }
+      on is Finish as val finish -> { mail.respond_with(finish.code).unwrap(); }
+    end
+  }
+  tear_down(): void { stdio.println("provider ended"); }
+end
+susp fnc talk(int divisor): Result<int, RequestError> {
+  val idle = await spawn Counter();
+  val (started, running) = (await idle.call(new Start(40)))?;
+  if divisor == 0 do panic! new Error("broke"); fi
+  val (text, ended) = (await running.call(new Finish(started)))?;
+  ended.complete_protocol();
+  return Ok(text);
+}
+define serial actor Client as
+  susp receive(ActorMail<int> mail): void {
+    if mail.value == 1 do await process.sleep_async(300); stdio.println("next"); return; fi
+    val got = await talk(mail.value);
+    stdio.println(to_string(got.unwrap()));
+  }
+end
+pub susp fnc main(): int {
+  val client = await spawn Client() under workers;
+  client.send(0);
+  client.send(1);
+  stop! client;
+  await client.get_done();
+  return 42;
+}

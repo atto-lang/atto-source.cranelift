@@ -4,9 +4,9 @@ pub fnc main(): int {
   let int sum = 0;
   val take_some = |int most| : int -> {
     let int taken = 0;
-    while left > 0 && taken < most { left = left - 1; taken = taken + 1; }
-    for (let int i = 0; i < taken; i++) { sum = sum + 10; }
-    if left == 0 { sum = sum + 1; }
+    while left > 0 && taken < most { set left <- left - 1; set taken <- taken + 1; }
+    for (let int i = 0; i < taken; i++) { set sum <- sum + 10; }
+    if left == 0 { set sum <- sum + 1; }
     return sum;
   };
   val a = take_some(2);

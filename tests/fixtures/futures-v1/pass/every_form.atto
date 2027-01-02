@@ -1,0 +1,42 @@
+// Future.all, Future.settle, map and flat_map only observe the Futures that they are given.
+fnc later(int ms, int value): Future<int> { return task { await sleep(ms); return value; }; }
+fnc failing(string why): Future<int> { return task { await sleep(1); throw! new Error(why); }; }
+fnc cancelled(): Future<int> { val Future<int> f = later(60000, 1); f.cancel(); return f; }
+fnc twice(int n): Future<int> { return task { await sleep(1); return n * 2; }; }
+
+susp fnc together(): int {
+  val values = await Future.all([later(20, 1), later(1, 2)]);
+  if values[0] != 1 || values[1] != 2; do return 1; fi
+  val none = await Future.all(new List<Future<int>>());
+  if none.size != 0; do return 2; fi
+  // A failure is reported at once. The other task goes on.
+  val Channel<int> ended = Channel.new<int>(1);
+  val Future<int> slow = task { await sleep(30); writech ended, 5; return 5; };
+  try { val never = await Future.all([take! slow, failing("no luck")]); return 3; }
+  catch (e) { if e.message != "no luck"; do return 4; fi }
+  return if (readch ended) == 5 then 0 else 5 fi;
+}
+
+susp fnc apart(): int {
+  if (await Future.settle(cancelled())) != Err(#cancelled); do return 1; fi
+  if (await Future.settle(later(1, 7))) != Ok(7); do return 2; fi
+  if (await Future.settle(failing("odd"))) == Err(#cancelled); do return 3; fi
+  match await Future.settle(failing("odd")) over
+    on Ok(value) -> { return 4; }
+    on Err(failure) -> { if failure.message != "odd"; do return 5; fi }
+  end
+  return 0;
+}
+
+susp fnc changed(): int {
+  if (await later(1, 6).map(|int n| -> if n == 6 then "six" else "other" fi)) != "six"; do return 1; fi
+  if (await later(1, 5).flat_map(twice).flat_map(|int n| -> later(1, n + 1))) != 11; do return 2; fi
+  try { val never = await failing("first").map(|int n| -> n); return 3; }
+  catch (e) { if e.message != "first"; do return 4; fi }
+  if (await Future.settle(cancelled().map(|int n| -> n))) != Err(#cancelled); do return 5; fi
+  return 0;
+}
+
+pub susp fnc main(): int {
+  return 42 + (await together()) * 1 + (await apart()) * 10 + (await changed()) * 100;
+}

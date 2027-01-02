@@ -1,8 +1,10 @@
 #!/bin/sh
-# Compile one synchronous .atto program to a native executable.
+# Compile one .atto program to a native executable.
 #   ATTO_NATIVE_RUNTIME=DIR scripts/compile-nominal-aot.sh COMPILER SOURCE OUTPUT
 # DIR holds NativeRecordRegion.c (atto-source.llvm: src/main/cpp/oreslang/runtime).
 # The program prints main's value. A checked guest failure exits 1.
+# A program that waits, or asks the host for files or variables, needs the whole program
+# runtime: then DIR is in a full checkout, and main's value is the exit status instead.
 # Units of measure exist only in the scalar compiler, so a program that defines
 # some goes there and needs no runtime files.
 set -eu
@@ -47,6 +49,13 @@ C
     exit
 fi
 "$1" emit-hosted-nominal-object-v1 "$source" > "$work/guest.o"
+if nm -g "$work/guest.o" | grep -q '[ _]ores_source_root_'; then
+    link=$runtime/../../../../../scripts/build-native-source-cli.sh
+    [ -f "$link" ] || { echo "this program needs the program runtime: $link is missing" >&2; exit 2; }
+    bash "$link" "$work/guest.o" "$work/linked" > "$work/link.log" 2>&1 || { cat "$work/link.log" >&2; exit 1; }
+    cp "$work/linked/native-cli" "$3"
+    exit
+fi
 cat > "$work/host.c" <<'C'
 #include <stdint.h>
 #include <stdio.h>

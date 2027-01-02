@@ -1,0 +1,21 @@
+// says: actor Slow restarted after a failure
+// order: failed | done
+// An answer counts only if its receive ends well.
+define class Add implements UnaryRequest<int> as pub val int n; end
+define serial actor Slow receives Add sends int as
+  susp receive(ActorMail<Add> mail): void {
+    val n = mail.value.n;
+    mail.respond_with(n).unwrap();
+    await process.sleep_async(5);
+    if n == 0 do panic! new Error("asked"); fi
+  }
+end
+pub susp fnc main(): int {
+  val slow = await spawn Slow();
+  val bad = await slow.request(new Add(0));
+  stdio.println(bad.is_err() ? "failed" : "answered");
+  stop! slow;
+  await slow.get_done();
+  stdio.println("done");
+  return 42;
+}

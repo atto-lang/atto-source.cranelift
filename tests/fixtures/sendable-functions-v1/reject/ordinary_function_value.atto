@@ -1,0 +1,6 @@
+// expect: E_TASK_CAPTURE
+fnc run(int item, Sendable<fnc(int) -> int> worker): Future<int> { return task { return worker(item); }; }
+pub susp fnc main(): int {
+  val fnc(int) -> int f = |int x| -> x;
+  return await run(4, f);
+}

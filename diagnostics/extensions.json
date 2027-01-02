@@ -18,6 +18,13 @@
       "legacy": "E_AGGREGATE_KIND"
     },
     {
+      "code": "E_CRANELIFT_ASSIGN_NEEDS_ARROW",
+      "title": "Assign needs arrow",
+      "families": [],
+      "kind": "Backend",
+      "legacy": "E_ASSIGN_NEEDS_ARROW"
+    },
+    {
       "code": "E_CRANELIFT_BINDING_REDECLARATION",
       "title": "Binding redeclaration",
       "families": [],
@@ -345,13 +352,6 @@
       "families": [],
       "kind": "Backend",
       "legacy": "E_ENTRY_VALUE_UNSUPPORTED"
-    },
-    {
-      "code": "E_CRANELIFT_EXPLICIT_REBIND",
-      "title": "Explicit rebind",
-      "families": [],
-      "kind": "Backend",
-      "legacy": "E_EXPLICIT_REBIND"
     },
     {
       "code": "E_CRANELIFT_HOSTED_STDIO_PROFILE",

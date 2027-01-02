@@ -4,8 +4,11 @@
 // Not serde. AOT-friendly: explicit schema IDs and source-authored codecs;
 // no reflection, capability/actor/pointer serialization, host callbacks or I/O.
 // Schema-specific field encoders/decoders are intentionally separate.
+import module io from core.io;
+
 define module zorde as
-  pub define class Frame as
+  // The payload can be read as bytes, so any core writer can take it without a copy.
+  pub define class Frame implements io.ByteSource as
     let int schema_id;
     let int schema_version;
     let Array<int> payload;
@@ -27,9 +30,14 @@ define module zorde as
       return take! out;
     }
     pub length(): int { return self.payload.size; }
+    pub byte_len(): int { return self.payload.size; }
+    pub byte_at(int offset): int {
+      if !io.range_valid(self.payload.size, offset, 1) do return -1; fi
+      return self.payload.get(offset);
+    }
   end
 
-  pub define class Writer as
+  pub define class Writer implements io.ByteSource as
     let int maximum;
     let mut Array<int> content = new Array<int>();
 
@@ -100,6 +108,11 @@ define module zorde as
       return wrote_length && self.write_bytes(values);
     }
     pub size(): int { return self.content.size; }
+    pub byte_len(): int { return self.content.size; }
+    pub byte_at(int offset): int {
+      if !io.range_valid(self.content.size, offset, 1) do return -1; fi
+      return self.content.get(offset);
+    }
     pub finish(): Array<int> {
       let mut Array<int> copy = new Array<int>();
       for (let int i = 0; i < self.content.size; set i <- i + 1) {

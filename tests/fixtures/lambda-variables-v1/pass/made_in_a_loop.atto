@@ -3,9 +3,9 @@ pub fnc main(): int {
   let int sum = 0;
   for (let int i = 0; i < 3; i++) {
     let int n = i * 10;
-    val f = || : int -> { n = n + 1; return n; };
+    val f = || : int -> { set n <- n + 1; return n; };
     f();
-    sum = sum + f();
+    set sum <- sum + f();
   }
   return sum + 6;
 }

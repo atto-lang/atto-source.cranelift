@@ -139,7 +139,6 @@ fn walk_value<'a>(value: &'a Guest, visit: &mut dyn FnMut(Node<'a>)) {
         | Guest::ArrayGetCopy(_, a, b)
         | Guest::ArrayAdd(a, b, _)
         | Guest::FlatArrayAdd(_, a, b)
-        | Guest::SumUnwrapOr(_, a, b)
         | Guest::Row(a, b) => {
             walk_value(a, visit);
             walk_value(b, visit);
@@ -276,6 +275,8 @@ fn makes_no_array(program: &Program, value: &Guest) -> bool {
                 | CliOp::TaskScopeClose
                 | CliOp::MailSpawn(..)
                 | CliOp::MailSend(..)
+                | CliOp::MailRequest(..)
+                | CliOp::MailReply(..)
                 | CliOp::MailReserve(_)
                 | CliOp::MailStart(_)
                 | CliOp::MailSlotDrop
@@ -309,7 +310,6 @@ fn makes_no_array(program: &Program, value: &Guest) -> bool {
         | Guest::Sum(..)
         | Guest::SumTest(..)
         | Guest::SumUnwrap(..)
-        | Guest::SumUnwrapOr(..)
         | Guest::Print(..)
         | Guest::ToText(..)
         | Guest::TrapCall(..)
@@ -325,11 +325,14 @@ fn makes_no_array(program: &Program, value: &Guest) -> bool {
 fn copies_its_values(op: CliOp) -> bool {
     matches!(
         op,
-        CliOp::Nio(NioOp::Sleep | NioOp::ReadText | NioOp::WriteText)
-            | CliOp::EnvState
+        CliOp::Nio(
+            NioOp::Sleep | NioOp::ReadText | NioOp::WriteText | NioOp::HttpGet | NioOp::DurableCall
+        ) | CliOp::EnvState
             | CliOp::EnvText
             | CliOp::Write(..)
             | CliOp::MailSend(..)
+            | CliOp::MailRequest(..)
+            | CliOp::MailReply(..)
             | CliOp::MailRestarted
             | CliOp::MailOutput(_)
             | CliOp::MailStateGet(_)
@@ -345,6 +348,24 @@ fn scalar(ty: Ty) -> bool {
     )
 }
 
+/// The longest literal that compiled code compares itself, in bytes.
+const LONGEST_COMPARED: usize = 64;
+/// The other text and the literal, when `value` compares a text with a short literal.
+/// Such a comparison makes no text of the literal.
+pub(super) fn compares_literal(value: &Guest) -> Option<(&Guest, &str)> {
+    let Guest::Binary(Binary::TextEq | Binary::TextNe, left, right) = value else {
+        return None;
+    };
+    match (&**left, &**right) {
+        (text, Guest::Text(literal)) | (Guest::Text(literal), text)
+            if literal.len() <= LONGEST_COMPARED =>
+        {
+            Some((text, literal))
+        }
+        _ => None,
+    }
+}
+
 /// The code whose arrays are in question: a whole function, or one loop round.
 struct Region<'a> {
     program: &'a Program,
@@ -356,6 +377,8 @@ struct Region<'a> {
     fresh: BTreeSet<usize>,
     /// Locals declared in this region.
     declared: BTreeSet<usize>,
+    /// Every value that a local is bound to here, if all of them are known.
+    bound: BTreeMap<usize, Option<Vec<&'a Guest>>>,
 }
 impl<'a> Region<'a> {
     fn new(
@@ -381,49 +404,60 @@ impl<'a> Region<'a> {
             nodes,
             fresh: BTreeSet::new(),
             declared: BTreeSet::new(),
+            bound: BTreeMap::new(),
         };
-        // A local may be bound more than once; every binding must be fresh.
-        let mut bindings = BTreeMap::new();
+        let mut unknown = Vec::new();
         for node in &region.nodes {
-            match node {
-                Node::Code(Instruction::Let(local, value)) => {
-                    region.declared.insert(*local);
-                    *bindings.entry(*local).or_insert(true) &= region.fresh_value(value);
+            let Node::Code(code) = node else { continue };
+            match code {
+                Instruction::Let(local, value) | Instruction::Set(local, value) => {
+                    if matches!(code, Instruction::Let(..)) {
+                        region.declared.insert(*local);
+                    }
+                    let values = region.bound.entry(*local);
+                    if let Some(values) = values.or_insert_with(|| Some(Vec::new())) {
+                        values.push(value);
+                    }
                 }
-                Node::Code(Instruction::Set(local, value)) => {
-                    *bindings.entry(*local).or_insert(true) &= region.fresh_value(value);
+                Instruction::ForEach(array, counter, element, _, _) => {
+                    unknown.extend([*array, *counter, *element]);
                 }
-                Node::Code(Instruction::ForEach(array, counter, element, _, _)) => {
-                    region.declared.extend([*array, *counter, *element]);
-                    bindings.insert(*array, false);
-                    bindings.insert(*counter, false);
-                    bindings.insert(*element, false);
-                }
-                Node::Code(Instruction::Try(_, failure, _)) => {
-                    region.declared.insert(*failure);
-                    bindings.insert(*failure, false);
-                }
+                Instruction::Try(_, failure, _) => unknown.push(*failure),
                 // How the body ended, and the value it returned or threw.
-                Node::Code(Instruction::Protect(_, kind, value, _, _)) => {
-                    region.declared.extend([*kind, *value]);
-                    bindings.insert(*kind, false);
-                    bindings.insert(*value, false);
-                }
+                Instruction::Protect(_, kind, value, _, _) => unknown.extend([*kind, *value]),
                 _ => {}
             }
         }
-        region.fresh = bindings
-            .into_iter()
-            .filter(|(local, fresh)| {
-                *fresh && region.declared.contains(local) && *local >= function.parameters
-            })
-            .map(|(local, _)| local)
-            .collect();
-        region
+        for local in unknown {
+            region.declared.insert(local);
+            region.bound.insert(local, None);
+        }
+        // Every binding of a local must be fresh. One may be another fresh local.
+        loop {
+            let fresh = region
+                .bound
+                .iter()
+                .filter(|(local, values)| {
+                    region.declared.contains(local)
+                        && **local >= function.parameters
+                        && values
+                            .as_ref()
+                            .is_some_and(|all| all.iter().all(|value| region.fresh_value(value)))
+                })
+                .map(|(local, _)| *local)
+                .collect::<BTreeSet<_>>();
+            if fresh == region.fresh {
+                return region;
+            }
+            region.fresh = fresh;
+        }
     }
     fn fresh_value(&self, value: &Guest) -> bool {
         match value {
-            Guest::New(..) | Guest::ArrayNew(_) | Guest::TextSplit(..) => true,
+            Guest::New(..)
+            | Guest::ArrayNew(_)
+            | Guest::TextSplit(..)
+            | Guest::TextCodepoints(_) => true,
             Guest::Local(local) => self.fresh.contains(local),
             Guest::Call(function, _) | Guest::CallOrdered(function, _, _) => {
                 self.lifetimes.fresh_result[*function]
@@ -451,7 +485,6 @@ impl<'a> Region<'a> {
             | Guest::TextField(..)
             | Guest::Replace(..)
             | Guest::TextLength(_)
-            | Guest::TextCodepoints(_)
             | Guest::TextFromCodepoints(..)
             | Guest::StartsWith(..)
             | Guest::TextContains(..)
@@ -471,7 +504,6 @@ impl<'a> Region<'a> {
             Guest::New(class, ..) => types.class(*class),
             Guest::Field(class, field, _) => types.field(*class, *field),
             Guest::Choose(_, yes, no) => self.free(yes) && self.free(no),
-            Guest::SumUnwrapOr(_, _, fallback) => self.free(fallback),
             Guest::Sum(_, _, payload) => payload.as_ref().is_none_or(|payload| self.free(payload)),
             Guest::Block(_, value) => self.free(value),
             _ => false,
@@ -502,12 +534,34 @@ impl<'a> Region<'a> {
         }
     }
     fn store_into(&self, target: &Guest, stores: &mut Stores) {
+        self.store_through(target, &mut BTreeSet::new(), stores);
+    }
+    /// `names` are the locals whose values are already looked at.
+    fn store_through(&self, target: &Guest, names: &mut BTreeSet<usize>, stores: &mut Stores) {
         if self.fresh_value(target) {
             return;
         }
         match target {
             Guest::Local(local) if self.whole && *local < self.function.parameters => {
                 stores.parameters.insert(*local);
+            }
+            // An object owns what its fields and elements hold, and what several
+            // owners share never changes. So nothing else can reach the target.
+            Guest::Field(_, _, owner) | Guest::ArrayGet(owner, _) => {
+                self.store_through(owner, names, stores);
+            }
+            // Another name for what the local is bound to.
+            Guest::Local(local) if self.declared.contains(local) => {
+                if names.insert(*local) {
+                    match self.bound.get(local) {
+                        Some(Some(values)) => {
+                            for value in values {
+                                self.store_through(value, names, stores);
+                            }
+                        }
+                        _ => stores.anywhere = true,
+                    }
+                }
             }
             _ => stores.anywhere = true,
         }
@@ -589,7 +643,9 @@ impl<'a> Region<'a> {
     fn makes_arrays(&self) -> bool {
         self.nodes.iter().any(|node| match node {
             Node::Code(_) => false,
-            Node::Value(Guest::ArrayNew(_) | Guest::TextSplit(..)) => true,
+            Node::Value(Guest::ArrayNew(_) | Guest::TextSplit(..) | Guest::TextCodepoints(_)) => {
+                true
+            }
             Node::Value(Guest::Call(function, _) | Guest::CallOrdered(function, ..)) => {
                 self.lifetimes.leaves_arrays[*function]
             }
@@ -603,12 +659,21 @@ impl<'a> Region<'a> {
     /// A maker that this misses only costs memory until the invocation ends.
     fn makes(&self) -> u8 {
         let called = |function: usize| self.lifetimes.makes[function];
-        self.nodes.iter().fold(0, |made, node| {
+        let count = |test: fn(&Guest) -> bool| {
+            let values = self.nodes.iter().filter(|node| match node {
+                Node::Value(value) => test(value),
+                Node::Code(_) => false,
+            });
+            values.count()
+        };
+        let compared = count(|value| compares_literal(value).is_some());
+        let literals = count(|value| matches!(value, Guest::Text(_)));
+        let made = if literals > compared { TEXT } else { 0 };
+        self.nodes.iter().fold(made, |made, node| {
             made | match node {
                 Node::Code(_) => 0,
                 Node::Value(value) => match value {
-                    Guest::Text(_)
-                    | Guest::ToText(..)
+                    Guest::ToText(..)
                     | Guest::Replace(..)
                     | Guest::Print(..)
                     | Guest::TextSplit(..)

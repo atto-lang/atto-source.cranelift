@@ -1,0 +1,18 @@
+// says: 20 30
+// says: body, catch, finally
+// A finally runs once, after the value, also when the value is an argument.
+define class Log as
+  pub let String text = "";
+  pub add(String word): void { set self.text <- self.text == "" ? word : self.text + ", " + word; }
+end
+fnc risky(int n): int { if n > 2 do throw! new Error("big"); fi return n * 10; }
+fnc both(int a, int b): String { return to_string(a) + " " + to_string(b); }
+pub susp fnc main(): int {
+  let mut log = new Log();
+  let int n = 2;
+  stdio.println(both(try risky(n) catch (e) 1 finally set n <- 3; end, n * 10));
+  let int v = try log.add("body"); risky(9) catch (Error e) log.add("catch"); 40 finally log.add("finally"); end;
+  stdio.println(log.text);
+  do try risky(9); catch (e) return v + 2; end
+  return 1;
+}

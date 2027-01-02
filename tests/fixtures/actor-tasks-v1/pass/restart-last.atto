@@ -15,6 +15,6 @@ pub susp fnc main(): int {
   val w = await spawn Worker() under workers;
   for (let int i = 1; i <= 8; set i <- i + 1) do w.send(i); done
   stop! w;
-  await w.get_done();
+  val outcome = trap! await w.get_done();
   return 42;
 }

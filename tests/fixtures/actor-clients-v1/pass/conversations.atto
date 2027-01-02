@@ -1,0 +1,68 @@
+// order: done
+// Turns of a shared actor hold conversations of their own at the same time.
+// flags: --threads 1
+// flags: --threads 8
+define protocol Counting as
+  initial Idle
+  state Idle as
+    on Start -> Running replies bool
+  end
+  state Running as
+    on Add -> Running replies int
+    on Finish -> Done replies String
+  end
+  terminal state Done
+end
+define class Start implements UnaryRequest<bool> as pub val int base; end
+define class Add implements UnaryRequest<int> as pub val int n; end
+define class Finish implements UnaryRequest<String> as pub val int code; end
+define actor Counter implements Counting as
+  state { let int sum = 0; let int base = 0; }
+  init(int base): void using state.write { self.handle_state(critical-write |s| -> { s.base = base; }); return; }
+  receive(ActorMail<Start | Add | Finish> mail): void using state.read, state.write {
+    do match mail.value over
+      on is Start as val start -> {
+        val first = start.base;
+        self.handle_state(critical-write |s| -> { s.sum = first + s.base; });
+        mail.respond_with(true).unwrap();
+      }
+      on is Add as val add -> {
+        val more = add.n;
+        val sum = self.handle_state(critical-write |s| -> { s.sum = s.sum + more; return s.sum; });
+        mail.respond_with(sum).unwrap();
+      }
+      on is Finish as val finish -> {
+        val sum = self.handle_state(critical-read |s| -> s.sum);
+        mail.respond_with("sum " + to_string(sum)).unwrap();
+      }
+    end
+  }
+end
+susp fnc talk(int first): Result<int, RequestError> {
+  val idle = await spawn Counter(2);
+  val (started, running) = (await idle.call(new Start(first)))?;
+  val (sum, more) = (await running.call(new Add(1)))?;
+  val (text, ended) = (await more.call(new Finish(0)))?;
+  ended.complete_protocol();
+  return Ok(sum);
+}
+define actor Client as
+  state { let int sum = 0; }
+  susp receive(ActorMail<int> mail): void using state.write {
+    val n = mail.value;
+    val got = await talk(n);
+    val sum = got.unwrap();
+    self.handle_state(critical-write |s| -> { set s.sum <- s.sum + sum; });
+  }
+  tear_down(): void using state.read {
+    val sum = self.handle_state(critical-read |s| -> s.sum);
+    stdio.println(sum == 5850 ? "done" : "wrong " + to_string(sum));
+  }
+end
+pub susp fnc main(): int {
+  val client = await spawn Client();
+  for (let int i = 0; i < 100; set i <- i + 1) { client.send(i + 6); }
+  stop! client;
+  await client.get_done();
+  return 42;
+}

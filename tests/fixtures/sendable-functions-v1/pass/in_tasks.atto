@@ -1,0 +1,17 @@
+fnc run<T: Sendable, U: Sendable>(T item, Sendable<fnc(T) -> U> worker): Future<U> {
+  return task { return worker(item); };
+}
+fnc twice(int x): int { return x * 2; }
+susp fnc slow(int x): int { await sleep(2ms); return x + 1; }
+fnc started(int x): Future<int> { return task { await sleep(1ms); return x; }; }
+pub susp fnc main(): int {
+  val int k = 3;
+  let int sum = 0;
+  set sum <- sum + await run<int, int>(4, twice);
+  set sum <- sum + await run<int, int>(4, |int x| -> x + k);
+  set sum <- sum + await run<int, int>(4, susp |int x| -> await slow(x + k));
+  set sum <- sum + await run<int, int>(4, slow);
+  set sum <- sum + await run<int, int>(5, |int x| -> started(x));
+  set sum <- sum + await run<int, int>(5, |int x| -> slow(x));
+  return sum + 3;
+}

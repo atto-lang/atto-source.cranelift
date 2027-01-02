@@ -7,8 +7,8 @@ end
 pub fnc main(): int {
   let int calls = 0;
   val h = new Holder(|Holder me, int depth| : int -> {
-    calls = calls + 1;
-    if depth > 0 { val inner = me.run(me, depth - 1); calls = calls + 10; }
+    set calls <- calls + 1;
+    if depth > 0 { val inner = me.run(me, depth - 1); set calls <- calls + 10; }
     return calls;
   });
   return h.run(h, 3) + 8;

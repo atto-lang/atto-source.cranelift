@@ -1,0 +1,14 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// exit: 7
+// order: mail | down
+// The program ends after a tear_down that waits.
+define actor Worker as
+  receive(ActorMail<int> mail): void { stdio.println("mail"); }
+  susp tear_down(): void { await process.sleep_async(50); stdio.println("down"); }
+end
+pub susp fnc main(): int {
+  val w = await spawn Worker();
+  w.send(1);
+  return 7;
+}

@@ -16,19 +16,30 @@ const AWAIT_READY: i64 = 1;
 const AWAIT_PARKED: i64 = 2;
 const AWAIT_THROW: i64 = 3;
 const LOCAL_ALIGNMENT: i64 = 8;
-const MAX_RESUME_POINTS: usize = 256;
+const MAX_RESUME_POINTS: usize = 2048;
+/// Each `select` of a function has a word in its frame, which keeps its turns fair.
+const MAX_SELECTS: i32 = 256;
 
 struct ResumeTable {
     blocks: Vec<(i64, Block)>,
     /// Where a cancelled frame goes instead of a resume block.
     cancels: Vec<(Block, Block)>,
+    selects: i32,
 }
 impl ResumeTable {
     fn new() -> Self {
         Self {
             blocks: Vec::new(),
             cancels: Vec::new(),
+            selects: 0,
         }
+    }
+    fn select(&mut self) -> Result<i32, String> {
+        if self.selects == MAX_SELECTS {
+            return Err("E_SELECT_LIMIT: a function can have at most 256 selects".into());
+        }
+        self.selects += 1;
+        Ok(self.selects - 1)
     }
     fn add(&mut self, builder: &mut FunctionBuilder<'_>) -> Result<(i64, Block), String> {
         if self.blocks.len() == MAX_RESUME_POINTS {
@@ -96,6 +107,8 @@ struct RootLayout {
     initialized: i32,
     array_offset: Option<i32>,
     select_cursors: i32,
+    /// Only with call counts: whether the frame was cancelled and is cleaning up.
+    cancelled: Option<i32>,
 }
 /// The functions that run inside this frame: where their slots are, and how many.
 type InlineSlots = BTreeMap<usize, (i32, usize)>;
@@ -150,13 +163,9 @@ impl RootLayout {
                 .and_then(|bytes| locals.checked_add(bytes))
                 .ok_or("E_HTTP_ROOT_INLINE_STORAGE")?;
         }
-        let select_cursors = locals + 24;
-        let array_offset = select_cursors
-            + if program.uses_cli {
-                MAX_RESUME_POINTS as i32 * 8
-            } else {
-                0
-            };
+        let counted = program.uses_cleanup && matches!(graph.counters, Counters::Calls(..));
+        let select_cursors = locals + if counted { 32 } else { 24 };
+        let array_offset = select_cursors + if program.uses_cli { MAX_SELECTS * 8 } else { 0 };
         Ok((
             Self {
                 bytes: i64::from(array_offset + if arrays { ARRAY_CONTEXT_BYTES } else { 0 }),
@@ -165,6 +174,7 @@ impl RootLayout {
                 initialized: locals + 16,
                 array_offset: arrays.then_some(array_offset),
                 select_cursors,
+                cancelled: counted.then_some(locals + 24),
             },
             inline_offsets,
             rounds,
@@ -189,6 +199,10 @@ pub(super) fn begin_array_scratch(builder: &mut FunctionBuilder<'_>, context: Va
     builder
         .ins()
         .store(MemFlagsData::new(), opened, context, ARRAY_MARK_REGIONS);
+    let freed = hide_freed(builder, context);
+    builder
+        .ins()
+        .store(MemFlagsData::new(), freed, context, ARRAY_MARK_FREED);
     let generation = builder
         .ins()
         .load(I64, MemFlagsData::new(), context, ARRAY_GENERATION);
@@ -229,6 +243,10 @@ pub(super) fn end_array_scratch(
         .ins()
         .load(I64, MemFlagsData::new(), context, ARRAY_MARK_REGIONS);
     retire_arrays_to(builder, arrays, context, count, opened);
+    let freed = builder
+        .ins()
+        .load(I64, MemFlagsData::new(), context, ARRAY_MARK_FREED);
+    restore_freed(builder, context, freed);
     let zero = constant(builder, 0);
     builder
         .ins()
@@ -272,6 +290,47 @@ struct RootLower<'a, 'b, 'p> {
     inline_scratch_bases: Vec<usize>,
 }
 impl RootLower<'_, '_, '_> {
+    /// Counts the calls of the function that is this whole frame. The hooks of
+    /// an actor are counted where they start.
+    fn enter_frame(&mut self, body: &[Instruction]) -> Option<OpenCall> {
+        let counters = &self.lower.counters;
+        let first = body.iter().find_map(|first| counters.starts(first))?;
+        if let CallSite::Hook(_) = first {
+            return None;
+        }
+        let call = self.lower.enter_call(body);
+        self.lower.row = call.as_ref().map(|call| call.row);
+        call
+    }
+    fn leave_frame(&mut self, call: Option<OpenCall>) {
+        if let Some(call) = call {
+            self.lower.leave_call(call, self.cancelled());
+        }
+    }
+    /// The body of one hook, up to the end of these statements or to the next hook.
+    fn hook(&mut self, code: &[Instruction]) -> Result<bool, String> {
+        let call = self.lower.enter_call(code).ok_or("E_PROFILE_INVENTORY")?;
+        let outer = self.lower.row.replace(call.row);
+        let ended = self.statement_list(code)?;
+        self.lower.row = outer;
+        if ended {
+            self.lower.leave_call(call, self.cancelled());
+        } else {
+            let none = constant(self.lower.builder, 0);
+            self.lower.return_call(Some(call), self.cancelled(), none);
+        }
+        Ok(ended)
+    }
+    /// Where the frame keeps whether it was cancelled.
+    fn cancelled(&self) -> Option<(Value, i32)> {
+        self.layout.cancelled.map(|offset| (self.storage, offset))
+    }
+    fn completed(&mut self) {
+        self.lower
+            .counters
+            .call(self.lower.builder, self.lower.row, CallEvent::Normal);
+        self.return_status(ROOT_COMPLETED);
+    }
     /// Whether the rounds of this loop free what they made.
     fn mark_round(&mut self, at: &Instruction) -> bool {
         let Some((frees, slot)) = self.rounds.get(&std::ptr::from_ref(at)) else {
@@ -421,6 +480,12 @@ impl RootLower<'_, '_, '_> {
                 ARRAY_MARK_REGIONS,
             );
             retire_arrays_to(self.lower.builder, arrays, context, count, opened);
+            let freed =
+                self.lower
+                    .builder
+                    .ins()
+                    .load(I64, MemFlagsData::new(), context, ARRAY_MARK_FREED);
+            restore_freed(self.lower.builder, context, freed);
             let zero = constant(self.lower.builder, 0);
             self.lower.builder.ins().store(
                 MemFlagsData::new(),
@@ -459,10 +524,13 @@ impl RootLower<'_, '_, '_> {
     }
     fn await_stage(&mut self, status: Value, resume: Block) {
         let status = self.lower.await_commit(status);
-        self.output_stage(status, resume);
+        self.wait_stage(status, resume, true);
     }
     /// Waiting for output is not an `await`: it never ends a receive's step.
     fn output_stage(&mut self, status: Value, resume: Block) {
+        self.wait_stage(status, resume, false);
+    }
+    fn wait_stage(&mut self, status: Value, resume: Block, awaits: bool) {
         let ready = self
             .lower
             .builder
@@ -489,9 +557,13 @@ impl RootLower<'_, '_, '_> {
         self.lower.builder.switch_to_block(park);
         self.lower.builder.seal_block(park);
         self.retire_lane_arrays();
+        if awaits {
+            self.lower.waits();
+        }
         self.return_status(ROOT_SUSPENDED);
         self.lower.builder.switch_to_block(rejected);
         self.lower.builder.seal_block(rejected);
+        self.lower.failure(control::Reason::Other);
         let thrown = self
             .lower
             .builder
@@ -737,8 +809,9 @@ impl RootLower<'_, '_, '_> {
                 .as_ref()
                 .ok_or("E_GENERIC_ACTOR_RUNTIME")?
                 .done_result;
-            let status = call(self.lower.builder, function, &[]);
-            self.lower.cli_success(status);
+            let error = self.lower.cli_stack(2);
+            let status = call(self.lower.builder, function, &[error]);
+            self.lower.receipt_status(status, error)?;
             return Ok(constant(self.lower.builder, 0));
         }
         if let Guest::Cli(op @ (CliOp::Read(..) | CliOp::Select(..)), args) = expression {
@@ -1013,6 +1086,15 @@ impl RootLower<'_, '_, '_> {
             Guest::Call(function, args) if self.suspends(value) => {
                 self.inline_suspend(*function, args)
             }
+            Guest::InterfaceCall(targets, receiver, args) if self.suspends(value) => {
+                self.dispatch_output(&targets.list(), receiver, args)
+            }
+            Guest::Block(code, result) if self.suspends(value) => {
+                if self.statements(code)? {
+                    return Err("E_NOMINAL_BLOCK".into());
+                }
+                self.root_value(result)
+            }
             _ => self.lower.expression(value),
         }
     }
@@ -1186,6 +1268,70 @@ impl RootLower<'_, '_, '_> {
         self.lower.builder.seal_block(join);
         Ok(self.lower.builder.block_params(join)[0])
     }
+    /// Calls an interface method, or a function value, that prints in at least
+    /// one of its implementations. The front end keeps the operands in locals.
+    fn dispatch_output(
+        &mut self,
+        targets: &[(usize, usize)],
+        receiver: &Guest,
+        args: &[Guest],
+    ) -> Result<Value, String> {
+        let object = self.lower.expression(receiver)?;
+        let found = if let [(class, _)] = targets {
+            let schema = constant(self.lower.builder, *class as i64 + 1);
+            let status = call(
+                self.lower.builder,
+                self.lower.imports.check,
+                &[object, schema],
+            );
+            zero_guard(self.lower.builder, status, self.lower.fail);
+            schema
+        } else {
+            let schema = self.lower.imports.schema.ok_or("E_NOMINAL_DISPATCH_ABI")?;
+            call(self.lower.builder, schema, &[object])
+        };
+        let operands: Vec<Guest> = std::iter::once(receiver).chain(args).cloned().collect();
+        let join = self.lower.builder.create_block();
+        self.lower.builder.append_block_param(join, I64);
+        for (class, function) in targets {
+            let selected =
+                self.lower
+                    .builder
+                    .ins()
+                    .icmp_imm_s(IntCC::Equal, found, *class as i64 + 1);
+            let target = self.lower.builder.create_block();
+            let next = self.lower.builder.create_block();
+            self.lower
+                .builder
+                .ins()
+                .brif(selected, target, &[], next, &[]);
+            self.lower.builder.switch_to_block(target);
+            self.lower.builder.seal_block(target);
+            let value = if self.inline_offsets.contains_key(function) {
+                self.inline_suspend(*function, &operands)?
+            } else {
+                let value = self.lower.call_guest(*function, &operands)?;
+                match self.lower.prepared_outputs[*function] {
+                    // It gives the text it ends with, and has no result.
+                    Some(output) => {
+                        self.print_value(output.ty, output.stderr, output.newline, value)?;
+                        constant(self.lower.builder, 0)
+                    }
+                    None => value,
+                }
+            };
+            self.lower
+                .builder
+                .ins()
+                .jump(join, &[BlockArg::Value(value)]);
+            self.lower.builder.switch_to_block(next);
+            self.lower.builder.seal_block(next);
+        }
+        self.lower.builder.ins().jump(self.lower.fail, &[]);
+        self.lower.builder.switch_to_block(join);
+        self.lower.builder.seal_block(join);
+        Ok(self.lower.builder.block_params(join)[0])
+    }
     fn inline_suspend(&mut self, index: usize, args: &[Guest]) -> Result<Value, String> {
         let function = &self.program.functions[index];
         if args.len() != function.parameters {
@@ -1326,6 +1472,7 @@ impl RootLower<'_, '_, '_> {
         let scope_offset = offset + (function.locals * 8) as i32;
         let result_offset = scope_offset + 8;
         let scoped = function.spawns_tasks && self.lower.imports.v2.is_some();
+        let counted = self.lower.enter_call(&function.body);
         let outer_exception = self.lower.exception;
         let outer_raised = self.lower.raised;
         let edges = if scoped {
@@ -1415,14 +1562,15 @@ impl RootLower<'_, '_, '_> {
             }
             self.lower.builder.switch_to_block(done);
             self.lower.builder.seal_block(done);
-            return Ok(self.lower.builder.ins().load(
+            let value = self.lower.builder.ins().load(
                 I64,
                 MemFlagsData::new(),
                 self.storage,
                 result_offset,
-            ));
+            );
+            return Ok(self.lower.return_call(counted, self.cancelled(), value));
         }
-        Ok(value)
+        Ok(self.lower.return_call(counted, self.cancelled(), value))
     }
     fn finish_task_scope(&mut self, offset: i32) -> Result<(), String> {
         let scope = self
@@ -1479,6 +1627,11 @@ impl RootLower<'_, '_, '_> {
             NioOp::Close => (imports.close, imports.close_result, false),
             NioOp::Sleep => (imports.sleep, imports.sleep_result, false),
             NioOp::ThreadJoin(_) => (imports.thread_join, imports.thread_join_result, true),
+            NioOp::DurableCall => {
+                let calls = self.lower.imports.durable_calls.as_ref();
+                let calls = calls.ok_or("E_EVENT_SOURCED_CALL_RUNTIME")?;
+                (calls.call, calls.call_result, true)
+            }
             NioOp::ReadText | NioOp::WriteText => {
                 let files = self.lower.imports.files.as_ref().ok_or("E_FILE_RUNTIME")?;
                 if op == NioOp::ReadText {
@@ -1486,6 +1639,9 @@ impl RootLower<'_, '_, '_> {
                 } else {
                     (files.write_text, files.write_text_result, false)
                 }
+            }
+            NioOp::HttpGet => {
+                return Err("E_CAPABILITY_UNAVAILABLE: http.get works only in a TenantVM so far, whose host has a web client".into());
             }
             NioOp::Split => return Err("E_NIO_SPLIT_IS_SYNCHRONOUS".into()),
         };
@@ -1619,7 +1775,7 @@ impl RootLower<'_, '_, '_> {
             self.resumes.add(self.lower.builder)?,
         );
         let (pc, resume) = resume_pc;
-        let cursor_offset = self.layout.select_cursors + (pc as i32 - 1) * 8;
+        let cursor_offset = self.layout.select_cursors + self.resumes.select()? * 8;
         let cursor =
             self.lower
                 .builder
@@ -1636,7 +1792,11 @@ impl RootLower<'_, '_, '_> {
             .mixed_select;
         let status = call(self.lower.builder, function, &[ptr, count, cursor, pc]);
         self.await_stage(status, resume);
-        self.begin_scratch()?;
+        // Lines of input are dropped at the next wait. What channels and tasks give
+        // is kept like the value of `readch`, and so is what the program makes of it.
+        if streams.iter().any(|(kind, _)| *kind == 1) {
+            self.begin_scratch()?;
+        }
         let access = self.lower.value_access()?;
         let receipt = self.lower.cli_stack(6);
         let function = self.lower.imports.v2.as_ref().unwrap().mixed_result;
@@ -1829,7 +1989,7 @@ impl RootLower<'_, '_, '_> {
             operands.push(self.lower.expression(stream)?);
         }
         let (pc, resume) = self.resumes.add(self.lower.builder)?;
-        let cursor_offset = self.layout.select_cursors + (pc as i32 - 1) * 8;
+        let cursor_offset = self.layout.select_cursors + self.resumes.select()? * 8;
         let cursor =
             self.lower
                 .builder
@@ -1975,9 +2135,23 @@ impl RootLower<'_, '_, '_> {
             Guest::Call(function, _) | Guest::CallOrdered(function, _, _) => {
                 self.inline_offsets.contains_key(function)
             }
+            Guest::InterfaceCall(targets, _, _) => targets.list().iter().any(|(_, function)| {
+                self.inline_offsets.contains_key(function)
+                    || self.lower.prepared_outputs[*function].is_some()
+            }),
             Guest::TrapCall(_, _, value) | Guest::TrapFlat(_, value) => self.suspends(value),
+            Guest::Block(code, result) => self.code_suspends(code) || self.suspends(result),
             _ => false,
         }
+    }
+    fn code_suspends(&self, code: &[Instruction]) -> bool {
+        code.iter().any(|instruction| match instruction {
+            Instruction::Let(_, value) | Instruction::Set(_, value) => self.suspends(value),
+            Instruction::If(condition, yes, no) => {
+                self.suspends(condition) || self.code_suspends(yes) || self.code_suspends(no)
+            }
+            _ => false,
+        })
     }
     fn statements(&mut self, code: &[Instruction]) -> Result<bool, String> {
         let enclosing = self.lower.begin_statements();
@@ -1987,6 +2161,12 @@ impl RootLower<'_, '_, '_> {
     }
     fn statement_list(&mut self, code: &[Instruction]) -> Result<bool, String> {
         for (position, instruction) in code.iter().enumerate() {
+            if self.lower.entered.is_none()
+                && let Some(length) = self.lower.counters.hook(&code[position..])
+            {
+                let (hook, rest) = code[position..].split_at(length);
+                return Ok(self.hook(hook)? || self.statement_list(rest)?);
+            }
             match instruction {
                 Instruction::Cover(site) => self.lower.cover(*site)?,
                 Instruction::Let(index, value) | Instruction::Set(index, value)
@@ -2027,8 +2207,8 @@ impl RootLower<'_, '_, '_> {
                     return Ok(true);
                 }
                 Instruction::Panic(error) => {
-                    self.lower.expression(error)?;
-                    self.lower.panic();
+                    let value = self.lower.expression(error)?;
+                    self.lower.panic_with(error, value);
                     return Ok(true);
                 }
                 Instruction::Return(value) => {
@@ -2303,6 +2483,12 @@ impl<'a, 'b: 'a> Control<'a, 'b> for RootLower<'a, 'b, '_> {
         builder.ins().brif(ended, done, &[], failed, &[]);
         builder.switch_to_block(failed);
         builder.seal_block(failed);
+        // The scope was stopped, and not the frame: what follows is a failure.
+        if let Some((storage, offset)) = self.cancelled() {
+            let none = constant(self.lower.builder, 0);
+            let flags = MemFlagsData::new();
+            self.lower.builder.ins().store(flags, none, storage, offset);
+        }
         // Status 2 is what a task threw, 3 what it raised.
         for (kind, raises) in [(2, false), (3, true)] {
             let builder = &mut *self.lower.builder;
@@ -2351,7 +2537,7 @@ impl<'a, 'b: 'a> Control<'a, 'b> for RootLower<'a, 'b, '_> {
                 .builder
                 .ins()
                 .store(MemFlagsData::new(), value, out, 0);
-            self.return_status(ROOT_COMPLETED);
+            self.completed();
             return Ok(());
         }
         let Some(value) = value else {
@@ -2359,7 +2545,7 @@ impl<'a, 'b: 'a> Control<'a, 'b> for RootLower<'a, 'b, '_> {
                 self.retire_lane_arrays();
                 self.end_scratch()?;
             }
-            self.return_status(ROOT_COMPLETED);
+            self.completed();
             return Ok(());
         };
         if self.lane_callback || self.pipe_stage {
@@ -2378,7 +2564,7 @@ impl<'a, 'b: 'a> Control<'a, 'b> for RootLower<'a, 'b, '_> {
         let status = call(self.lower.builder, set_exit, &[value]);
         self.lower.http_status(status);
         self.end_scratch()?;
-        self.return_status(ROOT_COMPLETED);
+        self.completed();
         Ok(())
     }
 }
@@ -2446,6 +2632,20 @@ fn cleanup_state(
         .ishl_imm_s(in_actor, control::IN_ACTOR.trailing_zeros() as i64);
     (in_actor, Some(b.ins().band_imm_s(state, 2)))
 }
+/// Keeps for the rest of the frame that this entry delivers a cancellation.
+fn keep_cancelled(
+    b: &mut FunctionBuilder<'_>,
+    layout: RootLayout,
+    storage: Value,
+    cancelled: Option<Value>,
+) {
+    if let (Some(offset), Some(cancelled)) = (layout.cancelled, cancelled) {
+        let flags = MemFlagsData::new();
+        let before = b.ins().load(I64, flags, storage, offset);
+        let cancelled = b.ins().bor(before, cancelled);
+        b.ins().store(flags, cancelled, storage, offset);
+    }
+}
 
 fn emit_root(
     module: &mut ObjectModule,
@@ -2505,6 +2705,7 @@ fn emit_root(
         .array_offset
         .map(|offset| builder.ins().iadd_imm_s(storage, i64::from(offset)));
     let (in_actor, cancelled) = cleanup_state(&mut builder, &refs, program, context);
+    keep_cancelled(&mut builder, layout, storage, cancelled);
     let depth = control::entry_depth(&mut builder, &refs, 0);
     let depth = builder.ins().bor(depth, in_actor);
     builder.ins().jump(dispatch, &[]);
@@ -2545,6 +2746,8 @@ fn emit_root(
         array_frame: None,
         actor_heap: None,
         counters,
+        row: None,
+        entered: None,
         statement: Default::default(),
         depth,
         breaks: Vec::new(),
@@ -2573,12 +2776,14 @@ fn emit_root(
         channel_scratch_depth: 0,
         inline_scratch_bases: vec![],
     };
+    let counted = root.enter_frame(&function.body);
     if !root
         .statements(&function.body)
         .map_err(|error| format!("{error} in root main"))?
     {
         return Err("E_HTTP_ROOT_MISSING_TERMINATOR".into());
     }
+    root.leave_frame(counted);
     if program.uses_cli {
         // The root has no parent: record what ended it for the report.
         let lower = &mut root.lower;
@@ -2770,6 +2975,8 @@ fn emit_serve_lane(
         array_frame: None,
         actor_heap: None,
         counters,
+        row: None,
+        entered: None,
         statement: Default::default(),
         depth,
         breaks: Vec::new(),
@@ -2951,7 +3158,6 @@ fn local_reads(expression: &Guest, reads: &mut BTreeSet<usize>) {
         | Guest::ArrayGet(lhs, rhs)
         | Guest::ArrayGetCopy(_, lhs, rhs)
         | Guest::ProductIndex(_, _, lhs, rhs)
-        | Guest::SumUnwrapOr(_, lhs, rhs)
         | Guest::ArrayAdd(lhs, rhs, _)
         | Guest::FlatArrayAdd(_, lhs, rhs)
         | Guest::StartsWith(lhs, rhs)
@@ -3241,6 +3447,7 @@ impl ActorLower<'_, '_, '_> {
             .jump(join, &[BlockArg::Value(result)]);
         self.lower.builder.switch_to_block(thrown);
         self.lower.builder.seal_block(thrown);
+        self.lower.caught();
         let error = self.lower.builder.block_params(thrown)[0];
         let error = self.lower.caught_error(error)?;
         let tag = constant(self.lower.builder, 0);
@@ -3307,6 +3514,7 @@ impl ActorLower<'_, '_, '_> {
                 | Ty::Text
                 | Ty::Enum(_)
                 | Ty::Data(_)
+                | Ty::Worker(_)
                 | Ty::HttpExchange
                 | Ty::HttpRequest
                 | Ty::ActorMailString
@@ -3450,6 +3658,7 @@ impl ActorLower<'_, '_, '_> {
         self.cleanup()?;
         self.lower.builder.switch_to_block(rejected);
         self.lower.builder.seal_block(rejected);
+        self.lower.failure(control::Reason::Other);
         let thrown = self
             .lower
             .builder
@@ -4151,6 +4360,8 @@ fn emit_actor<'a>(
         array_frame: None,
         actor_heap: Some([heap, domain, epoch]),
         counters,
+        row: None,
+        entered: None,
         statement: Default::default(),
         depth,
         breaks: Vec::new(),
@@ -4291,6 +4502,8 @@ fn emit_actor<'a>(
             array_frame: None,
             actor_heap: Some(heap),
             counters,
+            row: None,
+            entered: None,
             statement: Default::default(),
             depth,
             breaks: Vec::new(),
@@ -4495,7 +4708,6 @@ fn http_expression_ops(value: &Guest, ops: &mut BTreeSet<HttpOp>) {
         | Guest::ArrayGet(a, b)
         | Guest::ArrayGetCopy(_, a, b)
         | Guest::ProductIndex(_, _, a, b)
-        | Guest::SumUnwrapOr(_, a, b)
         | Guest::ArrayAdd(a, b, _)
         | Guest::FlatArrayAdd(_, a, b)
         | Guest::StartsWith(a, b)
@@ -4690,7 +4902,7 @@ fn emit_task(
         array_limit = 0;
         layout.bytes -= i64::from(ARRAY_CONTEXT_BYTES - ARRAY_HEADER_BYTES);
     }
-    if let Some(prepare) = graph.task_v2_prepare.get(&index).copied() {
+    if let Some((prepare, _)) = graph.task_v2_prepare.get(&index).copied() {
         let mut ctx = module.make_context();
         ctx.func.signature = module
             .declarations()
@@ -4786,6 +4998,7 @@ fn emit_task(
         .array_offset
         .map(|offset| b.ins().iadd_imm_s(storage, i64::from(offset)));
     let (in_actor, cancelled) = cleanup_state(&mut b, &refs, program, context);
+    keep_cancelled(&mut b, layout, storage, cancelled);
     let depth = control::entry_depth(&mut b, &refs, 0);
     let depth = b.ins().bor(depth, in_actor);
     b.ins().jump(dispatch, &[]);
@@ -4818,6 +5031,8 @@ fn emit_task(
         array_frame: None,
         actor_heap: None,
         counters,
+        row: None,
+        entered: None,
         statement: Default::default(),
         depth,
         breaks: Vec::new(),
@@ -4852,9 +5067,11 @@ fn emit_task(
         channel_scratch_depth: 0,
         inline_scratch_bases: vec![],
     };
+    let counted = root.enter_frame(&function.body);
     if !root.statements(&function.body)? {
         return Err("E_TASK_MISSING_TERMINATOR".into());
     }
+    root.leave_frame(counted);
     for (block, status) in [(thrown, ROOT_THROWN), (raised, ROOT_RAISED)] {
         let lower = &mut root.lower;
         lower.builder.switch_to_block(block);
@@ -5084,6 +5301,8 @@ pub(super) fn emit_pipe_receive(
         array_frame: None,
         actor_heap: None,
         counters,
+        row: None,
+        entered: None,
         statement: Default::default(),
         depth,
         breaks: vec![],
@@ -5119,9 +5338,11 @@ pub(super) fn emit_pipe_receive(
         channel_scratch_depth: 0,
         inline_scratch_bases: vec![],
     };
+    let counted = root.enter_frame(&function.body);
     if !root.statements(&function.body)? {
         return Err("E_PIPE_RECEIVE_MISSING_RETURN".into());
     }
+    root.leave_frame(counted);
     root.resumes
         .dispatch(&mut b, dispatch, start, pc, None, fail);
     b.switch_to_block(fail);

@@ -727,24 +727,6 @@ impl<'a> Writer<'a> {
                 Item::Unknown => Item::Unknown,
                 _ => return refuse("an Option or Result that the model does not have"),
             },
-            Value::SumUnwrapOr(_, sum, other) => {
-                let mut items = self.operands(&[sum, other])?.into_iter();
-                let (sum, other) = (items.next().expect("sum"), items.next().expect("other"));
-                let Item::Sum(tag, payloads) = sum else {
-                    return match sum {
-                        Item::Unknown => Ok(other),
-                        _ => refuse("an Option or Result that the model does not have"),
-                    };
-                };
-                let name = self.place(value);
-                let [_, present] = *payloads;
-                self.branch(
-                    tag,
-                    |this| this.set(&name, present).map(|()| false),
-                    |this| this.set(&name, other).map(|()| false),
-                )?;
-                self.slots[&name].clone()
-            }
             Value::StateGuard(body, result)
             | Value::ActorInline(body, result)
             | Value::Block(body, result) => {
@@ -1088,7 +1070,7 @@ impl<'a> Writer<'a> {
                 self.line(format!("stop @{target}"));
                 Ok(Item::Nothing)
             }
-            CliOp::TaskCancel => {
+            CliOp::TaskCancel(_) => {
                 let Item::Task(_, number) = self.value(&arguments[0])? else {
                     return Ok(Item::Nothing);
                 };

@@ -46,6 +46,13 @@ int64_t ores_record_get(int64_t handle, int64_t schema, int64_t index) {
     if (index < 0 || index >= find(handle)->count) abort();
     return find(handle)->field[index];
 }
+typedef struct { int64_t value; int64_t status; } OresRecordField;
+OresRecordField ores_record_read(int64_t handle, int64_t schema, int64_t fields, int64_t field) {
+    OresRecordField read = {0, 0};
+    read.status = fields < 0 ? ores_record_check(handle, schema) : ores_record_check_shape(handle, schema, fields);
+    if (!read.status) read.value = ores_record_get(handle, schema, field);
+    return read;
+}
 int64_t ores_record_set(int64_t handle, int64_t schema, int64_t index, int64_t value) {
     ores_record_check(handle, schema);
     if (index < 0 || index >= find(handle)->count) abort();
@@ -407,4 +414,148 @@ fn an_interface_says_which_methods_may_write() {
         &source("(self)", write),
         "interface implementation signature mismatch",
     );
+}
+
+const PARTS: &str = "define class Item as
+  pub let mut int n = 1;
+  pub put(mut self)(int v): int { set self.n <- self.n + v; return self.n; }
+  pub get(): int { return self.n; }
+end
+define class Pack as
+  pub let mut int n = 2;
+  pub let mut Item a = new Item();
+  pub let mut Item b = new Item();
+  pub put(int v): int { set self.n <- self.n + v; return self.n; }
+  pub own(int v): int { return self.a.put(self.n + self.b.put(v)); }
+end
+fnc look(Item i): int { return i.n; }
+fnc both(mut Item i, int v): int { return i.put(v); }
+fnc pair(mut Item i, mut Item j): int { return i.put(j.put(1)); }
+fnc beside(Item i, int v): int { return i.n * 10 + v; }
+";
+
+/// atto-spec language/field-sensitive-borrow-effects-v1.md, rule 1: different
+/// fields of one object do not overlap.
+#[test]
+fn a_call_that_changes_one_field_leaves_the_others_free() {
+    for (body, expected) in [
+        ("return p.a.put(p.n);", 3),
+        ("return p.a.put(p.b.n);", 2),
+        ("return p.a.put(p.b.get());", 2),
+        ("return p.a.put(look(p.b));", 2),
+        ("return p.a.put(look(borrow! p.b));", 2),
+        // 1 + (1 + 5), and then `b` is free again in the same argument.
+        ("return p.a.put(p.b.put(5) + p.b.n) + p.b.n;", 19),
+        ("return p.own(4);", 8),
+        ("return both(borrow! p.a, p.n);", 3),
+        ("return pair(borrow! p.a, borrow! p.b) * 10 + p.b.n;", 32),
+        // The loan ends with the call.
+        (
+            "p.a.put(p.n); return p.a.put(p.a.get() - p.a.n) + p.put(1);",
+            -1,
+        ),
+        (
+            "p.a.put(p.n); const int now = p.a.n; return p.a.put(now) + p.put(1);",
+            9,
+        ),
+    ] {
+        let source =
+            format!("{PARTS} pub fnc main(): int {{ let mut Pack p = new Pack(); {body} }}");
+        if expected < 0 {
+            rejected(&source, "E_BORROW");
+        } else {
+            returns(&source, expected);
+        }
+    }
+}
+
+#[test]
+fn a_call_that_changes_a_field_keeps_that_field_and_the_whole_object() {
+    for body in [
+        "return p.a.put(p.a.n);",
+        "return p.a.put(p.a.get());",
+        "return p.a.put(p.a.put(1));",
+        "return p.a.put(look(p.a));",
+        "return p.a.put(p.put(1));",
+        "return p.a.put(p.own(1));",
+        "return p.put(p.n);",
+        "return p.put(p.a.n);",
+        "return p.a.put(look(take! p.a));",
+        "return both(borrow! p.a, p.a.n);",
+        "return pair(borrow! p.a, borrow! p.a);",
+        // `b` is lent to the outer call, and the argument would change it.
+        "return p.a.put(beside(p.b, p.b.put(1)));",
+        "return p.a.put(beside(borrow! p.b, p.b.put(1)));",
+    ] {
+        let source =
+            format!("{PARTS} pub fnc main(): int {{ let mut Pack p = new Pack(); {body} }}");
+        rejected(&source, "E_BORROW");
+    }
+}
+
+/// A number that was read is a copy, so the rest of the expression may change the
+/// object that it came from. A loan of the object still lasts until the call ends.
+#[test]
+fn a_finished_read_does_not_hold_the_object() {
+    let program = |body: &str| {
+        format!(
+            "{PARTS}
+             fnc two(int v, mut Item i): int {{ return v * 100 + i.put(1); }}
+             pub fnc main(): int {{ let mut Pack p = new Pack(); let mut Item i = new Item(); {body} }}"
+        )
+    };
+    for (body, expected) in [
+        ("return i.n * 100 + i.put(1);", 102),
+        ("return two(i.n, borrow! i);", 102),
+        ("return two(p.a.n, borrow! p.a) + p.put(0);", 104),
+        ("return p.n * 100 + p.a.put(p.n + p.b.n) + p.put(1);", 207),
+    ] {
+        returns(&program(body), expected);
+    }
+    for body in [
+        "return beside(i, i.put(1));",
+        "return beside(p.a, p.a.put(1));",
+        "return i.put(i.n + i.put(1));",
+    ] {
+        rejected(&program(body), "E_BORROW");
+    }
+}
+
+/// An object that a call returns has no name, so a loan of a part of it would have
+/// no owner. Its numbers, text and sizes can still be read.
+#[test]
+fn a_part_of_an_unnamed_object_is_read_and_not_lent() {
+    let program = |body: &str| {
+        format!(
+            "define class Due as pub val int ticks; pub val String name; pub val Array<int> list; end
+             define class Box as pub val Due due; end
+             define class Crate as pub val Box b; end
+             fnc f(): Box {{ return new Box(new Due(7, \"abc\", [1, 2])); }}
+             fnc g(): Crate {{ return new Crate(f()); }}
+             fnc sum(Array<int> all): int {{ let int s = 0; for (const x of all) {{ set s <- s + x; }} return s; }}
+             fnc ticks(Due due): int {{ return due.ticks; }}
+             pub fnc main(): int {{ {body} }}"
+        )
+    };
+    // `parts_of_the_message.atto` runs such reads; the host here has no arrays.
+    for body in [
+        "return f().due.ticks;",
+        "return f().due.name.length;",
+        "return f().due.list.size;",
+        "return g().b.due.ticks;",
+        "val Box b = f(); return sum(b.due.list) + ticks(b.due);",
+    ] {
+        compile(&program(body)).unwrap_or_else(|error| panic!("{body}\n{error}"));
+    }
+    for body in [
+        "return sum(f().due.list);",
+        "return ticks(f().due);",
+        "return sum(g().b.due.list);",
+        "return sum(new Box(new Due(7, \"abc\", [1, 2])).due.list);",
+        "return f().due.list.get(0);",
+        "return f().due.list[0];",
+        "let int s = 0; for (const x of f().due.list) { set s <- s + x; } return s;",
+    ] {
+        rejected(&program(body), "E_BORROW_AMBIGUOUS");
+    }
 }

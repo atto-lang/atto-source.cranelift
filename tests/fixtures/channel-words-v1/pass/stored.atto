@@ -1,0 +1,10 @@
+// tasks and channel operations in one list
+fnc start(int n): Future<int> { return task { await sleep(1ms); return n; }; }
+pub susp fnc main(): int {
+  val Channel<int> ch = Channel.new<int>(3);
+  let mut Array<Future<int>> all = [nb readch ch, start(22)];
+  writech ch, 20;
+  let int s = 0;
+  while all.size > 0 { set s <- s + await all.pop().unwrap(); }
+  return s;
+}

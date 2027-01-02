@@ -1,5 +1,5 @@
 // exit 42
-susp fnc each<T, U>(Array<T> all, (susp fnc(T) => U) f): Array<U> {
+susp fnc each<T: Sendable, U: Sendable>(Array<T> all, (susp fnc(T) => U) f): Array<U> {
   let mut Array<U> out = new Array<U>();
   for (val x in all) { val U y = await f(x); out.add(take! y); }
   return take! out;

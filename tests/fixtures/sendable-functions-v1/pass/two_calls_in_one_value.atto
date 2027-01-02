@@ -1,0 +1,5 @@
+pub susp fnc main(): int {
+  val Sendable<fnc(int) -> string> f = |int n| -> n.to_string();
+  val Future<string> a = task { return f(1) + f(2); };
+  val s = await a;
+  return if s == "12" then 42 else 1 fi; }

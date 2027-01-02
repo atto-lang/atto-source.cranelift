@@ -1,0 +1,9 @@
+// E_BORROW
+define class Box as
+  pub val int size;
+  constructor(int size) { self.size = size; }
+end
+pub fnc main(): int {
+  val Array<Box> boxes = [new Box(3)];
+  return boxes.filter(|Box box| -> box.size > 2).size;
+}

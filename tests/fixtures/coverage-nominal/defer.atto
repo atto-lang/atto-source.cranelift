@@ -1,0 +1,22 @@
+fnc note(int a): int { return a; }
+fnc half(int a): int {
+  if a == 0 { throw! Error("zero"); }
+  return 1;
+}
+fnc braced(int a): int {
+  defer { note(1); };
+  defer || -> { if 2 > 1 { note(2); } };
+  if a > 2 { return a; }
+  return a + 1;
+}
+fnc delayed(int a): int {
+  defer note(3);
+  return a;
+}
+fnc guarded(int a): int {
+  defer { note(4); };
+  try { return half(a); } catch (Error e) { return 20; }
+}
+pub fnc main(): int {
+  return braced(1) + braced(3) + delayed(5) + guarded(0) + guarded(6);
+}

@@ -132,9 +132,8 @@ impl Audit {
         }
         starts
     }
-    fn new_named_loan(&mut self) -> u32 {
-        let loan = self.next_loan;
-        self.next_loan += 1;
+    pub(super) fn new_named_loan(&mut self) -> u32 {
+        let loan = self.new_loan();
         self.named_loans.insert(loan);
         loan
     }

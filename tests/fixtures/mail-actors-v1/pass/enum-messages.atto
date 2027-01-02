@@ -4,7 +4,7 @@ define enum Zone { Hall, Garage }
 define enum AlarmMsg {
   Raise { zone: Zone, level: int, note: String },
   Clear { zone: Zone },
-  Move { from: Zone, to: Zone, urgent: bool },
+  Move { origin: Zone, to: Zone, urgent: bool },
   Stop,
 }
 define enum Report { Seen { last: AlarmMsg, count: int }, Idle }
@@ -73,6 +73,6 @@ pub susp fnc main(): int {
   await process.sleep_async(20);
   alarm.send(AlarmMsg.Clear { zone: Zone.Garage });
   await process.sleep_async(20);
-  alarm.send(AlarmMsg.Move { from: Zone.Garage, to: Zone.Hall, urgent: true });
+  alarm.send(AlarmMsg.Move { origin: Zone.Garage, to: Zone.Hall, urgent: true });
   return 0;
 }

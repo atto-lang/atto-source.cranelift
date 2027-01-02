@@ -1,0 +1,16 @@
+// A function that waits returns an object with a task in it.
+define class Box as
+  pub let Option<Future<int>> inside;
+  constructor(rebind Future<int> inside) { self.inside = Some(take! inside); }
+  pub fnc open(mut self)(): Future<int> {
+    val whole = take! self.inside;
+    set self.inside <- None;
+    return (take! whole).unwrap();
+  }
+end
+fnc start(): Future<int> { return task { await sleep(1ms); return 42; }; }
+susp fnc boxed(): Box { await sleep(1ms); return new Box(start()); }
+pub susp fnc main(): int {
+  let mut box = await boxed();
+  return await box.open();
+}

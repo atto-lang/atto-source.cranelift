@@ -1,8 +1,8 @@
 // exit 42
 pub fnc main(): int {
   let int n = 1;
-  val f = |int by| : int -> { n = n + by; return n; };
-  n = 30;
+  val f = |int by| : int -> { set n <- n + by; return n; };
+  set n <- 30;
   f(5);
   return f(5) + n + 1;
 }

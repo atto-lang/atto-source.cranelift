@@ -1,7 +1,7 @@
 // exit 42
 fnc counter(int start): fnc() => int {
   let int next = start;
-  return || : int -> { next = next + 1; return next; };
+  return || : int -> { set next <- next + 1; return next; };
 }
 pub fnc main(): int {
   val a = counter(0);

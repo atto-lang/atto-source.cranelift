@@ -31,7 +31,7 @@ impl GenericActorImports<FuncId> {
             request_result: import("ores_source_cli_actor_request_result", 1)?,
             stop: import("ores_source_cli_actor_stop", 1)?,
             await_done: import("ores_source_cli_actor_await_done", 2)?,
-            done_result: import("ores_source_cli_actor_done_result", 0)?,
+            done_result: import("ores_source_cli_actor_done_result_v2", 1)?,
         })
     }
     pub(super) fn references(

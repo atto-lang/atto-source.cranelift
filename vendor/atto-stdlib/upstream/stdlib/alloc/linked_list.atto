@@ -2,7 +2,7 @@
 // Links are indices into owned arrays, not unsafe pointers. Recycled slots
 // remain private so there are no external stale handles or escaping borrows.
 // Allocation is on append; remove/pop reuse nodes without allocating.
-import module collection from "atto.core/collection";
+import module collection from core.collection;
 
 define module linked_list as
   pub define class IntLinkedList implements collection.Clearable,

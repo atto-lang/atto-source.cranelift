@@ -1,0 +1,6 @@
+// expect: an attempt gives what came of it
+pub susp fnc main(): int {
+  val Channel<int> ch = Channel<int>.bounded(1);
+  try writech ch, 1;
+  return 1;
+}

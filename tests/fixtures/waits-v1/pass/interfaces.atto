@@ -1,0 +1,56 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// scheduled: yes
+// Methods of an interface that wait, print or fail may stand in larger expressions too.
+// order: ask 1 | one 1 | two 2 | sum 23 | one 3 | two 1 | both | two 4 | either | quiet 6 | one 5 | failed 6 | one 7 | two 7 | last 77
+define pub interface Source as
+  susp next(int n): int;
+  note(int n): int;
+end
+
+define class One implements Source as
+  pub val int base;
+  constructor(int base) { self.base = base; }
+  pub susp fnc next(int n): int {
+    stdio.println("one " + to_string(n));
+    await sleep(1ms);
+    if n == 5 do throw new Error("five"); fi
+    return self.base + n;
+  }
+  pub note(int n): int { stdio.println("ask " + to_string(n)); return n; }
+end
+
+define class Two implements Source as
+  pub val int base;
+  constructor(int base) { self.base = base; }
+  pub susp fnc next(int n): int {
+    stdio.println("two " + to_string(n));
+    return self.base * n;
+  }
+  pub note(int n): int { stdio.println("quiet " + to_string(n)); return n; }
+end
+
+susp fnc sum(Source first, Source second): int {
+  return first.note(1) * 2 + await first.next(1) + await second.next(2);
+}
+susp fnc choose(Source first, Source second): void {
+  if await first.next(3) == 3 && await second.next(1) == 10 do stdio.println("both"); fi
+  if await second.next(4) == 40 || await first.next(4) == 4 do stdio.println("either"); fi
+  return;
+}
+susp fnc fail(Source first, Source second): String {
+  val six = second.note(6);
+  val result = trap! await first.next(5);
+  if result.is_err() do return "failed " + to_string(six); fi
+  return "fine";
+}
+
+pub susp fnc main(): int {
+  val one = new One(0);
+  val two = new Two(10);
+  stdio.println("sum " + to_string(await sum(one, two)));
+  await choose(one, two);
+  stdio.println(await fail(one, two));
+  stdio.println("last " + to_string(await one.next(7) + await two.next(7)));
+  return 42;
+}

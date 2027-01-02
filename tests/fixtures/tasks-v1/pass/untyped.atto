@@ -4,7 +4,7 @@
 // order: 42 | 7 | true | 3 | done | 5
 // A task without a result type takes it from the Future that it is given to. A
 // task that returns nothing needs no type at all.
-susp fnc later<T>(T value): T {
+susp fnc later<T: Sendable>(T value): T {
   val Future<T> kept = task { return value; };
   return await kept;
 }

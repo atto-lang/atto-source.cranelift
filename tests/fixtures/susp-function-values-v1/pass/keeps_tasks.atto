@@ -1,0 +1,24 @@
+// exit 42
+// A suspending function value keeps the tasks that it started.
+fnc later(Channel<int> out, int n): Future<int> {
+  return task { await sleep(1ms); writech out, n; return n; };
+}
+fnc pulling(Channel<int> out): (susp fnc(int) => int) {
+  let mut Array<Future<int>> started = new Array<Future<int>>();
+  let mut int calls = 0;
+  return susp |int n| : int -> {
+    set calls <- calls + 1;
+    if calls > 2; do set started <- new Array<Future<int>>(); fi
+    val Future<int> one = later(out, n);
+    started.add(take! one);
+    return (readch out) + started.size;
+  };
+}
+pub susp fnc main(): int {
+  val Channel<int> out = Channel.new<int>(4);
+  val f = pulling(out);
+  val int a = await f(10);
+  val int b = await f(11);
+  val int c = await f(15);
+  return if a == 11 && b == 13 && c == 16 then a + b + c + 2 else 1 fi;
+}

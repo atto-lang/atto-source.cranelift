@@ -9,7 +9,7 @@ susp fnc work(int n): int {
 }
 susp fnc later(int n): Future<int> {
   let total = 0;
-  for (const i of Array.of(1, 2, 3)) { total = total + i; }
+  for (const i of Array.of(1, 2, 3)) { set total <- total + i; }
   await process.sleep_async(1);
   return task { return await work(n + total); };
 }

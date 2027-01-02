@@ -17,10 +17,10 @@ pub susp fnc main(): int {
   let bool more = true;
   while more do
     match await source.at(at) over
-      on Some(n) -> { sum = sum + n; }
-      on None -> { more = false; }
+      on Some(n) -> { set sum <- sum + n; }
+      on None -> { set more <- false; }
     end
-    at = at + 1;
+    set at <- at + 1;
   done
   return sum * 2;
 }

@@ -1,0 +1,19 @@
+// An error class with fields, and one that holds another error, through a channel and a task.
+define class Denied extends Error as
+  pub val int level;
+  pub val string who;
+end
+fnc throws(rebind Result<int, Error> r): int {
+  match take! r over
+    on Ok(v) -> { return v; }
+    on Err(e) -> { throw! e; }
+  end
+}
+pub susp fnc main(): int {
+  val Channel<Result<int, Error>> ch = Channel.new<Result<int, Error>>(2);
+  val Future<int> t = task { writech ch, Err(new Denied("no", 30, "me")); return 2; };
+  val int n = await t;
+  val r = readch ch;
+  try { val x = throws(take! r); return x; }
+  catch (Denied d) { return d.level + n + d.message.length + (if d.who == "me" then 8 else 0 fi); }
+}

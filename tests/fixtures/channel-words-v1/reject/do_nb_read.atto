@@ -1,0 +1,6 @@
+// expect: E_CHANNEL_WORD: only one of do, nb and try
+pub susp fnc main(): int {
+  val Channel<int> ch = Channel<int>.bounded(1);
+  do nb readch ch;
+  return 1;
+}

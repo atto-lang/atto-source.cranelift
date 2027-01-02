@@ -1,0 +1,10 @@
+// Mixed plain values are copied.
+fnc both(int n): (int, string) { return (n, "x" + n.to_string()); }
+fnc text((int, string) p): string { return p[1] + p[0].to_string(); }
+pub susp fnc main(): int {
+  val p = both(4);
+  val q = p;
+  val (n, s) = p;
+  val (bool, double, string) three = (true, 2.0, "z");
+  return if text(q) == "x44" && text(p) + s == "x44x4" && n == 4 && three[0] && three[1] == 2.0 then 42 else 1 fi;
+}

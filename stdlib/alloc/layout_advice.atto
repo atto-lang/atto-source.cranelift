@@ -1,0 +1,99 @@
+// Shared AttoLang alloc source: stdlib/alloc/layout_advice.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+// When another memory layout could make a hot loop faster. Every function takes
+// facts that the caller has already proven and returns a code, or "" when the
+// facts are not enough. Nothing here reads a program or changes a layout.
+define module LayoutAdvice as
+
+  // Few bytes of each record are used: keep each field in its own array.
+  pub fnc selective_aos_candidate(
+    bool hot, int rows, int fields, int accessed_bytes, int record_bytes,
+    bool dense, bool sequential, bool relocatable,
+    bool stable_address, bool whole_record
+  ): String {
+    if !hot; do return ""; fi
+    if rows < 128; do return ""; fi
+    if fields < 4; do return ""; fi
+    if accessed_bytes <= 0 || record_bytes <= 0; do return ""; fi
+    if accessed_bytes > record_bytes; do return ""; fi
+    if !dense || !sequential || !relocatable; do return ""; fi
+    if stable_address || whole_record; do return ""; fi
+    // Divide instead of multiplying accessed_bytes: no overflow.
+    if accessed_bytes <= Integer.div_trunc(record_bytes, 2); do
+      return "ORES-LAYOUT101";
+    fi
+    return "";
+  }
+
+  // All fields are used together: keep whole records next to each other.
+  pub fnc soa_whole_record_candidate(
+    bool hot, int rows, bool dense, bool sequential, bool whole_record
+  ): String {
+    if !hot || rows < 128; do return ""; fi
+    if dense && sequential && whole_record; do
+      return "ORES-LAYOUT131";
+    fi
+    return "";
+  }
+
+  // The current block of rows is far from the size that suits the vector width.
+  // The caller computes that size; there is no default for an unknown width.
+  pub fnc aosoa_tile_candidate(
+    bool hot, int rows, int current_tile, int candidate_tile
+  ): String {
+    if !hot || rows < 128; do return ""; fi
+    if current_tile < 2 || candidate_tile < 2 || candidate_tile > 64; do return ""; fi
+    if current_tile < Integer.div_trunc(candidate_tile, 2); do
+      return "ORES-LAYOUT133";
+    fi
+    // candidate_tile is bounded to 64, so multiplying by 4 is safe.
+    if current_tile > candidate_tile * 4; do
+      return "ORES-LAYOUT133";
+    fi
+    return "";
+  }
+
+  // The group of fields that the loop uses is wider than a cache line.
+  pub fnc soaos_group_candidate(
+    bool hot, int rows, bool dense, bool sequential, bool whole_record,
+    int touched_group_bytes, int cache_line_bytes
+  ): String {
+    if !hot || rows < 128 || !dense || !sequential || whole_record; do return ""; fi
+    if touched_group_bytes <= 0 || cache_line_bytes < 16; do return ""; fi
+    if touched_group_bytes > cache_line_bytes; do
+      return "ORES-LAYOUT136";
+    fi
+    return "";
+  }
+
+  // Parts that are always used together do not need separate component tables.
+  pub fnc dense_ecs_candidate(
+    bool hot, int rows, bool dense, bool sequential,
+    bool stable_membership, bool independent_component_passes
+  ): String {
+    if !hot || rows < 128; do return ""; fi
+    if dense && sequential && stable_membership; do
+      if !independent_component_passes; do
+        return "ORES-LAYOUT134";
+      fi
+    fi
+    return "";
+  }
+
+  // At least one row in eight is added or removed. Dividing cannot overflow.
+  pub fnc structural_churn_candidate(
+    bool hot, bool ecs_layout, int rows, int changes
+  ): String {
+    if !hot || !ecs_layout || rows < 128 || changes < 0; do return ""; fi
+    if changes > Integer.div_trunc(rows, 8); do
+      return "ORES-LAYOUT135";
+    fi
+    if changes == Integer.div_trunc(rows, 8); do
+      if Integer.div_trunc(rows, 8) * 8 == rows; do
+        return "ORES-LAYOUT135";
+      fi
+    fi
+    return "";
+  }
+
+end

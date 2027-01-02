@@ -33,9 +33,9 @@ fn elements_are_read_where_they_are_after_a_push() {
 #[test]
 fn a_local_of_a_loop_reads_the_array_of_its_round() {
     check(
-        "fnc make(int from): Array<int> {
+        "fnc make(int first): Array<int> {
            const mut made = new Array<int>();
-           for (let int i = 0; i < 3; i++) { made.add(from + i); }
+           for (let int i = 0; i < 3; i++) { made.add(first + i); }
            return take! made;
          }
          fnc total(Array<int> xs): int {
@@ -61,11 +61,11 @@ fn a_local_of_a_loop_reads_the_array_of_its_round() {
 #[test]
 fn two_names_and_two_arrays_are_kept_apart() {
     check(
-        "fnc copy(Array<int> from, mut Array<int> to): void {
-           for (let int i = 0; i < from.size; i++) { to.set(i, from[i] * 2); }
+        "fnc copy(Array<int> source, mut Array<int> to): void {
+           for (let int i = 0; i < source.size; i++) { to.set(i, source[i] * 2); }
            return;
          }
-         fnc later(mut Array<int> to, Array<int> from): int { copy(to: borrow! mut to, from: from); return to[1]; }
+         fnc later(mut Array<int> to, Array<int> source): int { copy(to: borrow! mut to, source: source); return to[1]; }
          pub fnc main(): int {
            const mut a = new Array<int>(); const mut b = new Array<int>();
            for (let int i = 0; i < 4; i++) { a.add(i + 1); b.add(0); }
@@ -252,5 +252,39 @@ fn a_function_value_gets_only_the_arguments_of_its_type() {
            return twice(total, xs) * 1000 + twice(scaled, xs) * 10 + total(xs) - 11;
          }",
         22 * 1000 + 40 * 10,
+    );
+}
+
+#[test]
+fn a_loop_over_a_field_may_write_the_other_fields() {
+    check(
+        "define class C as pub let mut int x; constructor(int x) { self.x = x; } end
+         define class Bag as
+           pub let mut Array<C> items;
+           pub let mut Array<int> sizes;
+           pub let mut C last;
+           pub let mut int total;
+           constructor() {
+             self.items = [new C(1), new C(2), new C(3)];
+             self.sizes = [10, 20];
+             self.last = new C(0);
+             self.total = 0;
+           }
+           pub run(mut self)(): void {
+             for (const v of self.items) {
+               self.last = new C(self.last.x + v.x);
+               for (const n of self.sizes) { self.total = self.total + n * v.x; }
+             }
+             self.items = [new C(1000)];
+           }
+         end
+         pub fnc main(): int {
+           let mut Bag b = new Bag();
+           b.run();
+           for (const v of b.items) { b.total = b.total + v.x; }
+           return b.total * 10 + b.last.x;
+         }",
+        // 30 * 6 and 1000, then 1 + 2 + 3
+        1180 * 10 + 6,
     );
 }

@@ -3,7 +3,9 @@
 use super::actor_code::ActorCode;
 use super::actor_v2::{LayoutData, data, fill_layout, put32, put64, reloc_layout};
 use super::*;
-use crate::nominal_frontend::{CliOp, MailActorProgram, SEND_ERROR_SCHEMA, SupervisorSelection};
+use crate::nominal_frontend::{
+    CliOp, MailActorProgram, REPLY_ERROR_SCHEMA, SEND_ERROR_SCHEMA, Says, SupervisorSelection,
+};
 use cranelift_module::DataId;
 
 const DESCRIPTOR: usize = 176;
@@ -22,14 +24,20 @@ pub(super) struct MailImports<T> {
     slot_drop: T,
     targets: T,
     broadcast: T,
-    /// Only in an object for debugging: what spawns or sends, and what fails.
+    /// Only in an object for debugging: what spawns or sends, what fails, and
+    /// what goes on from a failure or waits.
     site: Option<T>,
     fault: Option<T>,
+    caught: Option<T>,
+    wait: Option<T>,
     report: T,
     state_get: T,
     state_set: T,
     /// Only in a program with `self.send`.
     output: Option<T>,
+    /// Only in a program where such an actor answers requests.
+    request: Option<T>,
+    reply: Option<T>,
     /// Only in a program that keeps arrays in actor state, so that every
     /// other program links with a runtime that has none.
     arrays: Option<StateArrayImports<T>>,
@@ -43,6 +51,10 @@ struct StateArrayImports<T> {
 impl MailImports<FuncId> {
     pub(super) fn declare(module: &mut ObjectModule, program: &Program) -> Result<Self, String> {
         let mut import = |name, count| declare(module, name, Linkage::Import, count, &[I32]);
+        let answers = program
+            .mail_actors
+            .iter()
+            .any(|actor| !actor.answers.is_empty());
         Ok(Self {
             spawn: import("ores_source_mail_spawn", 6)?,
             bounded_spawn: import("ores_source_mail_spawn_bounded", 7)?,
@@ -57,6 +69,8 @@ impl MailImports<FuncId> {
             report: import("ores_source_mail_report", 4)?,
             site: None,
             fault: None,
+            caught: None,
+            wait: None,
             state_get: import("ores_source_mail_state_get", 2)?,
             state_set: import("ores_source_mail_state_set", 2)?,
             output: program
@@ -64,6 +78,12 @@ impl MailImports<FuncId> {
                 .iter()
                 .any(|actor| actor.outputs)
                 .then(|| import("atto_source_mail_output_v1", 2))
+                .transpose()?,
+            request: answers
+                .then(|| import("atto_source_mail_request_v1", 8))
+                .transpose()?,
+            reply: answers
+                .then(|| import("atto_source_mail_reply_v1", 4))
                 .transpose()?,
             arrays: program
                 .mail_actors
@@ -80,10 +100,22 @@ impl MailImports<FuncId> {
         })
     }
     /// Lets spawns, sends and failures say which statement they are.
-    pub(super) fn declare_sites(&mut self, module: &mut ObjectModule) -> Result<(), String> {
+    /// A program that catches nothing, or never waits, also links with a runtime
+    /// that cannot record it.
+    pub(super) fn declare_sites(
+        &mut self,
+        module: &mut ObjectModule,
+        says: Says,
+    ) -> Result<(), String> {
         let mut import = |name, count| declare(module, name, Linkage::Import, count, &[]);
         self.site = Some(import("atto_source_mail_site_v1", 2)?);
         self.fault = Some(import("atto_source_mail_fault_v1", 3)?);
+        if says.catches {
+            self.caught = Some(import("atto_source_mail_caught_v1", 2)?);
+        }
+        if says.waits {
+            self.wait = Some(import("atto_source_mail_wait_v1", 2)?);
+        }
         Ok(())
     }
     pub(super) fn references(
@@ -106,9 +138,13 @@ impl MailImports<FuncId> {
             report: r(self.report),
             site: self.site.map(&mut r),
             fault: self.fault.map(&mut r),
+            caught: self.caught.map(&mut r),
+            wait: self.wait.map(&mut r),
             state_get: r(self.state_get),
             state_set: r(self.state_set),
             output: self.output.map(&mut r),
+            request: self.request.map(&mut r),
+            reply: self.reply.map(&mut r),
             arrays: self.arrays.map(|arrays| StateArrayImports {
                 attach: r(arrays.attach),
                 touch: r(arrays.touch),
@@ -163,16 +199,21 @@ pub(super) fn attach_state_arrays(
             .ins()
             .store(MemFlagsData::new(), count, context, offset);
     }
+    // The runtime gives out the slots of this table.
+    let none = constant(builder, -1);
+    restore_freed(builder, context, none);
     Ok(())
 }
 
 impl Lower<'_, '_> {
     /// Tells the runtime which statement the next spawn or send comes from.
     fn mail_site(&mut self, site: Option<u32>) -> Result<(), String> {
-        if let (Counters::Sites(list, rows), Some(site)) = (self.counters, site) {
+        if let (Counters::Sites(list, rows, _), Some(site)) = (self.counters, site) {
             let mail = self.imports.mail.as_ref().ok_or("E_MAIL_ACTOR_RUNTIME")?;
             let runtime = mail.site.ok_or("E_MAIL_ACTOR_RUNTIME")?;
-            let row = rows[site as usize].ok_or("E_COVERAGE_INVENTORY: a statement has no row")?;
+            let SiteRow::Statement(row) = rows[site as usize] else {
+                return Err("E_COVERAGE_INVENTORY: a statement has no row".into());
+            };
             let list = self.builder.ins().symbol_value(I64, list);
             let row = constant(self.builder, i64::from(row));
             self.builder.ins().call(runtime, &[list, row]);
@@ -185,11 +226,29 @@ impl Lower<'_, '_> {
             return;
         };
         let runtime = self.imports.mail.as_ref().and_then(|mail| mail.fault);
-        if let (Counters::Sites(list, _), Some(runtime)) = (self.counters, runtime) {
+        if let (Counters::Sites(list, ..), Some(runtime)) = (self.counters, runtime) {
             let list = self.builder.ins().symbol_value(I64, list);
             let row = constant(self.builder, i64::from(row));
             let reason = constant(self.builder, reason as i64);
             self.builder.ins().call(runtime, &[list, row, reason]);
+        }
+    }
+    /// Tells the runtime that the program goes on from a failure, in the
+    /// current statement.
+    pub(super) fn caught(&mut self) {
+        self.say(self.imports.mail.as_ref().and_then(|mail| mail.caught));
+    }
+    /// Tells the runtime that the program is about to wait in the current statement.
+    pub(super) fn waits(&mut self) {
+        self.say(self.imports.mail.as_ref().and_then(|mail| mail.wait));
+    }
+    fn say(&mut self, runtime: Option<FuncRef>) {
+        if let (Counters::Sites(list, ..), Some(runtime), Some(row)) =
+            (self.counters, runtime, self.statement.row)
+        {
+            let list = self.builder.ins().symbol_value(I64, list);
+            let row = constant(self.builder, i64::from(row));
+            self.builder.ins().call(runtime, &[list, row]);
         }
     }
     /// Ends the current step of a receive at an `await`. A parked wait commits
@@ -207,6 +266,14 @@ impl Lower<'_, '_> {
             }
             None => status,
         }
+    }
+    /// The layout of what message `ordinal` of an actor is answered with.
+    fn mail_answer(&mut self, actor: usize, ordinal: usize) -> Result<Value, String> {
+        let answers = self.value_layouts.answers.get(actor);
+        let layout = *answers
+            .and_then(|all| all.get(ordinal))
+            .ok_or("E_MAIL_ANSWER")?;
+        Ok(self.builder.ins().symbol_value(I64, layout))
     }
     pub(super) fn mail_operation(&mut self, op: CliOp, args: Vec<Value>) -> Result<Value, String> {
         let runtime = self.imports.mail.ok_or("E_MAIL_ACTOR_RUNTIME")?;
@@ -247,6 +314,32 @@ impl Lower<'_, '_> {
                     SEND_ERROR_SCHEMA,
                     true,
                 )
+            }
+            CliOp::MailRequest(actor, ordinal, site) => {
+                self.mail_site(site)?;
+                let (target, payload, limit) = match args.as_slice() {
+                    [target, payload] => (*target, *payload, None),
+                    [target, payload, limit] => (*target, *payload, Some(*limit)),
+                    _ => return Err("E_MAIL_REQUEST_ARITY".into()),
+                };
+                let access = self.value_access()?;
+                let reply = self.mail_answer(actor, ordinal)?;
+                let ordinal = constant(self.builder, ordinal as i64);
+                let limited = constant(self.builder, i64::from(limit.is_some()));
+                let limit = limit.unwrap_or(limited);
+                let request = runtime.request.ok_or("E_MAIL_ACTOR_RUNTIME")?;
+                let values = vec![target, ordinal, payload, access, reply, limited, limit];
+                Ok(self.http_out(request, values))
+            }
+            CliOp::MailReply(actor, ordinal, schema) => {
+                let [value] = args.as_slice() else {
+                    return Err("E_MAIL_REPLY_ARITY".into());
+                };
+                let access = self.value_access()?;
+                let layout = self.mail_answer(actor, ordinal)?;
+                let reply = runtime.reply.ok_or("E_MAIL_ACTOR_RUNTIME")?;
+                let values = vec![*value, layout, access];
+                self.cli_checked(reply, values, schema, REPLY_ERROR_SCHEMA, false)
             }
             CliOp::MailRestarted => Ok(self.http_out(runtime.restarted, vec![])),
             CliOp::MailReserve(ordinal) => {
@@ -469,11 +562,14 @@ pub(super) fn emit_descriptors(
         put64(&mut bytes, base + 48, actor.init.len() as u64);
         put64(&mut bytes, base + 64, actor.state_kinds.len() as u64);
         // How it takes its turns: 1 one message at a time, 2 on a carrier of its own,
-        // 4 only when a host starts it.
+        // 4 only when a host starts it. 8: it implements a protocol.
         put64(
             &mut bytes,
             base + 72,
-            u64::from(actor.serial) | u64::from(actor.isolated) << 1 | u64::from(actor.hosted) << 2,
+            u64::from(actor.serial)
+                | u64::from(actor.isolated) << 1
+                | u64::from(actor.hosted) << 2
+                | u64::from(actor.converses) << 3,
         );
         let name = data(
             module,
@@ -511,7 +607,7 @@ pub(super) fn emit_descriptors(
             (144, actor.tear_down),
         ] {
             let Some(task) = task else { continue };
-            let prepare = *graph.task_v2_prepare.get(&task).ok_or("E_TASK_PREPARE")?;
+            let (prepare, _) = *graph.task_v2_prepare.get(&task).ok_or("E_TASK_PREPARE")?;
             let (start, resume, retire) = *graph.tasks.get(&task).ok_or("E_TASK_CALLBACK")?;
             for (slot, function) in [prepare, start, resume, retire].into_iter().enumerate() {
                 callbacks.push((base + offset + slot * 8, function));

@@ -57,7 +57,7 @@ pub susp fnc main(): int {
   await write("out/big.txt", big);
   await write("half/open/x", "x");
   val missing = trap! await fs.read_text("data/none.txt");
-  do match missing over
+  do match take! missing over
     on Ok(text) -> { return 1; }
     on Err(e) -> {
       try { throw! e; }

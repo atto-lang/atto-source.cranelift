@@ -1,0 +1,4 @@
+// expect: E_MOVED: use after move: t
+define class Box as pub let int n; pub constructor(int n) { self.n = n; } end
+fnc first(rebind (Box, int) t): int { return t[0].n; }
+pub susp fnc main(): int { val t = (new Box(1), 2); val int a = first(take! t); return t[1]; }

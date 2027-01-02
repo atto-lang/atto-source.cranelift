@@ -3,9 +3,12 @@
 //! These typed events are recorded by the real source checker, before
 //! publication. A rejected function can contribute its checked counterexample
 //! prefix, but unsupported operations must produce an unavailable report.
-use super::{Access, Binding, BorrowReport, Scope, Ty};
+use super::{Access, Binding, BorrowReport, Declarations, Loan, Scope, Signature, Ty};
 #[path = "nominal_borrow_cells.rs"]
 mod cells;
+#[path = "nominal_borrow_cleanup.rs"]
+mod cleanups;
+use cleanups::{Exit, Protected, Target};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 
@@ -38,12 +41,13 @@ struct Block {
 }
 struct LoopEdge {
     header: usize,
+    /// Where `continue` and the end of the body go: the step of a `for`, or
+    /// the header.
+    next: usize,
     exit: usize,
     entry: Scope,
-}
-struct Handler {
-    block: usize,
-    entry: Scope,
+    /// How many of the calls around a statement of the loop are around the loop.
+    calls: usize,
 }
 /// A local that holds a loan.
 struct Alias {
@@ -75,17 +79,21 @@ pub(super) struct Audit {
     next_loan: u32,
     aliases: HashMap<usize, Alias>,
     handles: HashSet<u32>,
+    /// Locals that hold plain data, which `take!` can end all the same.
+    plain: HashSet<u32>,
     /// The loan of each cell, and the owner that the cell is.
     cells: HashMap<u32, u32>,
     task_results: HashMap<usize, u32>,
     pending_moves: Vec<(usize, u32)>,
     call_loans: Vec<CallLoan>,
+    receiver: Option<usize>,
     /// Loans of names. Each ends after its last use, which `end_loans` finds.
     named_loans: HashSet<u32>,
     stopped: bool,
     pub(super) next_bind_from: Option<usize>,
     loops: Vec<LoopEdge>,
-    handlers: Vec<Handler>,
+    handlers: Vec<Target>,
+    protected: Vec<Protected>,
     /// The local that holds the message of a receive, which no name owns.
     message: Option<usize>,
     unavailable: Option<String>,
@@ -103,15 +111,18 @@ impl Audit {
             next_loan: 1,
             aliases: HashMap::new(),
             handles: HashSet::new(),
+            plain: HashSet::new(),
             cells: HashMap::new(),
             task_results: HashMap::new(),
             pending_moves: Vec::new(),
             call_loans: Vec::new(),
+            receiver: None,
             named_loans: HashSet::new(),
             stopped: false,
             next_bind_from: None,
             loops: Vec::new(),
             handlers: Vec::new(),
+            protected: Vec::new(),
             message: None,
             unavailable: None,
         }
@@ -140,9 +151,13 @@ impl Audit {
         self.next_owner += 1;
         id
     }
-    fn borrow(&mut self, owner: u32, mutable: bool) -> u32 {
+    fn new_loan(&mut self) -> u32 {
         let id = self.next_loan;
         self.next_loan += 1;
+        id
+    }
+    fn borrow(&mut self, owner: u32, mutable: bool) -> u32 {
+        let id = self.new_loan();
         self.push(Op::Borrow(owner, id, mutable));
         id
     }
@@ -156,13 +171,27 @@ impl Audit {
         rebinds: bool,
     ) {
         let source = self.next_bind_from.take();
+        if ty == Ty::MailToken {
+            // The message in it has an owner of its own.
+            return;
+        }
         if !ty.owner() {
+            self.plain.insert(Self::owner(index));
+            self.push(Op::Init(Self::owner(index)));
             return;
         }
         self.source_node();
         if !matches!(
             ty,
-            Ty::Class(_) | Ty::TaskFuture(_) | Ty::Error | Ty::ErrorClass(_)
+            Ty::Class(_)
+                | Ty::TaskFuture(_)
+                | Ty::Error
+                | Ty::ErrorClass(_)
+                | Ty::Array(_)
+                | Ty::Option(_)
+                | Ty::Result(_)
+                | Ty::Owning(_)
+                | Ty::OwningProduct(_)
         ) {
             self.unsupported("owner type outside nominal borrow observation profile");
         }
@@ -220,9 +249,7 @@ impl Audit {
     }
     /// `lender` is what the local borrows at first, or the local itself.
     fn new_cell(&mut self, index: usize, lender: u32) -> u32 {
-        let loan = self.next_loan;
-        self.next_loan += 1;
-        self.named_loans.insert(loan);
+        let loan = self.new_named_loan();
         self.cells.insert(loan, Self::owner(index));
         let alias = Alias {
             lender,
@@ -267,7 +294,7 @@ impl Audit {
         })
     }
     /// A use through `local` needs every loan on the way to the owner.
-    fn read_through(&mut self, local: usize) {
+    pub(super) fn read_through(&mut self, local: usize) {
         let loans: Vec<_> = self
             .chain(local)
             .map(|alias| Op::ReadThrough(alias.lender, alias.loan))
@@ -277,9 +304,11 @@ impl Audit {
         }
     }
     fn open_loans(&self, scope: &Scope) -> Vec<u32> {
-        let mut loans = scope
-            .values()
-            .filter(|binding| !binding.loan_expired && !binding.loan_ended)
+        let open = |binding: &&Binding| !binding.loan_expired && !binding.loan_ended;
+        self.held_by(scope.values().filter(open))
+    }
+    fn held_by<'a>(&self, bindings: impl Iterator<Item = &'a Binding>) -> Vec<u32> {
+        let mut loans = bindings
             .flat_map(|binding| self.chain(binding.index).map(|alias| alias.loan))
             .collect::<Vec<_>>();
         loans.sort_unstable();
@@ -296,7 +325,11 @@ impl Audit {
                     "local that borrows after a round outside ownership graph profile",
                 );
             }
-            let open = self.open_loans(scope);
+            // Here a loan that is over on one of the paths is open as well: the
+            // checker refuses a change of its lender for the other path.
+            let open = self.held_by(scope.values().filter(|binding| {
+                !binding.loan_expired && (!binding.loan_ended || binding.lent_by().next().is_some())
+            }));
             self.push(Op::Hold(open));
             // The call that they belong to does not get done.
             for lent in std::mem::take(&mut self.call_loans).iter().rev() {
@@ -317,6 +350,9 @@ impl Audit {
     }
     pub(super) fn read(&mut self, binding: &Binding) {
         if !binding.ty.owner() {
+            if binding.moved {
+                self.push(Op::Read(Self::owner(binding.index)));
+            }
             return;
         }
         if let Some(alias) = self.aliases.get(&binding.index) {
@@ -331,6 +367,12 @@ impl Audit {
         } else {
             self.push(Op::Read(Self::owner(binding.index)));
         }
+    }
+    /// `set` gives a local that holds plain data a value, also after `take!`.
+    pub(super) fn set_plain(&mut self, binding: &Binding) {
+        let owner = Self::owner(binding.index);
+        self.push(Op::Drop(owner));
+        self.push(Op::Init(owner));
     }
     pub(super) fn take(&mut self, binding: &Binding) {
         let owner = if self.is_cell(binding.index) {
@@ -389,6 +431,15 @@ impl Audit {
             temporary: false,
             through,
         });
+    }
+    /// Lend the object that a method is called on, until the arguments are there.
+    pub(super) fn lend_receiver(&mut self, local: Option<usize>, root: usize, mutable: bool) {
+        self.receiver = Some(self.call_begin());
+        self.call_borrow(local, root, mutable);
+    }
+    /// Where the loans of the call that `lend_receiver` began start.
+    pub(super) fn receiver_lent(&mut self) -> Option<usize> {
+        self.receiver.take()
     }
     /// `name.field = value`, `borrow! mut name` or a changing method on
     /// `name`: nothing else may use it at this moment.
@@ -529,9 +580,17 @@ impl Audit {
             .collect::<Vec<_>>();
         locals.sort_by_key(|binding| std::cmp::Reverse(binding.index));
         for binding in locals.into_iter().filter(|_| drop) {
-            if let Some(alias) = self.aliases.get(&binding.index).filter(|alias| !alias.cell) {
-                if let Some(handle) = alias.handle {
+            if !binding.ty.owner() {
+                self.push(Op::Drop(Self::owner(binding.index)));
+            } else if let Some(alias) = self.aliases.get(&binding.index).filter(|alias| !alias.cell)
+            {
+                let (handle, lender) = (alias.handle, alias.lender);
+                if let Some(handle) = handle {
                     self.push(Op::Drop(handle));
+                }
+                if lender == Self::owner(binding.index) {
+                    // The array of a loop that has no other name.
+                    self.push(Op::Drop(lender));
                 }
             } else if binding.ty.owner()
                 && (binding.access == Access::Own || self.is_cell(binding.index))
@@ -543,8 +602,22 @@ impl Audit {
             }
         }
     }
+    /// The calls that are around this path, but not around where it goes, do not
+    /// get done. Other paths still have them.
+    fn end_calls_after(&mut self, calls: usize) {
+        for at in (calls..self.call_loans.len()).rev() {
+            let lent = &self.call_loans[at];
+            self.end_call_loan(lent.lender, lent.loan, lent.temporary);
+        }
+    }
     pub(super) fn return_scope(&mut self, scope: &Scope) {
+        if let Some(target) = self.cleanup_before(Exit::Return) {
+            self.leave_to(&target, scope);
+            return;
+        }
         self.statement_end();
+        // An argument can leave the function, so the call around it is not done.
+        self.end_calls_after(0);
         self.cleanup(scope, &Scope::new(), false);
         if let Some(local) = self.message {
             self.push(Op::Drop(Self::owner(local)));
@@ -626,8 +699,10 @@ impl Audit {
         self.enter(header);
         self.loops.push(LoopEdge {
             header,
+            next: header,
             exit,
             entry: scope.clone(),
+            calls: self.call_loans.len(),
         });
     }
     pub(super) fn loop_edge(&mut self, scope: &Scope, continuing: bool) {
@@ -635,22 +710,65 @@ impl Audit {
             self.unsupported("loop edge outside audited loop");
             return;
         };
-        let target = if continuing { edge.header } else { edge.exit };
-        let entry = edge.entry.clone();
-        self.statement_end();
-        self.cleanup(scope, &entry, true);
-        self.jump(target);
+        let (exit, block) = match continuing {
+            true => (Exit::Continue, edge.next),
+            false => (Exit::Break, edge.exit),
+        };
+        let target = self.cleanup_before(exit).unwrap_or_else(|| Target {
+            block,
+            entry: edge.entry.clone(),
+            calls: edge.calls,
+        });
+        self.leave_to(&target, scope);
+    }
+    /// The loop over an array has another element, or it ends.
+    pub(super) fn loop_element(&mut self) {
+        let (body, end) = self.split();
+        let exit = self.loops.last().expect("audited loop").exit;
+        self.enter(end);
+        self.jump(exit);
+        self.enter(body);
+    }
+    /// What the loop over an array kept for itself ends with it.
+    pub(super) fn leave_array_loop(&mut self, around: &Scope, scope: &Scope, array: usize) {
+        if self.current.is_some() {
+            self.cleanup(around, scope, true);
+        }
+        // No name is left for what the loop and its body borrowed.
+        self.aliases.retain(|local, _| *local < array);
+    }
+    /// The condition of a `for` is done. It leads to the end, or to the body.
+    pub(super) fn loop_test(&mut self) {
+        let (body, end) = self.split();
+        let step = self.block();
+        let edge = self.loops.last_mut().expect("audited loop");
+        edge.next = step;
+        let exit = edge.exit;
+        self.enter(end);
+        self.jump(exit);
+        self.enter(body);
+    }
+    /// The body of a `for` is done, and its step follows.
+    pub(super) fn loop_step(&mut self, scope: &Scope) {
+        if self.current.is_some() {
+            self.loop_edge(scope, true);
+        }
+        let edge = self.loops.last_mut().expect("audited loop");
+        let step = std::mem::replace(&mut edge.next, edge.header);
+        if self.has_way_to(step) {
+            self.enter(step);
+        }
+    }
+    fn has_way_to(&self, block: usize) -> bool {
+        let mut blocks = self.blocks.iter();
+        blocks.any(|from| from.successors.contains(&block))
     }
     pub(super) fn loop_exit(&mut self, scope: &Scope) {
         if self.current.is_some() {
             self.loop_edge(scope, true);
         }
         let edge = self.loops.pop().expect("audited loop");
-        if self
-            .blocks
-            .iter()
-            .any(|block| block.successors.contains(&edge.exit))
-        {
+        if self.has_way_to(edge.exit) {
             self.enter(edge.exit);
         } else {
             self.current = None;
@@ -662,9 +780,10 @@ impl Audit {
     pub(super) fn try_enter(&mut self, scope: &Scope) {
         self.statement_end();
         let block = self.block();
-        self.handlers.push(Handler {
+        self.handlers.push(Target {
             block,
             entry: scope.clone(),
+            calls: self.call_loans.len(),
         });
         self.may_throw(scope);
     }
@@ -676,32 +795,29 @@ impl Audit {
         if self.current.is_none() {
             return;
         }
-        let Some(handler) = self.handlers.last() else {
+        let Some(target) = self.thrown_to() else {
             return;
         };
-        let (block, entry) = (handler.block, handler.entry.clone());
         let (raised, resumed) = self.split();
         self.enter(raised);
         // These temporaries stay pending on the normal path. Unwinding ends
         // enclosing call loans and drops them on this edge only.
-        for at in (0..self.call_loans.len()).rev() {
-            let lent = &self.call_loans[at];
-            self.end_call_loan(lent.lender, lent.loan, lent.temporary);
-        }
+        self.end_calls_after(target.calls);
         for (_, owner) in self.pending_moves.clone() {
             self.push(Op::Drop(owner));
         }
-        self.cleanup(scope, &entry, true);
-        self.jump(block);
+        self.cleanup(scope, &target.entry, true);
+        self.jump(target.block);
         self.enter(resumed);
     }
+    /// Where a failure goes that no handler between has caught.
+    fn thrown_to(&self) -> Option<Target> {
+        self.cleanup_before(Exit::Throw)
+            .or_else(|| self.handlers.last().cloned())
+    }
     pub(super) fn throw_edge(&mut self, scope: &Scope) {
-        if let Some(handler) = self.handlers.last() {
-            let block = handler.block;
-            let entry = handler.entry.clone();
-            self.statement_end();
-            self.cleanup(scope, &entry, true);
-            self.jump(block);
+        if let Some(target) = self.thrown_to() {
+            self.leave_to(&target, scope);
         } else {
             self.return_scope(scope);
         }
@@ -711,11 +827,7 @@ impl Audit {
         self.may_throw(scope);
         let handler = self.handlers.pop().expect("audited try");
         let normal = self.leave_branch(scope, &handler.entry);
-        if !self
-            .blocks
-            .iter()
-            .any(|block| block.successors.contains(&handler.block))
-        {
+        if !self.has_way_to(handler.block) {
             self.unsupported("handler has no observed exceptional edge");
         }
         self.enter(handler.block);
@@ -763,9 +875,21 @@ impl Audit {
                 _ => None,
             })
             .collect();
+        // Plain data is copied. It has a place in the graph only if `take!` ends
+        // its use somewhere.
+        let taken: HashSet<u32> = self
+            .blocks
+            .iter()
+            .flat_map(|block| &block.nodes)
+            .filter_map(|node| match node.op {
+                Op::Move(owner, _) => Some(owner),
+                _ => None,
+            })
+            .collect();
         let shown = |op: &Op| match op {
             Op::Init(owner) | Op::Read(owner) | Op::Drop(owner) => {
-                !self.handles.contains(owner) || borrowed.contains(owner)
+                (!self.handles.contains(owner) || borrowed.contains(owner))
+                    && (!self.plain.contains(owner) || taken.contains(owner))
             }
             Op::Hold(_) => false,
             _ => true,
@@ -985,6 +1109,23 @@ impl Audit {
         }
         output.push('}');
         output
+    }
+}
+impl Declarations {
+    /// Why no graph can show what this function does, if its signature says so.
+    pub(super) fn without_graph(&self, signature: &Signature) -> Option<&'static str> {
+        if signature.routine {
+            return Some("routine outside bounded ownership observation");
+        }
+        let actor = signature.actor;
+        if actor.is_some_and(|actor| !self.records_actor(actor)) {
+            return Some("actor outside bounded ownership observation");
+        }
+        let mut lent = signature.params.iter().filter(|p| p.loan != Loan::Take);
+        if signature.suspends && lent.any(|formal| formal.ty.owner()) {
+            return Some("pinned formal suspend proof unavailable");
+        }
+        None
     }
 }
 /// The record of a source that failed before any function was checked.

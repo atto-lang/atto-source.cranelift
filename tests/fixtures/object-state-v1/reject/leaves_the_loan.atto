@@ -1,0 +1,14 @@
+// expect: critical state arm cannot leak borrowed state
+// The object stays in the actor: take a field or a copy.
+define class Point as
+  pub let int x;
+  constructor(int x) { self.x = x; }
+end
+define actor Keeper as
+  state { let Point at = new Point(1); }
+  receive(ActorMail<int> mail): void using state.read {
+    val Point mine = self.handle_state(critical-read |s| -> s.at);
+    stdio.println(to_string(mine.x + mail.value));
+  }
+end
+pub fnc main(): int { val k = spawn Keeper(); k.send(1); return 0; }

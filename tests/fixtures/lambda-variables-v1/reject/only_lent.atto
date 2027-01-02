@@ -2,5 +2,5 @@
 fnc apply((fnc() => int) f): int { return f(); }
 pub fnc main(): int {
   let int n = 1;
-  return apply(|| : int -> { n = n + 1; return n; });
+  return apply(|| : int -> { set n <- n + 1; return n; });
 }

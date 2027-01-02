@@ -1,0 +1,31 @@
+// exit 42
+// `f::compose g` runs g first and `f::and_then g` runs f first. Both make a new function.
+define class Scale as
+  pub val int by;
+  constructor(int by) { self.by = by; }
+end
+
+fnc inc(int n): int { return n + 1; }
+fnc twice(int n): int { return n * 2; }
+fnc is_big(int n): bool { return n > 10; }
+fnc word(bool big): String { return big ? "big" : "small"; }
+fnc apply((fnc(int) => int) change, int n): int { return change(n); }
+
+pub fnc main(): int {
+  val before = inc::compose twice;
+  val after = inc::and_then twice;
+  if before(5) != 11 || after(5) != 12 do return 1; fi
+  // The types on both sides may differ.
+  val named = inc::and_then (is_big::and_then word);
+  if named(10) != "big" || named(9) != "small" do return 2; fi
+  // A function in a variable moves into the new one.
+  val longer = after::compose inc;
+  if longer(5) != 14 do return 3; fi
+  val int by = 3;
+  val scaled = inc::and_then |int n| -> n * by;
+  if apply(scaled, 1) != 6 || apply(inc::compose(twice), 4) != 9 do return 4; fi
+  if inc::compose::call(twice)(1) != 3 do return 5; fi
+  val Array<int> numbers = [1, 2];
+  val Array<int> sizes = numbers.map(twice::compose inc);
+  return sizes[0] + sizes[1] == 10 ? 42 : 6;
+}

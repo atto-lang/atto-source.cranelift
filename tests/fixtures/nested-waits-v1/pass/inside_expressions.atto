@@ -1,0 +1,50 @@
+// exit 42
+// A wait may stand anywhere in an expression, and the parts still run from left to right.
+define class Box as
+  pub val int n;
+  constructor(int n) { self.n = n; }
+end
+
+susp fnc checked(int n): Result<int, int> { await sleep(1ms); return Ok(n); }
+susp fnc boxed(int n): Box { await sleep(1ms); return new Box(n); }
+susp fnc logged(Channel<int> log, int n): int { await sleep(1ms); writech log, n; return n; }
+susp fnc next(Channel<int> numbers): Option<int> { return Some(readch numbers); }
+fnc noted(Channel<int> log, int n): int { val written = try writech log, n; return n; }
+fnc size_of(Box box): int { return box.n; }
+fnc keep(rebind Box box): Box { return box; }
+fnc digits(int a, int b, int c): int { return a * 100 + b * 10 + c; }
+fnc code_of(Result<int, int> outcome): int {
+  match outcome over
+    on Ok(n) -> { return n; }
+    on Err(code) -> { return -code; }
+  end
+}
+
+pub susp fnc main(): int {
+  // A temporary is lent or moved like the result of any other call.
+  if code_of(await checked(3)) != 3 do return 1; fi
+  if (await checked(3)).unwrap() != 3 do return 2; fi
+  if size_of(await boxed(4)) != 4 do return 3; fi
+  if keep(await boxed(5)).n != 5 do return 5; fi
+  if code_of(await checked(code_of(await checked(6)))) != 6 do return 6; fi
+
+  // What stands before a wait runs before it.
+  val Channel<int> log = Channel.new<int>(4);
+  val int order = digits(noted(log, 1), await logged(log, 2), noted(log, 3));
+  if order != 123 do return 7; fi
+  if digits(readch log, readch log, readch log) != 123 do return 8; fi
+
+  writech log, 9;
+  if (await next(log)).unwrap_or(0) != 9 do return 9; fi
+  if (await checked(3)).is_ok() && size_of(new Box(4)) == 4 do noted(log, 1); else return 10; fi
+
+  // A condition of a loop waits each time.
+  let int rounds = 0;
+  while (await checked(rounds)).unwrap() < 3 do set rounds <- rounds + 1; done
+  if rounds != 3 do return 11; fi
+
+  // trap! sees the failure of the wait itself.
+  val caught = trap! await boxed(3);
+  if caught.is_err() do return 12; fi
+  return 42;
+}

@@ -93,6 +93,8 @@ REJECTED = {
     "actor-message-mismatch": "type mismatch", "actor-ref-state-access": "field receiver",
     "array-state-escape": "cannot leak borrowed state",
     "array-state-grown-in-loop": "E_BORROW", "array-state-moved-out": "exclusive owned field",
+    "array-state-argument-reads-receiver": "read conflicts", "array-state-argument-reads-size": "read conflicts",
+    "array-state-read-in-writing-loop": "read conflicts",
     "array-state-replaced-in-loop": "a borrowed state field cannot be replaced",
     "array-state-objects": "E_STATE", "array-state-write-in-read": "E_MUTABILITY",
     "bare-receive-type": "receive signature", "critical-read-mutation": "exclusive critical-write loan",

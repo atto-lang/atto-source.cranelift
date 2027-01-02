@@ -1,0 +1,76 @@
+// Comparing a text with a literal: every length, a difference at the start and at the end,
+// and a literal on either side. Compiled code compares short literals itself.
+fnc joined(String a, String b): String { return a + b; }
+fnc count(Array<String> names): int {
+  let int found = 0;
+  for (const name of names) { if name == "b" do set found <- found + 1; fi }
+  for (let int i = 0; i < names.size; set i <- i + 1) { if "b" != names[i] do set found <- found + 100; fi }
+  return found;
+}
+pub susp fnc main(): int {
+  val String t0 = joined("", "");
+  if t0 != "" || !("" == t0) || t0 == "x" || t0 + "x" == "" do return 10; fi
+  val String t1 = joined("", "a");
+  if t1 != "a" || !("a" == t1) || t1 == "ax" || t1 + "x" == "a" do return 11; fi
+  if t1 == "!" || "!" == t1 || !(t1 neq "!") do return 51; fi
+  val String t2 = joined("a", "b");
+  if t2 != "ab" || !("ab" == t2) || t2 == "abx" || t2 + "x" == "ab" do return 12; fi
+  if t2 == "a!" || "!b" == t2 || !(t2 neq "a!") do return 52; fi
+  val String t3 = joined("a", "bc");
+  if t3 != "abc" || !("abc" == t3) || t3 == "abcx" || t3 + "x" == "abc" do return 13; fi
+  if t3 == "ab!" || "!bc" == t3 || !(t3 neq "ab!") do return 53; fi
+  val String t4 = joined("ab", "cd");
+  if t4 != "abcd" || !("abcd" == t4) || t4 == "abcdx" || t4 + "x" == "abcd" do return 14; fi
+  if t4 == "abc!" || "!bcd" == t4 || !(t4 neq "abc!") do return 54; fi
+  val String t5 = joined("ab", "cde");
+  if t5 != "abcde" || !("abcde" == t5) || t5 == "abcdex" || t5 + "x" == "abcde" do return 15; fi
+  if t5 == "abcd!" || "!bcde" == t5 || !(t5 neq "abcd!") do return 55; fi
+  val String t6 = joined("abc", "defg");
+  if t6 != "abcdefg" || !("abcdefg" == t6) || t6 == "abcdefgx" || t6 + "x" == "abcdefg" do return 16; fi
+  if t6 == "abcdef!" || "!bcdefg" == t6 || !(t6 neq "abcdef!") do return 56; fi
+  val String t7 = joined("abcd", "efgh");
+  if t7 != "abcdefgh" || !("abcdefgh" == t7) || t7 == "abcdefghx" || t7 + "x" == "abcdefgh" do return 17; fi
+  if t7 == "abcdefg!" || "!bcdefgh" == t7 || !(t7 neq "abcdefg!") do return 57; fi
+  val String t8 = joined("abcd", "efghi");
+  if t8 != "abcdefghi" || !("abcdefghi" == t8) || t8 == "abcdefghix" || t8 + "x" == "abcdefghi" do return 18; fi
+  if t8 == "abcdefgh!" || "!bcdefghi" == t8 || !(t8 neq "abcdefgh!") do return 58; fi
+  val String t9 = joined("abcdef", "ghijkl");
+  if t9 != "abcdefghijkl" || !("abcdefghijkl" == t9) || t9 == "abcdefghijklx" || t9 + "x" == "abcdefghijkl" do return 19; fi
+  if t9 == "abcdefghijk!" || "!bcdefghijkl" == t9 || !(t9 neq "abcdefghijk!") do return 59; fi
+  val String t10 = joined("abcdefg", "hijklmno");
+  if t10 != "abcdefghijklmno" || !("abcdefghijklmno" == t10) || t10 == "abcdefghijklmnox" || t10 + "x" == "abcdefghijklmno" do return 20; fi
+  if t10 == "abcdefghijklmn!" || "!bcdefghijklmno" == t10 || !(t10 neq "abcdefghijklmn!") do return 60; fi
+  val String t11 = joined("abcdefgh", "ijklmnop");
+  if t11 != "abcdefghijklmnop" || !("abcdefghijklmnop" == t11) || t11 == "abcdefghijklmnopx" || t11 + "x" == "abcdefghijklmnop" do return 21; fi
+  if t11 == "abcdefghijklmno!" || "!bcdefghijklmnop" == t11 || !(t11 neq "abcdefghijklmno!") do return 61; fi
+  val String t12 = joined("abcdefgh", "ijklmnopq");
+  if t12 != "abcdefghijklmnopq" || !("abcdefghijklmnopq" == t12) || t12 == "abcdefghijklmnopqx" || t12 + "x" == "abcdefghijklmnopq" do return 22; fi
+  if t12 == "abcdefghijklmnop!" || "!bcdefghijklmnopq" == t12 || !(t12 neq "abcdefghijklmnop!") do return 62; fi
+  val String t13 = joined("abcdefghijklmno", "pqrstuvwxyzABCDE");
+  if t13 != "abcdefghijklmnopqrstuvwxyzABCDE" || !("abcdefghijklmnopqrstuvwxyzABCDE" == t13) || t13 == "abcdefghijklmnopqrstuvwxyzABCDEx" || t13 + "x" == "abcdefghijklmnopqrstuvwxyzABCDE" do return 23; fi
+  if t13 == "abcdefghijklmnopqrstuvwxyzABCD!" || "!bcdefghijklmnopqrstuvwxyzABCDE" == t13 || !(t13 neq "abcdefghijklmnopqrstuvwxyzABCD!") do return 63; fi
+  val String t14 = joined("abcdefghijklmnop", "qrstuvwxyzABCDEFG");
+  if t14 != "abcdefghijklmnopqrstuvwxyzABCDEFG" || !("abcdefghijklmnopqrstuvwxyzABCDEFG" == t14) || t14 == "abcdefghijklmnopqrstuvwxyzABCDEFGx" || t14 + "x" == "abcdefghijklmnopqrstuvwxyzABCDEFG" do return 24; fi
+  if t14 == "abcdefghijklmnopqrstuvwxyzABCDEF!" || "!bcdefghijklmnopqrstuvwxyzABCDEFG" == t14 || !(t14 neq "abcdefghijklmnopqrstuvwxyzABCDEF!") do return 64; fi
+  val String t15 = joined("abcdefghijklmnopqrstuvwxyzABCDE", "FGHIJKLMNOPQRSTUVWXYZ0123456789");
+  if t15 != "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" || !("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" == t15) || t15 == "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789x" || t15 + "x" == "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" do return 25; fi
+  if t15 == "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ012345678!" || "!bcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" == t15 || !(t15 neq "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ012345678!") do return 65; fi
+  val String t16 = joined("abcdefghijklmnopqrstuvwxyzABCDEF", "GHIJKLMNOPQRSTUVWXYZ0123456789-+");
+  if t16 != "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-+" || !("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-+" == t16) || t16 == "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-+x" || t16 + "x" == "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-+" do return 26; fi
+  if t16 == "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-!" || "!bcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-+" == t16 || !(t16 neq "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-!") do return 66; fi
+  val String t17 = joined("abcdefghijklmnopqrstuvwxyzABCDEF", "GHIJKLMNOPQRSTUVWXYZ0123456789-+ä");
+  if t17 != "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-+ä" || !("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-+ä" == t17) || t17 == "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-+äx" || t17 + "x" == "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-+ä" do return 27; fi
+  if t17 == "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-+!" || "!bcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-+ä" == t17 || !(t17 neq "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-+!") do return 67; fi
+  val String t18 = joined("abcdefghijklmnopqrstuvwxyzABCDEFG", "HIJKLMNOPQRSTUVWXYZ0123456789-+äö");
+  if t18 != "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-+äö" || !("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-+äö" == t18) || t18 == "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-+äöx" || t18 + "x" == "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-+äö" do return 28; fi
+  if t18 == "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-+ä!" || "!bcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-+äö" == t18 || !(t18 neq "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-+ä!") do return 68; fi
+  let mut Array<String> names = ["a", "b"];
+  for (let int i = 0; i < 300; set i <- i + 1) { names.add("b"); names.add(joined("", "b")); names.add("bb"); }
+  set names[0] <- joined("b", "");
+  if count(names) != 602 + 300 * 100 do return 3; fi
+  // More rounds than one invocation may have texts.
+  let int same = 0;
+  for (let int i = 0; i < 100000; set i <- i + 1) { if names[1] == "b" && names[4] eq "bb" do set same <- same + 1; fi }
+  if same != 100000 do return 4; fi
+  return 42;
+}

@@ -28,6 +28,10 @@ pub(crate) const INT_DIVISION: &str = "E_INT_DIVISION: '/' on two integers gives
 
 // Use the same line boundaries as the Java/Rust source lexer and the
 // quoted-template scanner. Keep byte offsets stable for all diagnostics.
+/// A variable is written only as `set name <- value`, in every front end.
+pub(crate) fn old_write(name: &str) -> String {
+    format!("E_ASSIGN_NEEDS_ARROW: write `set {name} <- value` to give a variable a new value")
+}
 pub(crate) fn line_break_width(bytes: &[u8], at: usize) -> usize {
     match bytes.get(at).copied() {
         Some(b'\r' | b'\n') => 1,
@@ -1462,7 +1466,11 @@ impl<'a> Parser<'a> {
                 if captures.len() + initializers.len() >= MAX_LOCALS {
                     return Err("E_TASK_LOCAL: over-budget inline local or write".into());
                 }
-                if !write || !self.take(Token::Word("<-"))? {
+                if write {
+                    if !self.take(Token::Word("<-"))? {
+                        return Err(old_write(&name));
+                    }
+                } else {
                     self.expect(Token::Punct(b'='))?;
                 }
                 let init = self.expr(0, depth + 1)?;
@@ -4013,7 +4021,7 @@ impl<'a> Parser<'a> {
                 })?
             } else {
                 if !self.take(Token::Word("<-"))? {
-                    self.expect(Token::Punct(b'='))?;
+                    return Err(old_write(&name));
                 }
                 self.expr(0, 0)?
             };
@@ -4030,10 +4038,11 @@ impl<'a> Parser<'a> {
                 self.bindings.push((name, None, slot));
             }
         }
-        if matches!(self.current, Token::Word(name) if rebindable.contains(name))
+        if let Token::Word(name) = self.current
+            && rebindable.contains(name)
             && self.next_significant_is(b'=')
         {
-            return Err("E_EXPLICIT_REBIND: use set name = value".into());
+            return Err(old_write(name));
         }
         if self.current == Token::Word("let") {
             // A denied 'let' may still conceal a reserved actor operation,
@@ -5320,6 +5329,8 @@ fn parse_scalar_binding_transfer(text: &str) -> Result<Program, String> {
         }
         if arrow {
             saw_arrow = true;
+        } else if !declaration {
+            return Err(old_write(&target));
         } else {
             p.expect(Token::Punct(b'='))?;
         }

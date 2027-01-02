@@ -134,7 +134,7 @@ pub(crate) fn emit(
 fn instrument_nominal(
     source: &str,
     unit: &str,
-) -> Result<(nominal_frontend::Program, Vec<nominal_frontend::CoverSite>), String> {
+) -> Result<(nominal_frontend::Program, nominal_frontend::Inventory), String> {
     if !logical_unit(unit) {
         return Err("invalid logical unit".into());
     }
@@ -144,18 +144,14 @@ fn instrument_nominal(
     if nominal_native::emit_uncounted(&program)? != plain {
         return Err("E_COVERAGE_INVENTORY: counters changed the program (compiler bug)".into());
     }
-    Ok((program, inventory.sites))
+    Ok((program, inventory))
 }
 
 /// Call counters for `emit-profile-nominal-object-v1`: three for each source
 /// function, in the order of the map (atto-profiler CALL_COUNTS_V1).
 pub(crate) fn emit_calls(source: &str, unit: &str) -> Result<(Vec<u8>, String), String> {
-    let (program, sites) = instrument_nominal(source, unit)?;
-    // The hooks of an actor are tasks and its members have no function.
-    if program.uses_cli || program.root_suspends || !program.tasks.is_empty() {
-        return Err("E_PROFILE_UNSUPPORTED: actors and other hosted programs".into());
-    }
-    let entries = nominal_frontend::entry_sites(&program, &sites);
+    let (program, inventory) = instrument_nominal(source, unit)?;
+    let (sites, signatures) = (inventory.sites, inventory.signatures);
     let mut order: Vec<usize> = (0..sites.len())
         .filter(|&i| sites[i].kind == "function")
         .collect();
@@ -168,18 +164,35 @@ pub(crate) fn emit_calls(source: &str, unit: &str) -> Result<(Vec<u8>, String), 
             "E_PROFILE_UNSUPPORTED: more than {PROFILE_MAX_FUNCTIONS} functions"
         ));
     }
-    let mut row_of = vec![None; sites.len()];
+    let hook = |key: &str| {
+        let hooks = [".receive/1", ".on_start/0", ".tear_down/0"];
+        let named = key.contains(".init/") || hooks.iter().any(|name| key.ends_with(name));
+        let mut same = signatures.iter().filter(|one| one.function == key);
+        named && same.any(|one| matches!(one.owner, Some(("actor", _))))
+    };
+    let mut row_of = vec![nominal_native::CallSite::Other; sites.len()];
     for (row, &site) in order.iter().enumerate() {
-        row_of[site] = Some(row as u32);
+        row_of[site] = match hook(&sites[site].key) {
+            true => nominal_native::CallSite::Hook(row as u32),
+            false => nominal_native::CallSite::Function(row as u32),
+        };
     }
-    let rows: Vec<Option<u32>> = entries.iter().map(|e| e.and_then(|e| row_of[e])).collect();
-    // A function without counters would read as "never called".
-    let mut placed: Vec<u32> = rows.iter().flatten().copied().collect();
-    placed.sort_unstable();
-    if !placed.iter().copied().eq(0..order.len() as u32) {
+    // A function without counters reads as "never called". That is so for a
+    // generic one without a copy and for an actor's member without a call, whose
+    // code is part of its callers, and for no other.
+    let placed = nominal_frontend::placed_sites(&program);
+    let unused = |key: &str| {
+        let mut named = signatures.iter().filter(|one| one.function == key);
+        named.any(|one| {
+            let member = matches!(one.owner, Some(("actor", _)));
+            one.generic || member && !key.ends_with(".receive/1")
+        })
+    };
+    let mut all = order.iter();
+    if all.any(|&site| !placed.contains(&(site as u32)) && !unused(&sites[site].key)) {
         return Err("E_PROFILE_INVENTORY: a function has no counters (compiler bug)".into());
     }
-    let object = nominal_native::emit_profiled(&program, &rows)?;
+    let object = nominal_native::emit_profiled(&program, order.len(), &row_of)?;
     let sites = order.iter().map(|&i| {
         let site = &sites[i];
         let key = site.key.as_str();
@@ -192,7 +205,8 @@ pub(crate) fn emit_calls(source: &str, unit: &str) -> Result<(Vec<u8>, String), 
 /// The object of `emit-debug-nominal-object-v1`: spawns, sends and failures tell
 /// the runtime which row of the map they are, for the actor events of atto-debugger.
 pub(crate) fn emit_actor_sites(source: &str, unit: &str) -> Result<(Vec<u8>, String), String> {
-    let (program, sites) = instrument_nominal(source, unit)?;
+    let (program, inventory) = instrument_nominal(source, unit)?;
+    let (sites, says) = (inventory.sites, inventory.says);
     let used = nominal_frontend::actor_sites(&program, &sites)?;
     if used.is_empty() {
         return Err("E_DEBUG_UNSUPPORTED: no spawn or send of a general actor".into());
@@ -202,15 +216,21 @@ pub(crate) fn emit_actor_sites(source: &str, unit: &str) -> Result<(Vec<u8>, Str
     if order.windows(2).any(|w| sites[w[0]].key == sites[w[1]].key) {
         return Err("E_DEBUG_UNSUPPORTED: two functions share a name and arity".into());
     }
-    let mut rows = vec![None; sites.len()];
+    let mut rows: Vec<_> = sites
+        .iter()
+        .map(|site| match site.is_catch() {
+            true => nominal_native::SiteRow::Catch,
+            false => nominal_native::SiteRow::None,
+        })
+        .collect();
     let mut list = format!("atto-actor-sites-v1\n{}\n", hex_digest(source.as_bytes()));
     for (row, &at) in order.iter().enumerate() {
-        rows[at] = Some(row as u32);
+        rows[at] = nominal_native::SiteRow::Statement(row as u32);
         let (site, unit) = (&sites[at], unit);
         list += &format!("{unit}::{}\t{}\t{}\n", site.key, site.line, site.column);
     }
     let digest = orescranelift::sha256::sha256(list.as_bytes());
-    let object = nominal_native::emit_actor_sites(&program, digest, &rows)?;
+    let object = nominal_native::emit_actor_sites(&program, digest, &rows, says)?;
     let sites = order.iter().map(|&at| {
         let site = &sites[at];
         let (key, function) = (site.key.as_str(), site.function.as_str());
@@ -222,7 +242,8 @@ pub(crate) fn emit_actor_sites(source: &str, unit: &str) -> Result<(Vec<u8>, Str
 
 /// As `emit`, for the nominal lane (`emit-hosted-nominal-object-v1`).
 pub(crate) fn emit_nominal(source: &str, unit: &str) -> Result<(Vec<u8>, String), String> {
-    let (program, sites) = instrument_nominal(source, unit)?;
+    let (program, inventory) = instrument_nominal(source, unit)?;
+    let sites = inventory.sites;
     let mut order: Vec<usize> = (0..sites.len()).collect();
     order.sort_unstable_by(|&a, &b| sites[a].key.cmp(&sites[b].key));
     if order.windows(2).any(|w| sites[w[0]].key == sites[w[1]].key) {
@@ -257,7 +278,7 @@ const COVERAGE_CONFIG: Config = (
 );
 const DEBUG_CONFIG: Config = (
     "atto-debug-config-v1;mode=actor-sites",
-    "site-abi=atto_source_mail_site_v1,atto_source_mail_fault_v1",
+    "site-abi=atto_source_mail_site_v1,atto_source_mail_fault_v1,atto_source_mail_caught_v1,atto_source_mail_wait_v1",
 );
 const PROFILE_CONFIG: Config = (
     "atto-profile-config-v1;mode=calls",
@@ -304,19 +325,12 @@ fn map<'a>(
 
 /// `--instrument-capabilities` (schema atto.tool-hooks.capabilities.v1).
 pub(crate) fn capabilities() -> String {
-    const UNSUPPORTED: [&str; 16] = [
+    const UNSUPPORTED: [&str; 9] = [
         "fn.exit.raise",
         "fn.exit.cancel",
         "alloc",
         "free",
-        "task.suspend",
-        "task.resume",
-        "error.throw",
-        "error.raise",
-        "error.catch",
         "error.recover",
-        "cleanup.defer",
-        "cleanup.finally",
         "boundary.http",
         "boundary.tcp",
         "boundary.file",
@@ -335,7 +349,14 @@ pub(crate) fn capabilities() -> String {
     "actor.send": {"index": "partial", "debugger": "supported", "*": "unsupported"},
     "actor.receive": {"debugger": "partial", "*": "unsupported"},
     "actor.exit": {"debugger": "partial", "*": "unsupported"},
-    "actor.restart": {"debugger": "partial", "*": "unsupported"}"#,
+    "actor.restart": {"debugger": "partial", "*": "unsupported"},
+    "task.suspend": {"debugger": "partial", "*": "unsupported"},
+    "task.resume": {"debugger": "partial", "*": "unsupported"},
+    "error.throw": {"coverage": "supported", "debugger": "partial", "*": "unsupported"},
+    "error.raise": {"coverage": "supported", "debugger": "partial", "*": "unsupported"},
+    "error.catch": {"coverage": "supported", "debugger": "supported", "*": "unsupported"},
+    "cleanup.defer": {"coverage": "supported", "*": "unsupported"},
+    "cleanup.finally": {"coverage": "supported", "*": "unsupported"}"#,
     );
     for hook in UNSUPPORTED {
         hooks.push_str(&format!(",\n    \"{hook}\": \"unsupported\""));
@@ -346,8 +367,8 @@ pub(crate) fn capabilities() -> String {
   "backend": "atto-source.cranelift",
   "compiler_version": "{}",
   "contract": "atto.tool-hooks.v1",
-  "scope": "native scalar and nominal objects; index facts of closed scalar programs (--index-facts-v1) hold declarations and calls without positions; those of nominal programs (--index-nominal-facts-v1) hold functions and actor members, parameters, locals, references, value flows, guards, statement sites and resolved calls, spawns and sends with positions, but no builtin calls (--check SOURCE --index FILE --index-unit UNIT also takes sources with imports, modules or no main, and gives functions and calls without statements where a statement has no counter yet); coverage compiles counters into the AOT object of one closed source: int/bool programs (emit-coverage-object-v1), and nominal programs with classes, actors, enums, options, loops and match (emit-coverage-nominal-object-v1); it refuses imports, tasks, channels, try, generic declarations and match inside an expression with E_COVERAGE_UNSUPPORTED; the profiler counts calls, normal exits and failing exits of nominal programs without actors or other hosted parts (emit-profile-nominal-object-v1), without telling a throw from a checked failure; an object for debugging (emit-debug-nominal-object-v1) names the statement of each spawn and send, and the statement and reason of each failure of an actor or of main, in the actor events that the native runtime records on request, and atto-debugger adds the identity of the build; receives, restarts and ends name the actor but no site, and there are no events for suspend or for resume; no tracer probes are emitted",
-  "flags": {{"index": "--index-facts-v1 SOURCE.atto UNIT", "coverage": "emit-coverage-object-v1 SOURCE.atto UNIT MAP.json", "profiler": "emit-profile-nominal-object-v1 SOURCE.atto UNIT MAP.json", "debugger": "emit-debug-nominal-object-v1 SOURCE.atto UNIT MAP.json"}},
+  "scope": "native scalar and nominal objects; index facts of closed scalar programs (--index-facts-v1) hold declarations and calls without positions; those of nominal programs (--index-nominal-facts-v1) hold functions and actor members, parameters, locals, references, value flows, guards, statement sites and resolved calls, spawns, sends and built-in calls with positions (--check SOURCE --index FILE --index-unit UNIT also takes sources with imports, modules or no main, and gives functions and calls without statements where a statement has no counter yet); coverage compiles counters into the AOT object of one closed source: int/bool programs (emit-coverage-object-v1), and nominal programs with classes, actors, enums, options, loops, match, tasks, channels, lambdas, try and generic declarations (emit-coverage-nominal-object-v1); it refuses imports, modules and recover with E_COVERAGE_UNSUPPORTED; the profiler counts calls, normal exits and failing exits of the functions, methods, actor hooks and actor members of the same nominal programs (emit-profile-nominal-object-v1), without telling a throw from a checked failure or a panic; an object for debugging (emit-debug-nominal-object-v1) names the statement of each spawn and send, and the statement and reason of each failure of an actor or of main, where such a failure is caught, and where an actor or main waits, in the actor events that the native runtime records on request, and atto-debugger adds the identity of the build; receives, restarts and ends name the actor but no site, and the waits of a task are not recorded; no tracer probes are emitted",
+  "flags": {{"index": "--check SOURCE.atto --index FILE --index-unit UNIT", "coverage": "emit-coverage-nominal-object-v1 SOURCE.atto UNIT MAP.json", "profiler": "emit-profile-nominal-object-v1 SOURCE.atto UNIT MAP.json", "debugger": "emit-debug-nominal-object-v1 SOURCE.atto UNIT MAP.json"}},
   "tools": {{
     "index": {{"modes": ["aot"], "level": "L1"}},
     "coverage": {{"modes": ["aot"], "level": "L1"}},

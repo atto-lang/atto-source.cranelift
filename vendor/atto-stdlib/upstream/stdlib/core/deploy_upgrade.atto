@@ -1,8 +1,9 @@
 // Hot-upgrade rules (core layer: pure, no clock, no allocation). They decide
 // whether a new actor image may replace a running one, and where the actor's
-// state comes from (atto-spec chapter 27, s3.3 and s3.4).
+// state comes from (atto-spec chapter 27, s3.3 to s3.5).
 // Normative vectors: contracts/v1/hot-deploy/upgrade-vectors-v1.txt,
-// upgrade-wait-vectors-v1.txt and upgrade-cleanup-vectors-v1.txt.
+// upgrade-wait-vectors-v1.txt, upgrade-cleanup-vectors-v1.txt and
+// upgrade-restore-vectors-v1.txt.
 //
 // The host reads the two image descriptors, matches fields by name and blocks
 // by header, and passes in what it found. IDs are only compared for equality,
@@ -166,4 +167,34 @@ pub fnc upgrade_send(bool old_reads, bool new_reads) -> int {
     return 2;
   fi
   return old_reads ? 0 : 1;
+}
+
+// The operator takes every actor back to the stable code and asks for the state
+// from before the upgrade (chapter 27, rule 23). What one actor gets:
+//   kept        it still keeps that state, for the stable code
+//   changes     times its state has changed since
+//   lose        changes that each actor may lose
+//   switching   it is changing its code right now, and the host cannot redirect it
+//   on_stable   it runs the stable code, perhaps with a state that was carried back
+//   can_return  its present state can be carried to the stable code
+// Results: 0 STAY    it runs the stable code, and nothing was lost or carried
+//          1 EXACT   the stable code with exactly the kept state
+//          2 CARRY   it keeps no such state: the stable code with its present one
+//          3 REFUSE  it would lose more, cannot go back, or bad input
+//          4 BUSY    ask again when it has switched
+// One REFUSE or BUSY refuses the whole request, and no actor changes.
+pub fnc upgrade_restore(bool kept, int changes, int lose, bool switching, bool on_stable, bool can_return) -> int {
+  if changes < 0 || lose < 0 do
+    return 3;
+  fi
+  if switching do
+    return 4;
+  fi
+  if kept && (on_stable == false || changes > 0) do
+    return changes <= lose ? 1 : 3;
+  fi
+  if on_stable do
+    return 0;
+  fi
+  return can_return ? 2 : 3;
 }

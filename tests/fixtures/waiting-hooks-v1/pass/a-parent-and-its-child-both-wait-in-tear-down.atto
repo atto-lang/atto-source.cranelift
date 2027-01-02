@@ -1,0 +1,21 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// exit: 7
+// order: child | parent down | child down
+// A parent and its child both wait in tear_down.
+define actor Child as
+  receive(ActorMail<int> mail): void { }
+  susp tear_down(): void { await process.sleep_async(5); stdio.println("child down"); }
+end
+define actor Parent as
+  susp receive(ActorMail<int> mail): void { val c = await spawn Child(); stdio.println("child"); }
+  susp tear_down(): void { await process.sleep_async(5); stdio.println("parent down"); }
+end
+pub susp fnc main(): int {
+  val p = await spawn Parent();
+  p.send(1);
+  await process.sleep_async(300);
+  stop! p;
+  await p.get_done();
+  return 7;
+}

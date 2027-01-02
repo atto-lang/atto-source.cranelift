@@ -1,0 +1,24 @@
+// says: actor Slow restarted after a failure
+// order: failed | 7
+// flags: --threads 1
+// flags: --threads 8
+// A receive that fails after a wait gives its caller an error. The actor goes on.
+define class Add implements UnaryRequest<int> as pub val int n; end
+define serial actor Slow receives Add sends int as
+  susp receive(ActorMail<Add> mail): void {
+    val n = mail.value.n;
+    await process.sleep_async(5);
+    if n == 0 do panic! new Error("asked"); fi
+    mail.respond_with(n).unwrap();
+  }
+end
+pub susp fnc main(): int {
+  val slow = await spawn Slow();
+  val bad = await slow.request(new Add(0));
+  stdio.println(bad.is_err() ? "failed" : "answered");
+  val good = await slow.request(new Add(7));
+  stdio.println(to_string(good.unwrap()));
+  stop! slow;
+  await slow.get_done();
+  return 42;
+}

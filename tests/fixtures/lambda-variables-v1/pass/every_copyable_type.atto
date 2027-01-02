@@ -6,10 +6,10 @@ pub susp fnc main(): int {
   let Light light = Light.Red;
   let double half = 0.0;
   val step = |string more| : string -> {
-    text = text + more;
-    odd = !odd;
-    half = half + 0.5;
-    light = if odd then Light.Green else Light.Red fi;
+    set text <- text + more;
+    set odd <- !odd;
+    set half <- half + 0.5;
+    set light <- if odd then Light.Green else Light.Red fi;
     if odd && light == Light.Green && half > 1.0 { return text + "!"; }
     return text;
   };

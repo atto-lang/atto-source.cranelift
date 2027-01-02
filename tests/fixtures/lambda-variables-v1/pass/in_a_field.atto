@@ -6,7 +6,7 @@ define class Ticker as
 end
 fnc ticker(): Ticker {
   let int sum = 0;
-  return new Ticker(|int by| : int -> { sum = sum + by; return sum; });
+  return new Ticker(|int by| : int -> { set sum <- sum + by; return sum; });
 }
 pub fnc main(): int {
   val t = ticker();

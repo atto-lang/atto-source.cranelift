@@ -1,0 +1,31 @@
+// alloc/array_with: Array helpers that take a function.
+// They are the bodies of array.map(f), array.filter(f) and array.reduce(start, f), listed in
+// contracts/virtual-members-v1. Each one borrows the array and calls the function once per
+// element, in order. The function borrows the element too, so map works for any element
+// type. filter copies the elements that it keeps and reduce copies its total, so those types
+// must be copyable.
+define pub module array_with as
+  pub fnc map<T, U>(Array<T> values, (fnc(T) => U) change): Array<U> {
+    let mut Array<U> changed = new Array<U>();
+    for (let mut int at = 0; at < values.size; at++) {
+      changed.add(change(values[at]));
+    }
+    return changed;
+  }
+  pub fnc filter<T>(Array<T> values, (fnc(T) => bool) keep): Array<T> {
+    let mut Array<T> kept = new Array<T>();
+    for (let mut int at = 0; at < values.size; at++) {
+      val T value = values.get(at);
+      if keep(value) do kept.add(value); fi
+    }
+    return kept;
+  }
+  // reduce starts with `start`, so an empty array gives `start` back.
+  pub fnc reduce<T, A>(Array<T> values, A start, (fnc(A, T) => A) combine): A {
+    let mut A total = start;
+    for (let mut int at = 0; at < values.size; at++) {
+      set total <- combine(total, values[at]);
+    }
+    return total;
+  }
+end

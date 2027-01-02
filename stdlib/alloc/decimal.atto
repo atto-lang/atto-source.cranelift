@@ -9,7 +9,7 @@
 // The coefficient has up to 2048 digits, and the scale is in -2048 .. 2048. A result
 // outside of that is Err("LimitExceeded"), so the work and the memory of every call are
 // bounded. Inside these limits no step needs more than the 7399 digits of BigInt.
-import module bigint from "atto.alloc/bigint";
+import module bigint from alloc.bigint;
 
 define module decimal as
   // What happens to the digits that do not fit. Up and Down are away from zero and

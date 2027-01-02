@@ -1,0 +1,53 @@
+// `//~ COUNT` marks a statement that waits, and how often it does.
+define actor Worker receives int as
+  state { let int last = 0; }
+  susp pause(int time): void {
+    await process.sleep_async(time); //~ 2
+    stdio.println("paused");
+  }
+  susp on_start(): void {
+    await process.sleep_async(5); //~ 1
+  }
+  susp receive(ActorMail<int> mail): void using state.read, state.write {
+    val n = mail.value;
+    stdio.println("receive " + to_string(n));
+    if n == 2 {
+      return;
+    }
+    await self.pause(1000 - 950 * n);
+    for (let i = 0; i < 3; set i <- i + 1) {
+      if i != n {
+        await process.sleep_async(1); //~ 4
+      }
+    }
+    try {
+      await process.sleep_async(1); //~ 2
+      if n == 1 {
+        throw! new Error("one");
+      }
+    } catch (e) {
+      await process.sleep_async(1); //~ 1
+    } finally {
+      await process.sleep_async(1); //~ 2
+    }
+    self.handle_state(critical-write |s| -> { set s.last <- s.last + 1; });
+  }
+  susp tear_down(): void using state.read {
+    await process.sleep_async(5); //~ 1
+    stdio.println("last " + to_string(self.handle_state(critical-read |s| -> s.last)));
+  }
+end
+susp fnc rest(int time): int {
+  await process.sleep_async(time); //~ 1
+  return time;
+}
+pub susp fnc main(): int {
+  val worker = spawn Worker();
+  for (let i = 0; i < 3; set i <- i + 1) {
+    worker.send(i);
+  }
+  stop! worker;
+  val time = await rest(20);
+  await worker.get_done(); //~ 1
+  return time - 20;
+}
