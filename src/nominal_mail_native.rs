@@ -56,7 +56,7 @@ impl MailImports<FuncId> {
             bind_name: import("ores_source_mail_bind", 4)?,
             lookup_name: import("ores_source_mail_lookup", 4)?,
             behavior: import("ores_source_mail_behavior", 3)?,
-            supervise: import("ores_source_mail_supervise", 4)?,
+            supervise: import("ores_source_mail_supervise_v2", 5)?,
             observe: import("ores_source_mail_observe", 3)?,
             timer: import("ores_source_mail_timer", 5)?,
             restarted: import("ores_source_mail_restarted", 1)?,

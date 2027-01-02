@@ -9298,7 +9298,7 @@ impl<'d> Checker<'d> {
         // Preserve any earlier enclosing-expression loans and only release
         // the new receiver/argument loans after a non-borrowed result.
         if let Expr::Name(name) = callee && name == "$supervise" {
-            let [spawn, limit, window] = args else { return Err(error("E_SUPERVISOR: internal arity")); };
+            let [spawn, limit, window, strategy] = args else { return Err(error("E_SUPERVISOR: internal arity")); };
             let child = self.expression(scope, spawn)?;
             let Ty::ActorRef(id) = child.ty else { return Err(error("E_SUPERVISOR_CHILD: actor required")); };
             if !self.declarations.is_mail_actor(id) || self.declarations.actors[id].isolated {
@@ -9306,7 +9306,8 @@ impl<'d> Checker<'d> {
             }
             let limit = self.expression(scope, limit)?.expect(Ty::Int, false)?;
             let window = self.expression(scope, window)?.expect(Ty::Int, false)?;
-            return Ok(self.cli_value(child.ty, CliOp::MailSupervise, vec![child.value, limit, window]));
+            let strategy = self.expression(scope, strategy)?.expect(Ty::Int, false)?;
+            return Ok(self.cli_value(child.ty, CliOp::MailSupervise, vec![child.value, limit, window, strategy]));
         }
         if let Expr::Member(owner, method) = callee && matches!(method.as_str(), "child" | "is_failed")
             && let Expr::Name(root) = owner.as_ref() && !scope.contains_key(root)
