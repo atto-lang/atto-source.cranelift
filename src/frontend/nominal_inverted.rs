@@ -108,10 +108,15 @@ impl Parser {
         let close = if braces { "}" } else { "end" };
         let mut fields: Vec<RawField> = Vec::new();
         while !self.eat(close) {
-            let member_public = self.visibility()?;
-            if member_public == Visibility::Private {
-                self.eat("private");
-            }
+            // A struct is plain data: a field is public unless it says otherwise
+            // (atto-spec decisions/2027-01-02-struct-fields-are-public.md).
+            let member_public = if self.eat("private") {
+                Visibility::Private
+            } else if self.peek() == "pub" {
+                self.visibility()?
+            } else {
+                Visibility::Public
+            };
             let mutable = self.eat("let");
             if !mutable {
                 self.eat("val");

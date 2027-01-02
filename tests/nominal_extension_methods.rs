@@ -334,3 +334,40 @@ fn a_declaration_has_a_plain_receiver_and_a_free_name() {
         assert!(error.contains(code), "{extension}\n{error}");
     }
 }
+
+/// atto-spec decisions/2027-01-02-struct-fields-are-public.md. `let` decides
+/// who may write a field, and only `private` or `pub[pkg]` hides one.
+#[test]
+fn struct_fields_are_public_and_class_fields_are_private() {
+    let dots = "use namespace dots;
+        define pub struct Dot as let int x; int y; end
+        define pub struct Half as int shown; private int kept; end
+        define pub class Box as
+          val int kept;
+          pub constructor(int kept) { self.kept = kept; }
+        end
+        pub fnc half(): Half { return Half{shown: 1, kept: 2}; }";
+    let steps = "use namespace steps;
+        import struct Dot from \"./dots.atto\";
+        pub extension mtd (Dot self) sum(): int { return self.x + self.y; }
+        pub extension mtd (mut self: Dot) move_by(int n): void { self.x = self.x + n; }
+        pub extension mtd (Dot self) moved(int n): Dot { return Dot{x: self.x + n, y: self.y}; }";
+    let files = [("dots.atto", dots), ("steps.atto", steps)];
+    let import = "import struct Dot, struct Half, class Box, fnc half from \"./dots.atto\";
+        import extension sum, move_by, moved from \"./steps.atto\";";
+    let source = main_with(
+        import,
+        "let mut d = Dot{x: 1, y: 2}; d.move_by(10); d.x = d.x + 20;
+         val h = half(); return d.moved(5).sum() + d.y + h.shown;",
+    );
+    assert_eq!(run_package(&source, &files), Some(41));
+    for (body, message) in [
+        ("let mut d = Dot{x: 1, y: 2}; d.y = 3; return 0;", "fixed"),
+        ("val h = half(); return h.kept;", "private field"),
+        ("val h = Half{shown: 1, kept: 2}; return 0;", "private"),
+        ("val b = new Box(3); return b.kept;", "private field"),
+    ] {
+        let found = refused(&main_with(import, body), &files);
+        assert!(found.contains(message), "{body}: {found}");
+    }
+}
