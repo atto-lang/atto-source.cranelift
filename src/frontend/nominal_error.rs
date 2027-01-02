@@ -15,7 +15,7 @@ use super::*;
 
 /// Built-in names that a declaration cannot take over.
 pub(super) fn reserved(name: &str) -> Result<(), String> {
-    if name == "Error" || capability(name).is_some() {
+    if name == "Error" || name == display::UNWRITTEN || capability(name).is_some() {
         return Err(error(format!("E_RESERVED: {name} is a built-in type")));
     }
     Ok(())

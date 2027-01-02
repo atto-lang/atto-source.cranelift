@@ -1,0 +1,17 @@
+// flags: --carriers 1
+// order: Link{next=None, n=0} | Link{next=Some(Link{next=None, n=0}), n=1} | 803
+// Only 64 levels are written, so a long chain of objects gives a short text.
+define class Link as
+  pub val Option<Link> next;
+  pub val int n;
+end
+fnc chain(int n): Link {
+  if n == 0 { return new Link(None, 0); }
+  return new Link(Some(chain(n - 1)), n);
+}
+pub susp fnc main(): int {
+  stdio.println(chain(0));
+  stdio.println(chain(1));
+  stdio.println(chain(200).to_string().length);
+  return 42;
+}

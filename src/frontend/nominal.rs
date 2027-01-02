@@ -4753,6 +4753,8 @@ struct Declarations {
     class_names: HashMap<(usize, String), usize>,
     interfaces: Vec<Interface>,
     interface_names: HashMap<(usize, String), usize>,
+    /// The interface `NonSerializable`.
+    unwritten: usize,
     implements: HashSet<(usize, usize)>,
     functions: Vec<Signature>,
     function_names: HashMap<(usize, String, usize), usize>,
@@ -5234,6 +5236,9 @@ impl Declarations {
         }
         if let Some(ty) = self.named_enum(owner, name, unit)? {
             return Ok(ty);
+        }
+        if name == display::UNWRITTEN {
+            return Ok(Ty::Interface(self.unwritten));
         }
         Err(error(format!("unknown class or interface {name}")))
     }
@@ -5955,6 +5960,7 @@ impl Declarations {
             class_names: HashMap::new(),
             interfaces: Vec::new(),
             interface_names: HashMap::new(),
+            unwritten: 0,
             implements: HashSet::new(),
             functions: Vec::new(),
             function_names: HashMap::new(),
@@ -6052,6 +6058,13 @@ impl Declarations {
                 });
             }
         }
+        // `NonSerializable`, which has no methods.
+        result.unwritten = result.interfaces.len();
+        result.interfaces.push(Interface {
+            public: Visibility::Public,
+            ancestors: Vec::new(),
+            methods: HashMap::new(),
+        });
         // References may name later actors, so classify every actor first.
         let http_graph = result.units.iter().any(|unit| unit.uses_http);
         for (unit, raw) in result.units.iter().enumerate() {
@@ -8476,7 +8489,7 @@ impl<'d> Checker<'d> {
             return Ok(value);
         }
         if !matches!(value.ty, Ty::Int | Ty::Double | Ty::Bool) {
-            return Err(error("to_string requires scalar value"));
+            return self.whole_text(value);
         }
         self.uses_text = true;
         self.uses_double_text |= value.ty == Ty::Double;
@@ -10611,6 +10624,12 @@ impl<'d> Checker<'d> {
                         );
                     }
                     self.builtin_method(&receiver, name);
+                    if name == "to_string"
+                        && args.is_empty()
+                        && self.declarations.default_text(receiver.ty)
+                    {
+                        return self.whole_text(receiver);
+                    }
                     if receiver.ty.thread_receiver() {
                         return self.thread_method(receiver, name, args);
                     }

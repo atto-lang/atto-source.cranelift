@@ -1,0 +1,15 @@
+// expect: E_NON_SERIALIZABLE: cannot write Session, which is marked NonSerializable
+define interface Secret extends NonSerializable as end
+define class Session implements Secret as
+  val String token;
+end
+define class User as
+  pub val String name;
+  val Session session;
+end
+pub susp fnc main(): int {
+  let mut List<User> all = [];
+  all.push(new User("me", new Session("secret")));
+  stdio.println(all);
+  return 42;
+}

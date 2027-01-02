@@ -728,10 +728,42 @@ impl Declarations {
         })
     }
     /// Every field of every variant, for a rule that the cells do not show.
+    /// Reads one field of a value known to hold the variant.
+    pub(super) fn enum_field(
+        &self,
+        id: usize,
+        value: &dyn Fn() -> Value,
+        ty: Ty,
+        places: &[usize],
+    ) -> Value {
+        let count = self.enums[id].cells.len();
+        match ty {
+            Ty::Data(nested) => Value::Product(
+                Declarations::enum_schema(nested),
+                places
+                    .iter()
+                    .map(|place| cell(id, count, value(), *place))
+                    .collect(),
+            ),
+            _ => cell(id, count, value(), places[0]),
+        }
+    }
+    /// The name, type and cells of each field of a variant.
+    pub(super) fn variant_fields(
+        &self,
+        id: usize,
+        at: usize,
+    ) -> Vec<(Option<String>, Ty, Vec<usize>)> {
+        self.enums[id].variants[at].fields.clone()
+    }
+    /// Which variant a value with fields has.
+    pub(super) fn enum_tag(&self, id: usize, value: Value) -> Value {
+        cell(id, self.enums[id].cells.len(), value, 0)
+    }
     /// `Colour.Red` and so on, in the order of the tags.
     pub(super) fn enum_texts(&self, ty: Ty) -> Vec<String> {
-        let Ty::Enum(id) = ty else {
-            unreachable!("an enum without fields")
+        let (Ty::Enum(id) | Ty::Data(id) | Ty::Owning(id)) = ty else {
+            unreachable!("an enum")
         };
         let name = self.declared(ty).map(|(_, name)| name);
         let name = name.unwrap_or_else(|| {
@@ -1052,20 +1084,6 @@ impl Checker<'_> {
             .collect::<Vec<_>>();
         self.enum_match_value(scope, subject, &arms)
     }
-    /// Reads one field of a value known to hold the variant.
-    fn enum_field(&self, id: usize, value: &dyn Fn() -> Value, ty: Ty, places: &[usize]) -> Value {
-        let count = self.declarations.enums[id].cells.len();
-        match ty {
-            Ty::Data(nested) => Value::Product(
-                Declarations::enum_schema(nested),
-                places
-                    .iter()
-                    .map(|place| cell(id, count, value(), *place))
-                    .collect(),
-            ),
-            _ => cell(id, count, value(), places[0]),
-        }
-    }
     /// `r.id` where `r` names a matched variant.
     pub(super) fn enum_case_member(
         &self,
@@ -1079,7 +1097,9 @@ impl Checker<'_> {
             .iter()
             .find(|(field, _, _)| field.as_deref() == Some(name))
             .ok_or_else(|| error(format!("unknown enum field {name}")))?;
-        let value = self.enum_field(id, &|| Value::Local(case.index), *ty, places);
+        let value = self
+            .declarations
+            .enum_field(id, &|| Value::Local(case.index), *ty, places);
         let mut value = TypedValue::borrowed(*ty, value);
         if ty.owner() {
             // The view reads the field through the lender of the whole value.
@@ -1308,16 +1328,24 @@ impl Checker<'_> {
             PatternPayload::Named(names) => {
                 for name in names {
                     let (_, ty, places) = find(Some(name), name)?;
-                    bindings.push((*ty, name, self.enum_field(id, value, *ty, places)));
+                    bindings.push((
+                        *ty,
+                        name,
+                        self.declarations.enum_field(id, value, *ty, places),
+                    ));
                 }
             }
             PatternPayload::Single(name) => {
                 let (_, ty, places) = find(None, name)?;
-                bindings.push((*ty, name, self.enum_field(id, value, *ty, places)));
+                bindings.push((
+                    *ty,
+                    name,
+                    self.declarations.enum_field(id, value, *ty, places),
+                ));
             }
             PatternPayload::Nested(inner) => {
                 let (_, ty, places) = find(None, name)?;
-                let payload = || self.enum_field(id, value, *ty, places);
+                let payload = || self.declarations.enum_field(id, value, *ty, places);
                 let inner = self.variant_test(*ty, &payload, inner, bindings)?;
                 return Ok(both(test, inner));
             }

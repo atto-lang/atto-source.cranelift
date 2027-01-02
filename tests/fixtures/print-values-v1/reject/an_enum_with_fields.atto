@@ -1,7 +1,0 @@
-// expect: E_DISPLAY: cannot write an enum with fields
-define enum Work { Rest, Say { n: int } }
-pub susp fnc main(): int {
-  val Work w = Work.Rest;
-  stdio.println(w);
-  return 42;
-}

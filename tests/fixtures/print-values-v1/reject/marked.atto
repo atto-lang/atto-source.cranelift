@@ -1,0 +1,10 @@
+// expect: E_NON_SERIALIZABLE: cannot write Session, which is marked NonSerializable
+define class Session implements NonSerializable as
+  val String token;
+  pub to_string(): String { return "a session"; }
+end
+pub susp fnc main(): int {
+  val Session s = new Session("secret");
+  stdio.println(s);
+  return 42;
+}

@@ -1,0 +1,6 @@
+// expect: E_DISPLAY: Box.to_string() is private
+define class Box as
+  pub val int n;
+  to_string(): String { return "box"; }
+end
+pub susp fnc main(): int { stdio.println(new Box(1)); return 42; }
