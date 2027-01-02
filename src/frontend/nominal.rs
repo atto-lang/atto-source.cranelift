@@ -3058,6 +3058,7 @@ impl Parser {
         let mut interfaces = Vec::new();
         let mut enums = Vec::new();
         let mut errors = Vec::new();
+        let mut director = None;
         let mut actors: Vec<RawActor> = Vec::new();
         let mut functions = Vec::new();
         let mut aliases = Vec::new();
@@ -3124,7 +3125,12 @@ impl Parser {
                 methods.extend(block);
             } else if self.eat("define") {
                 public = public.max(self.visibility()?);
-                if self.eat("protocol") {
+                if self.eat("supervisor") {
+                    if module.is_some() || director.is_some() {
+                        return Err(error("E_SUPERVISOR: one local root per compilation unit"));
+                    }
+                    director = Some(self.supervisor_start()?);
+                } else if self.eat("protocol") {
                     self.skip_protocol()?;
                 } else if self.eat("state") {
                     self.need("on")?;
@@ -3234,6 +3240,17 @@ impl Parser {
             return Err(error(format!(
                 "E_IMPL: {owner} is an actor; an impl block belongs to a class or struct"
             )));
+        }
+        if let Some((name, mut start)) = director {
+            if classes.iter().any(|c| c.name == name) || actors.iter().any(|a| a.name == name)
+                || functions.iter().any(|f| f.name == name)
+            {
+                return Err(error("E_SUPERVISOR: conflicting declaration"));
+            }
+            let main = functions.iter_mut().find(|f| f.name == "main" && f.suspends)
+                .ok_or_else(|| error("E_SUPERVISOR: expected a suspending main"))?;
+            start.append(&mut main.body);
+            main.body = start;
         }
         for method in methods {
             if let Some(class) = classes.iter_mut().find(|class| class.name == method.owner) {
@@ -9280,6 +9297,26 @@ impl<'d> Checker<'d> {
         // A completed ordinary call cannot retain a caller-side argument loan.
         // Preserve any earlier enclosing-expression loans and only release
         // the new receiver/argument loans after a non-borrowed result.
+        if let Expr::Name(name) = callee && name == "$supervise" {
+            let [spawn, limit, window] = args else { return Err(error("E_SUPERVISOR: internal arity")); };
+            let child = self.expression(scope, spawn)?;
+            let Ty::ActorRef(id) = child.ty else { return Err(error("E_SUPERVISOR_CHILD: actor required")); };
+            if !self.declarations.is_mail_actor(id) || self.declarations.actors[id].isolated {
+                return Err(error("E_SUPERVISOR_CHILD: shared mail actor required"));
+            }
+            let limit = self.expression(scope, limit)?.expect(Ty::Int, false)?;
+            let window = self.expression(scope, window)?.expect(Ty::Int, false)?;
+            return Ok(self.cli_value(child.ty, CliOp::MailSupervise, vec![child.value, limit, window]));
+        }
+        if let Expr::Member(owner, method) = callee && method == "child"
+            && let Expr::Name(root) = owner.as_ref() && !scope.contains_key(root)
+            && scope.keys().any(|key| key.starts_with(&format!("$supervised${root}$")))
+        {
+            let [Expr::Text(name)] = args else { return Err(error("E_SUPERVISOR_CHILD: literal name required")); };
+            let key = format!("$supervised${root}${name}");
+            if !scope.contains_key(&key) { return Err(error("E_SUPERVISOR_CHILD: unknown child")); }
+            return self.expression(scope, &Expr::Name(key));
+        }
         let enclosing_reads = self.temporary_loans.clone();
         let enclosing_fields = self.temporary_field_loans.clone();
         let enclosing_writes = self.temporary_exclusive.clone();

@@ -1905,3 +1905,81 @@ mod tests {
         );
     }
 }
+
+impl Parser {
+    /// A declaration creates typed hidden bindings at the beginning of main.
+    /// Arguments go through the normal actor startup checker and READY path.
+    pub(super) fn supervisor_start(&mut self) -> Result<(String, Vec<Stmt>), String> {
+        let root = self.name()?;
+        self.need("as")?;
+        self.need("policy")?;
+        if !self.eat("{") { return Err(error("E_SUPERVISOR: expected policy braces")); }
+        let mut strategy = false;
+        let mut limit = None;
+        let mut window = None;
+        while !self.eat("}") {
+            let key = self.name()?;
+            self.need(":")?;
+            match key.as_str() {
+                "strategy" if !strategy => {
+                    self.need("#")?;
+                    self.need("one_for_one")?;
+                    strategy = true;
+                }
+                "max_restarts" if limit.is_none() => limit = Some(self.policy_number(0, 4096)?),
+                "within_ms" if window.is_none() => window = Some(self.policy_number(1, 9_223_372_036_854)?),
+                _ => return Err(error("E_SUPERVISOR: duplicate or unknown policy field")),
+            }
+            if !self.eat(",") { self.need("}")?; break; }
+        }
+        let (true, Some(limit), Some(window)) = (strategy, limit, window) else {
+            return Err(error("E_SUPERVISOR: incomplete policy"));
+        };
+        for token in ["async", "on_start", "(", ")"] { self.need(token)?; }
+        if !self.eat("->") { self.need(":")?; }
+        self.need("void")?;
+        self.need("{")?;
+        let mut names = HashSet::new();
+        let mut start = Vec::new();
+        while !self.eat("}") {
+            for token in ["await", "self", ".", "spawn_actor", "("] { self.need(token)?; }
+            let child = self.ty(0)?;
+            if child.name.len() != 1 || !child.args.is_empty() || child.name[0] == root
+                || names.len() >= 256 || !names.insert(child.name[0].clone()) {
+                return Err(error("E_SUPERVISOR_CHILD: duplicate or invalid child"));
+            }
+            let name = format!("$supervised${root}${}", child.name[0]);
+            let args = self.arguments(0)?;
+            if args.len() > 64 || !args.iter().all(|a| matches!(a, Expr::Int(_) | Expr::Bool(_) | Expr::Text(_))
+                || matches!(a, Expr::Prefix(sign, value) if sign == "-" && matches!(value.as_ref(), Expr::Int(_)))) {
+                return Err(error("E_SUPERVISOR_CHILD: expected scalar startup literals"));
+            }
+            for token in [",", "restart", ":", "#"] { self.need(token)?; }
+            let allowed = match self.name()?.as_str() {
+                "temporary" => 0,
+                "transient" => limit,
+                _ => return Err(error("E_SUPERVISOR_CHILD: unsupported restart mode")),
+            };
+            self.need(")")?;
+            self.need(";")?;
+            let spawn = Expr::Spawn(child, args, None, SupervisorSelection::InheritedLegacy);
+            let ready = Expr::Prefix("await".into(), Box::new(spawn));
+            // Native continuation lowering requires an await at a statement boundary.
+            let slot = format!("$ready${root}${}", start.len());
+            start.push(Stmt::Let(slot.clone(), None, ready, BindingFlavor::Read));
+            let bound = Expr::Call(Box::new(Expr::Name("$supervise".into())),
+                vec![Expr::Name(slot), Expr::Int(allowed), Expr::Int(window)]);
+            start.push(Stmt::Let(name, None, bound, BindingFlavor::Read));
+        }
+        self.need("end")?;
+        if start.is_empty() { return Err(error("E_SUPERVISOR_CHILD: empty supervisor")); }
+        Ok((root, start))
+    }
+
+    fn policy_number(&mut self, low: i64, high: i64) -> Result<i64, String> {
+        let number = self.peek().parse::<i64>().ok().filter(|n| (low..=high).contains(n))
+            .ok_or_else(|| error("E_SUPERVISOR: invalid policy bound"))?;
+        self.at += 1;
+        Ok(number)
+    }
+}

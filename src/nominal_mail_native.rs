@@ -19,6 +19,7 @@ pub(super) struct MailImports<T> {
     bind_name: T,
     lookup_name: T,
     behavior: T,
+    supervise: T,
     observe: T,
     timer: T,
     restarted: T,
@@ -55,6 +56,7 @@ impl MailImports<FuncId> {
             bind_name: import("ores_source_mail_bind", 4)?,
             lookup_name: import("ores_source_mail_lookup", 4)?,
             behavior: import("ores_source_mail_behavior", 3)?,
+            supervise: import("ores_source_mail_supervise", 4)?,
             observe: import("ores_source_mail_observe", 3)?,
             timer: import("ores_source_mail_timer", 5)?,
             restarted: import("ores_source_mail_restarted", 1)?,
@@ -109,6 +111,7 @@ impl MailImports<FuncId> {
             bind_name: r(self.bind_name),
             lookup_name: r(self.lookup_name),
             behavior: r(self.behavior),
+            supervise: r(self.supervise),
             observe: r(self.observe),
             timer: r(self.timer),
             restarted: r(self.restarted),
@@ -276,6 +279,7 @@ impl Lower<'_, '_> {
                 values.extend(args);
                 Ok(self.http_out(runtime.behavior, values))
             }
+            CliOp::MailSupervise => Ok(self.http_out(runtime.supervise, args)),
             CliOp::MailObserve(mode) => {
                 let mut values = vec![constant(self.builder, i64::from(mode))];
                 values.extend(args);

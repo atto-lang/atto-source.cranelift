@@ -244,6 +244,7 @@ fn copies_its_values(op: CliOp) -> bool {
             | CliOp::MailSend(..)
             | CliOp::MailDirectory(_, _)
             | CliOp::MailBehavior(_)
+            | CliOp::MailSupervise
             | CliOp::MailObserve(_)
             | CliOp::MailTimer(_)
             | CliOp::MailRestarted

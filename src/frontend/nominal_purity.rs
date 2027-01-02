@@ -424,6 +424,7 @@ fn actor_cli(op: CliOp) -> bool {
                 | CliOp::MailRestarted
                 | CliOp::MailDirectory(_, _)
                 | CliOp::MailBehavior(_)
+                | CliOp::MailSupervise
                 | CliOp::MailObserve(_)
                 | CliOp::MailTimer(_)
                 | CliOp::MailStart(..)
