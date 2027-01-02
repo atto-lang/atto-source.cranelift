@@ -1,15 +1,6 @@
 name: Checked multiplication strength reduction
 # Runs nightly, and on a change to its own files. ci.yml and nominal-native-guests.yml test every change.
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - formal/ResearchCheckedMulStrengthReductionV1.*
-      - tests/research_checked_mul8_native.rs
-      - .github/workflows/checked-mul8-proof.yml
-      - formal/ResearchCheckedMulStrengthReductionV1.mjs
-      - formal/ResearchCheckedMulStrengthReductionV1.smt2
   pull_request:
     paths:
       - formal/ResearchCheckedMulStrengthReductionV1.*

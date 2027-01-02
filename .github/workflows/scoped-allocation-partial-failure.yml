@@ -2,9 +2,6 @@ name: Scoped allocation partial failure refinement
 on:
   pull_request:
     paths: ['formal/ScopedAllocationPartialFailure.smt2','verification/scoped-allocation-partial-failure.cpp','verification/scoped-allocation-reuse-v1.cpp','.github/workflows/scoped-allocation-partial-failure.yml']
-  push:
-    branches: [main]
-    paths: ['formal/ScopedAllocationPartialFailure.smt2','verification/scoped-allocation-partial-failure.cpp','verification/scoped-allocation-reuse-v1.cpp','.github/workflows/scoped-allocation-partial-failure.yml']
   workflow_dispatch:
 permissions:
   contents: read

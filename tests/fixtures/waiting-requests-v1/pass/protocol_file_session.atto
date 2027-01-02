@@ -43,16 +43,16 @@ end
 
 susp fnc talk(): Result<int, RequestError> {
   val unopened = await spawn FileServer();
-  val opening = unopened.call(new OpenFile("/tmp/notes"));
+  val opening = unopened.send(new OpenFile("/tmp/notes"));
   val (opened_result, opened) = (await opening)?;
   stdio.println("opened " + opened_result.path);
   let current = take! opened;
   for (let int i = 0; i < 3; set i <- i + 1) {
-    val (answer, next) = (await current.call(new ReadFile(80)))?;
+    val (answer, next) = (await current.send(new ReadFile(80)))?;
     stdio.println(answer.line);
     set current <- take! next;
   }
-  val (closed_result, closed) = (await current.call(new CloseFile(0)))?;
+  val (closed_result, closed) = (await current.send(new CloseFile(0)))?;
   closed.complete_protocol();
   stdio.println("closed after " + to_string(closed_result.reads));
   return Ok(42);

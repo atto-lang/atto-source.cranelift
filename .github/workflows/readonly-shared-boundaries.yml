@@ -1,12 +1,6 @@
 name: Readonly reference shared guest boundaries
 # Runs nightly, and on a change to its own files. ci.yml and nominal-native-guests.yml test every change.
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - .github/workflows/readonly-shared-boundaries.yml
-      - verification/readonly_reference_boundaries.rs
   pull_request:
     paths:
       - .github/workflows/readonly-shared-boundaries.yml

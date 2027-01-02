@@ -49,8 +49,8 @@ end
 
 susp fnc talk(): Result<int, RequestError> {
   val idle = await spawn Counter();
-  val (started, r0) = (await idle.call(new Start(40)))?;
-  val (sum, r1) = (await r0.call(new Add(13)))?;
+  val (started, r0) = (await idle.send(new Start(40)))?;
+  val (sum, r1) = (await r0.send(new Add(13)))?;
   r1.abort_protocol();
   return Ok(42);
 }

@@ -6,13 +6,7 @@ on:
       - 'formal/ContinuationClosedBatch.smt2'
       - 'formal/ContinuationClosedBatchAccounting.smt2'
       - '.github/workflows/continuation-closed-batch-accounting.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'formal/ContinuationPinProtocol.smt2'
-      - 'formal/ContinuationClosedBatch.smt2'
-      - 'formal/ContinuationClosedBatchAccounting.smt2'
-      - '.github/workflows/continuation-closed-batch-accounting.yml'
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

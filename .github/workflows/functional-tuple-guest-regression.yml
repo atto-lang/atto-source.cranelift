@@ -1,13 +1,6 @@
 name: Canonical functional tuple guest regression
 # Runs nightly, and on a change to its own files. ci.yml and nominal-native-guests.yml test every change.
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - .github/workflows/functional-tuple-guest-regression.yml
-      - tests/fixtures/net-native-tuple-corpus-v1.json
-      - tests/net_native_tuple_shared.py
   pull_request:
     paths:
       - .github/workflows/functional-tuple-guest-regression.yml

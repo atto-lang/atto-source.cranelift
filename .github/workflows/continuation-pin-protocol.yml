@@ -4,11 +4,7 @@ on:
     paths:
       - 'formal/ContinuationPinProtocol.smt2'
       - '.github/workflows/continuation-pin-protocol.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'formal/ContinuationPinProtocol.smt2'
-      - '.github/workflows/continuation-pin-protocol.yml'
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

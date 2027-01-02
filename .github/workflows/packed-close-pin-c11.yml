@@ -2,9 +2,7 @@ name: Packed close-pin C11 reference (host only)
 on:
   pull_request:
     paths: ['verification/native/packed_close_pin_reference.c', '.github/workflows/packed-close-pin-c11.yml']
-  push:
-    branches: [main]
-    paths: ['verification/native/packed_close_pin_reference.c', '.github/workflows/packed-close-pin-c11.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

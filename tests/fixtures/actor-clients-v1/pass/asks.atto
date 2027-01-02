@@ -11,7 +11,7 @@ define serial actor Client as
   susp receive(ActorMail<int> mail): void using state.write {
     val n = mail.value;
     val adder = await spawn Adder();
-    val got = await adder.request(new Add(n));
+    val got = await adder.send(new Add(n));
     stop! adder;
     await adder.get_done();
     stdio.println(to_string(got.unwrap()));

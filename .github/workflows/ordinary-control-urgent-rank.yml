@@ -2,9 +2,6 @@ name: Ordinary CONTROL urgent rank SMT
 on:
   pull_request:
     paths: ['formal/OrdinaryControlUrgentRankV1.smt2','.github/workflows/ordinary-control-urgent-rank.yml']
-  push:
-    branches: [main]
-    paths: ['formal/OrdinaryControlUrgentRankV1.smt2','.github/workflows/ordinary-control-urgent-rank.yml']
   workflow_dispatch:
 permissions:
   contents: read

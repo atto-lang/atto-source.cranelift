@@ -2,9 +2,6 @@ name: Nested match symbolic reference parity
 on:
   pull_request:
     paths: ['tests/formal/nested-match-*.mjs', 'tests/formal/nested-match-*.smt2', '.github/workflows/nested-match-symbolic-reference-parity.yml']
-  push:
-    branches: [main]
-    paths: ['tests/formal/nested-match-*.mjs', 'tests/formal/nested-match-*.smt2', '.github/workflows/nested-match-symbolic-reference-parity.yml']
   workflow_dispatch:
 permissions:
   contents: read

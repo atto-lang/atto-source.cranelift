@@ -2,9 +2,6 @@ name: Continuation snapshot arbitration reference
 on:
   pull_request:
     paths: ['formal/ContinuationSnapshotArbitration.smt2', '.github/workflows/continuation-snapshot-arbitration.yml']
-  push:
-    branches: [main]
-    paths: ['formal/ContinuationSnapshotArbitration.smt2', '.github/workflows/continuation-snapshot-arbitration.yml']
   workflow_dispatch:
 permissions:
   contents: read

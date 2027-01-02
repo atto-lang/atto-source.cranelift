@@ -788,7 +788,9 @@ impl<'a> Parser<'a> {
                 self.current = Token::ConditionalReturn(explicit);
                 return Ok(());
             }
-            self.current = Token::Word(if spelling == "susp" {
+            // `async` is another spelling of `susp` (atto-spec decision 2026-12-31).
+            let suspends = spelling == "susp" || (spelling == "async" && !preceded_by_dot);
+            self.current = Token::Word(if suspends {
                 "suspends"
             } else {
                 primitive_spelling::canonical_after(preceded_by_dot.then_some("."), spelling)
@@ -3577,9 +3579,6 @@ impl<'a> Parser<'a> {
         // Stage-0 only compiles synchronous scalar main. These precise
         // modifier checks reject unsupported concurrency before native JIT
         // emission; an arbitrary parser error must not prove effect parity.
-        if self.take(Token::Word("async"))? {
-            return Err("E_CALLABLE_MODIFIERS: async fnc removed; use suspends".into());
-        }
         if self.take(Token::Word("critical"))? {
             if self.current == Token::Word("suspends") {
                 return Err("E_CALLABLE_MODIFIERS: critical suspends fnc is forbidden".into());
@@ -3591,6 +3590,9 @@ impl<'a> Parser<'a> {
         if self.take(Token::Word("suspends"))? {
             if self.current == Token::Word("critical") {
                 return Err("E_CALLABLE_MODIFIERS: suspends critical fnc is forbidden".into());
+            }
+            if self.current == Token::Word("suspends") {
+                return Err("E_CALLABLE_MODIFIERS: async, susp and suspends are one modifier; write it once".into());
             }
             return Err(
                 "E_SUSPENDS_UNSUPPORTED: stage-0 lacks continuation and effect lowering".into(),
@@ -7397,7 +7399,11 @@ end"#;
     #[test]
     fn critical_suspend_modifiers_fail_closed_with_owned_diagnostics() {
         for (source, expected) in [
-            ("async fnc main():int{return 1;}", "E_CALLABLE_MODIFIERS"),
+            ("async fnc main():int{return 1;}", "E_SUSPENDS_UNSUPPORTED"),
+            (
+                "async susp fnc main():int{return 1;}",
+                "E_CALLABLE_MODIFIERS",
+            ),
             (
                 "critical suspends fnc main():int{return 1;}",
                 "E_CALLABLE_MODIFIERS",
@@ -7472,7 +7478,11 @@ end"#;
     #[test]
     fn critical_suspends_v1_fails_closed_without_runtime_lowering() {
         for (source, expected) in [
-            ("async fnc main():int{return 1;}", "E_CALLABLE_MODIFIERS"),
+            ("async fnc main():int{return 1;}", "E_SUSPENDS_UNSUPPORTED"),
+            (
+                "async susp fnc main():int{return 1;}",
+                "E_CALLABLE_MODIFIERS",
+            ),
             (
                 "suspends fnc main():int{return 1;}",
                 "E_SUSPENDS_UNSUPPORTED",

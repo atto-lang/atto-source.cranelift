@@ -7,7 +7,7 @@ define serial actor Adder receives Add sends int as
 end
 susp fnc ask(int n): Result<int, RequestError> {
   val adder = await spawn Adder();
-  val sum = (await adder.request(new Add(n)))?;
+  val sum = (await adder.send(new Add(n)))?;
   stop! adder;
   await adder.get_done();
   return Ok(sum);

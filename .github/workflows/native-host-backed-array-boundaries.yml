@@ -2,9 +2,6 @@ name: Native host-backed Array full growth boundaries
 on:
   pull_request:
     paths: ['src/frontend.rs','src/frontend/sequence_native.rs','src/sequence_native.rs','src/main.rs','verification/growing-array-host-backed-boundaries.cpp','.github/workflows/native-host-backed-array-boundaries.yml']
-  push:
-    branches: [main]
-    paths: ['src/frontend.rs','src/frontend/sequence_native.rs','src/sequence_native.rs','src/main.rs','verification/growing-array-host-backed-boundaries.cpp','.github/workflows/native-host-backed-array-boundaries.yml']
   workflow_dispatch:
 permissions:
   contents: read

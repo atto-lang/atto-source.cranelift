@@ -20,7 +20,7 @@ mod cli;
 mod coverage;
 pub(crate) use coverage::{
     CallTarget, Called, CoverCall, CoverGuard, CoverSite, Inventory, Says, actor_sites,
-    named_values, parse_covered, parse_linked, placed_sites, resolved_calls,
+    named_values, parse_covered, parse_covered_files, parse_linked, placed_sites, resolved_calls,
 };
 pub(crate) use double::DoubleOp;
 #[path = "nominal_nio.rs"]
@@ -258,7 +258,28 @@ fn lex_at(source: &str) -> Result<(Vec<String>, Vec<usize>), String> {
     }
     tokens.push("<eof>".into());
     starts.push(source.len());
+    async_is_susp(&mut tokens)?;
     Ok((tokens, starts))
+}
+
+/// `async` is another spelling of `susp` (atto-spec decision 2026-12-31). Only the
+/// modifier changes, so an error still shows a misplaced `async` as it was written.
+fn async_is_susp(tokens: &mut [String]) -> Result<(), String> {
+    for at in 0..tokens.len().saturating_sub(1) {
+        let next = tokens[at + 1].as_str();
+        let modifies = next.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            || matches!(next, "|" | "||" | "(");
+        let named = at > 0 && matches!(tokens[at - 1].as_str(), "." | "fnc" | "mtd");
+        if tokens[at] == "async" && modifies && !named {
+            tokens[at] = "susp".into();
+        }
+        if at > 0 && tokens[at] == "susp" && tokens[at - 1] == "susp" {
+            return Err(error(
+                "E_CALLABLE_MODIFIERS: async and susp are one modifier; write it once",
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The length of a `do` that belongs to the `else` before it (atto-spec 27): on the
@@ -1417,7 +1438,9 @@ impl Parser {
             self.channel_of(channel, "Channel.new", depth)?
         } else if self.target_type_name() || self.store_type_name() {
             Expr::Type(self.ty(0)?)
-        } else if self.eat("task") {
+        } else if self.peek() == "task" && self.tokens.get(self.at + 1).is_none_or(|v| v != ".") {
+            // `task.can_admit(...)` reads what `import task from std.task;` binds.
+            self.at += 1;
             let result = if self.eat("<") {
                 let result = self.ty(0)?;
                 self.need(">")?;
@@ -3658,10 +3681,10 @@ impl ModuleGraph {
         let mut parsed = {
             let shared = self.dotted.seen_from(unit.scope.as_deref());
             let mut parser = Parser::with_modules(&unit.source, &unit.imports, shared)?;
-            parser.cover_file(&mut self.cover, path);
+            parser.cover_file(&mut self.cover, path, &unit.source)?;
             let parsed = parser.unit_body(false, true)?;
             parser.need("<eof>")?;
-            self.cover = parser.cover.take();
+            self.cover = parser.cover.take().or(self.cover.take());
             parsed
         };
         let mut modules = parsed.file_modules.iter();
@@ -4374,7 +4397,18 @@ impl ArrayFreeTypes {
             .is_some_and(|free| *free)
     }
 }
+/// A class whose fields are numbers and text only, so that a loop can build an
+/// object of it again after it freed its round.
+#[derive(Clone, Copy)]
+pub(crate) struct PlainClass {
+    pub(crate) fields: usize,
+    /// The fields that hold text, and those that may change.
+    pub(crate) text: u64,
+    pub(crate) writable: u64,
+}
 pub(crate) struct Program {
+    /// Per class, its fields if they are that simple.
+    pub(crate) plain_classes: Vec<Option<PlainClass>>,
     /// The types of the locals, by statement. Empty in an ordinary build.
     local_types: names::LocalTypes,
     builtin_calls: names::BuiltinCalls,
@@ -4798,6 +4832,27 @@ impl Declarations {
     }
     fn is_list(&self, ty: Ty) -> bool {
         matches!(ty, Ty::Array(id) if self.lists.borrow().contains(&id))
+    }
+    fn plain_class(class: &Class) -> Option<PlainClass> {
+        if class.inverted || class.store.is_some() || class.rows.is_some() {
+            return None;
+        }
+        let mut plain = PlainClass {
+            fields: class.fields.len(),
+            text: 0,
+            writable: 0,
+        };
+        for (index, field) in class.fields.iter().enumerate() {
+            match field.ty {
+                Ty::Int | Ty::Double | Ty::Bool | Ty::Enum(_) | Ty::ActorRef(_) => {}
+                Ty::Text => plain.text |= 1 << index,
+                _ => return None,
+            }
+            if field.mutable {
+                plain.writable |= 1 << index;
+            }
+        }
+        Some(plain)
     }
     fn flat_shape(&self, ty: Ty) -> Option<FlatShape> {
         let Ty::Class(class) = ty else {
@@ -6822,6 +6877,8 @@ struct Checker<'a> {
     uses_durable_calls: bool,
     uses_env: bool,
     tail_initial_reads: usize,
+    /// Waits for a channel, a stream or a select. A loop that has one runs for as
+    /// long as there is input, so its rounds free what they made if they can.
     channel_reads: usize,
     tasks: Vec<TaskSignature>,
     lambdas: Vec<function::Lambda>,
@@ -13346,8 +13403,11 @@ fn checked_units(
     let error_layouts = declarations.error_layouts();
     let (widths, widths_with_errors) = (declarations.widths(false), declarations.widths(true));
     let array_free = declarations.array_free_types();
+    let plain_classes = declarations.classes.iter().map(Declarations::plain_class);
+    let plain_classes = plain_classes.collect();
     let threads = declarations.thread_entries.take();
     Ok(entry.map(|entry| Program {
+        plain_classes,
         local_types: declarations.local_types.take(),
         builtin_calls: declarations.builtin_calls.take(),
         function_values: declarations.function_values.take(),
@@ -13680,7 +13740,7 @@ mod library_checks {
     }
 
     #[test]
-    fn actor_ask_keeps_reply_ownership_and_type_checks() {
+    fn actor_send_keeps_reply_ownership_and_type_checks() {
         let source = r#"
             define class Add implements UnaryRequest<int> as pub val int n; end
             define serial actor Calc receives Add sends int as
@@ -13688,7 +13748,7 @@ mod library_checks {
             end
             pub susp fnc main(): int {
                 val target = await spawn Calc();
-                val answer = await target.ask(new Add(41));
+                val answer = await target.send(new Add(41));
                 stop! target;
                 await target.get_done();
                 return answer.unwrap();
@@ -13700,12 +13760,13 @@ mod library_checks {
         for invalid in [
             timed.replace("timeout_ms: 5000", "5000"),
             timed.replace("timeout_ms: 5000", "timeout_ms: false"),
-            timed.replace("target.ask", "target.request"),
+            timed.replace("target.send", "target.ask"),
+            source.replace("target.send", "target.request"),
             source.replace("mail.value.n + 1", "false"),
             source.replace("new Add(41)", "41"),
             source.replace("mail.reply", "mail.respond_with(1).unwrap(); mail.reply"),
             source
-                .replace("val answer = await target.ask", "target.ask")
+                .replace("val answer = await target.send", "target.send")
                 .replace("return answer.unwrap()", "return 0"),
         ] {
             assert!(check(&invalid, &[]).is_err(), "{invalid}");
@@ -13732,21 +13793,21 @@ mod library_checks {
             )
         };
         for body in [
-            "val reply = await child.request(new Ask(1));",
-            "val pending = child.request(new Ask(1)); val reply = await pending;",
+            "val reply = await child.send(new Ask(1));",
+            "val pending = child.send(new Ask(1)); val reply = await pending;",
         ] {
             assert_eq!(check(&source(body), &[]), Ok(()), "{body}");
         }
         for body in [
-            "child.request(new Ask(1));",
-            "val pending = child.request(new Ask(1));",
-            "val pending = child.request(new Ask(1)); if process.unix_ms() > 0 do val reply = await pending; fi",
-            "for (let int i = 0; i < 300; set i <- i + 1) { child.request(new Ask(i)); }",
-            "for (let int i = 0; i < 300; set i <- i + 1) { val pending = child.request(new Ask(i)); if i > 1 do break; fi val reply = await pending; }",
+            "child.send(new Ask(1));",
+            "val pending = child.send(new Ask(1));",
+            "val pending = child.send(new Ask(1)); if process.unix_ms() > 0 do val reply = await pending; fi",
+            "for (let int i = 0; i < 300; set i <- i + 1) { child.send(new Ask(i)); }",
+            "for (let int i = 0; i < 300; set i <- i + 1) { val pending = child.send(new Ask(i)); if i > 1 do break; fi val reply = await pending; }",
         ] {
             let failure = check(&source(body), &[]).unwrap_err();
             assert!(
-                failure.contains("unawaited actor request"),
+                failure.contains("the answer of an actor must be awaited"),
                 "{body}: {failure}"
             );
         }
@@ -14838,8 +14899,8 @@ define serial actor Reader receives Ping | Probe sends int | bool as
 end
 pub susp fnc main() -> int {
   val reader = await spawn Reader();
-  val first = await reader.request(new Ping(42));
-  val second = await reader.request(new Probe(true));
+  val first = await reader.send(new Ping(42));
+  val second = await reader.send(new Probe(true));
   stop! reader;
   await reader.get_done();
   if !second.unwrap() do return 1; fi

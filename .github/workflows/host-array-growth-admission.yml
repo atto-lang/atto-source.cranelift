@@ -2,9 +2,6 @@ name: Abstract host Array growth admission
 on:
   pull_request:
     paths: ['formal/HostArrayGrowthAdmission.smt2','.github/workflows/host-array-growth-admission.yml']
-  push:
-    branches: [main]
-    paths: ['formal/HostArrayGrowthAdmission.smt2','.github/workflows/host-array-growth-admission.yml']
   workflow_dispatch:
 permissions:
   contents: read

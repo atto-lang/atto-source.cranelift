@@ -2,9 +2,6 @@ name: Shared ownership handoff epoch proof (MODEL ONLY)
 on:
   pull_request:
     paths: ['.github/workflows/ownership-handoff-epoch-proof.yml']
-  push:
-    branches: [main, formal/ownership-handoff-proof-parity-20261205]
-    paths: ['.github/workflows/ownership-handoff-epoch-proof.yml']
   workflow_dispatch:
 permissions:
   contents: read

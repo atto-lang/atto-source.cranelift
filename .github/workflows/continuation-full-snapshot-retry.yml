@@ -4,11 +4,7 @@ on:
     paths:
       - 'formal/ContinuationFullSnapshotRetry.smt2'
       - '.github/workflows/continuation-full-snapshot-retry.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'formal/ContinuationFullSnapshotRetry.smt2'
-      - '.github/workflows/continuation-full-snapshot-retry.yml'
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

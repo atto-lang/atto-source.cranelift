@@ -1,10 +1,6 @@
 name: Closed signed-i64 value-loop native differential
 # Runs nightly, and on a change to its own files. ci.yml and nominal-native-guests.yml test every change.
 on:
-  push:
-    paths:
-      - tests/value_recur_native.rs
-      - .github/workflows/value-recur-native.yml
   pull_request:
     paths:
       - tests/value_recur_native.rs

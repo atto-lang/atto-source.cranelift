@@ -2,9 +2,6 @@ name: Wide pool concrete ledger parity
 on:
   pull_request:
     paths: ['src/multi_pool_reservation_ledger_v1.rs', 'tests/wide_pool_ledger_parity.rs', '.github/workflows/wide-pool-ledger-parity.yml']
-  push:
-    branches: [main]
-    paths: ['src/multi_pool_reservation_ledger_v1.rs', 'tests/wide_pool_ledger_parity.rs', '.github/workflows/wide-pool-ledger-parity.yml']
   workflow_dispatch:
 permissions:
   contents: read

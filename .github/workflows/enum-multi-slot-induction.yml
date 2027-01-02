@@ -4,11 +4,6 @@ on:
     paths:
       - 'formal/EnumMultiSlotInduction.smt2'
       - '.github/workflows/enum-multi-slot-induction.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'formal/EnumMultiSlotInduction.smt2'
-      - '.github/workflows/enum-multi-slot-induction.yml'
   workflow_dispatch:
 permissions:
   contents: read

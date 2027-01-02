@@ -2,9 +2,7 @@ name: Worker slot identity induction
 on:
   pull_request:
     paths: ['formal/WorkerSlotIdentityInductionV1.smt2', '.github/workflows/worker-slot-identity-induction.yml']
-  push:
-    branches: [main, 'ci/worker-slot-identity-*']
-    paths: ['formal/WorkerSlotIdentityInductionV1.smt2', '.github/workflows/worker-slot-identity-induction.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

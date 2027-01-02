@@ -2,9 +2,6 @@ name: Finite continuation snapshot reachability
 on:
   pull_request:
     paths: ['verification/formal/continuation-snapshot-reachability.mjs', '.github/workflows/continuation-snapshot-reachability.yml']
-  push:
-    branches: [main]
-    paths: ['verification/formal/continuation-snapshot-reachability.mjs', '.github/workflows/continuation-snapshot-reachability.yml']
   workflow_dispatch:
 permissions:
   contents: read

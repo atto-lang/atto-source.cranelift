@@ -12,7 +12,7 @@ define serial actor Adder receives Add sends int as
 end
 susp fnc ask(int base): Result<int, RequestError> {
   val adder = await spawn Adder(base);
-  val sum = (await adder.request(new Add(2)))?;
+  val sum = (await adder.send(new Add(2)))?;
   stop! adder;
   return Ok(sum);
 }
@@ -21,7 +21,7 @@ pub susp fnc main(): int {
   stop! first;
   let int last = 0;
   for (let int i = 0; i < 2000; set i <- i + 1) { val r = await ask(Integer.rem(i, 100)); set last <- r.unwrap(); }
-  val late = await first.request(new Add(1));
+  val late = await first.send(new Add(1));
   await first.get_done();
   if (late.is_ok()) { return 1; }
   return last - 59;

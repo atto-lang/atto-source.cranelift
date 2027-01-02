@@ -1,7 +1,5 @@
 name: General scalar parallel-copy reference and preservation
 on:
-  push:
-    paths: ['formal/ScalarParallelCopyGraph.mjs', 'formal/ScalarParallelCopyPreservation.smt2', '.github/workflows/scalar-parallel-copy-graph.yml']
   pull_request:
     paths: ['formal/ScalarParallelCopyGraph.mjs', 'formal/ScalarParallelCopyPreservation.smt2', '.github/workflows/scalar-parallel-copy-graph.yml']
   workflow_dispatch:

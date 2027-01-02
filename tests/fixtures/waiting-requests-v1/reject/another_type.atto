@@ -3,4 +3,4 @@ define class Add implements UnaryRequest<int> as pub val int n; end
 define actor Echo receives Add sends int as
   susp receive(ActorMail<Add> mail): void { await process.sleep_async(1); mail.respond_with("one").unwrap(); }
 end
-pub susp fnc main(): int { val echo = await spawn Echo(); val got = await echo.request(new Add(1)); stop! echo; await echo.get_done(); return got.unwrap(); }
+pub susp fnc main(): int { val echo = await spawn Echo(); val got = await echo.send(new Add(1)); stop! echo; await echo.get_done(); return got.unwrap(); }

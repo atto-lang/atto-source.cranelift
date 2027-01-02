@@ -9,7 +9,7 @@ end
 pub susp fnc main(): int {
   val first = await spawn AddService() under workers;
   val second = await spawn AddService() under workers;
-  val reply = await second.request(new AddRequest(42));
+  val reply = await second.send(new AddRequest(42));
   stop! second;
   await second.get_done();
   stop! first;

@@ -303,20 +303,6 @@ pub fnc main(): int { return f(1); }
     assert_eq!(fs::read(dir.0.join("map.json")).unwrap(), map);
 }
 
-#[test]
-fn programs_without_a_counter_lowering_are_refused() {
-    let source = "define module m as pub fnc one(): int { return 1; } end
-pub fnc main(): int { return 0; }
-";
-    let dir = dir("module", source);
-    ok(compiler(&dir, &["emit-hosted-nominal-object-v1", "p.atto"]));
-    let refused = cover(&dir);
-    let message = String::from_utf8_lossy(&refused.stderr).into_owned();
-    assert!(!refused.status.success() && refused.stdout.is_empty());
-    assert!(message.contains("E_COVERAGE_UNSUPPORTED"), "{message}");
-    assert!(!dir.0.join("map.json").exists());
-}
-
 /// A generic function or class is one declaration, so the hits of its copies are
 /// added up. One that is never used has no copy and no hits.
 #[test]

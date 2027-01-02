@@ -12,12 +12,31 @@
 // After a lost answer, call again with the same operation ID and the same commands. They are
 // then not done a second time.
 //
+//   const now = await transaction.read([alice.state(), bob.state()]);
+//
+// This gives the states of the actors at one moment, so a transfer is in both or in none.
+//
 // host_actors is the compiler's. Only this file can call it.
 define pub module transaction as
   // One command for one actor. The method `command` of an event-sourced actor makes it.
   define pub class ActorCommand as
     pub val String text;
   end
+
+  // A question for the state of one actor. The method `state` of an event-sourced actor makes it.
+  define pub class ActorState<T> as
+    pub val String text;
+    pub val (fnc(String) => T) made;
+  end
+
+  define pub enum ReadResult<T> {
+    // The states of all the actors at one moment, in the order of the questions.
+    Read { states: Array<T> },
+    // The list has no actors or too many, or a program cannot read one of them.
+    Fault { reason: String },
+    // An actor cannot be reached now.
+    Unavailable { reason: String }
+  }
 
   define pub class Refusal as
     // Which command it was, counted from 0.
@@ -45,17 +64,23 @@ define pub module transaction as
     return to_string(text.length) + ":" + text;
   }
 
-  fnc number(String text): int {
+  pub fnc number(String text): int {
     const points = text.codepoints();
+    const negative = points.get(0) == 45;
+    let int i = 0;
+    if negative do set i <- 1; fi
+    // Below zero, because the smallest number has no positive one.
     let int value = 0;
-    for (let int i = 0; i < points.size; set i <- i + 1) {
-      set value <- value * 10 + points.get(i) - 48;
-    }
-    return value;
+    while i < points.size do
+      set value <- value * 10 - (points.get(i) - 48);
+      set i <- i + 1;
+    done
+    if negative do return value; fi
+    return 0 - value;
   }
 
   // The texts of an answer, which has the same form as a request.
-  fnc items(String text): Array<String> {
+  pub fnc items(String text): Array<String> {
     const points = text.codepoints();
     val Array<String> found = [];
     let int at = 0;
@@ -116,5 +141,29 @@ define pub module transaction as
       set request <- request + item(commands.get(i).text);
     }
     return await call(request);
+  }
+
+  // Reads 1 to 64 actors of one type. A transaction that a program left open is finished or
+  // cancelled first. This program owns the actors afterwards, as after a command.
+  pub susp fnc read<T: Sendable>(Array<ActorState<T>> questions): ReadResult<T> {
+    let String request = item("read");
+    for (let int i = 0; i < questions.size; set i <- i + 1) {
+      set request <- request + item(questions.get(i).text);
+    }
+    val answered = trap! await host_actors.call(request);
+    const text = match answered over
+      on Ok(found) -> found,
+      on Err(error) -> item("unavailable") + item("the runtime failed")
+    end;
+    const answer = items(text);
+    const status = answer.get(0);
+    if status == "fault" do return ReadResult.Fault { reason: answer.get(1) }; fi
+    if status != "read" do return ReadResult.Unavailable { reason: answer.get(1) }; fi
+    val Array<T> states = [];
+    for (let int i = 0; i < questions.size; set i <- i + 1) {
+      const made = questions.get(i).made;
+      states.add(made(answer.get(i + 2)));
+    }
+    return ReadResult.Read { states: states };
   }
 end

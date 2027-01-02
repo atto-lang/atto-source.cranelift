@@ -2,9 +2,6 @@ name: Receipt admission retirement reference
 on:
   pull_request:
     paths: ['formal/ReceiptAdmissionRetirementReference.mjs', '.github/workflows/receipt-admission-retirement-reference.yml']
-  push:
-    branches: [main]
-    paths: ['formal/ReceiptAdmissionRetirementReference.mjs', '.github/workflows/receipt-admission-retirement-reference.yml']
   workflow_dispatch:
 permissions:
   contents: read

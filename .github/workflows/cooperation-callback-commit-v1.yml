@@ -2,9 +2,6 @@ name: Cooperation callback commit proof (abstract)
 on:
   pull_request:
     paths: ['formal/cooperation-callback-commit-v1/model.smt2', 'formal/cooperation-callback-commit-v1/mutations.mjs', 'formal/cooperation-callback-commit-v1/history.smt2', 'formal/cooperation-callback-commit-v1/history.mjs', '.github/workflows/cooperation-callback-commit-v1.yml']
-  push:
-    branches: [main]
-    paths: ['formal/cooperation-callback-commit-v1/model.smt2', 'formal/cooperation-callback-commit-v1/mutations.mjs', 'formal/cooperation-callback-commit-v1/history.smt2', 'formal/cooperation-callback-commit-v1/history.mjs', '.github/workflows/cooperation-callback-commit-v1.yml']
   workflow_dispatch:
 permissions:
   contents: read

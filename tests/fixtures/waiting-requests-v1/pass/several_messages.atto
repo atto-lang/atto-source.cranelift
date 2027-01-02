@@ -22,9 +22,9 @@ define isolated actor Both receives Add | Name sends int | String as
 end
 pub susp fnc main(): int {
   val both = await spawn Both();
-  val three = await both.request(new Add(2));
+  val three = await both.send(new Add(2));
   stdio.println(to_string(three.unwrap()));
-  val name = await both.request(new Name("three"));
+  val name = await both.send(new Name("three"));
   stdio.println(name.unwrap());
   stop! both;
   await both.get_done();

@@ -35,6 +35,7 @@ functions.
 - Bodies that the compiler makes itself have no source key and are not counted.
 - Programs with more than 512 functions, the limit of one CALL_COUNTS_V1 snapshot,
   fail with `E_PROFILE_UNSUPPORTED`.
+- Programs of several files have rows like those of coverage objects: `<unit>::<key>`.
 - The accepted programs are those of coverage objects, without the HTTP programs that
   have no native command line. Others fail with `E_COVERAGE_UNSUPPORTED` or
   `E_PROFILE_UNSUPPORTED`, and nothing is written.

@@ -1,13 +1,6 @@
 name: Atto alloc source contracts (not guest execution)
 on:
-  push:
-    paths:
-      - 'stdlib/alloc/box.atto'
-      - 'stdlib/alloc/vec.atto'
-      - 'stdlib/alloc/string.atto'
-      - 'tests/alloc-collections-source-contract.test.mjs'
-      - 'tests/fixtures/alloc-collections-source/**'
-      - '.github/workflows/alloc-collections-source-only.yml'
+  workflow_dispatch:
   pull_request:
     paths:
       - 'stdlib/alloc/box.atto'

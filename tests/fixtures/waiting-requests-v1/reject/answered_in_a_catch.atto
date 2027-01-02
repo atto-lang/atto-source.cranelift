@@ -13,7 +13,7 @@ define serial actor Echo receives Add sends int as
 end
 pub susp fnc main(): int {
   val echo = await spawn Echo();
-  val a = await echo.request(new Add(1)); stdio.println(to_string(a.unwrap()));
-  val b = await echo.request(new Add(2)); stdio.println(to_string(b.unwrap()));
+  val a = await echo.send(new Add(1)); stdio.println(to_string(a.unwrap()));
+  val b = await echo.send(new Add(2)); stdio.println(to_string(b.unwrap()));
   stop! echo; await echo.get_done(); return 42;
 }

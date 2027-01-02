@@ -2,9 +2,7 @@ name: Actual Cranelift host-backed Array guest
 on:
   pull_request:
     paths: ['src/frontend.rs','src/ordered_scalar_helpers.rs','src/frontend/sequence_native.rs','src/sequence_native.rs','src/main.rs','verification/growing-array-host-backed*','.github/workflows/native-host-backed-array.yml']
-  push:
-    branches: [main]
-    paths: ['src/frontend.rs','src/ordered_scalar_helpers.rs','src/frontend/sequence_native.rs','src/sequence_native.rs','src/main.rs','verification/growing-array-host-backed*','.github/workflows/native-host-backed-array.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

@@ -2,9 +2,7 @@ name: Continuation atomic history executable reference
 on:
   pull_request:
     paths: ['formal/ContinuationAtomicHistory.cpp', '.github/workflows/continuation-atomic-history.yml']
-  push:
-    branches: [main]
-    paths: ['formal/ContinuationAtomicHistory.cpp', '.github/workflows/continuation-atomic-history.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

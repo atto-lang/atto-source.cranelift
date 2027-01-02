@@ -2,9 +2,6 @@ name: Concurrent STOP caller rank and exact bound
 on:
   pull_request:
     paths: ['formal/CarrierConcurrentStopRank.smt2', '.github/workflows/carrier-concurrent-stop-rank.yml']
-  push:
-    branches: [main]
-    paths: ['formal/CarrierConcurrentStopRank.smt2', '.github/workflows/carrier-concurrent-stop-rank.yml']
   workflow_dispatch:
 permissions:
   contents: read
