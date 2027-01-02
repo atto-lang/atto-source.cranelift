@@ -4376,8 +4376,8 @@ impl ArrayFreeTypes {
             Ty::Int | Ty::Double | Ty::Bool | Ty::Text | Ty::Void | Ty::Enum(_) => true,
             // The fields of an error are an int, a bool or a String.
             Ty::Error | Ty::ErrorClass(_) => true,
-            // Numbers: which actor, and what became of a send.
-            Ty::ActorRef(_) | Ty::SendAck | Ty::SendError => true,
+            // Numbers: which actor, and what became of a send or a request.
+            Ty::ActorRef(_) | Ty::SendAck | Ty::SendError | Ty::RequestError => true,
             Ty::Class(class) => self.class(class),
             Ty::Option(index) => self.options.get(index).is_some_and(|free| *free),
             Ty::Result(index) => self.results.get(index).is_some_and(|free| *free),
@@ -4397,13 +4397,14 @@ impl ArrayFreeTypes {
             .is_some_and(|free| *free)
     }
 }
-/// A class whose fields are numbers and text only, so that a loop can build an
+/// A class whose fields are numbers, text and arrays of numbers, so that a loop can build an
 /// object of it again after it freed its round.
 #[derive(Clone, Copy)]
 pub(crate) struct PlainClass {
     pub(crate) fields: usize,
-    /// The fields that hold text, and those that may change.
+    /// The fields that hold text, those that own an array, and those that may change.
     pub(crate) text: u64,
+    pub(crate) arrays: u64,
     pub(crate) writable: u64,
 }
 pub(crate) struct Program {
@@ -4833,19 +4834,28 @@ impl Declarations {
     fn is_list(&self, ty: Ty) -> bool {
         matches!(ty, Ty::Array(id) if self.lists.borrow().contains(&id))
     }
-    fn plain_class(class: &Class) -> Option<PlainClass> {
+    fn plain_class(&self, class: &Class) -> Option<PlainClass> {
         if class.inverted || class.store.is_some() || class.rows.is_some() {
             return None;
         }
         let mut plain = PlainClass {
             fields: class.fields.len(),
             text: 0,
+            arrays: 0,
             writable: 0,
         };
         for (index, field) in class.fields.iter().enumerate() {
             match field.ty {
                 Ty::Int | Ty::Double | Ty::Bool | Ty::Enum(_) | Ty::ActorRef(_) => {}
                 Ty::Text => plain.text |= 1 << index,
+                Ty::Array(id)
+                    if matches!(
+                        self.array_element(id),
+                        Ty::Int | Ty::Double | Ty::Bool | Ty::Enum(_)
+                    ) =>
+                {
+                    plain.arrays |= 1 << index;
+                }
                 _ => return None,
             }
             if field.mutable {
@@ -9596,6 +9606,21 @@ impl<'d> Checker<'d> {
                         },
                     ));
                 }
+                if receiver.ty == Ty::RequestError {
+                    // The record begins with whether the send or the answer failed.
+                    let (field, ty) = match name.as_str() {
+                        "code" => (1, Ty::Int),
+                        "message" => (2, Ty::Text),
+                        _ => {
+                            return Err(error(
+                                "E_TYPE: RequestError has only the members code and message",
+                            ));
+                        }
+                    };
+                    let record = (REQUEST_ERROR_SCHEMA - 1) as usize;
+                    let read = Value::Field(record, field, Box::new(receiver.value));
+                    return Ok(TypedValue::plain(ty, read));
+                }
                 let class = match receiver.ty {
                     Ty::Class(id) | Ty::Shared(id) => id,
                     _ => return Err(error("field receiver must be nominal")),
@@ -13403,7 +13428,8 @@ fn checked_units(
     let error_layouts = declarations.error_layouts();
     let (widths, widths_with_errors) = (declarations.widths(false), declarations.widths(true));
     let array_free = declarations.array_free_types();
-    let plain_classes = declarations.classes.iter().map(Declarations::plain_class);
+    let plain_classes = declarations.classes.iter();
+    let plain_classes = plain_classes.map(|class| declarations.plain_class(class));
     let plain_classes = plain_classes.collect();
     let threads = declarations.thread_entries.take();
     Ok(entry.map(|entry| Program {
@@ -13770,6 +13796,31 @@ mod library_checks {
                 .replace("return answer.unwrap()", "return 0"),
         ] {
             assert!(check(&invalid, &[]).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn a_request_error_has_a_code_and_a_message() {
+        let source = r#"
+            define class Add implements UnaryRequest<int> as pub val int n; end
+            define serial actor Calc receives Add sends int as
+                receive(ActorMail<Add> mail): void { mail.respond_with(mail.value.n + 1).unwrap(); }
+            end
+            fnc show(Result<int, RequestError> got): String {
+                return match got over on Ok(n) -> to_string(n), on Err(e) -> to_string(e.code) + e.message end;
+            }
+            pub susp fnc main(): int {
+                val target = await spawn Calc();
+                val asked = task<Result<int, RequestError>> { return await target.send(new Add(41)); };
+                stdio.println(show(await asked));
+                stop! target;
+                await target.get_done();
+                return 0;
+            }
+        "#;
+        assert_eq!(check(source, &[]), Ok(()));
+        for (from, to) in [("e.message", "e.phase"), ("to_string(e.code)", "e.code")] {
+            assert!(check(&source.replace(from, to), &[]).is_err(), "{to}");
         }
     }
 
