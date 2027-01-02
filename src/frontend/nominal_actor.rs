@@ -604,7 +604,7 @@ impl Checker<'_> {
                     .find(|(_, b)| b.index == place && b.access == Access::Own)
                     .map(|(name, _)| name.clone())
                     .ok_or_else(|| error("task control requires owned handle"))?;
-                if scope[&name_of_owner].task_as_future && name != "cancel" {
+                if scope[&name_of_owner].task.projected && name != "cancel" {
                     return Err(no_control(name, &name_of_owner));
                 }
                 if !args.is_empty() {
@@ -613,14 +613,21 @@ impl Checker<'_> {
                 match name {
                     "get_ready" => {
                         let owner = scope.get_mut(&name_of_owner).unwrap();
-                        if owner.task_result_consumed {
-                            return Err(error("task result already consumed"));
+                        if owner.task.result_consumed {
+                            return Err(error(
+                                "E_TASK_RESULT_CONSUMED: task result already consumed",
+                            ));
                         }
-                        owner.task_result_consumed = true;
+                        owner.task.result_consumed = true;
                         self.record_exceptional_ownership(scope);
                         Ok(TypedValue::owned(Ty::TaskReady(payload), receiver.value))
                     }
                     "cancel" | "cancel_task" => {
+                        // A completed join retires the runtime handle. Cancelling
+                        // that terminal task is idempotent. Never send a stale ID.
+                        if scope[&name_of_owner].task.joined {
+                            return Ok(TypedValue::plain(Ty::Void, Value::Int(0)));
+                        }
                         // Cancellation is part of the recursive value runtime,
                         // even when this task's own result is a plain scalar.
                         self.uses_arrays = true;

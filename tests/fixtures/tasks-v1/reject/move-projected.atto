@@ -1,0 +1,7 @@
+// expect: E_TASK_CONTROL_TARGET
+pub susp fnc main(): int {
+  let Future<int> source = task { return 42; };
+  val target = take! source;
+  target.cancel_task();
+  return await target;
+}

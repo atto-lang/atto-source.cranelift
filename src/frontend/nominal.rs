@@ -545,13 +545,59 @@ const IN_TASK_SCOPE: &str = "E_TASK_OWNER: a `task scope` waits for its tasks be
 fn task_as_future(found: Ty, expected: Ty) -> bool {
     matches!((found, expected), (Ty::TaskFuture(at), Ty::Future(wanted)) if at == wanted)
 }
-/// Whether a task that starts here is given to a `Future` of its result.
-fn fresh_task_as_future(value: &TypedValue, expected: Ty) -> bool {
-    task_as_future(value.ty, expected)
-        && matches!(
-            value.value,
-            Value::TaskSpawn(..) | Value::TaskSpawnV2(..) | Value::TaskSpawnV3(..)
-        )
+/// A move transfers the remaining rights. Only spawning a child creates both
+/// rights anew. At a join only rights present on every path remain available.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct TaskRights {
+    result_consumed: bool,
+    projected: bool,
+    /// The task was actually joined on every path. Splitting a receipt alone
+    /// never makes this true.
+    joined: bool,
+    /// The first local that owned this task. A split receipt keeps the same
+    /// origin even if either half moves again before the join.
+    origin: Option<usize>,
+}
+impl TaskRights {
+    fn merge(&mut self, other: Self) {
+        self.result_consumed |= other.result_consumed;
+        self.projected |= other.projected;
+        self.joined &= other.joined;
+        if self.origin != other.origin {
+            self.origin = None;
+        }
+    }
+}
+fn task_origin(scope: &Scope, value: &Value) -> Option<usize> {
+    let Value::Local(index) = value else {
+        return None;
+    };
+    scope.values().find(|b| b.index == *index)?.task.origin
+}
+fn task_rights(scope: &Scope, value: &Value) -> Result<TaskRights, String> {
+    match value {
+        // Only called for a statically checked TaskFuture. Returns must
+        // carry both rights. The callee cannot return spent or projected
+        // controls as a TaskFuture, even through another named local.
+        Value::Call(..)
+        | Value::CallOrdered(..)
+        | Value::Await(Ty::TaskFuture(_), _)
+        | Value::TaskSpawn(..)
+        | Value::TaskSpawnV2(..)
+        | Value::TaskSpawnV3(..) => Ok(TaskRights::default()),
+        Value::Local(index) => scope
+            .values()
+            .find(|binding| binding.index == *index)
+            .map(|binding| binding.task)
+            .ok_or_else(|| error("E_TASK_OWNER: task owner is out of scope")),
+        Value::Choose(_, yes, no) => {
+            let mut rights = task_rights(scope, yes)?;
+            rights.merge(task_rights(scope, no)?);
+            Ok(rights)
+        }
+        Value::Block(_, result) => task_rights(scope, result),
+        _ => Err(error("E_TASK_OWNER: unable to establish task rights")),
+    }
 }
 /// Whether a statement can leave the block by failing, which is not a guard exit.
 fn fails(statement: &Stmt) -> bool {
@@ -6370,7 +6416,7 @@ struct Binding {
     index: usize,
     moved: bool,
     moved_fields: HashSet<usize>,
-    task_result_consumed: bool,
+    task: TaskRights,
     flavor: BindingFlavor,
     loan_root: Option<usize>,
     /// Every lender, when paths that left different values here have joined.
@@ -6386,8 +6432,6 @@ struct Binding {
     widened: bool,
     /// It borrowed a local that has gone out of scope.
     lender_gone: bool,
-    /// A task that was declared as a `Future`, so it has no task controls.
-    task_as_future: bool,
     returned_read_loan: bool,
 }
 type Scope = HashMap<String, Binding>;
@@ -7021,7 +7065,7 @@ impl<'d> Checker<'d> {
                 index,
                 moved: false,
                 moved_fields: HashSet::new(),
-                task_result_consumed: false,
+                task: TaskRights::default(),
                 flavor,
                 loan_root,
                 lenders: BTreeSet::new(),
@@ -7030,7 +7074,6 @@ impl<'d> Checker<'d> {
                 loan_ended: false,
                 widened: false,
                 lender_gone: false,
-                task_as_future: false,
                 returned_read_loan: false,
             },
         );
@@ -7452,8 +7495,10 @@ impl<'d> Checker<'d> {
         let binding = Self::local(scope, name)?.clone();
         // The controls that are left may move to another name here. Everyone else
         // would expect the result too.
-        if binding.task_result_consumed && !self.moves_controls {
-            return Err(error("task result already consumed"));
+        if binding.task.result_consumed && !self.moves_controls {
+            return Err(error(
+                "E_TASK_RESULT_CONSUMED: task result already consumed",
+            ));
         }
         // `take!` ends the use of a value too, such as a string or an int.
         if binding.access == Access::Copy
@@ -7493,6 +7538,14 @@ impl<'d> Checker<'d> {
         scope.get_mut(name).expect("checked binding").moved = true;
         self.record_exceptional_ownership(scope);
         let value = Value::Local(binding.index);
+        // A projection can be forwarded only as its result receipt. Local
+        // moves keep the original handle and its checked rights together.
+        if !self.moves_controls
+            && binding.task.projected
+            && let Ty::TaskFuture(payload) = binding.ty
+        {
+            return Ok(TypedValue::owned(Ty::Future(payload), value));
+        }
         if binding.flavor.rebinds()
             && let Some(schema) = self.declarations.byte_option_schema(binding.ty)
         {
@@ -10203,7 +10256,7 @@ impl<'d> Checker<'d> {
                 binding
                     .moved_fields
                     .extend(other.moved_fields.iter().copied());
-                binding.task_result_consumed |= other.task_result_consumed;
+                binding.task.merge(other.task);
                 binding.join_loans(other);
                 binding.end_lost_loans(&locals);
             }
@@ -10303,8 +10356,7 @@ impl<'d> Checker<'d> {
             if next.moved && !original.moved
                 || next.moved_fields != original.moved_fields
                 || original.ty.owner()
-                    && (next.moved != original.moved
-                        || next.task_result_consumed != original.task_result_consumed)
+                    && (next.moved != original.moved || next.task != original.task)
             {
                 if let Some(audit) = &mut self.audit {
                     audit.needed_later(next);
@@ -10829,15 +10881,41 @@ impl<'d> Checker<'d> {
                         .as_ref()
                         .map(|ty| self.declarations.resolve_type(self.signature.unit, ty))
                         .transpose()?;
+                    // A typed spawn or explicit move has its own type. Check its
+                    // projection here, before coercion could erase task provenance.
+                    let project = matches!(annotation, Some(Ty::Future(_)))
+                        && (matches!(expression, Expr::Task(Some(_), _))
+                            || matches!(expression, Expr::Prefix(op, _) if op == "take!"));
+                    let expected = if project { None } else { annotation };
                     self.moves_controls = !matches!(annotation, Some(Ty::Future(_)))
                         && matches!(expression, Expr::Prefix(op, task)
                             if op == "take!" && matches!(task.as_ref(), Expr::Name(_)));
-                    let value = self.expression_expected(scope, expression, annotation);
+                    let value = self.expression_expected(scope, expression, expected);
                     self.moves_controls = false;
                     let value = value?;
-                    // The name keeps the task, and with it every rule about where
-                    // a task may go. It only loses the controls.
-                    let as_future = annotation.is_some_and(|ty| fresh_task_as_future(&value, ty));
+                    let as_future = annotation.is_some_and(|ty| task_as_future(value.ty, ty))
+                        && value.access == Access::Own;
+                    let mut rights = match value.ty {
+                        Ty::TaskFuture(_) => task_rights(scope, &value.value)?,
+                        Ty::TaskReady(_) | Ty::Future(_) => TaskRights {
+                            origin: task_origin(scope, &value.value),
+                            ..TaskRights::default()
+                        },
+                        _ => TaskRights::default(),
+                    };
+                    if as_future {
+                        if rights.result_consumed {
+                            return Err(error(
+                                "E_TASK_OWNER: E_TASK_RESULT_CONSUMED: task result already consumed",
+                            ));
+                        }
+                        rights.projected = true;
+                    }
+                    if rights.projected && matches!(annotation, Some(Ty::TaskFuture(_))) {
+                        return Err(error(
+                            "E_TASK_CONTROL_TARGET: a projected Future cannot regain task controls",
+                        ));
+                    }
                     let ty = match (value.ty, annotation) {
                         (Ty::Row(row), Some(Ty::Class(class))) if row == class => value.ty,
                         _ if as_future => value.ty,
@@ -10913,8 +10991,12 @@ impl<'d> Checker<'d> {
                         expression = Value::Cli(CliOp::ByteOptionNew(schema), vec![expression]);
                     }
                     let index = self.bind(scope, name.clone(), ty, access, *flavor, root)?;
-                    scope.get_mut(name).expect("checked binding").named_loan = root.is_some();
-                    scope.get_mut(name).expect("checked binding").task_as_future = as_future;
+                    let binding = scope.get_mut(name).expect("checked binding");
+                    binding.named_loan = root.is_some();
+                    if matches!(ty, Ty::TaskFuture(_)) && rights.origin.is_none() {
+                        rights.origin = Some(index);
+                    }
+                    binding.task = rights;
                     if returned_read_loan {
                         scope
                             .get_mut(name)

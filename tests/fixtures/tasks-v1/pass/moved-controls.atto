@@ -1,0 +1,34 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// order: split | projected | typed | done
+// never: late
+// The result receipt and task control have independent, affine ownership.
+pub susp fnc main(): int {
+  let source = task<int> { await process.sleep_async(60000); stdio.println("late"); return 1; };
+  val receipt = source.get_ready();
+  val control = take! source;
+  control.cancel_task();
+  val split = trap! await receipt;
+  control.cancel_task();
+  if split.is_err() do stdio.println("split"); fi
+
+  let next = task<int> { await process.sleep_async(60000); stdio.println("late"); return 2; };
+  val Future<int> projected = take! next;
+  val moved = take! projected;
+  moved.cancel();
+  val cancelled = trap! await moved;
+  moved.cancel();
+  if cancelled.is_err() do stdio.println("projected"); fi
+
+  val Future<int> typed = task<int> { await process.sleep_async(60000); return 1; };
+  typed.cancel();
+  val stopped = trap! await typed;
+  if stopped.is_err() do stdio.println("typed"); fi
+
+  let original = task<int> { return 42; };
+  val first = await original;
+  val after = take! original;
+  after.cancel_task();
+  stdio.println("done");
+  return first;
+}
