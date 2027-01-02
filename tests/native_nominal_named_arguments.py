@@ -48,6 +48,33 @@ for name, call in {
             return {call}
         }}
     """
+POSITIVES["line-constructor-reordered"] = """
+    define class Counter as
+        final int offset;
+        constructor(int a, int b) { self.offset=a*10+b; }
+        pub read(): int { return self.offset; }
+    end
+    pub fnc main(): int {
+        val b=2;
+        val c=Counter::new :b a=4
+        return c.read();
+    }
+"""
+POSITIVES["line-borrowed-object"] = BOX + """
+    fnc inspect(Box first, Box second): int {return first.value + second.value;}
+    fnc forward(Box first, Box second): int {return inspect :second :first
+    }
+    pub fnc main(): int {
+        val first=new Box();
+        val second=new Box();
+        return forward :second :first
+    }
+"""
+POSITIVES["line-default"] = """
+    fnc combine(int a? = 4, int b): int {return a*10+b;}
+    pub fnc main(): int {val b=2; return combine :b
+    }
+"""
 NEGATIVES = {
     "named-move-then-read": (BOX + """
         fnc inspect(Box first, rebind Box second): int {
