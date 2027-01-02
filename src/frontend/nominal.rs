@@ -116,6 +116,8 @@ pub(crate) use migration::{MailDefault, MailField};
 pub(crate) use stream::StreamStage;
 
 const MAX_SOURCE: usize = 64 * 1024;
+/// The prefix of a call that the compiler itself waits for. No source can write it.
+const FINISH: &str = "finish the call";
 const NEEDS_SUSP: &str = "E_AWAIT: a suspending call waits for its result, so only a susp function can make it; to start it here, write `task { return await ...; }`";
 const MAX_TOKENS: usize = 32768;
 const MAX_DEPTH: usize = 48;
@@ -9254,6 +9256,7 @@ impl<'d> Checker<'d> {
                         | "mut"
                         | "take!"
                         | "await"
+                        | FINISH
                         | "copy!"
                         | "stop!"
                         | "trap!"
@@ -9767,6 +9770,10 @@ impl<'d> Checker<'d> {
                 "await" => {
                     self.require_suspendable_cleanup()?;
                     return self.await_value(scope, operand);
+                }
+                FINISH => {
+                    self.require_suspendable_cleanup()?;
+                    return self.finish_call(scope, operand);
                 }
                 "readch" => return self.cli_read(scope, operand),
                 "try readch" => return self.cli_try_read(scope, operand),

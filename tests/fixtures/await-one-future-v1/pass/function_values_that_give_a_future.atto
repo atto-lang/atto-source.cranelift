@@ -1,0 +1,20 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// A call of a function value gives its declared result too. A `Sendable` function may
+// wait, and the compiler waits for that call itself. It does not open the Future.
+fnc twice(int n): Future<int> { return task { await process.sleep_async(1); return n * 2; }; }
+susp fnc later(int n): Future<int> { await process.sleep_async(1); return task { return n * 2; }; }
+fnc in_a_task(Sendable<fnc(int) -> Future<int>> f, int n): Future<int> {
+  return task { val Future<int> x = f(n); return await x; };
+}
+fnc opened(Sendable<fnc(int) -> Future<int>> f, int n): Future<int> { return task { return await f(n); }; }
+susp fnc waits((susp fnc(int) => Future<int>) f): int { val Future<int> x = f(4); return await x + await f(5); }
+susp fnc ordinary((fnc(int) => Future<int>) f): int { val Future<int> x = f(6); return await x + await f(7); }
+pub susp fnc main(): int {
+  if await in_a_task(twice, 1) != 2 do return 1; fi
+  if await opened(twice, 2) != 4 do return 2; fi
+  if await opened(|int n| -> twice(n + 1), 2) != 6 do return 3; fi
+  if await waits(later) != 18 do return 4; fi
+  if await ordinary(twice) != 26 do return 5; fi
+  return 42;
+}

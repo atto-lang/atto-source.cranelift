@@ -43,7 +43,7 @@ fn waits(expr: &mut Expr) -> bool {
             generics::Node::Open => depth += 1,
             generics::Node::Close => depth -= 1,
             generics::Node::Expr(Expr::Prefix(op, _)) if depth == 0 => {
-                found |= matches!(op.as_str(), "await" | "readch");
+                found |= matches!(op.as_str(), "await" | FINISH | "readch");
             }
             _ => {}
         }
@@ -862,7 +862,7 @@ impl Checker<'_> {
             // Nothing that was computed before a wait may live only in a
             // register, so a wait comes first, when nothing else did.
             Expr::Prefix(op, operand)
-                if matches!(op.as_str(), "await" | "readch") && !whole && !steps.held =>
+                if matches!(op.as_str(), "await" | FINISH | "readch") && !whole && !steps.held =>
             {
                 let first = !steps.effects && !steps.lent;
                 self.hoist_early(scope, operand, code, steps)?;
@@ -905,7 +905,7 @@ impl Checker<'_> {
             Expr::Prefix(op, operand)
                 if !matches!(
                     op.as_str(),
-                    "await" | "readch" | "take!" | "copy!" | "!" | "not" | "-"
+                    "await" | FINISH | "readch" | "take!" | "copy!" | "!" | "not" | "-"
                 ) =>
             {
                 // `trap! await f()` has to see the failure of the wait.
@@ -955,7 +955,7 @@ impl Checker<'_> {
         }
         steps.effects |= matches!(expr, Expr::New(..) | Expr::Spawn(..) | Expr::Index(..))
             || matches!(expr, Expr::Call(..)) && !wraps(expr)
-            || matches!(expr, Expr::Prefix(op, _) if op == "await" || op == "take!");
+            || matches!(expr, Expr::Prefix(op, _) if op == "await" || op == FINISH || op == "take!");
         Ok(())
     }
     /// Gives what comes before a wait its own step, so that it still runs first.

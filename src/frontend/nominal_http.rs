@@ -541,6 +541,25 @@ impl Checker<'_> {
         }
         Ok(value)
     }
+    /// Waits for a call that the compiler itself awaits. It gives the declared
+    /// result, and opens no `Future`.
+    pub(super) fn finish_call(
+        &mut self,
+        scope: &mut Scope,
+        call: &Expr,
+    ) -> Result<TypedValue, String> {
+        if !self.can_suspend() || self.state_guard.is_some() {
+            return Err(error(
+                "await requires suspendable callable outside a critical state loan",
+            ));
+        }
+        let value = self.expression_context(scope, call, true)?;
+        self.expire_local_loans(scope)?;
+        if matches!(value.ty, Ty::CallFuture(_)) {
+            return self.generic_await(value);
+        }
+        Ok(value)
+    }
     pub(super) fn await_value(
         &mut self,
         scope: &mut Scope,

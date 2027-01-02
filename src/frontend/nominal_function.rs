@@ -847,7 +847,7 @@ impl Checker<'_> {
             names.iter().cloned().map(Expr::Name).collect(),
         );
         if suspends {
-            call = Expr::Prefix("await".into(), Box::new(call));
+            call = Expr::Prefix(FINISH.into(), Box::new(call));
         }
         let syntax = LambdaSyntax {
             suspends,
@@ -972,9 +972,9 @@ impl Checker<'_> {
             ));
         }
         let call = Expr::Call(Box::new(callee.clone()), args.to_vec());
-        self.expression(scope, &Expr::Prefix("await".into(), Box::new(call)))
+        self.expression(scope, &Expr::Prefix(FINISH.into(), Box::new(call)))
     }
-    /// Writes `await` at each call of a `Sendable` function that has a name, so
+    /// Marks each call of a `Sendable` function that has a name as a wait, so
     /// that the rules for a wait inside an expression apply to it.
     pub(super) fn await_workers(&self, scope: &Scope, value: &mut Expr) -> Result<(), String> {
         if !self.can_suspend() || !self.declarations.has_workers() {
@@ -987,7 +987,7 @@ impl Checker<'_> {
                 generics::Node::Close => depth -= 1,
                 generics::Node::Expr(expr) => {
                     let inside = std::mem::replace(&mut awaited, false);
-                    if matches!(expr, Expr::Prefix(op, _) if op == "await") {
+                    if matches!(expr, Expr::Prefix(op, _) if op == "await" || op == FINISH) {
                         awaited = true;
                     } else if depth == 0
                         && !inside
@@ -996,7 +996,7 @@ impl Checker<'_> {
                         && let Some(Ty::Worker(_)) = scope.get(name).map(|binding| binding.ty)
                     {
                         let call = std::mem::replace(expr, Expr::Int(0));
-                        *expr = Expr::Prefix("await".into(), Box::new(call));
+                        *expr = Expr::Prefix(FINISH.into(), Box::new(call));
                         awaited = true;
                     }
                 }

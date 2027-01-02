@@ -1,0 +1,26 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// order: first | second | ab-cd | third | fourth | 12 | box | done
+// A call without `await` inside a larger expression keeps what was computed before it.
+susp fnc text(String says, String value): String { await process.sleep_async(1); stdio.println(says); return value + ""; }
+susp fnc number(int n): int { await process.sleep_async(1); return n; }
+susp fnc number_says(String says, int n): int { await process.sleep_async(1); stdio.println(says); return n; }
+fnc join(String a, String b): String { return a + "-" + b; }
+fnc add(int a, int b): int { return a * 10 + b; }
+define class Box as
+  pub val String s;
+  pub susp fnc get(): String { await process.sleep_async(1); return self.s + "!"; }
+end
+pub susp fnc main(): int {
+  stdio.println(join(text("first", "ab"), text("second", "cd")));
+  stdio.println(to_string(add(number_says("third", 1), number_says("fourth", 2))));
+  val box = new Box(text("box", "x"));
+  if box.get() + box.get() != "x!x!" do return 2; fi
+  if number(number(3)) != 3 do return 3; fi
+  let int i = 0;
+  while number(i) < 3 do set i <- i + number(1); done
+  if number(1) == 1 && number(2) == 3 do return 4; fi
+  if number(1) == 2 || i != 3 do return 5; fi
+  stdio.println("done");
+  return 42;
+}
