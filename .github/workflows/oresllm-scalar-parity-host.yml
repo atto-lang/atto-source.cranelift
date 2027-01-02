@@ -1,8 +1,18 @@
 # Host-only fixture/BigInt oracle. Does NOT certify compiler or backend parity.
 name: OresLLM shared checked-i64 host contract
+# Runs nightly, and on a change to its own files. ci.yml and nominal-native-guests.yml test every change.
 on:
   pull_request:
+    paths:
+      - .github/workflows/oresllm-scalar-parity-host.yml
+      - tests/oresllm-backend-binding.test.mjs
+      - tests/oresllm-budget-extension.test.mjs
+      - tests/oresllm-evidence-admission.test.mjs
+      - tests/oresllm-scalar-contract.test.mjs
+  schedule:
+    - cron: 26 12 * * *
   workflow_dispatch:
+
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

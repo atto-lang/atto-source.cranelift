@@ -13,12 +13,20 @@ const MAX_COPIES: usize = 256;
 const MAX_COPY_NAME: usize = 1024;
 pub(super) const UNIT: &str = "$unit";
 
-/// `T`, or `T: Eq` for a type whose values `eq` can compare. `T = int` is used
-/// where nothing else says what `T` is.
+/// What a type argument has to be.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Limit {
+    /// `eq` can compare its values.
+    Eq,
+    /// Its values can go to a task and come back as the result of one.
+    Sendable,
+}
+/// `T`, or `T: Eq` with a limit. `T = int` is used where nothing else says what
+/// `T` is.
 #[derive(Clone)]
 pub(super) struct TypeParameter {
     pub(super) name: String,
-    pub(super) equality: bool,
+    pub(super) limit: Option<Limit>,
     pub(super) default: Option<TypeSyntax>,
 }
 impl TypeParameter {
@@ -27,7 +35,9 @@ impl TypeParameter {
     pub(super) fn repeats(receiver: &[Self], class: &[Self]) -> bool {
         receiver.len() == class.len()
             && receiver.iter().zip(class).all(|(own, of)| {
-                own.name == of.name && own.default.is_none() && (of.equality || !own.equality)
+                own.name == of.name
+                    && own.default.is_none()
+                    && (own.limit.is_none() || own.limit == of.limit)
             })
     }
 }
@@ -73,12 +83,22 @@ impl Parser {
             if names.iter().any(|known| known.name == name) {
                 return Err(error(format!("E_GENERIC: duplicate type parameter {name}")));
             }
-            let equality = self.eat(":");
-            if equality && !self.eat("Eq") {
+            let limit = if !self.eat(":") {
+                None
+            } else if self.eat("Eq") {
+                Some(Limit::Eq)
+            } else if self.eat("Sendable") {
+                Some(Limit::Sendable)
+            } else {
                 return Err(error(format!(
-                    "E_GENERIC: Eq is the only limit of a type parameter yet, found {}",
+                    "E_GENERIC: Eq and Sendable are the only limits of a type parameter, found {}",
                     self.peek()
                 )));
+            };
+            if limit.is_some() && matches!(self.peek(), "+" | "&") {
+                return Err(error(
+                    "E_GENERIC: a type parameter has at most one limit yet",
+                ));
             }
             let default = if self.eat("=") {
                 Some(self.ty(0)?)
@@ -87,7 +107,7 @@ impl Parser {
             };
             names.push(TypeParameter {
                 name,
-                equality,
+                limit,
                 default,
             });
             if names.len() > 4 {
@@ -1458,10 +1478,10 @@ impl Expander {
             arguments.push(ty);
         }
         for (parameter, argument) in parameters.iter().zip(&arguments) {
-            if parameter.equality {
+            if let Some(limit) = parameter.limit {
                 self.templates
-                    .equalities
-                    .push((name.to_owned(), argument.clone()));
+                    .limits
+                    .push((limit, name.to_owned(), argument.clone()));
             }
         }
         let name = copy_name(name, &arguments);
@@ -1533,14 +1553,16 @@ pub(super) fn placed(unit: usize, name: String) -> TypeSyntax {
         lifetime: None,
     }
 }
-fn shown(ty: &TypeSyntax) -> String {
+pub(super) fn shown(ty: &TypeSyntax) -> String {
     let args: Vec<_> = ty.args.iter().map(shown).collect();
     match ty.name.as_slice() {
         [marker, unit, name] if marker == UNIT => format!("{name}@{unit}"),
         [marker, label] if marker == LABEL => format!("{label} = {}", args.join(", ")),
         [name] if name == "$product" => format!("({})", args.join(", ")),
         [name] if name == "$union" => args.join(" | "),
-        [name] if name == "$fnc" => format!("fnc({}) => {}", args[1..].join(", "), args[0]),
+        [name] if function::is_function(ty) => {
+            function::shown(name, &args, ", ", " => ").unwrap_or_default()
+        }
         name if args.is_empty() => name.join("."),
         name => format!("{}<{}>", name.join("."), args.join(", ")),
     }

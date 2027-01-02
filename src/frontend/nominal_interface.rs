@@ -27,7 +27,47 @@ pub(crate) struct ActorInterface {
     pub(crate) state: Vec<Option<ActorType>>,
 }
 
+/// For a compiler that keeps no record in memory: how many words hold a value.
+/// An `Option` or `Result` takes one for its case and then those of its content,
+/// an enum with fields one for each cell, and everything else one.
+#[derive(Default)]
+pub(crate) struct Widths(BTreeMap<i64, usize>);
+#[allow(dead_code)]
+impl Widths {
+    pub(crate) fn of(&self, ty: Ty) -> usize {
+        match ty {
+            Ty::Data(id) | Ty::EnumCase(id, _) => self.of_schema(Declarations::enum_schema(id)),
+            ty => Declarations::sum_schema(ty).map_or(1, |schema| self.of_schema(schema)),
+        }
+    }
+    /// The same for the record of a `Value`.
+    pub(crate) fn of_schema(&self, schema: i64) -> usize {
+        self.0.get(&schema).copied().unwrap_or(1)
+    }
+}
+
 impl Declarations {
+    fn width(&self, ty: Ty) -> usize {
+        match ty {
+            Ty::Option(index) => 1 + self.width(self.option_types.borrow()[index]),
+            Ty::Result(index) => {
+                let (ok, err) = self.result_types.borrow()[index];
+                1 + self.width(ok).max(self.width(err))
+            }
+            Ty::Data(_) => self.enum_cells(ty).map_or(1, <[Ty]>::len),
+            _ => 1,
+        }
+    }
+    pub(super) fn widths(&self) -> Widths {
+        let options = (0..self.option_types.borrow().len()).map(Ty::Option);
+        let results = (0..self.result_types.borrow().len()).map(Ty::Result);
+        let sums = options
+            .chain(results)
+            .filter_map(|ty| Some((Self::sum_schema(ty)?, self.width(ty))));
+        let enums =
+            (0..self.enums.len()).map(|id| (Self::enum_schema(id), self.width(Ty::Data(id))));
+        Widths(sums.chain(enums).collect())
+    }
     fn actor_type(&self, ty: Ty) -> Result<ActorType, String> {
         Ok(ActorType {
             name: self.contract_type(ty),

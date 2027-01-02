@@ -33,7 +33,7 @@ fnc show(String name, rebind Result<int, Error> r): void {
   return;
 }
 define actor Finder as
-  let int n = 0;
+  state { let int n = 0; }
   susp receive(ActorMail<int> mail): void using state.read, state.write {
     val r = trap! await find(mail.value);
     show("actor ", take! r);

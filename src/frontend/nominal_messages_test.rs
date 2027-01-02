@@ -80,8 +80,10 @@ fn outside(helpers: &str, kind: &str, body: &str) -> String {
 end
 {helpers}
 define actor Cart as
-  let int total = 0;
-  val ActorRef<Log> log;
+  state {{
+    let int total = 0;
+    val ActorRef<Log> log;
+  }}
   init(ActorRef<Log> log): void using state.write {{
     self.handle_state(critical-write |s| -> {{ set s.log <- log; }});
   }}

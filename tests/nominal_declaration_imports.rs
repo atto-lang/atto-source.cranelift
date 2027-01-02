@@ -224,7 +224,7 @@ fn another_package_offers_its_namespaces() {
 fn actors_and_their_messages_come_from_other_files() {
     let message = "pub define enum Msg as Add { by: int }, Stop end";
     let worker = "pub define actor Worker as
-        let int total = 0;
+        state { let int total = 0; }
         receive(ActorMail<Msg> mail): void using state.write {
           match mail.value over
             on Msg.Add as r -> { self.handle_state(critical-write |s| -> { s.total = s.total + r.by; }); }

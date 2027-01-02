@@ -10,6 +10,7 @@ pub(super) struct GenericActorImports<T> {
     spawn: T,
     spawn_workers: T,
     request: T,
+    ask: T,
     stage: T,
     pub(super) await_request: T,
     pub(super) request_result: T,
@@ -24,6 +25,7 @@ impl GenericActorImports<FuncId> {
             spawn: import("ores_source_cli_actor_spawn", 4)?,
             spawn_workers: import("ores_source_cli_actor_spawn_under_workers_v1", 4)?,
             request: import("ores_source_cli_actor_request", 3)?,
+            ask: import("ores_source_cli_actor_ask", 4)?,
             stage: import("ores_source_cli_actor_stage_reply", 3)?,
             await_request: import("ores_source_cli_actor_await_request", 2)?,
             request_result: import("ores_source_cli_actor_request_result", 1)?,
@@ -42,6 +44,7 @@ impl GenericActorImports<FuncId> {
             spawn: r(self.spawn),
             spawn_workers: r(self.spawn_workers),
             request: r(self.request),
+            ask: r(self.ask),
             stage: r(self.stage),
             await_request: r(self.await_request),
             request_result: r(self.request_result),
@@ -75,6 +78,7 @@ impl Lower<'_, '_> {
                 let zero = constant(self.builder, 0);
                 Ok(self.http_out(function, vec![index, zero, zero]))
             }
+            CliOp::ActorRequest if args.len() == 3 => Ok(self.http_out(runtime.ask, args)),
             CliOp::ActorRequest => Ok(self.http_out(runtime.request, args)),
             CliOp::ActorStageReply(schema) => {
                 self.cli_checked(runtime.stage, args, schema, REPLY_ERROR_SCHEMA, false)

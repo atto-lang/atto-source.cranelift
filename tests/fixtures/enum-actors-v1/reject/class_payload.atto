@@ -2,7 +2,7 @@
 define class Box as pub val int v; end
 define enum Held { Empty, Full { it: Box } }
 define actor Keeper as
-  let Held held = Held.Empty;
+  state { let Held held = Held.Empty; }
   receive(ActorMail<int> mail): void { return; }
 end
 pub susp fnc main(): int { val k = await spawn Keeper(); k.send(7); return 42; }

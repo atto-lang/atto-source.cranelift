@@ -1,0 +1,4 @@
+// E_EFFECT
+susp fnc slow(int x): int { return x; }
+fnc apply((fnc(int) => int) f): int { return f(1); }
+pub susp fnc main(): int { return apply(slow); }

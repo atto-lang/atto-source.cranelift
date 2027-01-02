@@ -1,6 +1,6 @@
 // Must fail E_PRIVATE: state is never readable via a remote actor ref.
 define actor Hidden as
-    let int secret = 0;
+    state { let int secret = 0; }
     receive(ActorMail<int> mail): void {
         self.secret = self.secret + mail.value;
         return;

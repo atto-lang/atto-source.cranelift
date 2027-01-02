@@ -1,0 +1,57 @@
+// flags: --carriers 1
+// order: task computing | tick 4 | task computed | other shared actor
+// threads: own:Ticker=1
+// Run with one carrier in the shared pool. A task of a shared actor computes on
+// that carrier. An isolated actor and its tasks still get their turns, but another
+// shared actor, which the isolated one wakes meanwhile, has to wait for the carrier.
+fnc spin(int n): int {
+  let int x = 1;
+  for (let int i = 0; i < n; set i <- i + 1) { set x <- Integer.rem(x * 31 + i, 1000003); }
+  return x;
+}
+define actor Busy as
+  susp receive(ActorMail<int> mail): void {
+    val t = task<int> {
+      await process.sleep_async(5);
+      stdio.println("task computing");
+      val int x = spin(1200000000);
+      stdio.println("task computed");
+      return x;
+    };
+    val int x = await t;
+    if x < 0 do stdio.println("never"); fi
+  }
+end
+define actor Other as
+  receive(ActorMail<int> mail): void { stdio.println("other shared actor"); }
+end
+define isolated actor Ticker as
+  state { let ActorRef<Other> other; }
+  init(ActorRef<Other> other): void using state.write {
+    self.handle_state(critical-write |s| -> { set s.other <- other; });
+  }
+  susp receive(ActorMail<int> mail): void using state.read {
+    for (let int i = 0; i < 5; set i <- i + 1) {
+      val int n = i;
+      val t = task<int> { await process.sleep_async(100); return n; };
+      val int ticked = await t;
+      stdio.println("tick " + to_string(ticked));
+    }
+    val other = self.handle_state(critical-read |s| -> s.other);
+    other.send(1);
+  }
+end
+pub susp fnc main(): int {
+  val busy = await spawn Busy();
+  val other = await spawn Other();
+  val ticker = await spawn Ticker(other);
+  busy.send(1);
+  ticker.send(1);
+  stop! busy;
+  stop! ticker;
+  await busy.get_done();
+  await ticker.get_done();
+  stop! other;
+  await other.get_done();
+  return 42;
+}
