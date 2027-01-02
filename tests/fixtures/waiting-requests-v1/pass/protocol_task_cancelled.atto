@@ -30,10 +30,10 @@ define actor Counter implements Counting as
 end
 susp fnc talk(): Result<int, RequestError> {
   val idle = await spawn Counter();
-  val (started, running) = (await idle.call(new Start(40)))?;
+  val (started, running) = (await idle.send(new Start(40)))?;
   stdio.println("started");
   await process.sleep_async(600000);
-  val (text, ended) = (await running.call(new Finish(started)))?;
+  val (text, ended) = (await running.send(new Finish(started)))?;
   ended.complete_protocol();
   return Ok(text);
 }
