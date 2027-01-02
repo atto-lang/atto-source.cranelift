@@ -237,7 +237,7 @@ fn leaves(code: &[Instruction], in_loop: bool) -> bool {
         Instruction::Break | Instruction::Continue => !in_loop,
         Instruction::If(_, yes, no) => leaves(yes, in_loop) || leaves(no, in_loop),
         Instruction::Try(body, _, catch) => leaves(body, in_loop) || leaves(catch, in_loop),
-        Instruction::Protect(body, _, _, cleanup) => {
+        Instruction::Protect(body, _, _, cleanup, _) => {
             leaves(body, in_loop) || leaves(cleanup, in_loop)
         }
         Instruction::For(_, _, _, body, _)
@@ -390,7 +390,7 @@ impl Collector<'_> {
                     self.inner(0, false, body)?;
                     self.inner(0, true, catch)?;
                 }
-                Instruction::Protect(body, _, _, cleanup) => {
+                Instruction::Protect(body, _, _, cleanup, _) => {
                     self.inner(0, false, body)?;
                     self.inner(0, false, cleanup)?;
                 }
@@ -634,7 +634,7 @@ impl Rewriter<'_> {
                     self.code(body);
                     self.code(catch);
                 }
-                Instruction::Protect(body, kind, value, cleanup) => {
+                Instruction::Protect(body, kind, value, cleanup, _) => {
                     for local in [kind, value] {
                         *local = self.moved(*local);
                     }
@@ -997,7 +997,7 @@ mod tests {
              end
              fnc sum(InvertedArray<P> ps): int {
                let int sum = 0;
-               for (let int i = 0; i < ps.size; i++) { sum = sum + ps[i].x; }
+               for (let int i = 0; i < ps.size; i++) { set sum <- sum + ps[i].x; }
                return sum;
              }
              pub fnc main(): int {
@@ -1025,7 +1025,7 @@ mod tests {
              }
              fnc sum(Array<int> xs): int {
                let int sum = 0;
-               for (const x of xs) { sum = sum + x; }
+               for (const x of xs) { set sum <- sum + x; }
                return sum;
              }
              pub fnc main(): int {

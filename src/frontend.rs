@@ -1462,7 +1462,9 @@ impl<'a> Parser<'a> {
                 if captures.len() + initializers.len() >= MAX_LOCALS {
                     return Err("E_TASK_LOCAL: over-budget inline local or write".into());
                 }
-                self.expect(Token::Punct(b'='))?;
+                if !write || !self.take(Token::Word("<-"))? {
+                    self.expect(Token::Punct(b'='))?;
+                }
                 let init = self.expr(0, depth + 1)?;
                 self.expect(Token::Punct(b';'))?;
                 let slot = captures.len() + initializers.len();
@@ -4010,7 +4012,9 @@ impl<'a> Parser<'a> {
                     _ => Expr::Mul(lhs, rhs),
                 })?
             } else {
-                self.expect(Token::Punct(b'='))?;
+                if !self.take(Token::Word("<-"))? {
+                    self.expect(Token::Punct(b'='))?;
+                }
                 self.expr(0, 0)?
             };
             self.expect(Token::Punct(b';'))?;

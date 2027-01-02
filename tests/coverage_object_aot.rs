@@ -115,7 +115,7 @@ fn branches_nest_and_shared_suffixes_count_once_per_pass() {
 fn assignments_and_locals_count_each_statement() {
     check(
         "set",
-        "fnc f(int a): int { let int w = 0; if a > 2 then set w = 4; fi set w = w + 1; return w; }\npub fnc main(): int { return f(1) + f(9) + f(3); }\n",
+        "fnc f(int a): int { let int w = 0; if a > 2 then set w <- 4; fi set w <- w + 1; return w; }\npub fnc main(): int { return f(1) + f(9) + f(3); }\n",
         "0 11",
         "f/1=3 f/1/coverage/5=1 f/1/g0=2 f/1/site/0=3 f/1/site/1=3 f/1/site/2=2 f/1/site/3=3 f/1/site/4=3 main/0=1 main/0/site/0=1",
     );

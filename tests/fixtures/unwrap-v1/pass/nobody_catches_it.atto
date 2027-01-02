@@ -1,0 +1,12 @@
+// exit: 1
+// order: before | cleanup
+// says: source root failed: called Result::unwrap() on an Err value
+// never: WRONG
+fnc result(): Result<int, String> { return Err("bad"); }
+pub susp fnc main(): int {
+  defer { stdio.println("cleanup"); };
+  stdio.println("before");
+  val n = result().unwrap();
+  stdio.println("WRONG");
+  return n;
+}

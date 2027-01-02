@@ -1,0 +1,14 @@
+// main fails in a function that it calls. Its actor is ended for it.
+define actor Sink as
+  receive(ActorMail<int> mail): void { return; }
+end
+fnc share(int all, int among): int {
+  return Integer.div_trunc(all, among); //! division_by_zero
+}
+pub fnc main(): int {
+  val sink = spawn Sink();
+  for (let int i = 3; i >= 0; set i <- i - 1) {
+    sink.send(share(6, i));
+  }
+  return 0;
+}

@@ -31,7 +31,7 @@ define actor World as
     fi
     val int sum = self.handle_state(critical-read |s| -> {
       let int total = 0;
-      for (let int i = 0; i < s.seen.size; i++) { total = total * 10 + s.seen[i]; }
+      for (let int i = 0; i < s.seen.size; i++) { set total <- total * 10 + s.seen[i]; }
       return total;
     });
     val int rows = self.handle_state(critical-read |s| -> s.ps.size);

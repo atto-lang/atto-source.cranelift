@@ -97,7 +97,7 @@ pub routine main(): void {
   let valid_frame_result = zorde.encode_bool_frame(9, 1, true);
   let valid_frame = valid_frame_result.unwrap();
   let mut Array<int> invalid_frame = new Array<int>();
-  for (let int i = 0; i < valid_frame.size; i = i + 1) {
+  for (let int i = 0; i < valid_frame.size; set i <- i + 1) {
     invalid_frame.add(valid_frame.get(i));
   }
   invalid_frame.set(invalid_frame.size - 1, 256);
@@ -132,7 +132,7 @@ pub routine main(): void {
   // Wire framing must be exact: no extra octets, unsupported bootstrap
   // versions, incorrect length fields or noncanonical schema varints.
   let mut Array<int> trailing = new Array<int>();
-  for (let int i = 0; i < valid_frame.size; i = i + 1) {
+  for (let int i = 0; i < valid_frame.size; set i <- i + 1) {
     trailing.add(valid_frame.get(i));
   }
   trailing.add(0);
@@ -140,24 +140,24 @@ pub routine main(): void {
   stdio.println(zorde_case_17.is_err());
 
   let mut Array<int> wrong_version = new Array<int>();
-  for (let int i = 0; i < valid_frame.size; i = i + 1) {
+  for (let int i = 0; i < valid_frame.size; set i <- i + 1) {
     wrong_version.add(valid_frame.get(i));
   }
   // Every fixed-header byte must be checked, including all four magic bytes.
   // Restore each byte before the next case and admit the original wire again.
   let bool all_bad_prefixes_rejected = true;
-  for (let int i = 0; i < 5; i = i + 1) {
+  for (let int i = 0; i < 5; set i <- i + 1) {
     let int original = wrong_version.get(i);
     wrong_version.set(i, original + 1);
     // Retain the fixture's original owner across decoder calls; the imported
     // call is conservatively consuming until its read-loan signature is linked.
     let mut Array<int> corrupted = new Array<int>();
-    for (let int j = 0; j < wrong_version.size; j = j + 1) {
+    for (let int j = 0; j < wrong_version.size; set j <- j + 1) {
       corrupted.add(wrong_version.get(j));
     }
     let corrupted_result = zorde.decode_frame(corrupted);
     if !corrupted_result.is_err(); do
-      all_bad_prefixes_rejected = false;
+      set all_bad_prefixes_rejected <- false;
     fi
     wrong_version.set(i, original);
   }
@@ -165,7 +165,7 @@ pub routine main(): void {
   stdio.println(all_bad_prefixes_rejected && restored_result.is_ok());
 
   let mut Array<int> wrong_length = new Array<int>();
-  for (let int i = 0; i < valid_frame.size; i = i + 1) {
+  for (let int i = 0; i < valid_frame.size; set i <- i + 1) {
     wrong_length.add(valid_frame.get(i));
   }
   wrong_length.set(7, 2);
