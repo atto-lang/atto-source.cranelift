@@ -4300,6 +4300,9 @@ fn emit_actor<'a>(
     one_guard(&mut builder, status, fail);
     let invocation = if let Some(retire) = retire {
         let size = constant(&mut builder, storage_bytes);
+        // The tables behind the array header are written before they are read.
+        let header = array_offset.map_or(0, |_| i64::from(ARRAY_HEADER_BYTES));
+        let cleared = constant(&mut builder, (function.locals as i64 + 1) * 8 + header);
         let alignment = constant(&mut builder, 8);
         let callback = builder.ins().func_addr(I64, retire);
         let slot =
@@ -4311,7 +4314,7 @@ fn emit_actor<'a>(
                 .client
                 .ok_or("E_HTTP_CLIENT_RUNTIME")?
                 .invocation_storage,
-            &[size, alignment, callback, out],
+            &[size, cleared, alignment, callback, out],
         );
         let admitted = builder.ins().icmp_imm_s(IntCC::Equal, status, 1);
         guard(&mut builder, admitted, fail);
