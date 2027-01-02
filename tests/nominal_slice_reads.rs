@@ -151,3 +151,90 @@ fn fixed_literals_check_arity_and_element_type() {
         );
     }
 }
+
+#[test]
+fn traversal_captures_bounds_and_pins_storage() {
+    for source in [
+        "let int lo=1; let int sum=0; for x in a[lo:] { set lo <- 0; set sum <- sum+x; } return sum;",
+        "val v=a[1:]; let int sum=0; for x in v { set sum <- sum+x; } return sum;",
+        "let int sum=42; for x in a[2:1] { set sum <- sum+x; } return sum;",
+        "let int sum=0; for x in a[:] { if x == 1 { continue; } set sum <- sum+x; } return sum;",
+    ] {
+        let guest = format!("pub fnc main():int {{ val Array<int> a=[1,10,32]; {source} }}");
+        assert_eq!(run(&guest), Some(42), "{guest}");
+    }
+    assert!(compile("pub fnc main():int {let mut Array<int> a=[1,2]; for x in a[:] { a.push(x); } return 0;}").is_err());
+    assert_eq!(
+        run("pub fnc main():int {val Array<int> a=[1]; for x in a[:2] { return x; } return 0;}"),
+        None
+    );
+}
+
+#[test]
+fn materialized_window_is_independent() {
+    assert_eq!(
+        run("pub fnc main():int {
+        let mut Array<int> a=[1,42,3];
+        val b=a[1:][:1].to_array();
+        a.set(1,9);
+        return b[0]+b.len()-1;
+    }"),
+        Some(42)
+    );
+    assert_eq!(run(&program("a[2:1].to_array().size")), Some(0));
+    assert_eq!(run(&program("a[:4].to_array().size")), None);
+}
+
+#[test]
+fn exclusive_slice_writes_are_relative_and_visible_after_last_use() {
+    for store in ["v[0] = 42;", "v.set(0,42);", "set v[0] <- v[0]+40;"] {
+        let guest = format!(
+            "pub fnc main():int {{
+            let mut Array<int> a=[1,2,3]; val v=a.slice_mut(1,2);
+            {store}
+            val result=v[0];
+            return result+a[0]+a[1]+a[2]-46;
+        }}"
+        );
+        assert_eq!(run(&guest), Some(42), "{guest}");
+    }
+    for index in ["-1", "1", "9223372036854775807"] {
+        let guest = format!(
+            "pub fnc main():int {{
+            let mut Array<int> a=[1,2,3]; val v=a.slice_mut(1,2);
+            v[{index}]=42; return v[0];
+        }}"
+        );
+        assert_eq!(run(&guest), None, "{guest}");
+    }
+}
+
+#[test]
+fn exclusive_window_excludes_the_owner_and_other_loans() {
+    for action in [
+        "val n=a[0];",
+        "a.add(7);",
+        "a.set(1,9);",
+        "val w=a[:];",
+        "val w=a.slice_mut(0,1);",
+        "v.push(7);",
+        "val w=v;",
+        "val w=v[:]; v[0]=1; val n=w[0];",
+        "for x in v { v[0]=x; }",
+    ] {
+        let guest = format!(
+            "pub fnc main():int {{
+            let mut Array<int> a=[1,2]; val v=a.slice_mut(1,2);
+            {action} return v[0];
+        }}"
+        );
+        assert!(compile(&guest).is_err(), "{guest}");
+    }
+    assert!(
+        compile(
+            "pub fnc main():int { const Array<int> a=[1,2]; val v=a.slice_mut(0,2); return v[0]; }"
+        )
+        .is_err()
+    );
+    assert!(compile("pub fnc main():int { let mut Array<int> a=[1,2]; val w=a[:]; val v=a.slice_mut(0,2); return v[0]+w[0]; }").is_err());
+}

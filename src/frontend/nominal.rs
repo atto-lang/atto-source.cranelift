@@ -1923,6 +1923,18 @@ impl Parser {
     fn for_statement(&mut self, depth: usize, before: &mut Vec<Stmt>) -> Result<Stmt, String> {
         let header = self.at;
         let names = self.names_begin();
+        if self.peek() != "(" {
+            let name = self.name()?;
+            self.need("in")?;
+            let source = self.at;
+            let array = self.expr(0, 0)?;
+            self.cover_guard("for-in", header - 1, source);
+            self.names_element(&name, header, source);
+            let body = self.loop_body(depth)?;
+            self.names_end(names);
+            self.cover_close();
+            return Ok(Stmt::ForEach(name, false, array, body));
+        }
         self.need("(")?;
         if let Some((name, exclusive)) = self.element_loop()? {
             let source = self.at;
@@ -7694,6 +7706,9 @@ impl<'d> Checker<'d> {
                 return Ok(None);
             };
             match (method.as_str(), args.len()) {
+                ("slice_mut", 2) if operation == "bind" && ranges.is_empty() => {
+                    ranges.push((method.as_str(), args.as_slice()));
+                }
                 ("#slice", 1 | 2) | ("slice", 2) => ranges.push((method.as_str(), args.as_slice())),
                 _ => return Ok(None),
             }
@@ -7710,11 +7725,23 @@ impl<'d> Checker<'d> {
             return Ok(None);
         }
         let stored = binding.window;
+        if operation == "bind" && ranges.is_empty() && stored.is_some() && binding.access == Access::Write {
+            return Err(error("E_BORROW: cannot alias an exclusive slice"));
+        }
+        let exclusive = ranges.first().is_some_and(|(method, _)| *method == "slice_mut");
+        if exclusive {
+            if self.extension(ty, "slice_mut").is_some() {
+                return Ok(None);
+            }
+            if ranges.len() != 1 || stored.is_some() || !matches!(ty, Ty::Array(_)) {
+                return Err(error("E_BORROW: slice_mut needs a named array owner"));
+            }
+        }
         if ranges.is_empty()
             && stored.is_none()
-            && (operation == "bind"
+            && (matches!(operation, "bind" | "iterate")
                 || operation == "index"
-                || matches!(operation, "get_copy" | "first" | "last")
+                || matches!(operation, "get_copy" | "first" | "last" | "to_array")
                 || (operation == "get" && matches!(ty, Ty::Array(_))))
         {
             return Ok(None);
@@ -7744,6 +7771,9 @@ impl<'d> Checker<'d> {
             if let Some(audit) = &mut self.audit {
                 audit.read(binding);
             }
+            if binding.loan_root.is_some_and(|root| self.temporary_exclusive.contains(&root)) {
+                return Err(error("E_BORROW: slice already used for writing in this call"));
+            }
             let mut value = TypedValue::borrowed(ty, Value::Local(binding.index));
             value.root = binding.loan_root;
             value.place = Some(binding.index);
@@ -7751,6 +7781,10 @@ impl<'d> Checker<'d> {
                 self.temporary_loans.insert(root);
             }
             value
+        } else if exclusive {
+            let before = self.temporary_loans.clone();
+            let owner = self.expression(scope, base)?;
+            self.acquire_write(scope, owner, &before)?
         } else {
             self.expression(scope, base)?
         };
@@ -7820,6 +7854,118 @@ impl<'d> Checker<'d> {
         }))
     }
 
+    // Validate both endpoints before the first iteration, including empty
+    // windows. A body may change the original bound variables.
+    fn window_traversal(
+        &mut self,
+        window: ArrayWindow,
+        counter: usize,
+        body: impl FnOnce(Value) -> Vec<Instruction>,
+    ) -> Result<Instruction, String> {
+        if self.locals + 2 > MAX_LOCALS {
+            return Err(error("array window traversal local limit"));
+        }
+        let length = self.locals;
+        let offset = length + 1;
+        self.locals += 2;
+        self.local_types.extend([Ty::Int, Ty::Int]);
+        let binary = |op, a, b| Value::Binary(op, Box::new(a), Box::new(b));
+        let absolute = binary(Binary::Add, Value::Local(offset), Value::Local(counter));
+        let item = Self::window_at(&window.owner, window.count, absolute);
+        Ok(Instruction::For(
+            vec![
+                Instruction::Let(length, window.length),
+                Instruction::Let(offset, window.offset),
+                Instruction::Let(counter, Value::Int(0)),
+            ],
+            binary(Binary::Lt, Value::Local(counter), Value::Local(length)),
+            vec![Instruction::Set(
+                counter,
+                binary(Binary::Add, Value::Local(counter), Value::Int(1)),
+            )],
+            body(item),
+            LoopScratch::None,
+        ))
+    }
+
+    fn copy_window(&mut self, window: ArrayWindow) -> Result<TypedValue, String> {
+        if self.locals + 2 > MAX_LOCALS || window.element.owner() {
+            return Err(error("to_array needs Copy elements and two locals"));
+        }
+        let ty = self.declarations.array_type(window.element);
+        let persistent = window.element.persistent_array_element();
+        let target = self.locals;
+        let counter = target + 1;
+        self.locals += 2;
+        self.local_types.extend([ty, Ty::Int]);
+        self.uses_arrays = true;
+        let traversal = self.window_traversal(window, counter, |item| {
+            vec![Instruction::Eval(Value::ArrayAdd(
+                Box::new(Value::Local(target)),
+                Box::new(item),
+                persistent,
+            ))]
+        })?;
+        Ok(TypedValue::owned(
+            ty,
+            Value::Block(
+                vec![Instruction::Let(target, Value::ArrayNew(Vec::new())), traversal],
+                Box::new(Value::Local(target)),
+            ),
+        ))
+    }
+
+    // Check the relative index before adding the offset. A miss must
+    // never wrap into an otherwise valid cell of the backing array.
+    fn window_index(offset: Value, length: Value, i: Value) -> Value {
+        let bin = |op, a, b| Value::Binary(op, Box::new(a), Box::new(b));
+        let within = bin(
+            Binary::And,
+            bin(Binary::Ge, i.clone(), Value::Int(0)),
+            bin(Binary::Lt, i.clone(), length),
+        );
+        Value::Choose(
+            Box::new(within),
+            Box::new(bin(Binary::Add, offset, i)),
+            Box::new(Value::Int(-1)),
+        )
+    }
+
+    fn window_store(
+        &mut self,
+        scope: &mut Scope,
+        base: &Expr,
+        index: &Expr,
+        rhs: &Expr,
+    ) -> Result<Option<TypedValue>, String> {
+        let Expr::Name(name) = base else { return Ok(None) };
+        let Some(binding) = scope.get(name).filter(|b| b.window.is_some()) else {
+            return Ok(None);
+        };
+        if binding.access != Access::Write {
+            return Err(error("E_BORROW: cannot write through a shared slice"));
+        }
+        let before = self.temporary_loans.clone();
+        let mut w = self.window_plan(scope, base, "set")?.expect("stored slice");
+        let i = self.window_operand(scope, index)?;
+        let absolute = Self::window_index(w.offset, w.length, i);
+        let value = self.expression_expected(scope, rhs, Some(w.element))?;
+        let value = self.expect_value(value, w.element, false)?;
+        w.owner.writable = true;
+        let receiver = self.acquire_write(scope, w.owner, &before)?;
+        self.audit_write(scope, base);
+        self.uses_array_set = true;
+        Ok(Some(TypedValue::plain(
+            Ty::Void,
+            Value::ArraySet(
+                Box::new(receiver.value),
+                Box::new(absolute),
+                Box::new(value),
+                w.element,
+            ),
+        )))
+    }
+
     fn window_read(
         &mut self,
         scope: &mut Scope,
@@ -7828,8 +7974,11 @@ impl<'d> Checker<'d> {
         let (base, operation, index) = match expr {
             Expr::Index(base, index) => (base.as_ref(), "index", Some(index.as_ref())),
             Expr::Call(callee, args) => match (callee.as_ref(), args.as_slice()) {
-                (Expr::Member(base, m), []) if matches!(m.as_str(), "len" | "is_empty" | "first" | "last") => {
+                (Expr::Member(base, m), []) if matches!(m.as_str(), "len" | "is_empty" | "first" | "last" | "to_array") => {
                     (base.as_ref(), m.as_str(), None)
+                }
+                (Expr::Member(base, m), [index, rhs]) if m == "set" => {
+                    return self.window_store(scope, base, index, rhs);
                 }
                 (Expr::Member(base, m), [index]) if m == "get" || m == "get_copy" => {
                     (base.as_ref(), m.as_str(), Some(index))
@@ -7841,6 +7990,9 @@ impl<'d> Checker<'d> {
         let Some(w) = self.window_plan(scope, base, operation)? else {
             return Ok(None);
         };
+        if operation == "to_array" {
+            return self.copy_window(w).map(Some);
+        }
         let bin = |op, a, b| Value::Binary(op, Box::new(a), Box::new(b));
         let result = if index.is_some() || matches!(operation, "first" | "last") {
             let i = match index {
@@ -7848,16 +8000,7 @@ impl<'d> Checker<'d> {
                 None if operation == "last" => bin(Binary::Sub, w.length.clone(), Value::Int(1)),
                 None => Value::Int(0),
             };
-            let within = bin(
-                Binary::And,
-                bin(Binary::Ge, i.clone(), Value::Int(0)),
-                bin(Binary::Lt, i.clone(), w.length),
-            );
-            let absolute = Value::Choose(
-                Box::new(within),
-                Box::new(bin(Binary::Add, w.offset, i)),
-                Box::new(Value::Int(-1)),
-            );
+            let absolute = Self::window_index(w.offset, w.length, i);
             if operation == "index" {
                 TypedValue::plain(w.element, Self::window_at(&w.owner, w.count, absolute))
             } else {
@@ -7904,7 +8047,7 @@ impl<'d> Checker<'d> {
             scope,
             name.to_owned(),
             w.owner.ty,
-            Access::Read,
+            if w.owner.access == Access::Write { Access::Write } else { Access::Read },
             BindingFlavor::Read,
             root,
         )?;
@@ -11312,6 +11455,10 @@ impl<'d> Checker<'d> {
                         }
                     }
                     Expr::Index(rows, index) => {
+                        if let Some(write) = self.window_store(scope, rows, index, value)? {
+                            result.push(Instruction::Eval(write.value));
+                            continue;
+                        }
                         // `set rows[i] <- row` replaces every column of one row.
                         if let Some(audit) = &mut self.audit {
                             audit.unsupported("row store outside bounded ownership observation");
@@ -11399,7 +11546,15 @@ impl<'d> Checker<'d> {
                 Stmt::ForEach(name, exclusive, array, body) => {
                     self.loan_control_depth += 1;
                     let before = self.temporary_loans.clone();
-                    let mut array = self.expression(scope, array)?;
+                    let (mut array, range) = match self.window_plan(scope, array, "iterate")? {
+                        Some(w) => {
+                            if *exclusive {
+                                return Err(error("E_BORROW: cannot mutate a shared window"));
+                            }
+                            (w.owner, Some((w.element, w.count, w.offset, w.length)))
+                        }
+                        None => (self.expression(scope, array)?, None),
+                    };
                     if *exclusive {
                         array = self.acquire_write(scope, array, &before)?;
                     }
@@ -11410,10 +11565,11 @@ impl<'d> Checker<'d> {
                         result.push(code);
                         continue;
                     }
-                    let Ty::Array(kind) = array.ty else {
-                        return Err(error("for-of requires Array"));
+                    let element = match (&range, array.ty) {
+                        (Some((element, ..)), _) => *element,
+                        (None, Ty::Array(kind)) => self.declarations.array_element(kind),
+                        _ => return Err(error("for-of requires Array or a slice")),
                     };
-                    let element = self.declarations.array_element(kind);
                     if *exclusive && (!matches!(element, Ty::Class(_)) || array.root.is_none()) {
                         return Err(error(
                             "a `borrow! mut` element is an object of a named Array",
@@ -11470,14 +11626,23 @@ impl<'d> Checker<'d> {
                         self.check_request_join(scope, scope, breaking)?;
                         Self::merge_moves(scope, breaking);
                     }
-                    self.uses_arrays = true;
-                    result.push(Instruction::ForEach(
-                        array_index,
-                        counter_index,
-                        element_index,
-                        array.value,
-                        body,
-                    ));
+                    if let Some((element, count, offset, length)) = range {
+                        let window = ArrayWindow { owner: array, element, count, offset, length };
+                        result.push(self.window_traversal(window, counter_index, |item| {
+                            let mut iteration = vec![Instruction::Let(element_index, item)];
+                            iteration.extend(body);
+                            iteration
+                        })?);
+                    } else {
+                        self.uses_arrays = true;
+                        result.push(Instruction::ForEach(
+                            array_index,
+                            counter_index,
+                            element_index,
+                            array.value,
+                            body,
+                        ));
+                    }
                 }
                 Stmt::Loop(body) => {
                     self.loan_control_depth += 1;
