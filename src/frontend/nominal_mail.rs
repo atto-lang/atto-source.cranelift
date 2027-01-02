@@ -1959,9 +1959,10 @@ impl Parser {
                 return Err(error("E_SUPERVISOR_CHILD: expected scalar startup literals"));
             }
             for token in [",", "restart", ":", "#"] { self.need(token)?; }
-            let allowed = match self.name()?.as_str() {
-                "temporary" => -1, // A zero transient budget still escalates.
-                "transient" => limit,
+            let (allowed, permanent) = match self.name()?.as_str() {
+                "temporary" => (-1, 0), // A zero transient budget still escalates.
+                "transient" => (limit, 0),
+                "permanent" => (limit, 1),
                 _ => return Err(error("E_SUPERVISOR_CHILD: unsupported restart mode")),
             };
             self.need(")")?;
@@ -1972,7 +1973,7 @@ impl Parser {
             let slot = format!("$ready${root}${}", start.len());
             start.push(Stmt::Let(slot.clone(), None, ready, BindingFlavor::Read));
             let bound = Expr::Call(Box::new(Expr::Name("$supervise".into())),
-                vec![Expr::Name(slot), Expr::Int(allowed), Expr::Int(window), Expr::Int(strategy)]);
+                vec![Expr::Name(slot), Expr::Int(allowed), Expr::Int(window), Expr::Int(strategy), Expr::Int(permanent)]);
             start.push(Stmt::Let(name, None, bound, BindingFlavor::Read));
         }
         self.need("end")?;
