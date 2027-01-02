@@ -272,7 +272,7 @@ fn parse_import_line(line: &str) -> Result<NamedImport, String> {
         _ => exported_name,
     });
     // Only a module may have a dotted name, and a name of another package has
-    // its namespace in front. An alias is always one identifier.
+    // its namespace in front.
     let dotted = kind == LinkedImportKind::Module && !namespace
         || kind != LinkedImportKind::Module && package;
     let valid_export = if dotted {
@@ -280,7 +280,13 @@ fn parse_import_line(line: &str) -> Result<NamedImport, String> {
     } else {
         valid_identifier(exported_name)
     };
-    if !valid_export || !alias.is_none_or(valid_identifier) {
+    let valid_alias = match alias {
+        // A library file can also be used through its full name, `std.future`.
+        Some(alias) if namespace => crate::module_names::valid(alias),
+        Some(alias) => valid_identifier(alias),
+        None => true,
+    };
+    if !valid_export || !valid_alias {
         return Err("E_LINK_IMPORT_NAME".into());
     }
     if functional_pipelines::reserved_sum_name(exported_name)

@@ -337,3 +337,111 @@ fn programs_name_the_response_of_the_library_through_the_module() {
         "E_DUPLICATE_NAME",
     );
 }
+
+/// Which names each spelling binds (atto-spec language/static-imports-v2.md, 2.3).
+#[test]
+fn a_whole_library_file_has_its_short_and_full_name() {
+    let program = |import: &str, name: &str| {
+        format!("{import}\npub fnc main(): int {{ return {name}.max(42, 7); }}\n")
+    };
+    for (import, names) in [
+        ("import namespace num from core.num;", ["num", "core.num"]),
+        ("import ns num from core.num;", ["num", "core.num"]),
+        ("import num from core.num;", ["num", "core.num"]),
+        ("import num from 'core.num';", ["num", "core.num"]),
+        ("import core.num;", ["num", "core.num"]),
+        ("import core.num from core.num;", ["core.num"; 2]),
+        ("import core.num as core.num;", ["core.num"; 2]),
+        ("import namespace core.num;", ["core.num"; 2]),
+        ("import ns core.num;", ["core.num"; 2]),
+        ("import core.num as numbers;", ["numbers"; 2]),
+        ("import namespace core.num as numbers;", ["numbers"; 2]),
+        ("import * as numbers from core.num;", ["numbers"; 2]),
+        ("import * as numbers from \"core.num\";", ["numbers"; 2]),
+    ] {
+        for name in ["num", "core.num", "numbers"] {
+            let source = program(import, name);
+            if names.contains(&name) {
+                accepts(&source);
+            } else {
+                refuses(&source, "unbound name");
+            }
+        }
+    }
+    for (import, code) in [
+        ("import core.nope;", "E_LIBRARY_PROFILE_UNSUPPORTED"),
+        (
+            "import * as num from core.nope;",
+            "E_LIBRARY_PROFILE_UNSUPPORTED",
+        ),
+        ("import module core.num;", "E_LINK_IMPORT_SYNTAX"),
+        ("import * from core.num;", "E_LINK_IMPORT_NAME"),
+        ("import core.num from std.future;", "E_LINK_IMPORT_NAME"),
+        (
+            "import core.num;\nimport num from core.num;",
+            "E_LINK_DUP_BINDING",
+        ),
+    ] {
+        refuses(&program(import, "num"), code);
+    }
+}
+
+/// The name of a file works in these spellings too when its module has another one.
+#[test]
+fn files_whose_module_has_another_name_can_be_imported_whole() {
+    for (import, name) in [
+        ("import std.task;", "task"),
+        ("import std.task;", "std.task"),
+        ("import namespace std.task;", "std.task"),
+        ("import std.task as t;", "t"),
+        ("import * as t from std.task;", "t"),
+    ] {
+        accepts(&format!(
+            "{import}\n\
+             pub susp fnc main(): int {{\n\
+               val started = task<int> {{ return {name}.remaining_slots(0, 42); }};\n\
+               return await started;\n\
+             }}\n"
+        ));
+    }
+    accepts(
+        "import std.path_posix;\n\
+         pub fnc main(): int { return std.path_posix.separator_code() == 47 ? 42 : 1; }\n",
+    );
+    refuses(
+        "import std.task as t;\npub fnc main(): int { return task.remaining_slots(0, 42); }\n",
+        "unbound name task",
+    );
+}
+
+/// The libraries for asynchronous code, through the same spellings.
+#[test]
+fn async_libraries_can_be_imported_whole() {
+    for (import, future, stream) in [
+        (
+            "import std.future;\nimport std.stream;",
+            "future",
+            "std.stream",
+        ),
+        (
+            "import * as f from std.future;\nimport std.stream as s;",
+            "f",
+            "s",
+        ),
+    ] {
+        emits(&format!(
+            "{import}\n\
+             fnc later(int x): Future<int> {{ return task<int> {{ return x; }}; }}\n\
+             pub susp fnc main(): int {{\n\
+               let mut List<Future<int>> started = [];\n\
+               started.push(later(1));\n\
+               val List<Result<int, Error>> out = await {future}.all_settled(take! started);\n\
+               val Channel<int> ch = Channel.new<int>(1);\n\
+               writech ch, 41;\n\
+               ch.close();\n\
+               val int sum = await {stream}.from_ch<int>(ch).fold<int>(0, |int a, int b| : int -> a + b);\n\
+               return sum + out.length;\n\
+             }}\n"
+        ));
+    }
+}

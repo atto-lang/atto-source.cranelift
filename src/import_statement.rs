@@ -41,8 +41,56 @@ pub(super) fn read(source: &str, start: usize) -> Result<(String, usize), String
     Err("E_LINK_IMPORT_SYNTAX: an import ends with a semicolon".into())
 }
 
-/// One statement for each name that `statement` imports.
+/// One statement for each name that `statement` binds.
 pub(super) fn split(statement: &str) -> Result<Vec<String>, String> {
+    let imports = names(statement)?;
+    Ok(imports.into_iter().flat_map(library_names).collect())
+}
+
+/// The names that an import of a whole library file binds (atto-spec
+/// static-imports-v2, 2.3). `import std.future;` and `import future from
+/// std.future;` bind `future` and `std.future`, `import namespace std.future;`
+/// binds the full name only, and an alias is the only name. `import * as f from
+/// std.future;` is another spelling of the alias. Any other import stays as it is.
+fn library_names(import: String) -> Vec<String> {
+    let parts = || {
+        let clause = import.strip_prefix("import ")?.strip_suffix(';')?.trim();
+        let (selected, source) = match clause.rsplit_once(" from ") {
+            Some((selected, source)) => (selected, Some(source.trim())),
+            None => (clause, None),
+        };
+        let bare = ["namespace ", "ns "]
+            .iter()
+            .find_map(|kind| selected.strip_prefix(kind));
+        let (name, alias) = match bare.unwrap_or(selected).split_once(" as ") {
+            Some((name, alias)) => (name, Some(alias)),
+            None => (bare.unwrap_or(selected), None),
+        };
+        let full = match source {
+            Some(source) => ['"', '\'']
+                .iter()
+                .find_map(|quote| source.strip_prefix(*quote)?.strip_suffix(*quote))
+                .unwrap_or(source),
+            None => name,
+        };
+        super::library_path(full)?;
+        let unit = full.rsplit('.').next()?;
+        let all = name == "*" && alias.is_some() && bare.is_none() && source.is_some();
+        if name != unit && name != full && !all {
+            return None;
+        }
+        let bound = match alias {
+            Some(alias) => vec![alias],
+            None if name == unit || source.is_none() && bare.is_none() => vec![unit, full],
+            None => vec![full],
+        };
+        let import = |name| format!("import {unit} as {name} from {full};");
+        Some(bound.into_iter().map(import).collect())
+    };
+    parts().unwrap_or_else(|| vec![import.clone()])
+}
+
+fn names(statement: &str) -> Result<Vec<String>, String> {
     let quote = statement.find(['"', '\'']).unwrap_or(statement.len());
     let selection = statement[..quote]
         .rfind(" from ")
@@ -51,11 +99,11 @@ pub(super) fn split(statement: &str) -> Result<Vec<String>, String> {
         return Ok(vec![statement.to_owned()]);
     };
     let source = &statement[selection.len()..];
-    let names = selection
+    let list = selection
         .strip_prefix("import ")
         .ok_or("E_LINK_IMPORT_SYNTAX")?;
     let mut imports = Vec::new();
-    for (kind, name) in names_of(&tokens(names))? {
+    for (kind, name) in names_of(&tokens(list))? {
         let kind = kind.map(|kind| format!("{kind} ")).unwrap_or_default();
         imports.push(format!("import {kind}{name}{source}"));
     }

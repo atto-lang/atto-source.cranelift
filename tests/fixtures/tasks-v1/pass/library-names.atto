@@ -1,0 +1,22 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// A whole library file has a short and a full name, or the alias alone.
+import std.future;
+import * as streams from std.stream;
+fnc later(int x): Future<int> {
+  return task<int> { await process.sleep_async(1); return x; };
+}
+pub susp fnc main(): int {
+  let mut List<Future<int>> started = [];
+  started.push(later(1));
+  val List<Result<int, Error>> first = await future.all_settled(take! started);
+  let mut List<Future<int>> again = [];
+  again.push(later(2));
+  val List<Result<int, Error>> second = await std.future.all_settled(take! again);
+  val Channel<int> ch = Channel.new<int>(2);
+  writech ch, 15;
+  writech ch, 25;
+  ch.close();
+  val int sum = await streams.from_ch<int>(ch).fold<int>(0, |int a, int b| : int -> a + b);
+  return sum + first.length + second.length;
+}
