@@ -106,6 +106,7 @@ pub(crate) enum CliOp {
     /// writes then outlive the stored state.
     MailRestarted,
     MailDirectory(u8, i64),
+    MailBehavior(bool),
     MailObserve(u8),
     MailTimer(u8),
     MailStart(Option<u32>),

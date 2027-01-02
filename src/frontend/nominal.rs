@@ -6421,6 +6421,7 @@ struct Checker<'a> {
     /// Array fields the current state loan reads: their local, and whether
     /// the loan may write them.
     state_arrays: BTreeMap<usize, (usize, bool)>,
+    behavior_enum: Option<usize>,
     state_guard: Option<(String, bool)>,
     /// Old state that a migration block has read into locals.
     migration_source: Option<migration::OldState>,
@@ -6543,6 +6544,7 @@ impl<'d> Checker<'d> {
             state_taken: HashSet::new(),
             in_init: false,
             state_arrays: BTreeMap::new(),
+            behavior_enum: None,
             state_guard: None,
             migration_source: None,
             actor_member_stack: Vec::new(),
@@ -9317,7 +9319,7 @@ impl<'d> Checker<'d> {
         if let Expr::Member(receiver, method) = callee
             && matches!(receiver.as_ref(), Expr::Name(alias) if alias == "self")
             && self.mail_actor().is_some()
-            && matches!(method.as_str(), "send_after" | "send_every" | "set_timer" | "cancel_timer" | "set_receive_timeout" | "pipe_to_self" | "end")
+            && matches!(method.as_str(), "send_after" | "send_every" | "set_timer" | "cancel_timer" | "set_receive_timeout" | "pipe_to_self" | "become" | "is_behavior" | "end")
         {
             return self.mail_timer(scope, method, args);
         }
