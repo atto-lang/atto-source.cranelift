@@ -80,6 +80,13 @@ enum Parent {
     /// It extends nothing and is thrown on its own capabilities.
     None,
 }
+/// The words of an error for a compiler that keeps no record of it in memory.
+pub(super) struct ErrorLayout {
+    /// The code word, the message and then the fields.
+    pub(super) words: Vec<Ty>,
+    /// The word of each field of each class.
+    pub(super) fields: Vec<Vec<usize>>,
+}
 pub(super) struct ErrorClass {
     unit: usize,
     public: Visibility,
@@ -147,10 +154,19 @@ impl Parser {
     /// The catch clauses of `guarded`: `catch {` and `catch (e) {` take
     /// everything thrown, `catch (Type e) {` what is a Type. The first clause
     /// that matches runs; an error that none matches is thrown on, unchanged.
-    pub(super) fn catches(&mut self, guarded: Vec<Stmt>, depth: usize) -> Result<Stmt, String> {
+    pub(super) fn catches(
+        &mut self,
+        guarded: Vec<Stmt>,
+        form: attempts::Form,
+        head: usize,
+        depth: usize,
+    ) -> Result<Stmt, String> {
         let hidden = format!("$failure{}", self.at);
         let mut clauses = Vec::new();
-        while self.eat("catch") {
+        while self.peek() == "catch" {
+            let clause = self.at;
+            self.at += 1;
+            let names = self.names_begin();
             if matches!(clauses.last(), Some((None, _, _))) {
                 return Err(error(
                     "E_CATCH_UNREACHABLE: an earlier catch takes everything",
@@ -159,19 +175,28 @@ impl Parser {
             let mut ty = None;
             let mut name = hidden.clone();
             if self.eat("(") {
-                if self
-                    .tokens
-                    .get(self.at + 1)
-                    .is_none_or(|token| token != ")")
-                {
-                    ty = Some(self.ty(0)?);
+                // `catch ()` names nothing.
+                if form == attempts::Form::Braces || self.peek() != ")" {
+                    if self
+                        .tokens
+                        .get(self.at + 1)
+                        .is_none_or(|token| token != ")")
+                    {
+                        ty = Some(self.ty(0)?);
+                    }
+                    let at = self.at;
+                    name = self.name()?;
+                    self.names_caught(at, &name);
                 }
-                name = self.name()?;
                 self.need(")")?;
+            } else if form != attempts::Form::Braces {
+                self.need("(")?;
             }
-            self.need("{")?;
-            let body = self.statements(&["}"], depth + 1)?;
-            self.need("}")?;
+            let mut body = self.try_body(form, &["catch", "finally", "end"], depth)?;
+            self.names_end(names);
+            // A single clause is reported at its `try`, as in atto-source.rs.
+            let only = clauses.is_empty() && self.peek() != "catch";
+            self.cover_block("error", if only { head } else { clause }, &mut body);
             clauses.push((ty, name, body));
         }
         if let [(None, _, _)] = clauses.as_slice() {
@@ -207,7 +232,16 @@ impl Parser {
 }
 
 impl Declarations {
-    pub(super) fn register_errors(&mut self) -> Result<(), String> {
+    pub(super) fn error_name(&self, class: usize) -> &str {
+        &self.errors[class].name
+    }
+    /// The file that declares an error class.
+    pub(super) fn error_unit(&self, class: usize) -> usize {
+        self.errors[class].unit
+    }
+    /// Names every error class. Their fields come later, because a field can have
+    /// the type of an enum.
+    pub(super) fn register_errors(&mut self) -> Result<Vec<RawError>, String> {
         for unit in 0..self.units.len() {
             for raw in self.units[unit].errors.clone() {
                 let key = (unit, raw.name.clone());
@@ -262,15 +296,18 @@ impl Declarations {
                 raws.push(raw);
             }
         }
+        Ok(raws)
+    }
+    pub(super) fn register_error_fields(&mut self, raws: &[RawError]) -> Result<(), String> {
         for class in 0..self.errors.len() {
             let mut fields = Vec::new();
             for at in self.error_ancestry(class)?.into_iter().rev() {
                 let unit = self.errors[at].unit;
                 for raw in &raws[at].fields {
                     let ty = self.resolve_type(unit, &raw.ty)?;
-                    if !matches!(ty, Ty::Int | Ty::Bool | Ty::Text) {
+                    if !matches!(ty, Ty::Int | Ty::Bool | Ty::Text | Ty::Enum(_)) {
                         return Err(error(
-                            "E_ERROR_CLASS: a field of an error class is an int, a bool or a String",
+                            "E_ERROR_CLASS: a field of an error class is an int, a bool, a String or an enum without fields",
                         ));
                     }
                     if raw.init.as_ref().is_some_and(|init| {
@@ -336,6 +373,26 @@ impl Declarations {
                     .any(|class| self.errors[*class].capabilities.contains(&capability))
             })
     }
+    /// The fields of every error class, as in `Program::error_layouts`.
+    pub(super) fn error_layouts(&self) -> Vec<Option<Vec<ActorValueLayout>>> {
+        let layout =
+            |field: &ErrorField| self.value_layout(field.ty, generic_actor::Goes::Stays).ok();
+        let fields = |class: &ErrorClass| class.fields.iter().map(layout).collect();
+        self.errors.iter().map(fields).collect()
+    }
+    /// The cells of the record of every error class. Without fields of its own an error
+    /// has two, and then the class is only in its code word.
+    pub(super) fn error_records(&self) -> Vec<(usize, Vec<Ty>)> {
+        let cells = |class: &ErrorClass| {
+            let mut cells = vec![Ty::Int, Ty::Text];
+            if !class.fields.is_empty() {
+                cells.push(Ty::Int);
+                cells.extend(class.fields.iter().map(|field| field.ty));
+            }
+            ((ERROR_SCHEMA - 1) as usize, cells)
+        };
+        self.errors.iter().map(cells).collect()
+    }
     fn error_identity(&self, class: usize) -> i64 {
         let fields = if self.errors[class].fields.is_empty() {
             0
@@ -357,6 +414,25 @@ impl Declarations {
             return Err(error(format!("private class {name}")));
         }
         Ok(Some(Ty::ErrorClass(class)))
+    }
+    /// The fields at the same position share a word, unless only some of them
+    /// are strings.
+    pub(super) fn error_layout(&self) -> ErrorLayout {
+        let mut words = vec![Ty::Int, Ty::Text];
+        let mut places = BTreeMap::new();
+        let mut place = |(at, field): (usize, &ErrorField)| {
+            let text = field.ty == Ty::Text;
+            *places.entry((at, text)).or_insert_with(|| {
+                words.push(if text { Ty::Text } else { Ty::Int });
+                words.len() - 1
+            })
+        };
+        let fields = self
+            .errors
+            .iter()
+            .map(|class| class.fields.iter().enumerate().map(&mut place).collect())
+            .collect();
+        ErrorLayout { words, fields }
     }
     /// The code word and the name of every class.
     pub(super) fn error_identities(&self) -> Vec<(i64, String)> {
@@ -385,6 +461,14 @@ impl Checker<'_> {
     /// `new Foo("text", field, ...)`: the message of an Error, then the
     /// fields without a default, inherited ones first. `new Foo()` leaves the
     /// message empty when no field needs a value.
+    /// The field that each argument of `new` goes into. The message is no field.
+    pub(super) fn error_fields(&self, class: usize, arguments: usize) -> Vec<Option<String>> {
+        let fields = self.declarations.errors[class].fields.iter();
+        let given = fields.filter(|field| field.init.is_none());
+        let given: Vec<_> = given.map(|field| Some(field.name.clone())).collect();
+        let message = arguments.saturating_sub(given.len());
+        std::iter::repeat_n(None, message).chain(given).collect()
+    }
     pub(super) fn new_error(
         &mut self,
         scope: &mut Scope,

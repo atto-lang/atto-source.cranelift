@@ -1,4 +1,4 @@
-import module dag from "atto.core/dag";
+import module dag from core.dag;
 
 // Order of work for a graph from core.dag.
 define module dag_plan as

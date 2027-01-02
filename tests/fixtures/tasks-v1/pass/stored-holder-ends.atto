@@ -1,0 +1,14 @@
+// the holder is dropped without await: does the task go on?
+fnc later(Channel<int> out, int n): Future<int> { return task { await sleep(20ms); writech out, n; return n; }; }
+susp fnc start(Channel<int> out): int {
+  let mut Array<Future<int>> fs = new Array<Future<int>>();
+  fs.add(later(out, 1));
+  return 1;
+}
+pub susp fnc main(): int {
+  val Channel<int> out = Channel.new<int>(4);
+  val int one = await start(out);
+  await sleep(100ms);
+  val Option<int> there = try readch out;
+  return if there.is_some() then 42 else 7 fi;
+}

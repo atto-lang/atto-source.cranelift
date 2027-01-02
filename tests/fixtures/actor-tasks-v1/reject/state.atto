@@ -1,7 +1,7 @@
 // expect: state
 // A task must not use the state of its actor.
 define actor Worker as
-  let int sum = 0;
+  state { let int sum = 0; }
   susp receive(ActorMail<int> mail): void using state.write {
     val a = task<int> { self.handle_state(critical-write |s| -> { set s.sum <- 1; }); return 1; };
     val n = await a;

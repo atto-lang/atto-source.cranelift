@@ -14,6 +14,7 @@ mod counted_static_ready;
 mod counter;
 mod coverage_v1;
 pub mod critical_gate;
+mod event_sourced_calls;
 mod event_sourced_native;
 mod event_sourced_reader;
 mod frontend;
@@ -39,6 +40,9 @@ mod nominal_frontend;
 mod nominal_native;
 #[allow(dead_code)]
 mod owned_region;
+#[cfg(test)]
+#[path = "frontend/reserved_names_test.rs"]
+mod reserved_names_test;
 #[allow(dead_code)]
 mod result_int_parse_v1;
 pub mod runtime_parking_effects;
@@ -54,7 +58,7 @@ mod supervisor_stop;
 pub mod proxy_mailbox_ticket_v1;
 pub mod proxy_receipt_gate_v1;
 pub mod uhl1;
-use orescranelift::isolate;
+use orescranelift::{isolate, sha256};
 use std::io::{Read, Write};
 
 // Resolve source paths through openat directory descriptors with O_NOFOLLOW at
@@ -258,7 +262,7 @@ fn run() -> Result<(), String> {
     let mut argv = std::env::args_os();
     let _ = argv.next();
     let mut mode = argv.next().ok_or(
-        "usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-hosted-text-object-v1|emit-hosted-http-actor-object-v1|emit-hosted-http-actor-inventory-v1|emit-hosted-nominal-object-v1|emit-fuzz-nominal-object-v1|emit-race-nominal-object-v1|emit-fuzz-race-nominal-object-v1|check-nominal-source-v1|check-source-http-graph-v1|emit-object-i32|emit-object-static-i32|emit-object-static-i32-scale|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-contextual-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object|emit-sequence-object|emit-sequence-heap32-object-v1|emit-growing-array-object-v1 <file.atto|file.ores> [i64 args...] or hotload-capabilities",
+        "usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-hosted-text-object-v1|emit-hosted-http-actor-object-v1|emit-hosted-http-actor-inventory-v1|emit-hosted-nominal-object-v1|emit-fuzz-nominal-object-v1|emit-race-nominal-object-v1|emit-fuzz-race-nominal-object-v1|check-nominal-source-v1|print-actor-code-v1|check-source-http-graph-v1|emit-object-i32|emit-object-static-i32|emit-object-static-i32-scale|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-contextual-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object|emit-sequence-object|emit-sequence-heap32-object-v1|emit-growing-array-object-v1 <file.atto|file.ores> [i64 args...] or hotload-capabilities",
     )?.into_string().map_err(|_| "invalid command mode encoding")?;
     // `--select-arms-v1 MODE FILE`: check portable static select arms first,
     // then treat the lowered scalar program like any other source.
@@ -475,15 +479,17 @@ fn run() -> Result<(), String> {
         if source.len() > 65536 {
             return Err("source exceeds 64 KiB limit".into());
         }
-        if module_link::source_with_import_header(&source)?.is_some() {
+        if mode == "emit-coverage-object-v1"
+            && module_link::source_with_import_header(&source)?.is_some()
+        {
             return Err("E_COVERAGE_UNSUPPORTED: imported modules are not instrumented".into());
         }
         let (object, map) = if mode == "emit-coverage-nominal-object-v1" {
-            coverage_v1::emit_nominal(&source, &unit)?
+            coverage_v1::emit_nominal(&path, &source, &unit)?
         } else if mode == "emit-profile-nominal-object-v1" {
-            coverage_v1::emit_calls(&source, &unit)?
+            coverage_v1::emit_calls(&path, &source, &unit)?
         } else if mode == "emit-debug-nominal-object-v1" {
-            coverage_v1::emit_actor_sites(&source, &unit)?
+            coverage_v1::emit_actor_sites(&path, &source, &unit)?
         } else {
             coverage_v1::emit(&source, &unit, |functions, named| {
                 if selects_linked_lane(&source, functions, named) {
@@ -720,6 +726,7 @@ fn run() -> Result<(), String> {
             | "emit-fuzz-race-nominal-object-v1"
             | "check-source-http-graph-v1"
             | "check-nominal-source-v1"
+            | "print-actor-code-v1"
             | "emit-object-u64"
             | "emit-object-i32"
             | "emit-object-static-i32"
@@ -735,7 +742,7 @@ fn run() -> Result<(), String> {
             | "emit-growing-array-host-backed-v1"
             | "emit-growing-array-object-v1"
     ) {
-        return Err("usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-hosted-text-object-v1|emit-hosted-http-actor-object-v1|emit-hosted-http-actor-inventory-v1|emit-hosted-nominal-object-v1|emit-fuzz-nominal-object-v1|emit-race-nominal-object-v1|emit-fuzz-race-nominal-object-v1|check-nominal-source-v1|check-source-http-graph-v1|emit-object-i32|emit-object-static-i32|emit-object-static-i32-scale|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-contextual-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object|emit-sequence-object|emit-sequence-heap32-object-v1|emit-growing-array-host-backed-v1|emit-growing-array-object-v1 <file.atto|file.ores> [i64 args...] or hotload-capabilities".into());
+        return Err("usage: orescranelift run|run-traced|ir|isolate|check|emit-object|emit-hosted-text-object-v1|emit-hosted-http-actor-object-v1|emit-hosted-http-actor-inventory-v1|emit-hosted-nominal-object-v1|emit-fuzz-nominal-object-v1|emit-race-nominal-object-v1|emit-fuzz-race-nominal-object-v1|check-nominal-source-v1|print-actor-code-v1|check-source-http-graph-v1|emit-object-i32|emit-object-static-i32|emit-object-static-i32-scale|emit-object-u64|emit-object-strict|emit-attached-struct-object|emit-contextual-object|emit-durable-counter-object|emit-durable-scalar-object|emit-counted-static-ready-object|emit-sequence-object|emit-sequence-heap32-object-v1|emit-growing-array-host-backed-v1|emit-growing-array-object-v1 <file.atto|file.ores> [i64 args...] or hotload-capabilities".into());
     }
     let path = std::path::PathBuf::from(argv.next().ok_or("missing source file")?);
     // The stage-0 JIT ABI takes at most four i64 arguments. Reject surplus
@@ -756,6 +763,7 @@ fn run() -> Result<(), String> {
             | "emit-fuzz-race-nominal-object-v1"
             | "check-source-http-graph-v1"
             | "check-nominal-source-v1"
+            | "print-actor-code-v1"
             | "emit-object-u64"
             | "emit-object-i32"
             | "emit-object-static-i32"
@@ -811,6 +819,7 @@ fn run() -> Result<(), String> {
             | "emit-fuzz-race-nominal-object-v1"
             | "check-source-http-graph-v1"
             | "check-nominal-source-v1"
+            | "print-actor-code-v1"
     ) {
         if path.extension().and_then(|extension| extension.to_str()) != Some("atto") {
             return Err("E_NOMINAL_SOURCE: canonical .atto source required".into());
@@ -828,11 +837,12 @@ fn run() -> Result<(), String> {
                 })
             });
         }
-        let program = nominal_frontend::parse(&body, &imports).or_else(|error| {
-            with_namespaces(&path, source, error, |body, units| {
-                nominal_frontend::parse(body, units)
-            })
-        })?;
+        let parsed = |body: &str, units: &[functional_pipelines::LinkedUnit]| {
+            let program = nominal_frontend::parse(body, units)?;
+            Ok::<_, String>((program, event_sourced_native::sources(units)?))
+        };
+        let (program, actors) = parsed(&body, &imports)
+            .or_else(|error| with_namespaces(&path, source, error, parsed))?;
         if mode == "check-source-http-graph-v1" {
             if !program.root_suspends || program.actors.is_empty() {
                 return Err(
@@ -849,14 +859,23 @@ fn run() -> Result<(), String> {
             }
             return Ok(());
         }
-        let object = match mode.as_str() {
-            "emit-fuzz-nominal-object-v1" => nominal_native::emit_hooked(&program, true, false)?,
-            "emit-race-nominal-object-v1" => nominal_native::emit_hooked(&program, false, true)?,
-            "emit-fuzz-race-nominal-object-v1" => {
-                nominal_native::emit_hooked(&program, true, true)?
-            }
-            _ => nominal_native::emit(&program)?,
+        if mode == "print-actor-code-v1" {
+            print!("{}", nominal_native::actor_code(&program)?);
+            print!("{}", nominal_frontend::actor_messages(&program));
+            return Ok(());
+        }
+        let (coverage, arrays) = match mode.as_str() {
+            "emit-fuzz-nominal-object-v1" => (true, false),
+            "emit-race-nominal-object-v1" => (false, true),
+            "emit-fuzz-race-nominal-object-v1" => (true, true),
+            _ => (false, false),
         };
+        let object = nominal_native::emit_hooked(&program, coverage, arrays, |module| {
+            if program.uses_durable_calls || !actors.is_empty() {
+                event_sourced_native::add_to_program(module, &actors)?;
+            }
+            Ok(())
+        })?;
         return std::io::stdout()
             .lock()
             .write_all(&object)

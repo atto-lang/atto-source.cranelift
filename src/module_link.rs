@@ -25,7 +25,6 @@ const MAX_SOURCE_GRAPH_DEPTH: usize = 16;
 const MAX_MANIFEST_BYTES: u64 = 4096;
 const MAX_SPECIFIER_BYTES: usize = 256;
 const MAX_PACKAGES: usize = 128;
-const MAX_PACKAGE_DEPTH: usize = 32;
 /// Folders and files looked at to find the files of one namespace.
 const MAX_PACKAGE_ENTRIES: usize = 4096;
 
@@ -44,6 +43,20 @@ impl NamedImport {
     fn built_in(&self) -> bool {
         self.library_source.is_some() || self.shared_unit.is_some()
     }
+    /// What no other import of the file may have as well: the local name. Two
+    /// extensions may share one, because the receiver of a call tells them apart.
+    fn binding(&self) -> String {
+        if self.kind == LinkedImportKind::Type("extension") {
+            let Self {
+                exported_name,
+                local_name,
+                specifier,
+                ..
+            } = self;
+            return format!("extension {exported_name} {local_name} {specifier}");
+        }
+        self.local_name.clone()
+    }
 }
 
 /// Exact compiler-owned policy sources from the shared stdlib lock. The two
@@ -61,9 +74,6 @@ fn library_source(specifier: &str) -> Option<&'static str> {
         "core/utf8_width_v1" => Some(include_str!("../stdlib/core/utf8_width_v1.atto")),
         // These compiler-owned namespace interfaces carry only a trusted
         // typed provider binding. Their operations require native admission.
-        "std/fs" => Some("define pub module fs as end"),
-        "std/http" => Some("define pub module http as end"),
-        "std/stream" => Some("define pub module stream as end"),
         "std/rx" => Some("define pub module rx as end"),
         "std/flow" => Some("define pub module flow as end"),
         "std/db/sqlite" => Some("define pub module sqlite as end"),
@@ -82,9 +92,20 @@ include!(concat!(env!("OUT_DIR"), "/shared_units.rs"));
 /// .atto source without special rights.
 fn shared_unit(specifier: &str) -> Option<(&'static str, &'static str)> {
     let selector = specifier.strip_prefix("atto.").unwrap_or(specifier);
-    let selector = selector.strip_suffix(".atto").unwrap_or(selector);
+    let selector = match selector.strip_suffix(".atto").unwrap_or(selector) {
+        // The specification and the other compilers call this file std.task.
+        "std/task" => "alloc/task",
+        selector => selector,
+    };
     let found = SHARED_UNITS.binary_search_by_key(&selector, |(name, _)| name);
     found.ok().map(|index| SHARED_UNITS[index])
+}
+
+/// The one module of a library file that has no module `name`.
+fn only_module(source: &str, name: &str) -> Result<Option<String>, String> {
+    let modules = declared_names(source)?.1;
+    let other = modules.len() == 1 && !modules.contains(name);
+    Ok(other.then(|| modules.into_iter().next()).flatten())
 }
 
 /// The path of a library name with dots: `std.future` is `atto.std/future`
@@ -131,6 +152,8 @@ fn type_import(line: &str) -> Result<Option<(LinkedImportKind, &str)>, String> {
         "enum" | "enums" => "enum",
         "type" | "types" => "type",
         "const" | "consts" => "const",
+        // `import extension from "./x.atto";` was decided above.
+        "extension" => "extension",
         "trait" | "traits" | "impl" | "impls" => {
             return Err(format!(
                 "E_LINK_UNSUPPORTED_IMPORT_KIND: `import {word}` is not supported yet"
@@ -323,6 +346,11 @@ fn parse_import_line(line: &str) -> Result<NamedImport, String> {
     } else {
         shared_unit(raw)
     };
+    // `import task from std.task;` names the file. Its module has another name.
+    let only_module = match shared_unit {
+        Some((_, source)) if namespace => only_module(source, exported_name)?,
+        _ => None,
+    };
     if !package
         && library_source.is_none()
         && shared_unit.is_none()
@@ -337,7 +365,7 @@ fn parse_import_line(line: &str) -> Result<NamedImport, String> {
     }
     Ok(NamedImport {
         kind,
-        exported_name: exported_name.to_owned(),
+        exported_name: only_module.unwrap_or_else(|| exported_name.to_owned()),
         local_name: local_name.to_owned(),
         specifier: raw.to_owned(),
         package,
@@ -519,7 +547,7 @@ fn split_entry(header: ImportHeader<'_>) -> Result<(String, Vec<NamedImport>), S
             }
             for import in import_statement::split(&statement)? {
                 let item = parse_import_line(&import)?;
-                if !unique.insert(item.local_name.clone()) {
+                if !unique.insert(item.binding()) {
                     return Err("E_LINK_DUP_BINDING".into());
                 }
                 imports.push(item);
@@ -620,6 +648,26 @@ fn load_bounded(path: &Path, max: u64) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| "E_LINK_INVALID_UTF8".into())
 }
 
+/// A source file as it is written, also if it has an event-sourced actor.
+#[allow(dead_code)] // For compilers that also run the actor.
+pub(crate) fn load_source(path: &Path) -> Result<String, String> {
+    load_bounded(path, MAX_NOMINAL_MODULE_BYTES)
+}
+
+/// A source file as the files that import it see it.
+fn load_module(path: &Path, max: u64) -> Result<String, String> {
+    let source = load_bounded(path, max)?;
+    Ok(offered(&source)?.unwrap_or(source))
+}
+
+/// What a file offers instead of its own text, if it has an event-sourced actor.
+fn offered(source: &str) -> Result<Option<String>, String> {
+    if !source.contains("EventSourced") {
+        return Ok(None);
+    }
+    crate::event_sourced_calls::callable(source, &words(source)?)
+}
+
 fn manifest_has_package_name(source: &str) -> bool {
     // Only the minimal explicitly supported package marker format is
     // admissible. Unknown TOML keys/sections must not silently grant roots.
@@ -685,6 +733,7 @@ pub(crate) fn absolute_entry(path: &Path) -> Result<PathBuf, String> {
     }
 }
 
+#[derive(Clone)]
 struct PackageRoot {
     directory: PathBuf,
     source_roots: Vec<PathBuf>,
@@ -1030,27 +1079,38 @@ fn dependency_directory(directory: &Path, path: &str) -> Result<PathBuf, String>
     Ok(base.join(suffix))
 }
 
+/// Reads what `owner` depends on. `open` holds the packages that the walk is in,
+/// from the root down. Packages may depend on each other: `cycles` gets one way
+/// round for each dependency that leads back to an open package.
 fn collect_path_dependencies(
     owner: &PackageRoot,
     packages: &mut HashMap<String, PackageRoot>,
-    visiting: &mut HashSet<String>,
-    depth: usize,
+    open: &mut Vec<(String, PathBuf)>,
+    cycles: &mut Vec<String>,
 ) -> Result<(), String> {
-    if depth > MAX_PACKAGE_DEPTH || !visiting.insert(owner.name.clone()) {
-        return Err("E_PACKAGE_CYCLE: cyclic or over-deep dependency graph".into());
-    }
-    for (name, path) in &owner.dependencies {
-        if visiting.contains(name) {
-            return Err("E_PACKAGE_CYCLE: path dependency cycle".into());
-        }
+    open.push((owner.name.clone(), owner.directory.clone()));
+    // In name order, so that the same graph always gives the same warnings.
+    let mut dependencies: Vec<_> = owner.dependencies.iter().collect();
+    dependencies.sort();
+    for (name, path) in dependencies {
         let directory = dependency_directory(&owner.directory, path)?;
-        if let Some(known) = packages.get(name) {
-            if known.directory != directory {
+        let from = open.iter().position(|(known, _)| known == name);
+        let known = from.map(|at| &open[at].1);
+        if let Some(known) = known.or_else(|| packages.get(name).map(|known| &known.directory)) {
+            if *known != directory {
                 return Err("E_PACKAGE_DUPLICATE: package name resolves to multiple roots".into());
+            }
+            if *name == owner.name {
+                return Err(format!("E_PACKAGE_CYCLE: '{name}' depends on itself"));
+            }
+            if let Some(at) = from {
+                let mut way: Vec<_> = open[at..].iter().map(|(name, _)| name.as_str()).collect();
+                way.push(name);
+                cycles.push(way.join(" -> "));
             }
             continue;
         }
-        if packages.len() + visiting.len() >= MAX_PACKAGES {
+        if packages.len() + open.len() >= MAX_PACKAGES {
             return Err("E_PACKAGE_LIMIT: dependency graph is too large".into());
         }
         let manifest_path = directory.join(".atto.pkg.toml");
@@ -1061,11 +1121,26 @@ fn collect_path_dependencies(
                 "E_PACKAGE_NAME: declared dependency identity does not match manifest".into(),
             );
         }
-        collect_path_dependencies(&dependency, packages, visiting, depth + 1)?;
+        collect_path_dependencies(&dependency, packages, open, cycles)?;
         packages.insert(name.clone(), dependency);
     }
-    visiting.remove(&owner.name);
+    open.pop();
     Ok(())
+}
+
+/// Packages that depend on each other compile, but the registry refuses them.
+/// One compilation can load its graph more than once and warns once.
+fn warn_of_cycles(cycles: Vec<String>) {
+    static WARNED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let mut warned = WARNED.lock().unwrap_or_else(|lock| lock.into_inner());
+    for way in cycles {
+        if !warned.contains(&way) {
+            eprintln!(
+                "warning: W_PACKAGE_CYCLE: {way}; packages that depend on each other cannot be published"
+            );
+            warned.push(way);
+        }
+    }
 }
 
 fn resolve_package_export(
@@ -1240,6 +1315,14 @@ fn declares(source: &str, kind: LinkedImportKind, name: &str) -> Result<bool, St
     if keyword == "const" {
         return Ok(constants(&words).any(|constant| constant == name));
     }
+    if keyword == "extension" {
+        // The receiver is `T self`, `self: T` or `mut self: T`.
+        let mut declared = words.windows(2).enumerate().filter_map(|(at, pair)| {
+            let after = at + 4 + usize::from(words.get(at + 2) == Some(&"mut"));
+            (*pair == ["extension", "mtd"]).then(|| words.get(after))?
+        });
+        return Ok(declared.any(|word| *word == name));
+    }
     Ok(words.windows(2).any(|pair| *pair == [keyword, name]))
 }
 
@@ -1257,12 +1340,72 @@ fn dependency<'p>(
         .ok_or_else(|| "E_PACKAGE_MISSING: package graph entry is missing".into())
 }
 
-/// The names in a source text, also those in comments and quoted text.
-fn mentioned(source: &str) -> HashSet<&str> {
-    source
-        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-        .filter(|word| !word.is_empty())
-        .collect()
+/// The names that a source text uses as `alias.name`, where the alias may have
+/// dots itself. Comments and plain strings hold no uses, templates may.
+fn names_used_through<'s>(alias: &str, source: &'s str) -> Result<HashSet<&'s str>, String> {
+    let mut tokens = Vec::new();
+    name_tokens(source, false, &mut tokens)?;
+    let alias: Vec<&str> = alias.split('.').flat_map(|part| [".", part]).collect();
+    let alias = &alias[1..];
+    let uses = (0..tokens.len()).filter_map(|at| {
+        if !tokens[at..]
+            .iter()
+            .zip(alias)
+            .all(|(token, part)| token == part)
+        {
+            return None;
+        }
+        let rest = tokens.get(at + alias.len()..)?;
+        // `(alias).name` is the same.
+        let open = tokens[..at].iter().rev().take_while(|token| **token == "(");
+        let closed = rest.iter().take_while(|token| **token == ")").count();
+        let before = at.checked_sub(1).map(|before| tokens[before]);
+        match &rest[closed..] {
+            [".", name, ..] if before != Some(".") && closed <= open.count() => Some(*name),
+            _ => None,
+        }
+    });
+    Ok(uses.collect())
+}
+
+/// The words of a source text and every other character that is not a space. A
+/// string is the token `"`; the text of a template is read like source.
+fn name_tokens<'s>(
+    source: &'s str,
+    template: bool,
+    tokens: &mut Vec<&'s str>,
+) -> Result<(), String> {
+    let bytes = source.as_bytes();
+    let word = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+    let mut at = 0;
+    while at < bytes.len() {
+        let start = at;
+        if !template && bytes[at..].starts_with(b"//") {
+            while at < bytes.len() && line_break_width(bytes, at) == 0 {
+                at += 1;
+            }
+        } else if !template && bytes[at..].starts_with(b"/*") {
+            at = skip_block_comment(bytes, at)?;
+        } else if !template && matches!(bytes[at], b'\'' | b'"' | b'`') {
+            at = scan_quoted(source, at)?;
+            tokens.push("\"");
+            if bytes[start] == b'`' {
+                name_tokens(&source[start..at], true, tokens)?;
+                tokens.push("\"");
+            }
+        } else if word(bytes[at]) {
+            while at < bytes.len() && word(bytes[at]) {
+                at += 1;
+            }
+            tokens.push(&source[start..at]);
+        } else {
+            at += source[at..].chars().next().map_or(1, char::len_utf8);
+            if !bytes[start].is_ascii_whitespace() {
+                tokens.push(&source[start..at]);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The names that a file offers to other packages, each up to its first dot.
@@ -1277,11 +1420,13 @@ fn published_names(source: &str) -> Option<Vec<String>> {
 
 /// The files that `import namespace` of a package needs: the one that the
 /// manifest names, and the others of that namespace that publish a name in
-/// `used`.
+/// `used`. A file that does not parse is needed, so that its error is reported,
+/// unless it is one of those being read.
 fn namespace_files(
     package: &PackageRoot,
     namespace: &str,
     used: &HashSet<&str>,
+    reading: &HashSet<PathBuf>,
     module_bytes: u64,
 ) -> Result<Vec<PathBuf>, String> {
     let name = &package.name;
@@ -1300,7 +1445,7 @@ fn namespace_files(
     let entry = package.directory.join(entry);
     package.admit_source(&entry)?;
     require_no_nested_manifest(&package.directory, &entry)?;
-    let source = load_bounded(&entry, module_bytes)?;
+    let source = load_module(&entry, module_bytes)?;
     // The entry's own header is checked first, for the better message.
     published_header(package, &entry, &source, namespace.to_owned())?;
     let (header, _) = declared_names(&source)?;
@@ -1332,7 +1477,11 @@ fn namespace_files(
         }
         let names = published_names(&file.source);
         check(&names)?;
-        if names.is_none_or(|names| names.iter().any(|name| used.contains(name.as_str()))) {
+        let needed = match names {
+            Some(names) => names.iter().any(|name| used.contains(name.as_str())),
+            None => !reading.contains(&file.path),
+        };
+        if needed {
             files.push(file.path);
         }
     }
@@ -1364,7 +1513,7 @@ fn resolve_package_name(
         let target = package.directory.join(source);
         package.admit_source(&target)?;
         require_no_nested_manifest(&package.directory, &target)?;
-        let source = load_bounded(&target, module_bytes)?;
+        let source = load_module(&target, module_bytes)?;
         if declares(&source, kind, declared)? {
             return Ok(Some(target));
         }
@@ -1543,7 +1692,16 @@ fn load_source_graph(
     let mut packages = HashMap::new();
     if let Some(root) = &root {
         root.admit_source(&entry)?;
-        collect_path_dependencies(root, &mut packages, &mut HashSet::new(), 0)?;
+        let mut cycles = Vec::new();
+        collect_path_dependencies(root, &mut packages, &mut Vec::new(), &mut cycles)?;
+        warn_of_cycles(cycles);
+        // A package of a cycle may import the root like any other dependency.
+        if packages
+            .values()
+            .any(|package| package.dependencies.contains_key(&root.name))
+        {
+            packages.insert(root.name.clone(), root.clone());
+        }
     }
     let mut graph = SourceGraph {
         packages: &packages,
@@ -1614,7 +1772,7 @@ fn package_files(package: &PackageRoot, module_bytes: u64) -> Result<Vec<Candida
                 continue;
             }
             // A file that cannot be read or scanned cannot be imported either.
-            let Ok(source) = load_bounded(&path, module_bytes) else {
+            let Ok(source) = load_module(&path, module_bytes) else {
                 continue;
             };
             let Ok((header, _)) = declared_names(&source) else {
@@ -1887,8 +2045,24 @@ impl SourceGraph<'_> {
             Some(header) => split_entry(header)?,
             None => (source.to_owned(), Vec::new()),
         };
-        let imports = self.resolve(&path, None, None, (imports, &source), depth + 1)?;
+        let mut imports = self.resolve(&path, None, None, (imports, &source), depth + 1)?;
         self.visiting.remove(&path);
+        if name == "std/env" {
+            imports.push(LinkedUnit {
+                kind: LinkedImportKind::Module,
+                exported_name: "env".into(),
+                local_name: "env".into(),
+                expected_namespace: None,
+                compiler_owned: true,
+                source: include_str!("../stdlib/std/host_env.atto").into(),
+                imports: Vec::new(),
+                source_identity: None,
+                scope: None,
+                importer_scope: None,
+                package: None,
+                importer_package: Some("atto".into()),
+            });
+        }
         Ok(LinkedUnit {
             kind,
             exported_name: import.exported_name,
@@ -1935,10 +2109,7 @@ impl SourceGraph<'_> {
                 if self.module_bytes == MAX_MODULE_BYTES
                     && (import.specifier.contains("alloc/string")
                         || import.specifier.contains("std/json_text_object")
-                        || import.specifier.ends_with("std/fs")
-                        || import.specifier.ends_with("std/http")
                         || import.specifier.ends_with("std/db/sqlite")
-                        || import.specifier.ends_with("std/stream")
                         || import.specifier.ends_with("std/rx")
                         || import.specifier.ends_with("std/flow"))
                 {
@@ -1977,9 +2148,10 @@ impl SourceGraph<'_> {
             if import.package && import.kind == LinkedImportKind::Namespace {
                 let packages = self.packages;
                 let owner = dependency(root, packages, &import.specifier)?;
-                let used = mentioned(body);
+                let used = names_used_through(&import.local_name, body)?;
                 let names = &import.exported_name;
-                let files = namespace_files(owner, names, &used, self.module_bytes)?;
+                let files =
+                    namespace_files(owner, names, &used, &self.visiting, self.module_bytes)?;
                 let mut parts = Vec::with_capacity(files.len());
                 for (at, path) in files.into_iter().enumerate() {
                     self.expanded_edges += 1;
@@ -2067,6 +2239,10 @@ impl SourceGraph<'_> {
             let source = load_bounded(&path, self.module_bytes);
             self.note_read(&path, source.as_deref().ok());
             let source = source?;
+            let source = match offered(&source) {
+                Ok(other) => other.unwrap_or(source),
+                Err(error) => return Err(format!("{}: {error}", path.display())),
+            };
             let scope = self.admit_module_names(owner, &path, &source)?;
             let namespace = key
                 .map(|key| published_header(owner, &path, &source, key))
@@ -2111,6 +2287,30 @@ struct Importer<'a> {
 mod tests {
     use super::*;
     #[test]
+    fn a_namespace_import_uses_the_names_behind_its_alias() {
+        for (alias, source, expected) in [
+            ("app", "return app.inc(n);", vec!["inc"]),
+            ("app", "new app.Dot(app.sums.add(1))", vec!["Dot", "sums"]),
+            ("app", "app\n  /* x */ . inc", vec!["inc"]),
+            ("app", "`http://é ${app.inc(1)}`", vec!["inc"]),
+            ("app", "(app).inc + ((app)).dec", vec!["inc", "dec"]),
+            ("app", "f(app).inc; (my.app).inc", vec!["inc"]),
+            ("app", "// app.inc\n/* app.inc */ inc; n.inc()", vec![]),
+            ("app", "\"see app.inc\" + 'app.inc'; \"app\".inc", vec![]),
+            ("app", "my.app.inc; myapp.inc; app; x.inc; 1.app", vec![]),
+            (
+                "net.http",
+                "net.http.two(net . http.one)",
+                vec!["two", "one"],
+            ),
+            ("net.http", "net.two; http.two; my.net.http.two", vec![]),
+        ] {
+            let names = names_used_through(alias, source).unwrap();
+            assert_eq!(names, expected.into_iter().collect(), "{source}");
+        }
+    }
+
+    #[test]
     fn hosted_http_namespace_alias_resolves_verified_unit() {
         for spelling in [
             "import namespace http as client from std.http;",
@@ -2120,7 +2320,8 @@ mod tests {
             let import = parse_import_line(spelling).expect("canonical namespace alias");
             assert_eq!(import.exported_name, "http");
             assert_eq!(import.local_name, "client");
-            assert!(import.library_source.is_some());
+            assert_eq!(import.specifier, "atto.std/http");
+            assert!(import.shared_unit.is_some());
         }
         assert!(parse_import_line("import namespace fs as client from std.http;").is_err());
         assert!(parse_import_line("import namespace client from std.http;").is_err());

@@ -1,0 +1,37 @@
+// A channel is the same as itself only, says whether it is closed, may have no
+// room at all, and goes on after the function or task that made it.
+fnc made(Channel<Channel<int>> out): Future<int> {
+  return task {
+    val Channel<int> own = Channel.new<int>(1);
+    writech own, 7;
+    writech out, own;
+    return 1;
+  };
+}
+
+pub susp fnc main(): int {
+  val Channel<int> a = Channel.new<int>(2);
+  val Channel<int> b = Channel.new<int>(2);
+  if a == b || a != a; do return 1; fi
+  writech a, 1;
+  if a.is_closed(); do return 2; fi
+  a.close();
+  // What is in it can still be read.
+  if !a.is_closed() || (readch a) != 1; do return 3; fi
+
+  val Channel<int> narrow = Channel.new<int>(0);
+  match (try writech narrow, 1) over
+    on Accepted -> { return 4; }
+    on Full(value) -> { if value != 1; do return 5; fi }
+    on Closed(value) -> { return 6; }
+  end
+  val Future<int> reader = task { return readch narrow; };
+  writech narrow, 9;
+  if (await reader) != 9; do return 7; fi
+
+  val Channel<Channel<int>> out = Channel.new<Channel<int>>(1);
+  if (await made(out)) != 1; do return 8; fi
+  val Channel<int> got = readch out;
+  await sleep(5);
+  return if (readch got) == 7 then 42 else 9 fi;
+}

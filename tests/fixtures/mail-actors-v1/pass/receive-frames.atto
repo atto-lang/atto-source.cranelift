@@ -1,19 +1,19 @@
 // Overlapping receives keep their own locals across awaits.
 define actor Many as
-  state { let int done = 0; }
+  state { let int ended = 0; }
   susp fnc inner(int n): int { let int a = n * 2; await sleep(5ms); set a <- a + n; return a; }
   susp receive(ActorMail<int> mail): void using state.read, state.write {
     val int n = mail.value; let String t = "m" + to_string(n); let int sum = 0;
-    for (let int i = 0; i < 5; i = i + 1) { await sleep(3ms); val int got = await self.inner(n); set sum <- sum + got; }
+    for (let int i = 0; i < 5; set i <- i + 1) { await sleep(3ms); val int got = await self.inner(n); set sum <- sum + got; }
     if sum neq n * 15 { stdio.println("bad"); }
     if t neq "m" + to_string(n) { stdio.println("bad text"); }
-    self.handle_state(critical-write |s| -> { s.done = s.done + 1; });
-    val int done = self.handle_state(critical-read |s| -> s.done);
-    if done eq 200 { stdio.println("all kept their locals"); }
+    self.handle_state(critical-write |s| -> { s.ended = s.ended + 1; });
+    val int ended = self.handle_state(critical-read |s| -> s.ended);
+    if ended eq 200 { stdio.println("all kept their locals"); }
   }
 end
 pub susp fnc main(): int {
   val m = await spawn Many();
-  for (let int i = 0; i < 200; i = i + 1) { m.send(i); }
+  for (let int i = 0; i < 200; set i <- i + 1) { m.send(i); }
   return 0;
 }

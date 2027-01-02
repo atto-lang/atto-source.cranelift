@@ -1,0 +1,24 @@
+// order: too late | 2 | ended
+// flags: --threads 1
+// flags: --threads 8
+// ask gives up after its time. The actor still answers, and nobody hears it.
+define class Add implements UnaryRequest<int> as pub val int n; end
+define actor Slow receives Add sends int as
+  susp receive(ActorMail<Add> mail): void {
+    val n = mail.value.n;
+    if n == 1 do await process.sleep_async(300); fi
+    mail.respond_with(n).unwrap();
+  }
+end
+pub susp fnc main(): int {
+  val slow = await spawn Slow();
+  val late = await slow.ask(new Add(1), timeout_ms = 20);
+  stdio.println(late.is_err() ? "too late" : "in time");
+  val two = await slow.ask(new Add(2), timeout_ms = 20000);
+  stdio.println(to_string(two.unwrap()));
+  stop! slow;
+  await slow.get_done();
+  val ended = await slow.request(new Add(3));
+  stdio.println(ended.is_err() ? "ended" : "answered");
+  return 42;
+}

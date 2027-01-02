@@ -1,0 +1,25 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// exit: 1
+// order: old cleanup | young gone 1 | old down | old gone
+// When main fails the newest actor tears down first, each to its end.
+define actor Old as
+  susp receive(ActorMail<int> mail): void { try { await process.sleep_async(600000); } finally { stdio.println("old cleanup"); } }
+  susp tear_down(): void { stdio.println("old down"); await process.sleep_async(5); stdio.println("old gone"); }
+end
+define actor Young as
+  receive(ActorMail<int> mail): void { }
+  susp tear_down(): void {
+    val a = task<int> { await process.sleep_async(30); return 1; };
+    val n = await a;
+    stdio.println("young gone " + to_string(n));
+  }
+end
+pub susp fnc main(): int {
+  val a = await spawn Old();
+  val b = await spawn Young();
+  a.send(1);
+  await process.sleep_async(200);
+  if 1 == 1 do throw! new Error("main failed"); fi
+  return 7;
+}

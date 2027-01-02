@@ -1,0 +1,37 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// scheduled: yes
+// order: call: susp body | call: plain body | await: susp task | await: plain task
+// never: late
+// A failure in the body comes from the call. A failure of the task comes from
+// the await of the caller.
+susp fnc body_fails(bool fails): Future<int> {
+  val started = task<int> { await process.sleep_async(600000); stdio.println("late"); return 1; };
+  await process.sleep_async(1);
+  if fails do throw! new Error("susp body"); fi
+  return started;
+}
+fnc plain_fails(bool fails): Future<int> {
+  if fails do throw! new Error("plain body"); fi
+  return task { return 1; };
+}
+susp fnc fail(String message): int {
+  await process.sleep_async(1);
+  throw! new Error(message);
+}
+susp fnc task_fails(): Future<int> {
+  return task { return await fail("susp task"); };
+}
+fnc plain_task_fails(): Future<int> {
+  return task { return await fail("plain task"); };
+}
+pub susp fnc main(): int {
+  try { val f = await body_fails(true); stdio.println("late"); } catch (Error e) { stdio.println("call: " + e.message); }
+  try { val f = plain_fails(true); stdio.println("late"); } catch (Error e) { stdio.println("call: " + e.message); }
+  val g = await task_fails();
+  try { val n = await g; stdio.println("late"); } catch (Error e) { stdio.println("await: " + e.message); }
+  val h = plain_task_fails();
+  await process.sleep_async(5);
+  try { val n = await h; stdio.println("late"); } catch (Error e) { stdio.println("await: " + e.message); }
+  return 42;
+}

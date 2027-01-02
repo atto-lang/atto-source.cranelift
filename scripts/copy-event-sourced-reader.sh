@@ -5,7 +5,7 @@
 set -eu
 [ $# = 1 ] || { echo "usage: $0 path/to/atto-source.llvm" >&2; exit 2; }
 to="$(cd "$(dirname "$0")/../src/event_sourced_reader" && pwd -P)"
-for name in diag lexer event_sourced; do
+for name in diag primitive_spelling lexer event_sourced; do
   sed -e '/^#\[cfg(test)\]$/,$d' -e 's/^use crate::/use super::/' "$1/frontend/src/$name.rs" > "$to/$name.rs"
   if grep -n 'crate::' "$to/$name.rs"; then echo "$name.rs uses more of its crate now" >&2; exit 1; fi
 done

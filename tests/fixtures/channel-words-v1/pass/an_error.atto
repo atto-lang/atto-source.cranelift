@@ -1,0 +1,10 @@
+pub susp fnc main(): int {
+  val Channel<Result<int, Error>> ch = Channel.new<Result<int, Error>>(2);
+  val Future<int> t = task { writech ch, Err(new Error("no")); return 2; };
+  val int n = await t;
+  val r = readch ch;
+  match r over
+    on Ok(v) -> { return 1; }
+    on Err(e) -> { return if e.message == "no" then 40 + n else 3 fi; }
+  end
+}

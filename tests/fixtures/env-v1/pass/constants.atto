@@ -1,0 +1,54 @@
+// Constants from the environment, in every place where a program can use one.
+// env: APP_HOST=api.example
+// env: APP_EMPTY=
+// flags: --allow-env=APP_* --carriers 1
+// flags: --allow-env=APP_* --carriers 4
+// order: thread api.example | ended
+// order: actor api.example 2
+define const string key = "APP_HOST";
+define const string host = std.env.read_env("APP_HOST");
+define pub const string again as os.read_env(key);
+define const untyped = std.env.read_env("APP_" + "HOST");
+define const string empty = os.read_env("APP_EMPTY");
+define const string missing = os.read_env("APP_MISSING");
+define const string nameless = os.read_env("");
+define const string odd = os.read_env("no name");
+define module settings as
+  define pub const string host as std.env.read_env("APP_HOST");
+  pub fnc url(String path): String { return "https://" + host + path; }
+end
+define class Server as
+  pub val String host;
+  pub fnc same(): bool { return self.host == again; }
+end
+define actor Greeter as
+  state { let int count = 0; }
+  receive(ActorMail<int> mail): void using state.write {
+    self.handle_state(critical-write |s| -> { set s.count <- s.count + mail.value; });
+  }
+  tear_down(): void using state.read {
+    val count = self.handle_state(critical-read |s| -> s.count);
+    stdio.println("actor " + host + " " + to_string(count));
+  }
+end
+fnc print_host(): void { stdio.println("thread " + host); }
+susp fnc later(): String { await process.sleep_async(1); return host; }
+pub susp fnc main(): int {
+  val String local = host;
+  if local != "api.example" || host != again || host != untyped do return 1; fi
+  if empty != "" || missing != "" || nameless != "" || odd != "" do return 2; fi
+  if settings.url("/v1") != "https://api.example/v1" || settings.host.length != 11 do return 3; fi
+  val server = new Server(host);
+  if !server.same() do return 4; fi
+  val waited = task<String> { await process.sleep_async(1); return host + "!"; };
+  val first = await later();
+  val second = await waited;
+  if first + "!" != second do return 5; fi
+  for (let int i = 0; i < 1000; i++) { if host != "api.example" do return 6; fi }
+  if os.read_env("APP_HOST") != host do return 7; fi
+  val greeter = spawn Greeter();
+  greeter.send(2);
+  print_host();
+  stdio.println("ended");
+  return 42;
+}

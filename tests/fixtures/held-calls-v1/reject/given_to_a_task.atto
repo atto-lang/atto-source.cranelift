@@ -1,4 +1,4 @@
-// unbound name p
+// cannot be sent, given to a task or selected
 define class Item as
   pub let int x;
 end

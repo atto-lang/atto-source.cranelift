@@ -2,7 +2,7 @@
 //
 // A collection implements the small interfaces that fit it, so a function asks
 // only for what it uses. Names are those most alloc classes already have.
-import module ordering from "atto.core/ordering";
+import module ordering from core.ordering;
 
 define pub module collection as
 

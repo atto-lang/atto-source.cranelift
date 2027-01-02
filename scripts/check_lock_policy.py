@@ -12,7 +12,7 @@ from pathlib import Path
 
 REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
-CRANELIFT_VERSION = "0.137.0"
+CRANELIFT_VERSION = "0.137.5"
 
 
 def validate(lock: dict, manifest: dict) -> None:

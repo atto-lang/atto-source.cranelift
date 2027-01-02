@@ -1,0 +1,8 @@
+define class C as
+  pub let int v;
+  constructor(int v) { self.v = v; }
+  pub mtd get(): int { return self.v; }
+end
+pub mtd (C self) more(int n): int { return self.v + n; }
+pub mtd (mut self: C) add(int n): void { self.v = self.v + n; }
+pub fnc main(): int { val c = new C(3); c.add(4); return c.get() + c.more(2); }

@@ -48,7 +48,7 @@ A tenant reaches only the files that its host grants. `TenantFiles` in `native/t
 
 ```sh
 atto-tenant-run --kind 1 --files 0 --allow-read=in --allow-write=out copier.atto 'init:[{"ActorRef": 0}]' \
-  '{"from":"in/a.txt","to":"out/a.txt"}' -- --typed-compiler atto-nominal-wasm --scratch-bytes 131072
+  '{"source":"in/a.txt","to":"out/a.txt"}' -- --typed-compiler atto-nominal-wasm --scratch-bytes 131072
 ```
 
 `files-suite` checks it with the same guest. It makes a folder in the current one, and removes it if all is well:
@@ -64,7 +64,7 @@ it elsewhere, with the guest `relay.atto`:
 
 ```sh
 atto-tenant-run --kind 1 --http 0 --allow-net=example.com,localhost relay.atto 'init:[{"ActorRef": 0}]' \
-  '{"from":"https://example.com/","to":"http://localhost:8000/"}' -- --typed-compiler atto-nominal-wasm --scratch-bytes 131072
+  '{"source":"https://example.com/","to":"http://localhost:8000/"}' -- --typed-compiler atto-nominal-wasm --scratch-bytes 131072
 ```
 
 `http-suite` checks it with the same guest, and with servers of its own on 127.0.0.1:

@@ -1,0 +1,8 @@
+// expect: E_TASK_HOST
+fnc start(Channel<int> ch): int {
+  nb readch ch;
+  return 1;
+}
+pub fnc main(): int {
+  return start(Channel<int>.bounded(1));
+}

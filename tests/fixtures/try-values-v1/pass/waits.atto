@@ -1,0 +1,38 @@
+// says: caught and waited
+// The bodies of a try value may wait, also in catch and finally.
+fnc risky(int n): int { if n > 2 do throw new Error("big"); fi return n * 10; }
+susp fnc later(int n): int {
+  val Channel<int> ch = Channel<int>.bounded(1);
+  writech ch, n;
+  let int v = readch ch;
+  return risky(v);
+}
+susp fnc first(int n): int {
+  let int v = try await later(n) catch (e) 7 end;
+  return v;
+}
+susp fnc second(): int {
+  let int log = 0;
+  let int v = try await later(5) catch (e) await later(2)
+    finally let int q = await later(1); set log <- q; end;
+  return v * 100 + log;
+}
+susp fnc third(int n): int {
+  return try let int a = await later(n); a + 1 catch (Error e) return 3; end;
+}
+susp fnc drops(): int {
+  val Channel<int> ch = Channel<int>.bounded(3);
+  writech ch, 1;
+  do writech ch, 5;
+  return try do readch ch; (readch ch); catch (e) 2 end;
+}
+pub susp fnc main(): int {
+  if await first(1) != 10 do return 1; fi
+  if await first(5) != 7 do return 2; fi
+  if await second() != 2010 do return 3; fi
+  if await third(2) != 21 do return 4; fi
+  if await third(4) != 3 do return 5; fi
+  if await drops() != 5 do return 6; fi
+  stdio.println("caught and waited");
+  return 42;
+}

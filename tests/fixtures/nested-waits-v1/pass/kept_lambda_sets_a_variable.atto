@@ -1,0 +1,21 @@
+// exit 42
+// A lambda that its callee keeps owns the objects it uses, also when it changes a variable.
+define class Holder as
+  let (susp fnc() => int) pull;
+  constructor(rebind (susp fnc() => int) pull) { self.pull = take! pull; }
+  pub susp fnc next(): int { return await self.pull(); }
+end
+
+fnc first(rebind Holder source, int count): Holder {
+  let int left = count;
+  return new Holder(susp || : int -> {
+    if left <= 0 do return 0; fi
+    set left <- left - 1;
+    return await source.next();
+  });
+}
+
+pub susp fnc main(): int {
+  val two = first(new Holder(susp || : int -> { await sleep(1ms); return 21; }), 2);
+  return await two.next() + await two.next() + await two.next();
+}

@@ -1,0 +1,10 @@
+define pub class Box<T> as
+    let T value;
+    pub constructor(rebind T value) { self.value = take! value; }
+    pub fnc peek(): Borrow<T> { return self.value; }
+end
+pub fnc main(): int {
+    val int step = 2;
+    val b = new Box<fnc(int) => int>(|int n| -> n + step);
+    return b.peek()(40);
+}

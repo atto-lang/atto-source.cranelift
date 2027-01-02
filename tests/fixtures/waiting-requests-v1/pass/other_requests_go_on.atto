@@ -1,0 +1,24 @@
+// order: 2 | 1 | both
+// flags: --threads 1
+// flags: --threads 8
+// While one receive waits, an actor that is not serial answers another request.
+define class Add implements UnaryRequest<int> as pub val int n; end
+define actor Echo receives Add sends int as
+  susp receive(ActorMail<Add> mail): void {
+    val n = mail.value.n;
+    if n == 1 do await process.sleep_async(300); fi
+    stdio.println(to_string(n));
+    mail.respond_with(n).unwrap();
+  }
+end
+pub susp fnc main(): int {
+  val echo = await spawn Echo();
+  val a = task<int> { val one = await echo.request(new Add(1)); return one.unwrap(); };
+  val b = task<int> { await process.sleep_async(50); val two = await echo.request(new Add(2)); return two.unwrap(); };
+  val x = await a;
+  val y = await b;
+  stop! echo;
+  await echo.get_done();
+  stdio.println(x + y == 3 ? "both" : "wrong");
+  return 42;
+}

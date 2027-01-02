@@ -1,0 +1,22 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// exit: 2
+// order: error: actor Worker failed: no 4 | error: actor Worker failed: no 4
+// never: fine
+// Like an error that is thrown.
+define actor Worker as
+  receive(ActorMail<int> mail): void { raise! new Error("no " + to_string(mail.value)); }
+end
+pub susp fnc main(): int {
+  val w = await spawn Worker();
+  w.send(1);
+  w.send(2);
+  w.send(3);
+  w.send(4);
+  w.send(5);
+  val first = trap! await w.get_done();
+  do match first over on Err(e) -> { stdio.println("error: " + e.message); } on _ -> { stdio.println("fine"); } end
+  val second = trap! await w.get_done();
+  do match second over on Err(e) -> { stdio.println("error: " + e.message); } on _ -> { stdio.println("fine"); } end
+  return 7;
+}

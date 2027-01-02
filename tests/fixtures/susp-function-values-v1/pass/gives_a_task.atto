@@ -1,0 +1,15 @@
+// exit 42
+// A suspending function value may give its caller a task that it started.
+susp fnc both((susp fnc(int) => TaskFuture<int>) f): int {
+  val a = await f(20);
+  val b = await f(1);
+  val x = await a;
+  val y = await b;
+  return x + y;
+}
+pub susp fnc main(): int {
+  return await both(susp |n| -> {
+    val t = task<int> { await process.sleep_async(2); return n * 2; };
+    return t;
+  });
+}

@@ -1,0 +1,10 @@
+// exit 42
+define class Box as pub val int n; pub val String name; end
+susp fnc apply((susp fnc(Box, String) => String) f, Box box): String { return await f(box, "b"); }
+pub susp fnc main(): int {
+  val Box box = new Box(40, "a");
+  val String s = await apply(susp |b, t| -> { await process.sleep_async(1); return b.name + t; }, box);
+  val String t = await apply(susp |b, t| -> t + b.name + "!", box);
+  if s == "ab" && t == "ba!" { return box.n + 2; }
+  return 1;
+}

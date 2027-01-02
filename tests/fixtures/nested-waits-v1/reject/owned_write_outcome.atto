@@ -1,0 +1,12 @@
+// immediate write outcome owner must be matched
+// A full channel gives the box back, and here it would be lost.
+define class Box as
+  pub val int n;
+  constructor(int n) { self.n = n; }
+end
+
+pub susp fnc main(): int {
+  val Channel<Box> boxes = Channel.new<Box>(1);
+  val written = try writech boxes, new Box(1);
+  return 42;
+}

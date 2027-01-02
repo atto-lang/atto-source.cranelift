@@ -1,0 +1,2 @@
+// expect: type mismatch
+pub fnc main(): int { val Array<int> xs = [1]; val List<int> ys = take! xs; return ys.size; }

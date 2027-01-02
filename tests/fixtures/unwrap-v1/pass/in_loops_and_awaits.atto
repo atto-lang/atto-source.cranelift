@@ -1,0 +1,17 @@
+// order: caught 2 | caught 4 | sum 9 | awaited called Option::unwrap() on a None value
+// never: WRONG
+fnc odd(int n): Option<int> { if Integer.rem(n, 2) == 1 { return Some(n); } return None; }
+susp fnc later(int n): Option<int> { await process.sleep_async(1); return odd(n); }
+pub susp fnc main(): int {
+  let int sum = 0;
+  for (let int i = 1; i <= 5; i++) {
+    try { set sum <- sum + odd(i).unwrap(); await process.sleep_async(1); }
+    catch (e) { stdio.println("caught " + to_string(i)); }
+  }
+  stdio.println("sum " + to_string(sum));
+  val first = await later(3);
+  val waited = first.unwrap();
+  try { val second = await later(waited + 1); val n = second.unwrap(); stdio.println("WRONG"); }
+  catch (e) { stdio.println("awaited " + e.message); }
+  return 42;
+}

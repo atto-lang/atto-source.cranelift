@@ -1,0 +1,41 @@
+// flags: --carriers 1
+// scheduled: yes
+// flags: --carriers 4
+// order: thrown | own task | task of the other | the other | actor Worker restarted after a failure | next
+// never: late
+// The tasks of a receive that throws run their cleanup too, and those of the
+// other receives. A task that a cleanup starts runs to its end.
+define actor Worker as
+  susp receive(ActorMail<int> mail): void {
+    if mail.value == 3 do stdio.println("next"); return; fi
+    val which = mail.value;
+    val waits = task<int> {
+      try { await process.sleep_async(600000); stdio.println("late"); }
+      finally {
+        if which == 2 do stdio.println("own task"); else await process.sleep_async(50); stdio.println("task of the other"); fi
+      }
+      return 1;
+    };
+    if which == 2 do
+      await process.sleep_async(20);
+      stdio.println("thrown");
+      throw! new Error("asked");
+    fi
+    try { val n = await waits; stdio.println("late"); }
+    finally {
+      val cleans = task<int> { await process.sleep_async(100); return 7; };
+      val n = await cleans;
+      if n == 7 do stdio.println("the other"); fi
+    }
+  }
+end
+pub susp fnc main(): int {
+  val w = await spawn Worker() under workers;
+  w.send(1);
+  w.send(2);
+  await process.sleep_async(400);
+  w.send(3);
+  stop! w;
+  await w.get_done();
+  return 42;
+}

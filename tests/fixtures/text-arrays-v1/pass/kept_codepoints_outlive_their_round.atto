@@ -1,0 +1,45 @@
+// The arrays of a round are freed, but not one that something older now holds.
+define class Holder as
+  let Array<int> points;
+  constructor() {
+    self.points = [0];
+  }
+  pub keep(String text): void { set self.points <- text.codepoints(); }
+  pub first(): int { return self.points[0]; }
+end
+fnc in_a_field(mut Holder holder, String text): int {
+  for (let int i = 0; i < 4; set i <- i + 1) {
+    val Array<int> spare = [7, 7, 7];
+    if i == 1 do holder.keep(text); fi
+    val Array<int> other = [i, i, i];
+    if spare.size + other.size != 6 do return 1; fi
+  }
+  val Array<int> late = [90, 91, 92];
+  if late.size != 3 do return 2; fi
+  return holder.first();
+}
+fnc in_a_local(String text): int {
+  let Array<int> kept = [0];
+  for (let int i = 0; i < 4; set i <- i + 1) {
+    val Array<int> spare = [7, 7, 7];
+    if i == 1 do set kept <- text.codepoints(); fi
+    val Array<int> other = [i, i, i];
+    if spare.size + other.size != 6 do return 1; fi
+  }
+  val Array<int> late = [90, 91, 92];
+  if late.size != 3 do return 2; fi
+  return kept[0];
+}
+fnc called(mut Holder holder): int {
+  holder.keep("C");
+  return 1;
+}
+pub susp fnc main(): int {
+  let mut Holder holder = new Holder();
+  if in_a_field(borrow! holder, "AB") != 65 do return 1; fi
+  if in_a_local("B") != 66 do return 2; fi
+  if called(borrow! holder) != 1 do return 3; fi
+  val Array<int> late = [90, 91, 92];
+  if late.size != 3 || holder.first() != 67 do return 4; fi
+  return 42;
+}

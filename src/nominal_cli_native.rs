@@ -27,6 +27,7 @@ cli_imports! {
     cleanup_state: "ores_source_cli_cleanup_state", 1;
     cleanup_running: "ores_source_cli_cleanup_running", 1;
     cleanup_failed: "ores_source_cli_cleanup_failed", 1;
+    panicked: "ores_source_cli_panicked", 1;
     args_count: "ores_source_cli_args_count", 1;
     arg: "ores_source_cli_arg", 2;
     stdin: "ores_source_cli_stdin", 1;
@@ -473,6 +474,12 @@ impl Lower<'_, '_> {
             self.cli_success(status);
             return Ok(constant(self.builder, 0));
         }
+        if op == CliOp::TaskKeep {
+            let function = self.imports.keep.ok_or("E_TASK_RUNTIME")?;
+            let status = call(self.builder, function, &args);
+            self.cli_success(status);
+            return Ok(args[0]);
+        }
         if let CliOp::Bytes(op, release) = op {
             return self.bytes_operation(op, release, args);
         }
@@ -535,6 +542,18 @@ impl Lower<'_, '_> {
         }
         if matches!(
             op,
+            CliOp::FutureWatch(_)
+                | CliOp::FutureState
+                | CliOp::EndCancelled
+                | CliOp::ChannelIsClosed
+        ) {
+            return self.future_operation(op, args);
+        }
+        if matches!(op, CliOp::ChannelStartRead | CliOp::ChannelStartWrite) {
+            return self.start_channel_operation(op, args);
+        }
+        if matches!(
+            op,
             CliOp::ActorSpawn(..)
                 | CliOp::ActorRequest
                 | CliOp::ActorStageReply(_)
@@ -550,7 +569,7 @@ impl Lower<'_, '_> {
                 | CliOp::ActorStateGet(..)
                 | CliOp::ActorStateSet(..)
                 | CliOp::ActorScalarStateSet(_)
-                | CliOp::TaskCancel
+                | CliOp::TaskCancel(_)
                 | CliOp::TaskScopeOpen
         ) {
             return self.actor_v2_operation(op, args);
@@ -559,6 +578,8 @@ impl Lower<'_, '_> {
             op,
             CliOp::MailSpawn(..)
                 | CliOp::MailSend(..)
+                | CliOp::MailRequest(..)
+                | CliOp::MailReply(..)
                 | CliOp::MailReserve(_)
                 | CliOp::MailRestarted
                 | CliOp::MailStart(..)
@@ -566,6 +587,7 @@ impl Lower<'_, '_> {
                 | CliOp::MailTargets
                 | CliOp::MailBroadcast(..)
                 | CliOp::MailReport
+                | CliOp::MailOutput(_)
                 | CliOp::MailStateGet(_)
                 | CliOp::MailStateSet(_)
                 | CliOp::MailStateArray(..)
@@ -618,6 +640,15 @@ impl Lower<'_, '_> {
             CliOp::ConnectionClose(s) => (runtime.connection_close, s, DB_ERROR_SCHEMA, false),
             CliOp::ArgsCount => return Ok(self.http_out(runtime.args_count, args)),
             CliOp::Arg => return Ok(self.http_out(runtime.arg, args)),
+            CliOp::EnvState | CliOp::EnvText => {
+                let env = self.imports.env.as_ref().ok_or("E_ENV_RUNTIME")?;
+                let function = if op == CliOp::EnvState {
+                    env.state
+                } else {
+                    env.text
+                };
+                return Ok(self.http_out(function, args));
+            }
             CliOp::Stdin => return Ok(self.http_out(runtime.stdin, args)),
             CliOp::TailInitialCount => return Ok(self.http_out(runtime.tail_initial_count, args)),
             CliOp::TailInitialAt => return Ok(self.http_out(runtime.tail_initial_at, args)),
@@ -653,8 +684,9 @@ impl Lower<'_, '_> {
             | CliOp::ActorRequestV2(_)
             | CliOp::ActorAwaitRequestV2(_)
             | CliOp::ActorStageReplyV2(_)
-            | CliOp::TaskCancel
+            | CliOp::TaskCancel(_)
             | CliOp::TaskDiscard
+            | CliOp::TaskKeep
             | CliOp::TaskScopeOpen
             | CliOp::TaskScopeClose
             | CliOp::ActorStateGet(..)
@@ -677,11 +709,19 @@ impl Lower<'_, '_> {
             | CliOp::ChannelTryWrite(_)
             | CliOp::ChannelTryRead(_)
             | CliOp::ChannelTryReadResult(..)
+            | CliOp::FutureWatch(_)
+            | CliOp::FutureState
+            | CliOp::EndCancelled
+            | CliOp::ChannelIsClosed
+            | CliOp::ChannelStartRead
+            | CliOp::ChannelStartWrite
             | CliOp::ChannelDepth
             | CliOp::ChannelClose
             | CliOp::PipeSpawn(..)
             | CliOp::MailSpawn(..)
             | CliOp::MailSend(..)
+            | CliOp::MailRequest(..)
+            | CliOp::MailReply(..)
             | CliOp::MailReserve(_)
             | CliOp::MailRestarted
             | CliOp::MailStart(..)
@@ -689,6 +729,7 @@ impl Lower<'_, '_> {
             | CliOp::MailTargets
             | CliOp::MailBroadcast(..)
             | CliOp::MailReport
+            | CliOp::MailOutput(_)
             | CliOp::MailStateGet(_)
             | CliOp::MailStateSet(_)
             | CliOp::MailStateArray(..)

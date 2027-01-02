@@ -1,0 +1,8 @@
+// exit 42
+fnc apply((fnc() => int) f): int { return f() + f(); }
+pub fnc main(): int {
+  let int n = 20;
+  val twice = apply(|| : int -> { return n; });
+  set n <- n + 1;
+  return twice + n - 19;
+}

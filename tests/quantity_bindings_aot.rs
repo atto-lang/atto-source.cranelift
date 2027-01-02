@@ -76,7 +76,7 @@ fn immutable_quantity_bindings_execute_once_in_order() {
         "val a=b; val b=42; return a;",
         "val a=a; return a;",
         "val a=1; val a=42; return a;",
-        "val a=42; a=0; return a;",
+        "val a=42; set a <- 0; return a;",
         "val a=42; return a.<Second>;",
         "val self=42; return self;",
         "val Second=42; return Second;",

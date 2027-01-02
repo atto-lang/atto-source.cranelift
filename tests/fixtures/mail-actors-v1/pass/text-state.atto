@@ -1,6 +1,6 @@
 // A String field grows, shrinks and is rolled back when a turn fails.
 define actor Log as
-  let String text = "";
+  state { let String text = ""; }
   receive(ActorMail<String> mail): void using state.read, state.write {
     val String more = mail.value;
     self.handle_state(critical-write |s| -> { s.text = s.text + more; });

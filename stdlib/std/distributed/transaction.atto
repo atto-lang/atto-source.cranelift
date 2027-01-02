@@ -1,0 +1,169 @@
+// Shared AttoLang std source: stdlib/std/distributed/transaction.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+// Commands for event-sourced actors, from atto-spec architecture/actor-transactions-v1.md.
+//
+//   const alice = BankAccount.ref_for("alice");
+//   const bob = BankAccount.ref_for("bob");
+//   const result = await transaction.commit("transfer-17", [
+//     alice.command(Command.Withdraw({ amount: 5 })),
+//     bob.command(Command.Deposit({ amount: 5 })),
+//   ]);
+//
+// After a lost answer, call again with the same operation ID and the same commands. They are
+// then not done a second time.
+//
+//   const now = await transaction.read([alice.state(), bob.state()]);
+//
+// This gives the states of the actors at one moment, so a transfer is in both or in none.
+//
+// host_actors is the compiler's. Only this file can call it.
+define pub module transaction as
+  // One command for one actor. The method `command` of an event-sourced actor makes it.
+  define pub class ActorCommand as
+    pub val String text;
+  end
+
+  // A question for the state of one actor. The method `state` of an event-sourced actor makes it.
+  define pub class ActorState<T> as
+    pub val String text;
+    pub val (fnc(String) => T) made;
+  end
+
+  define pub enum ReadResult<T> {
+    // The states of all the actors at one moment, in the order of the questions.
+    Read { states: Array<T> },
+    // The list has no actors or too many, or a program cannot read one of them.
+    Fault { reason: String },
+    // An actor cannot be reached now.
+    Unavailable { reason: String }
+  }
+
+  define pub class Refusal as
+    // Which command it was, counted from 0.
+    pub val int index;
+    pub val String reason;
+  end
+
+  define pub enum CommitResult {
+    // Every actor has changed.
+    Committed,
+    // These actors said no, and no actor has changed. The same ID gets this answer again.
+    Refused { refusals: Array<Refusal> },
+    // The operation ID was used before, with other commands or other actors.
+    Conflict,
+    // A command is invalid, or an actor failed on it. Nothing is stored.
+    Fault { reason: String },
+    // An actor cannot be reached now. Nothing is stored.
+    Unavailable { reason: String },
+    // It is stored or not. Call again with the same ID to find out.
+    OutcomeUnknown
+  }
+
+  // One text in a request: its length in code points, a colon, and the text.
+  pub fnc item(String text): String {
+    return to_string(text.length) + ":" + text;
+  }
+
+  pub fnc number(String text): int {
+    const points = text.codepoints();
+    const negative = points.get(0) == 45;
+    let int i = 0;
+    if negative do set i <- 1; fi
+    // Below zero, because the smallest number has no positive one.
+    let int value = 0;
+    while i < points.size do
+      set value <- value * 10 - (points.get(i) - 48);
+      set i <- i + 1;
+    done
+    if negative do return value; fi
+    return 0 - value;
+  }
+
+  // The texts of an answer, which has the same form as a request.
+  pub fnc items(String text): Array<String> {
+    const points = text.codepoints();
+    val Array<String> found = [];
+    let int at = 0;
+    while at < points.size do
+      let int length = 0;
+      while points.get(at) != 58 do
+        set length <- length * 10 + points.get(at) - 48;
+        set at <- at + 1;
+      done
+      set at <- at + 1;
+      const stop = at + length;
+      val Array<int> one = [];
+      while at < stop do
+        one.add(points.get(at));
+        set at <- at + 1;
+      done
+      found.add(String.from_codepoints(one).unwrap());
+    done
+    return found;
+  }
+
+  // The status and a reason, and then the index and the reason of each refusal.
+  fnc result_of(String text): CommitResult {
+    const answer = items(text);
+    const status = answer.get(0);
+    const reason = answer.get(1);
+    if status == "committed" do return CommitResult.Committed; fi
+    if status == "conflict" do return CommitResult.Conflict; fi
+    if status == "fault" do return CommitResult.Fault { reason: reason }; fi
+    if status == "unknown" do return CommitResult.OutcomeUnknown; fi
+    if status != "refused" do return CommitResult.Unavailable { reason: reason }; fi
+    val Array<Refusal> refusals = [];
+    for (let int i = 2; i < answer.size; set i <- i + 2) {
+      refusals.add(new Refusal(number(answer.get(i)), answer.get(i + 1)));
+    }
+    return CommitResult.Refused { refusals: refusals };
+  }
+
+  susp fnc call(String request): CommitResult {
+    val answered = trap! await host_actors.call(request);
+    return match answered over
+      on Ok(text) -> result_of(text),
+      // The runtime can fail after the journal has stored the commands, so this is not `Unavailable`.
+      on Err(error) -> CommitResult.OutcomeUnknown
+    end;
+  }
+
+  // Sends one command to one actor, and waits until the answer is stored.
+  pub susp fnc submit(String operation, ActorCommand command): CommitResult {
+    return await call(item("submit") + item(operation) + item(command.text));
+  }
+
+  // All the commands are done, or none of them, also after a crash. They are for different
+  // actors, which can have different types.
+  pub susp fnc commit(String operation, Array<ActorCommand> commands): CommitResult {
+    let String request = item("commit") + item(operation);
+    for (let int i = 0; i < commands.size; set i <- i + 1) {
+      set request <- request + item(commands.get(i).text);
+    }
+    return await call(request);
+  }
+
+  // Reads 1 to 64 actors of one type. A transaction that a program left open is finished or
+  // cancelled first. This program owns the actors afterwards, as after a command.
+  pub susp fnc read<T: Sendable>(Array<ActorState<T>> questions): ReadResult<T> {
+    let String request = item("read");
+    for (let int i = 0; i < questions.size; set i <- i + 1) {
+      set request <- request + item(questions.get(i).text);
+    }
+    val answered = trap! await host_actors.call(request);
+    const text = match answered over
+      on Ok(found) -> found,
+      on Err(error) -> item("unavailable") + item("the runtime failed")
+    end;
+    const answer = items(text);
+    const status = answer.get(0);
+    if status == "fault" do return ReadResult.Fault { reason: answer.get(1) }; fi
+    if status != "read" do return ReadResult.Unavailable { reason: answer.get(1) }; fi
+    val Array<T> states = [];
+    for (let int i = 0; i < questions.size; set i <- i + 1) {
+      const made = questions.get(i).made;
+      states.add(made(answer.get(i + 2)));
+    }
+    return ReadResult.Read { states: states };
+  }
+end

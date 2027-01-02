@@ -1,0 +1,7 @@
+// E_BORROW
+define class Box as
+  pub val int size;
+  constructor(int size) { self.size = size; }
+end
+fnc size_of(Option<Box> lent): int { return lent.map(|Box box| -> box.size).unwrap(); }
+pub fnc main(): int { return size_of(Some(new Box(3))); }

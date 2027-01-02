@@ -1,7 +1,8 @@
 //! Bounded rational-scale quantity admission on the existing stage-0 lexer and native Expr IR.
 //! Dimensions are erased only after the entire closed expression is type checked.
 use super::{
-    Expr, LoopStep, MAX_DEPTH, Parser, Program, Token, integer_digits, validate_ast_depth,
+    Expr, LoopStep, MAX_DEPTH, Parser, Program, Token, integer_digits, old_write,
+    validate_ast_depth,
 };
 type Dim = [i16; 8];
 type GuardFacts = (Expr, Vec<(String, Binding)>, Vec<(String, Binding)>);
@@ -1141,12 +1142,29 @@ impl<'a> Quantities<'a> {
         }
         Ok(())
     }
+    /// Takes the `set` of `set name <- value;` and leaves the name as current.
+    fn arrow_write(&mut self) -> Result<bool, String> {
+        if self.p.current != Token::Word("set") {
+            return Ok(false);
+        }
+        let start = self.cursor();
+        self.p.next()?;
+        let place = self.cursor();
+        let named = matches!(self.p.current, Token::Word(_));
+        self.p.next()?;
+        let arrowed = named && self.p.current == Token::Word("<-");
+        self.seek(if arrowed { place } else { start });
+        Ok(arrowed)
+    }
     fn bindings(&mut self, mutable_types: &mut MutableTypes) -> Result<(), String> {
         loop {
             let immutable = self.p.take(Token::Word("val"))?;
             let mutable = !immutable && self.strict && self.p.take(Token::Word("let"))?;
             if !immutable && !mutable {
-                let assignment = if let Token::Word(n) = self.p.current {
+                let arrowed = self.strict && self.arrow_write()?;
+                let assignment = if arrowed {
+                    Some(self.p.name()?)
+                } else if let Token::Word(n) = self.p.current {
                     let tail = self
                         .p
                         .input
@@ -1180,8 +1198,10 @@ impl<'a> Quantities<'a> {
                     .iter()
                     .position(|(n, _)| n == &name)
                     .ok_or("E_VERIFY_UNSUPPORTED: assignment outside scope")?;
-                self.p.next()?;
-                self.p.expect(Token::Punct(b'='))?;
+                if !arrowed {
+                    return Err(old_write(&name));
+                }
+                self.p.expect(Token::Word("<-"))?;
                 let value = self.expr(0, 0)?;
                 self.p.expect(Token::Punct(b';'))?;
                 Self::boundary(want, &value, "E_REFINEMENT_BINDING")?;
@@ -1844,7 +1864,8 @@ impl<'a> Quantities<'a> {
                     // from the invariant header pre-scan.
                     let cursor = self.cursor();
                     self.p.next()?;
-                    let assignment = self.p.current == Token::Punct(b'=');
+                    let assignment =
+                        matches!(self.p.current, Token::Punct(b'=') | Token::Word("<-"));
                     self.seek(cursor);
                     if assignment && mutable.iter().any(|(key, _)| key == n) {
                         writes.insert(n.to_owned());
@@ -1973,8 +1994,13 @@ impl<'a> Quantities<'a> {
                 len += 1;
                 continue;
             }
+            let arrowed = self.arrow_write()?;
             let name = self.p.name()?;
-            self.p.expect(Token::Punct(b'='))?;
+            self.p.expect(if arrowed {
+                Token::Word("<-")
+            } else {
+                Token::Punct(b'=')
+            })?;
             let want = decls
                 .iter()
                 .find(|(n, _)| n == &name)

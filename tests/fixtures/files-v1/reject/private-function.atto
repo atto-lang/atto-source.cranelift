@@ -1,0 +1,6 @@
+// expect: private
+import namespace fs from std.fs;
+pub susp fnc main(): int {
+  val kind = fs.fs_error_kind("not_found");
+  return 42;
+}

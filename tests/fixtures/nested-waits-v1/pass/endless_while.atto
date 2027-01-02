@@ -1,0 +1,24 @@
+// exit 42
+// `while true` only ends with break or return, so nothing has to follow it.
+susp fnc first_above(Channel<int> numbers, int limit): int {
+  while true do
+    val int n = readch numbers;
+    if n > limit do return n; fi
+  done
+}
+
+fnc doubled_until(int limit): int {
+  let int n = 1;
+  while true do
+    set n <- n * 2;
+    if n >= limit do break; fi
+  done
+  return n;
+}
+
+pub susp fnc main(): int {
+  val Channel<int> numbers = Channel.new<int>(3);
+  writech numbers, 3;
+  writech numbers, 10;
+  return await first_above(numbers, 5) + doubled_until(20);
+}

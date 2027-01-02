@@ -45,6 +45,7 @@ void oreslang_int_array_drop(int64_t region, int64_t token) {
 }
 int64_t ores_record_region_begin(void) { return 0; }
 int64_t ores_record_region_end(void) { return 0; }
+int64_t atto_native_stack_limit_v1(void) { return 0; }
 int64_t ores_record_region_mark(void) { return record_count; }
 int32_t ores_record_region_release(int64_t mark) {
     /* A released handle stays refused. */
@@ -70,6 +71,13 @@ int64_t ores_record_get(int64_t handle, int64_t schema, int64_t field) {
     if (ores_record_check(handle, schema)) abort();
     return records[handle][field];
 }
+typedef struct { int64_t value; int64_t status; } OresRecordField;
+OresRecordField ores_record_read(int64_t handle, int64_t schema, int64_t fields, int64_t field) {
+    OresRecordField read = {0, 0};
+    read.status = fields < 0 ? ores_record_check(handle, schema) : ores_record_check_shape(handle, schema, fields);
+    if (!read.status) read.value = ores_record_get(handle, schema, field);
+    return read;
+}
 int64_t ores_record_set(int64_t handle, int64_t schema, int64_t field, int64_t value) {
     if (ores_record_check(handle, schema)) abort();
     records[handle][field] = value; return 0;
@@ -86,7 +94,7 @@ int64_t ores_string_literal(const char* at, int64_t size) { (void)at; (void)size
 #define UNUSED(name) int64_t name(void) { abort(); }
 UNUSED(ores_string_concat) UNUSED(ores_string_contains_literal) UNUSED(ores_string_equal)
 UNUSED(ores_string_from_bool) UNUSED(ores_string_from_i64) UNUSED(ores_string_replace_literal)
-UNUSED(ores_string_scalar_length) UNUSED(ores_string_starts_with)
+UNUSED(ores_string_scalar_length) UNUSED(ores_string_starts_with) UNUSED(ores_string_region_view)
 extern int32_t oreslang_nominal_entry_v1(int64_t*);
 int main(void) {
     int64_t value = -1;

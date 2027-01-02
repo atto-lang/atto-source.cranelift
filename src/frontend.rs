@@ -28,6 +28,10 @@ pub(crate) const INT_DIVISION: &str = "E_INT_DIVISION: '/' on two integers gives
 
 // Use the same line boundaries as the Java/Rust source lexer and the
 // quoted-template scanner. Keep byte offsets stable for all diagnostics.
+/// A variable is written only as `set name <- value`, in every front end.
+pub(crate) fn old_write(name: &str) -> String {
+    format!("E_ASSIGN_NEEDS_ARROW: write `set {name} <- value` to give a variable a new value")
+}
 pub(crate) fn line_break_width(bytes: &[u8], at: usize) -> usize {
     match bytes.get(at).copied() {
         Some(b'\r' | b'\n') => 1,
@@ -1464,7 +1468,13 @@ impl<'a> Parser<'a> {
                 if captures.len() + initializers.len() >= MAX_LOCALS {
                     return Err("E_TASK_LOCAL: over-budget inline local or write".into());
                 }
-                self.expect(Token::Punct(b'='))?;
+                if write {
+                    if !self.take(Token::Word("<-"))? {
+                        return Err(old_write(&name));
+                    }
+                } else {
+                    self.expect(Token::Punct(b'='))?;
+                }
                 let init = self.expr(0, depth + 1)?;
                 self.expect(Token::Punct(b';'))?;
                 let slot = captures.len() + initializers.len();
@@ -4012,7 +4022,9 @@ impl<'a> Parser<'a> {
                     _ => Expr::Mul(lhs, rhs),
                 })?
             } else {
-                self.expect(Token::Punct(b'='))?;
+                if !self.take(Token::Word("<-"))? {
+                    return Err(old_write(&name));
+                }
                 self.expr(0, 0)?
             };
             self.expect(Token::Punct(b';'))?;
@@ -4028,10 +4040,11 @@ impl<'a> Parser<'a> {
                 self.bindings.push((name, None, slot));
             }
         }
-        if matches!(self.current, Token::Word(name) if rebindable.contains(name))
+        if let Token::Word(name) = self.current
+            && rebindable.contains(name)
             && self.next_significant_is(b'=')
         {
-            return Err("E_EXPLICIT_REBIND: use set name = value".into());
+            return Err(old_write(name));
         }
         if self.current == Token::Word("let") {
             // A denied 'let' may still conceal a reserved actor operation,
@@ -5318,6 +5331,8 @@ fn parse_scalar_binding_transfer(text: &str) -> Result<Program, String> {
         }
         if arrow {
             saw_arrow = true;
+        } else if !declaration {
+            return Err(old_write(&target));
         } else {
             p.expect(Token::Punct(b'='))?;
         }
@@ -8004,19 +8019,30 @@ pub fn durable_counter_descriptor(source: &str) -> Result<Vec<u8>, String> {
             Word("state"),
         ],
     )?;
+    // The typed state block and the original broker spelling share one ABI.
+    let block = p.take(Punct(b'{'))?;
+    if block {
+        expect(&mut p, &[Word("let"), Word("int")])?;
+    }
     let field = match p.current {
         Word(v @ ("count" | "balance")) => v,
         _ => return Err(deny()),
     };
+    expect(&mut p, &[Word(field)])?;
+    if !block {
+        expect(&mut p, &[Punct(b':'), Word("int")])?;
+    }
+    let explicit_set = block && p.take(Punct(b':'))?;
+    if !explicit_set {
+        expect(&mut p, &[Punct(b'=')])?;
+    }
+    expect(&mut p, &[Number("0"), Punct(b';')])?;
+    if block {
+        expect(&mut p, &[Punct(b'}')])?;
+    }
     expect(
         &mut p,
         &[
-            Word(field),
-            Punct(b':'),
-            Word("int"),
-            Punct(b'='),
-            Number("0"),
-            Punct(b';'),
             Word("receive"),
             Punct(b'('),
             Word("ActorMail"),
@@ -8030,15 +8056,30 @@ pub fn durable_counter_descriptor(source: &str) -> Result<Vec<u8>, String> {
         _ => return Err(deny()),
     };
     expect(&mut p, &[Word(mail), Punct(b')')])?;
-    // The existing lexer represents the arrow as two punctuators. Require
-    // contiguity before consuming them, not subtraction followed by >.
-    if p.current != Punct(b'-') || source.as_bytes().get(p.pos) != Some(&b'>') {
-        return Err(deny());
+    // The scalar lexer splits operators. Do not join across whitespace.
+    let compound = |p: &mut Parser<'_>, left, right| {
+        if p.current != Punct(left) || source.as_bytes().get(p.pos) != Some(&right) {
+            return Err(deny());
+        }
+        expect(p, &[Punct(left), Punct(right)])
+    };
+    if explicit_set {
+        expect(
+            &mut p,
+            &[
+                Punct(b':'),
+                Word("void"),
+                Word("using"),
+                Word("state"),
+                Punct(b'.'),
+                Word("write"),
+                Punct(b'{'),
+            ],
+        )?;
+    } else {
+        compound(&mut p, b'-', b'>')?;
+        expect(&mut p, &[Word("void"), Punct(b'{')])?;
     }
-    expect(
-        &mut p,
-        &[Punct(b'-'), Punct(b'>'), Word("void"), Punct(b'{')],
-    )?;
     // Every actor, durable ones included, reaches its state through handle_state.
     let mut scan = Parser::new(source)?;
     let mut seen = [End; 3];
@@ -8077,23 +8118,28 @@ pub fn durable_counter_descriptor(source: &str) -> Result<Vec<u8>, String> {
         _ => return Err(deny()),
     };
     expect(&mut p, &[Word(guard), Punct(b'|')])?;
-    if p.current != Punct(b'-') || source.as_bytes().get(p.pos) != Some(&b'>') {
-        return Err(deny());
+    compound(&mut p, b'-', b'>')?;
+    expect(&mut p, &[Punct(b'{')])?;
+    if explicit_set {
+        expect(&mut p, &[Word("set")])?;
+    }
+    expect(&mut p, &[Word(guard), Punct(b'.'), Word(field)])?;
+    if explicit_set && p.current == Punct(b'+') {
+        compound(&mut p, b'+', b'=')?;
+    } else {
+        if explicit_set {
+            expect(&mut p, &[Word("<-")])?;
+        } else {
+            expect(&mut p, &[Punct(b'=')])?;
+        }
+        expect(
+            &mut p,
+            &[Word(guard), Punct(b'.'), Word(field), Punct(b'+')],
+        )?;
     }
     expect(
         &mut p,
         &[
-            Punct(b'-'),
-            Punct(b'>'),
-            Punct(b'{'),
-            Word(guard),
-            Punct(b'.'),
-            Word(field),
-            Punct(b'='),
-            Word(guard),
-            Punct(b'.'),
-            Word(field),
-            Punct(b'+'),
             Word(mail),
             Punct(b'.'),
             Word("value"),
@@ -8190,29 +8236,41 @@ pub fn durable_scalar_schema(source: &str) -> Result<(Vec<u8>, Vec<u8>), String>
     let mut names = std::collections::BTreeSet::new();
     let mut tags = Vec::new();
     let mut payload = Vec::new();
-    while p.current == Word("state") {
+    let state = p.take(Word("state"))?;
+    let block = state && p.take(Punct(b'{'))?;
+    let mut another = if block {
+        p.current != Punct(b'}')
+    } else {
+        state
+    };
+    while another {
         if tags.len() >= 256 {
             return Err(deny());
         }
-        take(&mut p, Word("state"))?;
-        let field = name(&mut p)?;
+        let (field, ty) = if block {
+            take(&mut p, Word("let"))?;
+            let ty = p.current;
+            p.next()?;
+            let field = name(&mut p)?;
+            take(&mut p, Punct(b':'))?;
+            (field, ty)
+        } else {
+            let field = name(&mut p)?;
+            take(&mut p, Punct(b':'))?;
+            let ty = p.current;
+            p.next()?;
+            take(&mut p, Punct(b'='))?;
+            (field, ty)
+        };
         if !names.insert(field) {
             return Err(deny());
         }
         sized(&mut sig, field);
-        take(&mut p, Punct(b':'))?;
-        let tag = match p.current {
-            Word("int") => {
-                take(&mut p, Word("int"))?;
-                1u8
-            }
-            Word("bool") => {
-                take(&mut p, Word("bool"))?;
-                2u8
-            }
+        let tag = match ty {
+            Word("int") => 1u8,
+            Word("bool") => 2u8,
             _ => return Err(deny()),
         };
-        take(&mut p, Punct(b'='))?;
         tags.push(tag);
         sig.push(tag);
         payload.push(tag);
@@ -8248,6 +8306,14 @@ pub fn durable_scalar_schema(source: &str) -> Result<(Vec<u8>, Vec<u8>), String>
             payload.push(value);
         }
         take(&mut p, Punct(b';'))?;
+        another = if block {
+            p.current != Punct(b'}')
+        } else {
+            p.take(Word("state"))?
+        };
+    }
+    if block {
+        take(&mut p, Punct(b'}'))?;
     }
     take(&mut p, Word("end"))?;
     if p.current != End {

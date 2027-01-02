@@ -1,0 +1,54 @@
+// order: caught broke | 7 | provider ended
+// flags: --threads 1
+// flags: --threads 8
+// The program ends while a conversation is open, because main caught an error. That is a normal end.
+define protocol Counting as
+  initial Idle
+  state Idle as
+    on Start -> Running replies int
+  end
+  state Running as
+    on Finish -> Done replies int
+  end
+  terminal state Done
+end
+define class Start implements UnaryRequest<int> as pub val int base; end
+define class Finish implements UnaryRequest<int> as pub val int code; end
+define actor Counter implements Counting as
+  susp receive(ActorMail<Start | Finish> mail): void {
+    do match mail.value over
+      on is Start as val start -> {
+        val first = start.base;
+        await process.sleep_async(1);
+        mail.respond_with(first).unwrap();
+      }
+      on is Finish as val finish -> { mail.respond_with(finish.code).unwrap(); }
+    end
+  }
+  tear_down(): void { stdio.println("provider ended"); }
+end
+fnc check(int number): int {
+  if number == 40 do throw! new Error("broke"); fi
+  return number;
+}
+susp fnc talk(int base): Result<int, RequestError> {
+  val idle = await spawn Counter();
+  val (started, running) = (await idle.call(new Start(base)))?;
+  val (text, ended) = (await running.call(new Finish(check(started))))?;
+  ended.complete_protocol();
+  return Ok(text);
+}
+susp fnc guarded(int base): int {
+  try {
+    return (await talk(base)).unwrap();
+  } catch (Error err) {
+    stdio.println("caught " + err.message);
+  }
+  await process.sleep_async(1);
+  return 7;
+}
+pub susp fnc main(): int {
+  val got = await guarded(40);
+  stdio.println(to_string(got));
+  return 42;
+}

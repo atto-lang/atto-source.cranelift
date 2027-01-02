@@ -1,0 +1,32 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// exit: 0
+// order: nowhere to write | nowhere to write
+// says: 2
+// An actor keeps a reference to another actor only once it has one.
+define actor Log as
+  receive(ActorMail<int> mail): void { val int n = mail.value; stdio.println(n); }
+end
+define enum Order { Connect { log: ActorRef<Log> }, Write { value: int }, Forget }
+define actor Writer as
+  state { let Option<ActorRef<Log>> log = None; }
+  receive(ActorMail<Order> mail): void using state.read, state.write {
+    do match mail.value over
+      on Order.Connect { log } -> { self.handle_state(critical-write |s| -> { s.log = Some(log); }); }
+      on Order.Forget -> { self.handle_state(critical-write |s| -> { s.log = None; }); }
+      on Order.Write { value } -> {
+        do match self.handle_state(critical-read |s| -> s.log) over
+          on Some(log) -> { log.send(value); }
+          on None -> { stdio.println("nowhere to write"); }
+        end
+      }
+    end
+  }
+end
+pub fnc main(): int {
+  val log = spawn Log();
+  val writer = spawn Writer();
+  writer.send(Order.Write { value: 1 }); writer.send(Order.Connect { log: log }); writer.send(Order.Write { value: 2 });
+  writer.send(Order.Forget); writer.send(Order.Write { value: 3 });
+  return 0;
+}

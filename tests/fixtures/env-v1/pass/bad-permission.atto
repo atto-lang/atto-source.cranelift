@@ -1,0 +1,11 @@
+// A permission that is no list of names stops the program before it runs.
+// flags: --allow-env=
+// flags: --allow-env=APP_*,
+// flags: --allow-env=APP_*_KEY
+// flags: --deny-env=1APP
+// flags: --deny-env=APP.NAME
+// exit: 1
+// says: an environment permission needs names such as HOME or APP_*
+// never: started
+define const string name = std.env.read_env("APP_NAME");
+pub fnc main(): int { stdio.println("started" + name); return 42; }

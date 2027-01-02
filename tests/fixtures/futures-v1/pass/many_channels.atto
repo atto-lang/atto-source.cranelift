@@ -1,0 +1,15 @@
+// The channels of a task that ended make room for others.
+fnc one(int n): Future<int> {
+  return task {
+    val Channel<int> own = Channel.new<int>(1);
+    writech own, n;
+    return readch own;
+  };
+}
+pub susp fnc main(): int {
+  let mut int wrong = 0;
+  for (let int i = 0; i < 70000; set i <- i + 1) {
+    if (await one(i)) != i; do set wrong <- wrong + 1; fi
+  }
+  return if wrong == 0 then 42 else 1 fi;
+}

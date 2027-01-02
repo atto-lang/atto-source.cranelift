@@ -1,6 +1,8 @@
 //! Opt-in nominal scalar values. Real typed AST -> validated CLIF object,
 //! not constant evaluation or a physical aggregate/actor ABI.
-use super::{Expr, Parser, Program, Token, integer_digits, reject_source_unicode_controls};
+use super::{
+    Expr, Parser, Program, Token, integer_digits, old_write, reject_source_unicode_controls,
+};
 use std::collections::BTreeMap;
 type R<T> = Result<T, String>;
 type Slots = BTreeMap<String, Scalar>;
@@ -1016,7 +1018,9 @@ pub(crate) fn parse_contextual(source: &str) -> R<Program> {
                 .get(&key)
                 .ok_or("E_CONTEXT_PROFILE: unknown mutable scalar")?
                 .ty;
-            r.ep(b'=')?;
+            if !r.w("<-")? {
+                return Err(old_write(&name));
+            }
             let v = r.expression(Some(&scalar_env), 1, 0)?;
             demand(v.ty == ty, "E_CONTEXT_PROFILE", "scalar rebind type")?;
             r.ep(b';')?;

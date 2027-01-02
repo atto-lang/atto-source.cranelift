@@ -1,0 +1,147 @@
+// Shared AttoLang core source: stdlib/core/tensor.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+// Checks for descriptions of vectors and matrices in a buffer. A description is
+// only numbers: it does not hold the buffer and does not allow access to it.
+define module tensor as
+
+  pub define class TensorSpan as
+    pub val int backing_elements;
+    pub val int start_element;
+    pub val int element_count;
+    pub val int element_stride;
+  end
+
+  // True if every element of the span lies inside the buffer. An empty span may
+  // start at the end of the buffer, but not after it. The stride is always
+  // positive. Dividing instead of multiplying means that nothing can overflow.
+  pub fnc valid_tensor_span(TensorSpan span): bool {
+    if span.backing_elements < 0 || span.start_element < 0; do
+      return false;
+    fi
+    if span.element_count < 0 || span.element_stride <= 0; do
+      return false;
+    fi
+    if span.start_element > span.backing_elements; do
+      return false;
+    fi
+    if span.element_count == 0; do
+      return true;
+    fi
+    if span.start_element == span.backing_elements; do
+      return false;
+    fi
+    return (span.element_count - 1) <=
+      Integer.div_trunc(span.backing_elements - 1 - span.start_element, span.element_stride);
+  }
+
+  // Strides count elements, not bytes.
+  pub define class TensorView2D as
+    pub val int rows;
+    pub val int cols;
+    pub val int row_stride;
+    pub val int col_stride;
+    pub val int element_bytes;
+    pub val int capacity_bytes;
+    pub val bool writable;
+  end
+
+  // True if every element of the view lies inside its bytes. A writable view must
+  // also be row by row, so that no two places share an element; some views that
+  // would be safe in another order are refused. A view that is only read may
+  // repeat rows or columns with a stride of 0.
+  pub fnc valid_tensor_view_2d(TensorView2D view): bool {
+    if view.rows < 0 || view.cols < 0; do
+      return false;
+    fi
+    if view.row_stride < 0 || view.col_stride < 0; do
+      return false;
+    fi
+    if view.element_bytes <= 0 || view.capacity_bytes < 0; do
+      return false;
+    fi
+    if view.rows == 0 || view.cols == 0; do
+      return true;
+    fi
+
+    if view.writable && view.rows > 1 && view.row_stride == 0; do
+      return false;
+    fi
+    if view.writable && view.cols > 1 && view.col_stride == 0; do
+      return false;
+    fi
+
+    // So that the two products below cannot overflow.
+    if view.rows > 1; do
+      if view.row_stride > Integer.div_trunc(9223372036854775807, view.rows - 1); do
+        return false;
+      fi
+    fi
+    if view.cols > 1; do
+      if view.col_stride > Integer.div_trunc(9223372036854775807, view.cols - 1); do
+        return false;
+      fi
+    fi
+
+    if view.writable && view.rows > 1 && view.cols > 1; do
+      if view.col_stride > Integer.div_trunc(9223372036854775807, view.cols); do
+        return false;
+      fi
+      if view.row_stride < view.cols * view.col_stride; do
+        return false;
+      fi
+    fi
+
+    val int row_span = (view.rows - 1) * view.row_stride;
+    val int col_span = (view.cols - 1) * view.col_stride;
+    if row_span > 9223372036854775807 - col_span; do
+      return false;
+    fi
+    val int last_index = row_span + col_span;
+    if last_index == 9223372036854775807; do
+      return false;
+    fi
+    val int required_elements = last_index + 1;
+    if view.element_bytes > Integer.div_trunc(9223372036854775807, required_elements); do
+      return false;
+    fi
+    return required_elements * view.element_bytes <= view.capacity_bytes;
+  }
+
+  // True if the matrix fills its bytes exactly, row after row, without gaps.
+  pub fnc valid_contiguous_tensor_2d(TensorView2D view): bool {
+    if !valid_tensor_view_2d(view); do
+      return false;
+    fi
+    if view.col_stride != 1 || view.row_stride != view.cols; do
+      return false;
+    fi
+    if view.rows == 0 || view.cols == 0; do
+      return view.capacity_bytes == 0;
+    fi
+    if view.rows > Integer.div_trunc(9223372036854775807, view.cols); do
+      return false;
+    fi
+    val int elements = view.rows * view.cols;
+    if view.element_bytes > Integer.div_trunc(9223372036854775807, elements); do
+      return false;
+    fi
+    return view.capacity_bytes == elements * view.element_bytes;
+  }
+
+  // True if an operation can combine the two shapes: in each direction the sizes
+  // are equal, or one of them is 1 and is repeated.
+  pub fnc can_broadcast_2d(
+    int lhs_rows, int lhs_cols, int rhs_rows, int rhs_cols
+  ): bool {
+    if lhs_rows < 0 || lhs_cols < 0 || rhs_rows < 0 || rhs_cols < 0; do
+      return false;
+    fi
+    if lhs_rows != rhs_rows && lhs_rows != 1 && rhs_rows != 1; do
+      return false;
+    fi
+    if lhs_cols != rhs_cols && lhs_cols != 1 && rhs_cols != 1; do
+      return false;
+    fi
+    return true;
+  }
+end

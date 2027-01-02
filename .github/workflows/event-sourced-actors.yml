@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - src/event_sourced_native.rs
+      - src/event_sourced_calls.rs
       - src/event_sourced_reader/**
       - src/main.rs
       - src/sha256.rs
@@ -29,6 +30,8 @@ jobs:
           - {name: same results as LLVM, compare: 1, sanitize: "address,undefined"}
           - {name: storage, sanitize: "address,undefined", tests: tests/event_sourced_actor_v1.test.mjs}
           - {name: syntax and service, sanitize: "address,undefined", tests: "tests/event_sourced_actor_v1_syntax.test.mjs tests/event_sourced_service_v1.test.mjs"}
+          - {name: programs, sanitize: "address,undefined", tests: tests/event_sourced_program_v1.test.mjs}
+          - {name: threads of programs, sanitize: thread, tests: tests/event_sourced_program_v1.test.mjs}
           - {name: threads, sanitize: thread, tests: tests/event_sourced_service_v1.test.mjs}
           - {name: power cuts, sanitize: "", tests: tests/event_sourced_service_v1.test.mjs, power_cuts: 40}
     steps:
@@ -65,6 +68,23 @@ jobs:
           (cd llvm && cargo build --locked --manifest-path nominal-compiler/Cargo.toml --bin atto-llvm)
           ATTO_LLVM_SOURCE="$PWD/llvm" ATTO_LLVM="$PWD/llvm/nominal-compiler/target/debug/atto-llvm" \
             ATTO_CRANELIFT="$PWD/target/debug/orescranelift" ES_STEPS=20000 node --test tests/event_sourced_actor_v1.test.mjs
+      # Programs from both compilers use the same journals, in turn and at once, and are killed.
+      - name: Share journals between the two compilers
+        if: matrix.compare
+        env:
+          OUT: ${{ runner.temp }}/mixed
+        run: |
+          set -euo pipefail
+          mkdir "$OUT"
+          program=llvm/tests/fixtures/event-sourced-program-v1/transfers.atto
+          llvm/nominal-compiler/target/debug/atto-llvm --emit-nominal-llvm-v1 "$program" -o "$OUT/llvm.ll"
+          clang -c -O1 -Wno-override-module "$OUT/llvm.ll" -o "$OUT/llvm.o"
+          target/debug/orescranelift emit-hosted-nominal-object-v1 "$program" > "$OUT/cranelift.o"
+          for name in llvm cranelift; do
+            ATTO_RUNTIME_OBJECTS="$OUT/runtime" bash llvm/scripts/build-native-source-cli.sh "$OUT/$name.o" "$OUT/$name"
+          done
+          jq -n --arg out "$OUT" '[("llvm", "cranelift") | {(.): ["\($out)/\(.)/native-cli", "@journals@"]}] | add' > "$OUT/programs.json"
+          node llvm/tests/event_sourced_mixed_programs.mjs "$OUT/programs.json" 4
       - name: Run the actors
         if: matrix.tests
         working-directory: llvm

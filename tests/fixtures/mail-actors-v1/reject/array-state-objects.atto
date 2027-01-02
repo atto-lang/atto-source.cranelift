@@ -1,0 +1,11 @@
+define class Name as
+  pub val String text;
+  pub constructor(String text) { self.text = text; }
+end
+define actor Bad as
+  state { let Array<Name> names = new Array<Name>(); }
+  receive(ActorMail<int> mail): void using state.read, state.write {
+    self.handle_state(critical-write |s| -> { s.names.add(new Name("a")); });
+  }
+end
+pub fnc main(): int { val b = spawn Bad(); b.send(1); return 0; }

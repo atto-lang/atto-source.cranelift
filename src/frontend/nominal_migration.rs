@@ -5,6 +5,9 @@
 //! in which a state read reaches the running version's cells and a state write
 //! the cells of the version being built. The hook writes every cell, so the
 //! runtime can throw the new cells away and keep the old ones if it fails.
+//!
+//! An array is carried whole. Writing its cell means: the array in this cell of
+//! the running version goes here. One that is not written has no elements.
 use super::generics::Node;
 use super::*;
 
@@ -56,7 +59,14 @@ pub(super) struct StateSlot {
 /// cannot change while the block runs, so each field is one immutable local.
 pub(super) struct OldState {
     binder: String,
-    fields: HashMap<String, (Ty, usize)>,
+    fields: HashMap<String, OldField>,
+}
+#[derive(Clone, Copy)]
+enum OldField {
+    Local(Ty, usize),
+    /// An `Option`, by its first cell. The cells of the old version do not
+    /// change, so each read makes the value again and it has one owner.
+    Cells(Ty, usize),
 }
 /// What a field without a source starts from: a literal that no start hook
 /// replaces, because an upgrade does not run them.
@@ -64,6 +74,8 @@ pub(super) struct OldState {
 pub(crate) enum MailDefault {
     Word(i64),
     Text(String),
+    /// An array without elements.
+    Empty,
 }
 /// A block matched to its types. `function` is the hidden hook.
 pub(super) struct Migration {
@@ -165,12 +177,14 @@ impl Parser {
 }
 
 /// Fields that a start hook may assign on some path, itself or through the
-/// actor's methods. Their literal is not what a fresh actor ends up with.
+/// actor's methods, and those that it names at all. The literal of the first is
+/// not what a fresh actor ends up with; an array may have elements if it is named.
 pub(super) fn start_may_assign(
     hooks: &[&RawFunction],
     members: &[(RawFunction, (bool, bool))],
-) -> HashSet<String> {
+) -> (HashSet<String>, HashSet<String>) {
     let mut fields = HashSet::new();
+    let mut named = HashSet::new();
     let mut called = HashSet::new();
     let mut bodies: Vec<Vec<Stmt>> = hooks.iter().map(|hook| hook.body.clone()).collect();
     while let Some(mut body) = bodies.pop() {
@@ -179,6 +193,10 @@ pub(super) fn start_may_assign(
             match node {
                 Node::Place(Expr::Member(_, name)) => {
                     fields.insert(name.clone());
+                    named.insert(name.clone());
+                }
+                Node::Expr(Expr::Member(_, name)) => {
+                    named.insert(name.clone());
                 }
                 Node::Expr(Expr::Call(callee, _)) => match callee.as_ref() {
                     Expr::Name(name) | Expr::Member(_, name) => names.push(name.clone()),
@@ -200,7 +218,11 @@ pub(super) fn start_may_assign(
             }
         }
     }
-    fields
+    (fields, named)
+}
+/// `new Array<T>()`, `new InvertedArray<T>()` or `[]`.
+pub(super) fn no_elements(value: &Expr) -> bool {
+    matches!(value, Expr::New(_, parts) | Expr::List(parts) if parts.is_empty())
 }
 pub(super) fn literal(value: &Expr) -> Option<MailDefault> {
     match value {
@@ -234,17 +256,6 @@ impl Declarations {
                         .any(|other| other.name == field.name && other.ty == field.ty)
                 })
         };
-        if !blocks.is_empty() {
-            for field in own {
-                if self.state_arrays(field.ty)? != 0 {
-                    return Err(error(format!(
-                        "E_STATE: {}: an actor with an array in its state cannot have one yet, and '{}' is an array",
-                        blocks[0].title(),
-                        field.name
-                    )));
-                }
-            }
-        }
         let mut migrations: Vec<Migration> = Vec::new();
         for raw in blocks {
             let title = raw.title();
@@ -253,7 +264,10 @@ impl Declarations {
                 let ty = self.resolve_type(unit, &field.ty)?;
                 let name = field.name.clone();
                 header.push(StateSlot { name, ty, cell });
-                cell += self.state_kinds(ty)?.len();
+                cell += match self.state_arrays(ty)? {
+                    0 => self.state_kinds(ty)?.len(),
+                    arrays => arrays,
+                };
             }
             if same(&header, own) {
                 return Err(error(format!(
@@ -314,7 +328,7 @@ impl Declarations {
             text: format!("{}:{}", slot.name, self.contract_type(slot.ty)),
             cells: match self.state_arrays(slot.ty) {
                 Ok(arrays @ 1..) => arrays,
-                _ => self.enum_cells(slot.ty).map_or(1, <[Ty]>::len),
+                _ => self.state_cells(slot.ty).map_or(1, |cells| cells.len()),
             },
             default,
         }
@@ -355,7 +369,9 @@ impl Checker<'_> {
                 RawStep::Drop(name) => {
                     let at = find(source, name)?;
                     if std::mem::replace(&mut dropped[at], true) {
-                        return Err(error(format!("{title}: field '{name}' is dropped twice")));
+                        return Err(error(format!(
+                            "{title}: field '{name}' is dropped twice, or after take!"
+                        )));
                     }
                 }
                 RawStep::Set(name, value) => {
@@ -366,8 +382,39 @@ impl Checker<'_> {
                             format!("field '{name}' is assigned twice"),
                         );
                     }
+                    let arrays = self.declarations.state_arrays(target[at].ty)?;
+                    if arrays != 0 {
+                        let Some((name, taken)) = self.old_array(raw, &target[at], value)? else {
+                            continue;
+                        };
+                        let from = find(source, name)?;
+                        if source[from].ty != target[at].ty {
+                            return failed(
+                                "E_TYPE",
+                                format!(
+                                    "field '{name}' has another type than '{}'",
+                                    target[at].name
+                                ),
+                            );
+                        }
+                        if dropped[from] {
+                            return failed(
+                                "E_UPGRADE_STATE_DUPLICATED",
+                                format!("field '{name}' is read after drop! or take!"),
+                            );
+                        }
+                        (read[from], dropped[from]) = (true, taken);
+                        carry_arrays(&mut code, &source[from], &target[at], arrays);
+                        continue;
+                    }
                     for name in self.pure_reads(raw, value)? {
                         let at = find(source, &name)?;
+                        if self.declarations.state_arrays(source[at].ty)? != 0 {
+                            return Err(error(format!(
+                                "E_UPGRADE_MIGRATE_IMPURE: {title}: field '{name}' is an array, and a block can only carry it whole: s.field = take! {}.{name};",
+                                raw.from
+                            )));
+                        }
                         if dropped[at] {
                             return failed(
                                 "E_UPGRADE_STATE_DUPLICATED",
@@ -375,7 +422,7 @@ impl Checker<'_> {
                             );
                         }
                         if !std::mem::replace(&mut read[at], true) {
-                            code.push(self.read_old(&source[at])?);
+                            code.extend(self.read_old(&source[at])?);
                         }
                     }
                     let slot = &target[at];
@@ -401,7 +448,13 @@ impl Checker<'_> {
                 .filter(|from| !dropped[*from]);
             if let Some(from) = carried {
                 read[from] = true;
-                let cells = self.declarations.enum_cells(slot.ty).map_or(1, <[Ty]>::len);
+                let arrays = self.declarations.state_arrays(slot.ty)?;
+                if arrays != 0 {
+                    carry_arrays(&mut code, &source[from], slot, arrays);
+                    continue;
+                }
+                let cells = self.declarations.state_cells(slot.ty);
+                let cells = cells.map_or(1, |cells| cells.len());
                 for cell in 0..cells {
                     let value = Value::Cli(CliOp::MailStateGet(source[from].cell + cell), vec![]);
                     let write = CliOp::MailStateSet(slot.cell + cell);
@@ -417,6 +470,7 @@ impl Checker<'_> {
             let value = match default {
                 Some(MailDefault::Word(value)) => Value::Int(*value),
                 Some(MailDefault::Text(value)) => Value::Text(value.clone()),
+                Some(MailDefault::Empty) => continue,
                 None => {
                     return failed(
                         "E_UPGRADE_FIELD_UNSOURCED",
@@ -447,20 +501,76 @@ impl Checker<'_> {
         Ok(Some(code))
     }
 
-    fn read_old(&mut self, slot: &StateSlot) -> Result<Instruction, String> {
-        let local = self.hidden_local(slot.ty)?;
-        let value = self.read_cells(slot.cell, slot.ty).value;
-        if let Some(old) = &mut self.migration_source {
-            old.fields.insert(slot.name.clone(), (slot.ty, local));
+    /// The old array that an array field is given and whether it moves there, or
+    /// `None` for a new array without elements.
+    fn old_array<'v>(
+        &self,
+        raw: &RawMigration,
+        slot: &StateSlot,
+        value: &'v Expr,
+    ) -> Result<Option<(&'v str, bool)>, String> {
+        let old = |value: &'v Expr| match value {
+            Expr::Member(receiver, name) => {
+                matches!(receiver.as_ref(), Expr::Name(binder) if *binder == raw.from)
+                    .then_some(name.as_str())
+            }
+            _ => None,
+        };
+        match value {
+            Expr::Prefix(op, place) if matches!(op.as_str(), "take!" | "copy!") => old(place)
+                .map(|name| Some((name, op == "take!")))
+                .ok_or_else(|| IMPURE.into()),
+            Expr::New(ty, _) if no_elements(value) => {
+                if self.declarations.resolve_type(self.signature.unit, ty)? != slot.ty {
+                    return Err(error(format!(
+                        "E_TYPE: {}: field '{}' has another type than its new array",
+                        raw.title(),
+                        slot.name
+                    )));
+                }
+                Ok(None)
+            }
+            Expr::List(_) if no_elements(value) => Ok(None),
+            _ => Err(match old(value) {
+                Some(name) => error(format!(
+                    "E_UPGRADE_MIGRATE_IMPURE: {}: field '{name}' is an array: write take! {from}.{name} to move it, or copy! {from}.{name}",
+                    raw.title(),
+                    from = raw.from
+                )),
+                None => IMPURE.into(),
+            }),
         }
-        Ok(Instruction::Let(local, value))
+    }
+
+    fn read_old(&mut self, slot: &StateSlot) -> Result<Option<Instruction>, String> {
+        let (field, code) = if let Ty::Option(_) | Ty::Class(_) = slot.ty {
+            (OldField::Cells(slot.ty, slot.cell), None)
+        } else {
+            let local = self.hidden_local(slot.ty)?;
+            let value = self.read_cells(slot.cell, slot.ty)?.value;
+            let code = Instruction::Let(local, value);
+            (OldField::Local(slot.ty, local), Some(code))
+        };
+        if let Some(old) = &mut self.migration_source {
+            old.fields.insert(slot.name.clone(), field);
+        }
+        Ok(code)
     }
     /// `old.field` inside a block.
-    pub(super) fn old_state(&self, receiver: &Expr, name: &str) -> Option<TypedValue> {
-        let old = self.migration_source.as_ref()?;
-        let (ty, local) = old.fields.get(name)?;
-        matches!(receiver, Expr::Name(binder) if *binder == old.binder)
-            .then(|| TypedValue::plain(*ty, Value::Local(*local)))
+    pub(super) fn old_state(
+        &mut self,
+        receiver: &Expr,
+        name: &str,
+    ) -> Result<Option<TypedValue>, String> {
+        let old = self.migration_source.as_ref();
+        let old = old.filter(|old| matches!(receiver, Expr::Name(name) if *name == old.binder));
+        let Some(field) = old.and_then(|old| old.fields.get(name).copied()) else {
+            return Ok(None);
+        };
+        Ok(Some(match field {
+            OldField::Cells(ty, cell) => self.read_cells(cell, ty)?,
+            OldField::Local(ty, local) => TypedValue::plain(ty, Value::Local(local)),
+        }))
     }
 
     /// The fields an expression reads. No call can be checked for effects
@@ -476,6 +586,11 @@ impl Checker<'_> {
                 Expr::Member(receiver, name) => {
                     if matches!(receiver.as_ref(), Expr::Name(binder) if *binder == block.from) {
                         reads.push(name.clone());
+                    } else if matches!(receiver.as_ref(), Expr::Member(..))
+                        && !self.names_enum(receiver)?
+                    {
+                        // A field of an object in the old state.
+                        work.push(receiver);
                     } else if !self.names_enum(receiver)? {
                         return Err(IMPURE.into());
                     }
@@ -492,6 +607,10 @@ impl Checker<'_> {
                     work.extend([test.as_ref(), yes.as_ref(), no.as_ref()]);
                 }
                 Expr::Call(callee, arguments) => {
+                    if matches!(callee.as_ref(), Expr::Name(name) if name == "Some") {
+                        work.extend(arguments);
+                        continue;
+                    }
                     let Expr::Member(receiver, _) = callee.as_ref() else {
                         return Err(IMPURE.into());
                     };
@@ -533,6 +652,16 @@ impl Checker<'_> {
         }
         Ok(self.enum_of(&Scope::new(), owner)?.is_some())
     }
+}
+/// The runtime reads the value as a cell of the running version.
+fn carry_arrays(code: &mut Vec<Instruction>, from: &StateSlot, to: &StateSlot, arrays: usize) {
+    code.extend((0..arrays).map(|at| {
+        let old = i64::try_from(from.cell + at).expect("few state cells");
+        Instruction::Eval(Value::Cli(
+            CliOp::MailStateSet(to.cell + at),
+            vec![Value::Int(old)],
+        ))
+    }));
 }
 /// A migration block with its actor's state slots and their literal defaults.
 type MigrationOf<'a> = (&'a Migration, &'a [StateSlot], &'a [Option<MailDefault>]);

@@ -1,0 +1,11 @@
+// type arguments are found from the lambda
+fnc run<T: Sendable, U: Sendable>(T item, Sendable<fnc(T) -> U> worker): Future<U> {
+  return task { return worker(item); };
+}
+susp fnc slow(int x): string { await sleep(2ms); return x.to_string(); }
+pub susp fnc main(): int {
+  val a = await run(4, |int x| -> x * 10);
+  val b = await run(2, slow);
+  val c = await run(2, |int x| -> slow(x));
+  return if b + c == "22" then a + 2 else 1 fi;
+}

@@ -1,0 +1,41 @@
+// A failed turn leaves the text in arrays as the last finished turn left it,
+// also after the restart, when the actor has a new heap.
+define inverted class Item as
+  pub let String title;
+  pub let int n;
+  pub constructor(String title, int n) { self.title = title; self.n = n; }
+end
+define actor Notes as
+  state {
+    let Array<String> seen = new Array<String>();
+    let InvertedArray<Item> items = new InvertedArray<Item>();
+  }
+  receive(ActorMail<int> mail): void using state.read, state.write {
+    val int n = mail.value;
+    self.handle_state(critical-write |s| -> {
+      s.seen.add("turn " + to_string(n));
+      for (let int i = 0; i < 40; i++) { s.items.push(new Item("row " + to_string(i) + " of " + to_string(n), i)); }
+      set s.items[0].title <- s.items[0].title + "+" + to_string(n);
+    });
+    if n eq 3 do panic! new Error("three"); fi
+    if n eq 4 do
+      self.handle_state(critical-write |s| -> {
+        const mut fresh = new Array<String>();
+        fresh.add("lost");
+        set s.seen <- take! fresh;
+        while s.items.size > 0 do s.items.erase_swap(0); done
+      });
+      panic! new Error("four");
+    fi
+    stdio.println(self.handle_state(critical-read |s| -> {
+      let String all = "";
+      for (let int i = 0; i < s.seen.size; i++) { set all <- all + s.seen[i] + ","; }
+      return all + " " + to_string(s.items.size) + " " + s.items[0].title + " / " + s.items[s.items.size - 1].title;
+    }));
+  }
+end
+pub fnc main(): int {
+  val w = spawn Notes();
+  w.send(1); w.send(3); w.send(2); w.send(4); w.send(5);
+  return 0;
+}

@@ -1,0 +1,20 @@
+// Tasks start request actors of their own, at the same time.
+// flags: --threads 1
+// flags: --threads 8
+define class Add implements UnaryRequest<int> as pub val int n; end
+define serial actor Adder receives Add sends int as
+  receive(ActorMail<Add> mail): void { mail.respond_with(mail.value.n + 2).unwrap(); }
+end
+susp fnc ask(int n): Result<int, RequestError> {
+  val adder = await spawn Adder();
+  val sum = (await adder.request(new Add(n)))?;
+  stop! adder;
+  await adder.get_done();
+  return Ok(sum);
+}
+pub susp fnc main(): int {
+  val a = task<int> { val r = await ask(1); return r.unwrap(); };
+  val b = task<int> { val r = await ask(15); return r.unwrap(); };
+  val c = task<int> { val r = await ask(20); return r.unwrap(); };
+  return await a + await b + await c;
+}

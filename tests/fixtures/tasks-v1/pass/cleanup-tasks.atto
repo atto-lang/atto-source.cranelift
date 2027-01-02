@@ -1,0 +1,30 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// exit: 1
+// order: deep cleaned | nested cleaned
+// says: source root failed: asked
+// never: lost
+// main fails while its task waits. The cleanup of that task may start tasks of
+// its own and wait for them, also when those start others.
+susp fnc slow(): int {
+  susp defer { await process.sleep_async(10); stdio.println("deep cleaned"); };
+  await process.sleep_async(600000);
+  return 1;
+}
+susp fnc work(): int {
+  susp defer {
+    val t = task<int> { val u = task<int> { await process.sleep_async(300); return 3; }; val m = await u; return m + 4; };
+    val n = trap! await t;
+    if n.is_ok() do stdio.println("nested cleaned"); else stdio.println("nested lost"); fi
+  };
+  val s = task<int> { return await slow(); };
+  val n = await s;
+  return n;
+}
+pub susp fnc main(): int {
+  val w = task<int> { return await work(); };
+  await process.sleep_async(300);
+  if 1 == 1 do throw! new Error("asked"); fi
+  val n = await w;
+  return n;
+}

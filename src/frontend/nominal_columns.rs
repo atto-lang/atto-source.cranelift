@@ -8,7 +8,7 @@
 //! the inventory of `operands` keeps its code and its signature. The hooks of a
 //! general actor take part as callers; a handle may stay live across a wait.
 //!
-//! An operation on one element of a scalar column needs no handle but a view:
+//! An operation on one element of a column of scalars, or a read of text, needs no handle but a view:
 //! the address where the runtime keeps the elements and the length. It is as
 //! stable as the handle, so it is loaded and passed in the same way. The same
 //! goes for an ordinary array of scalars in a local that is never assigned.
@@ -60,6 +60,11 @@ fn of_local(local: usize) -> std::ops::Range<Column> {
 fn scalar(ty: Ty) -> bool {
     matches!(ty, Ty::Int | Ty::Double | Ty::Bool | Ty::Enum(_))
 }
+/// Elements that are read where the runtime keeps them. An array in the state of an actor
+/// keeps its text in another form, and any function may be given such an array.
+fn in_place(declarations: &Declarations, ty: Ty) -> bool {
+    scalar(ty) || ty == Ty::Text && !declarations.text_in_state.get()
+}
 /// The row class when `class` is a store. What a function value captures also has
 /// a class number, which is beyond the declared ones.
 fn rows(declarations: &Declarations, class: usize) -> Option<usize> {
@@ -77,7 +82,9 @@ fn object_field(declarations: &Declarations, class: usize, field: usize) -> Opti
 fn store_type(declarations: &Declarations, ty: Ty) -> Option<Ty> {
     match ty {
         Ty::Class(class) => rows(declarations, class).map(|_| ty),
-        Ty::Array(element) => scalar(declarations.array_element(element)).then_some(ty),
+        Ty::Array(element) => {
+            in_place(declarations, declarations.array_element(element)).then_some(ty)
+        }
         _ => None,
     }
 }
@@ -124,7 +131,7 @@ fn column(declarations: &Declarations, array: &Value) -> Option<(Place, usize)> 
         _ => Some((direct(declarations, array)?, WHOLE)),
     }
 }
-/// The same when the elements hold no reference. `types` are those of the
+/// The same when a view can serve the elements. `types` are those of the
 /// locals.
 fn scalar_column(
     declarations: &Declarations,
@@ -135,19 +142,20 @@ fn scalar_column(
     let holds = match place_type(declarations, types, store)? {
         Ty::Class(class) => {
             let row = rows(declarations, class)?;
-            scalar(declarations.classes[row].fields[field].ty)
+            in_place(declarations, declarations.classes[row].fields[field].ty)
         }
         _ => true,
     };
     holds.then_some((store, field))
 }
-/// The array operand of an operation that a view can serve.
+/// The array operand of an operation that a view can serve. A write of text needs the
+/// handle, because the runtime checks that the array may keep it.
 fn viewable(value: &mut Value) -> Option<&mut Value> {
     match value {
-        Value::ArrayGet(array, _)
-        | Value::ArrayGetCopy(_, array, _)
-        | Value::ArraySet(array, _, _, _)
-        | Value::ArraySize(array) => Some(array),
+        Value::ArrayGet(array, _) | Value::ArrayGetCopy(_, array, _) | Value::ArraySize(array) => {
+            Some(array)
+        }
+        Value::ArraySet(array, _, _, ty) if *ty != Ty::Text => Some(array),
         _ => None,
     }
 }
@@ -186,8 +194,7 @@ fn operands(value: &mut Value) -> Option<Vec<&mut Value>> {
         | Value::ArrayGet(a, b)
         | Value::ArrayGetCopy(_, a, b)
         | Value::ArrayAdd(a, b, _)
-        | Value::FlatArrayAdd(_, a, b)
-        | Value::SumUnwrapOr(_, a, b) => vec![a, b],
+        | Value::FlatArrayAdd(_, a, b) => vec![a, b],
         Value::Choose(a, b, c)
         | Value::Replace(a, b, c)
         | Value::ArraySet(a, b, c, _)
@@ -237,7 +244,7 @@ fn leaves(code: &[Instruction], in_loop: bool) -> bool {
         Instruction::Break | Instruction::Continue => !in_loop,
         Instruction::If(_, yes, no) => leaves(yes, in_loop) || leaves(no, in_loop),
         Instruction::Try(body, _, catch) => leaves(body, in_loop) || leaves(catch, in_loop),
-        Instruction::Protect(body, _, _, cleanup) => {
+        Instruction::Protect(body, _, _, cleanup, _) => {
             leaves(body, in_loop) || leaves(cleanup, in_loop)
         }
         Instruction::For(_, _, _, body, _)
@@ -366,7 +373,7 @@ impl Collector<'_> {
                 }
                 Instruction::ForEach(array, counter, element, value, body) => {
                     self.value(value)?;
-                    if scalar(self.local_types[*element]) {
+                    if in_place(self.declarations, self.local_types[*element]) {
                         for local in [*array, *counter, *element] {
                             self.bind(local);
                         }
@@ -390,7 +397,7 @@ impl Collector<'_> {
                     self.inner(0, false, body)?;
                     self.inner(0, true, catch)?;
                 }
-                Instruction::Protect(body, _, _, cleanup) => {
+                Instruction::Protect(body, _, _, cleanup, _) => {
                     self.inner(0, false, body)?;
                     self.inner(0, false, cleanup)?;
                 }
@@ -634,7 +641,7 @@ impl Rewriter<'_> {
                     self.code(body);
                     self.code(catch);
                 }
-                Instruction::Protect(body, kind, value, cleanup) => {
+                Instruction::Protect(body, kind, value, cleanup, _) => {
                     for local in [kind, value] {
                         *local = self.moved(*local);
                     }
@@ -764,7 +771,7 @@ pub(super) fn load_once(
             .array_types
             .borrow()
             .iter()
-            .any(|ty| scalar(*ty))
+            .any(|ty| in_place(declarations, *ty))
     {
         return false;
     }
@@ -997,7 +1004,7 @@ mod tests {
              end
              fnc sum(InvertedArray<P> ps): int {
                let int sum = 0;
-               for (let int i = 0; i < ps.size; i++) { sum = sum + ps[i].x; }
+               for (let int i = 0; i < ps.size; i++) { set sum <- sum + ps[i].x; }
                return sum;
              }
              pub fnc main(): int {
@@ -1025,7 +1032,7 @@ mod tests {
              }
              fnc sum(Array<int> xs): int {
                let int sum = 0;
-               for (const x of xs) { sum = sum + x; }
+               for (const x of xs) { set sum <- sum + x; }
                return sum;
              }
              pub fnc main(): int {
@@ -1049,8 +1056,41 @@ mod tests {
             .iter()
             .map(|function| views(&function.body));
         assert_eq!(made.sum::<usize>(), 1, "main passes its view to both");
-        let source = "pub fnc main(): int { const mut xs = new Array<String>(); return xs.size; }";
-        assert!(!parse(source, &[]).unwrap().uses_array_view);
+    }
+
+    #[test]
+    fn text_is_read_in_place_unless_an_actor_keeps_some() {
+        let view = |source: &str| parse(source, &[]).unwrap().uses_array_view;
+        let text = "fnc first(Array<String> xs): bool { return xs[0] == \"a\"; }";
+        assert!(view(&format!(
+            "{text} pub fnc main(): int {{
+               const mut xs = new Array<String>(); xs.add(\"a\");
+               if (first(xs)) {{ return xs.size; }} return 0;
+             }}"
+        )));
+        let actor = |ty: &str| {
+            format!(
+                "{text}
+                 define actor Keeper receives int as
+                   state {{ let Array<{ty}> kept = new Array<{ty}>(); }}
+                   receive(ActorMail<int> mail): void using state.write {{
+                     self.handle_state(critical-write |s| -> {{ s.kept.pop(); }});
+                   }}
+                 end
+                 pub susp fnc main(): int {{
+                   const mut xs = new Array<String>(); xs.add(\"a\");
+                   val keeper = spawn Keeper(); keeper.send(1); stop! keeper;
+                   if (first(xs)) {{ return 42; }} return 0;
+                 }}"
+            )
+        };
+        assert!(view(&actor("int")));
+        assert!(!view(&actor("String")));
+        // Objects are no plain values.
+        assert!(!view(
+            "define class P as pub let int x; end
+             pub fnc main(): int { const mut xs = new Array<P>(); return xs.size; }"
+        ));
     }
 
     #[test]

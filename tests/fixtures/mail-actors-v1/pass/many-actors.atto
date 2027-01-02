@@ -1,6 +1,6 @@
 // Each actor keeps its own count while many run at once.
 define actor Counter as
-  let int count = 0;
+  state { let int count = 0; }
   susp receive(ActorMail<int> mail): void using state.read, state.write {
     val int n = mail.value;
     self.handle_state(critical-write |s| -> { s.count += n; });

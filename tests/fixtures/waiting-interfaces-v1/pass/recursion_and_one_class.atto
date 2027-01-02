@@ -1,0 +1,37 @@
+// exit 42
+// A waiting method that calls itself through its interface, and an interface with one class.
+define interface Walker as
+  susp depth(int n): int;
+end
+define interface Door as
+  susp open(): int;
+end
+define class Left implements Walker as
+  pub val Right other;
+  pub constructor(rebind Right other) { self.other = take! other; }
+  pub susp fnc depth(int n): int {
+    if n == 0 do return 0; fi
+    val int below = await further(self.other, n - 1);
+    return below + 1;
+  }
+end
+define class Right implements Walker as
+  pub susp fnc depth(int n): int {
+    await sleep(1ms);
+    if n == 0 do return 0; fi
+    val Right next = new Right();
+    val int below = await further(next, n - 1);
+    return below + 2;
+  }
+end
+define class Gate implements Door as
+  pub susp fnc open(): int { await sleep(1ms); return 3; }
+end
+susp fnc further(Walker walker, int n): int { return await walker.depth(n); }
+susp fnc enter(Door door): int { return await door.open(); }
+pub susp fnc main(): int {
+  val Left left = new Left(new Right());
+  val int walked = await further(left, 20);
+  val Gate gate = new Gate();
+  return walked + await enter(gate);
+}

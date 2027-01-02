@@ -1,0 +1,7 @@
+// expect: E_TASK_CANCEL_TARGET
+pub susp fnc main(): int {
+  val Channel<int> ch = Channel<int>.bounded(1);
+  val f = nb readch ch;
+  f.cancel();
+  return 1;
+}

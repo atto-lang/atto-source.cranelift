@@ -4,8 +4,8 @@
 //! Checks a closed, single-owner `main` that uses `select` with `case`, `when`,
 //! `upon`, `ready` and `once` arms, then lowers it to scalar Atto. Channels are
 //! local and writes are unconditional, so which arm wins is known at compile
-//! time. Payloads and arm bodies are never evaluated here: the guest computes
-//! them. Anything whose readiness is not known statically is rejected.
+//! time. Loops are followed pass by pass, so a loop exit must be known too. The
+//! guest still computes every payload and arm body. Anything whose readiness is not known statically is rejected.
 //!
 //! Every port must produce the same bytes for the same source, including the
 //! text of a rejection. Do not edit a vendored copy.
@@ -25,6 +25,7 @@ const HELPER_LIMIT: usize = 1024;
 const CAPTURE_LIMIT: usize = 8;
 const CAPACITY_LIMIT: u64 = 256;
 const COUNT_LIMIT: u64 = 2147483647;
+const LOOP: &str = "loop cannot be followed";
 const MAX: u64 = i64::MAX as u64;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -126,7 +127,7 @@ fn lex(source: &str) -> R<Vec<Token>> {
 
 #[derive(Clone)]
 enum Expr {
-    Lit(String),
+    Lit(i64),
     Flag(bool),
     // A value already held by the owner.
     Local(usize, Ty),
@@ -140,6 +141,15 @@ enum Expr {
     And(Box<Expr>, Box<Expr>),
     Or(Box<Expr>, Box<Expr>),
     If(Box<Expr>, Box<Expr>, Box<Expr>),
+}
+
+// The int literal for `n`. Negative literals are spelled as a subtraction.
+fn literal(n: i64) -> String {
+    match n {
+        i64::MIN => "(0 - 9223372036854775807 - 1)".into(),
+        n if n < 0 => format!("(0 - {})", -n),
+        n => n.to_string(),
+    }
 }
 
 fn type_of(e: &Expr) -> Ty {
@@ -172,6 +182,9 @@ struct Arm {
     channels: Vec<usize>,
     take: usize,
     body: Expr,
+    // How often this arm may win in one loop activation, and its counter.
+    limit: u64,
+    wins: usize,
 }
 
 struct Site {
@@ -179,13 +192,32 @@ struct Site {
     ty: Ty,
     // Winning arm and the value taken for each of its inputs.
     winner: Option<(usize, Vec<Option<usize>>)>,
+    // `first` always scans from the top. Otherwise the scan starts at `turn`.
+    first: bool,
+    turn: usize,
+    // Arms before the default.
+    live: usize,
+}
+
+// One run of a loop. Names from `from` on belong to the current pass.
+struct Activation {
+    from: usize,
+    counters: BTreeMap<usize, usize>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Exit {
+    None,
+    Continue,
+    Break,
 }
 
 #[derive(Clone, Copy)]
 enum Slot {
-    Value(usize, Ty),
+    // The last field is true for `let`, which `set` may change.
+    Value(usize, Ty, bool),
     Channel(usize),
-    Future { site: usize, used: bool, line: usize, col: usize },
+    Future { site: usize, used: bool, line: usize, col: usize, nest: usize },
 }
 
 struct Input {
@@ -217,10 +249,23 @@ struct Compiler {
     values: usize,
     helpers: Vec<String>,
     body: Vec<String>,
+    // What each stored value computes, or None after an overflow.
+    known: Vec<Option<i64>>,
+    // Declared names in order, so that a loop pass can drop its own.
+    names: Vec<String>,
+    counters: Vec<u64>,
+    loops: Vec<Activation>,
+    steps: usize,
+    // Check only: no commits, writes or output.
+    dry: bool,
+    selects: bool,
+    // Inside a guard, where a bare `>` closes the policy list.
+    angle: bool,
 }
 
 const RESERVED: &str = " pub susp suspends fnc int i64 int64 bool if then else fi true false \
- val let const mut select await writech readch return nb try do Channel Future over end default ";
+ val let const mut select await writech readch return nb try do Channel Future over end default \
+ loop while for break continue set ";
 
 impl Compiler {
     fn peek(&self) -> &Token {
@@ -237,6 +282,14 @@ impl Compiler {
         let found = self.is(text);
         if found {
             self.at += 1;
+        }
+        found
+    }
+    // Two symbols written without a space, such as `+=` or `..`.
+    fn pair(&mut self, a: &str, b: &str) -> bool {
+        let found = self.is(a) && self.next_is(1, b) && self.tokens[self.at + 1].joined;
+        if found {
+            self.at += 2;
         }
         found
     }
@@ -367,11 +420,14 @@ impl Compiler {
             s.proven = saved;
         }
     }
+    fn relation(&self, op: &str) -> bool {
+        self.is(op) && !(self.angle && op == ">")
+    }
     fn comparison(&mut self) -> R<Expr> {
         let start = self.at;
         let left = self.sum()?;
         for op in ["==", "!=", "<=", ">=", "<", ">"] {
-            if !self.is(op) {
+            if !self.relation(op) {
                 continue;
             }
             self.operator()?;
@@ -381,7 +437,7 @@ impl Compiler {
                 self.expect_type(start, type_of(&left), Ty::Int)?;
             }
             self.expect_type(from, type_of(&right), type_of(&left))?;
-            if ["==", "!=", "<=", ">=", "<", ">"].iter().any(|o| self.is(o)) {
+            if ["==", "!=", "<=", ">=", "<", ">"].iter().any(|o| self.relation(o)) {
                 return self.fail("SYNTAX", "comparisons do not chain");
             }
             return Ok(Expr::Compare(op, Box::new(left), Box::new(right)));
@@ -422,11 +478,8 @@ impl Compiler {
         let e = if self.eat("-") {
             if self.peek().kind == Kind::Int {
                 let n = self.number(MAX + 1, "TYPE")?;
-                Expr::Lit(match n {
-                    0 => "0".into(),
-                    n if n > MAX => "(0 - 9223372036854775807 - 1)".into(),
-                    n => format!("(0 - {n})"),
-                })
+                // MAX + 1 wraps to the smallest int, which is its own negation.
+                Expr::Lit((n as i64).wrapping_neg())
             } else {
                 let from = self.at;
                 let x = self.unary()?;
@@ -446,7 +499,7 @@ impl Compiler {
     }
     fn primary(&mut self) -> R<Expr> {
         if self.peek().kind == Kind::Int {
-            return Ok(Expr::Lit(self.number(MAX, "TYPE")?.to_string()));
+            return Ok(Expr::Lit(self.number(MAX, "TYPE")? as i64));
         }
         if self.eat("true") {
             return Ok(Expr::Flag(true));
@@ -455,7 +508,9 @@ impl Compiler {
             return Ok(Expr::Flag(false));
         }
         if self.eat("(") {
+            let angle = std::mem::replace(&mut self.angle, false);
             let e = self.expr()?;
+            self.angle = angle;
             self.need(")")?;
             return Ok(e);
         }
@@ -498,7 +553,7 @@ impl Compiler {
             None => {}
         }
         match self.slots.get(&name) {
-            Some(Slot::Value(id, t)) => Ok(Expr::Local(*id, *t)),
+            Some(Slot::Value(id, t, _)) => Ok(Expr::Local(*id, *t)),
             Some(_) => self.fail_at(at, "TYPE", &format!("{name} is not an int or bool value")),
             None => self.fail_at(at, "SCOPE", &format!("unknown name {name}")),
         }
@@ -517,6 +572,35 @@ impl Compiler {
         Ok(e)
     }
 
+    // A `do if` on one line, which opens its body with `then`.
+    fn prefixed(&self) -> bool {
+        self.is("do") && self.next_is(1, "if") && self.peek().line == self.tokens[self.at + 1].line
+    }
+    // Opens the body of an `if`. True for `do`, false for the older `then`.
+    fn opener(&mut self, prefixed: bool) -> R<bool> {
+        if prefixed {
+            self.need("then")?;
+        } else if self.eat("do") {
+            return Ok(true);
+        } else if !self.eat("then") {
+            return self.fail("SYNTAX", "expected do or then");
+        }
+        Ok(false)
+    }
+    // The optional `do` of `else do`, which belongs to `if ... do` only.
+    fn else_do(&mut self, marked: bool) -> R<()> {
+        if !self.is("do") || self.prefixed() {
+            return Ok(());
+        }
+        if !marked {
+            return self.fail("SYNTAX", "else do needs if ... do");
+        }
+        if self.peek().line != self.tokens[self.at - 1].line {
+            return self.fail("SYNTAX", "do after else belongs on the same line");
+        }
+        self.at += 1;
+        Ok(())
+    }
     // Statements of a braced arm body. Every path must return a value.
     fn block(&mut self) -> R<Expr> {
         self.enter()?;
@@ -524,14 +608,18 @@ impl Compiler {
             let e = self.expr()?;
             self.need(";")?;
             e
-        } else if self.eat("if") {
+        } else if self.is("if") || self.prefixed() {
+            let prefixed = self.eat("do");
+            self.at += 1;
             let cond = self.condition()?;
-            self.need("then")?;
+            let marked = self.opener(prefixed)?;
             let saved = self.assume(&cond, true);
             let yes = self.block()?;
             self.restore(saved);
             let has_else = self.eat("else");
-            if !has_else {
+            if has_else {
+                self.else_do(marked)?;
+            } else {
                 self.need("fi")?;
             }
             let saved = self.assume(&cond, false);
@@ -574,10 +662,12 @@ impl Compiler {
         Ok(n * scale)
     }
     // Returns the combination, if any: Some(None) is all, Some(Some(n)) is n.
-    fn policies(&mut self, once: bool) -> R<Option<Option<usize>>> {
+    // Then how often the arm may win in one loop activation.
+    fn policies(&mut self, once: bool) -> R<(Option<Option<usize>>, u64)> {
         let mut group = None;
+        let usual = if once { 1 } else { COUNT_LIMIT };
         if !self.eat("<") {
-            return Ok(group);
+            return Ok((group, usual));
         }
         let open = self.at;
         let mut seen: BTreeMap<String, u64> = BTreeMap::new();
@@ -599,6 +689,10 @@ impl Compiler {
             if (key == "count" && !once) || (key == "limit" && once) {
                 return self.fail_at(at, "POLICY", "once takes count, other arms take limit");
             }
+            if !self.loops.is_empty() && (key == "rl" || key == "cooldown") {
+                let message = format!("{key} in a loop depends on time, which this profile does not know");
+                return self.fail_at(at, "UNSUPPORTED", &message);
+            }
             let mut n = 0;
             if bound {
                 self.need("=")?;
@@ -610,7 +704,8 @@ impl Compiler {
                 self.need("=")?;
                 n = self.duration()?;
             } else if key == "guard" {
-                return self.fail_at(at, "UNSUPPORTED", "guard policies are not in this profile");
+                self.need("=")?;
+                n = self.guard()?;
             } else if !combination {
                 return self.fail_at(at, "POLICY", &format!("unknown policy {key}"));
             }
@@ -633,7 +728,23 @@ impl Compiler {
         if seen.get("burst").copied().unwrap_or(0) > rl {
             return self.fail_at(open, "POLICY", "burst cannot exceed rl");
         }
-        Ok(group)
+        if seen.get("guard") == Some(&0) {
+            return Ok((group, 0));
+        }
+        let limit = seen.get("count").or(seen.get("limit")).copied().unwrap_or(usual);
+        Ok((group, limit))
+    }
+    /// The value of a guard, read once when the select starts.
+    fn guard(&mut self) -> R<u64> {
+        self.operators = 0;
+        self.angle = true;
+        let at = self.at;
+        let e = self.expr()?;
+        self.angle = false;
+        if type_of(&e) != Ty::Bool {
+            return self.fail_at(at, "TYPE", "a guard is a bool, and a comparison with > needs parentheses");
+        }
+        Ok(self.decide(at, &e, "guard is not known")? as u64)
     }
     fn channel(&mut self) -> R<usize> {
         let at = self.at;
@@ -714,8 +825,8 @@ impl Compiler {
             }
             result = Some(self.type_argument()?);
         }
-        // A fresh selection starts at the first arm under either policy.
-        if !self.eat("first") {
+        let first = self.eat("first");
+        if !first {
             self.eat("fair");
         }
         let close = if self.eat("over") { "end" } else { "}" };
@@ -732,7 +843,7 @@ impl Compiler {
                 return self.fail("LIMIT", "select exceeds 64 arms");
             }
             let (mut channels, mut inputs, mut take) = (vec![], vec![], 0);
-            let mut partial = false;
+            let (mut partial, mut limit) = (false, COUNT_LIMIT);
             if self.eat("default") {
                 self.eat(":");
                 fallback = true;
@@ -742,7 +853,8 @@ impl Compiler {
                     return self.fail("SYNTAX", "expected case, when, upon, ready, once or default");
                 }
                 self.at += 1;
-                let group = self.policies(once)?;
+                let group;
+                (group, limit) = self.policies(once)?;
                 if group.is_none() && self.is("(") {
                     return self.fail("GROUP", "a combination needs all, any or quorum=N");
                 }
@@ -790,7 +902,8 @@ impl Compiler {
                 Some(want) => self.expect_type(at, ty, want)?,
                 None => result = Some(ty),
             }
-            arms.push(Arm { channels, take, body });
+            let wins = self.counter(at);
+            arms.push(Arm { channels, take, body, limit, wins });
             let ended = self.tokens[self.at - 1].text == "}";
             if !self.eat(";") && !self.eat(",") && !ended && !self.is(close) {
                 return self.fail("SYNTAX", "expected ; or , between arms");
@@ -800,19 +913,42 @@ impl Compiler {
         let Some(ty) = result.filter(|_| !arms.is_empty()) else {
             return self.fail_at(start, "SYNTAX", "select needs at least one arm");
         };
-        self.sites.push(Site { arms, ty, winner: None });
+        self.selects = true;
+        let (turn, live) = (self.counter(start), arms.len() - usize::from(fallback));
+        self.sites.push(Site { arms, ty, winner: None, first, turn, live });
         let site = self.sites.len() - 1;
         self.commit(site);
         Ok(site)
     }
 
-    // Commit the first arm, in source order, that can take all it needs. A
-    // group takes its first ready inputs in source order, or nothing at all.
+    // The commit counter of an arm, or the turn of a select. The nearest loop
+    // activation owns it, so every pass through that loop shares it.
+    fn counter(&mut self, key: usize) -> usize {
+        let fresh = self.counters.len();
+        let id = match self.loops.last_mut() {
+            Some(home) => *home.counters.entry(key).or_insert(fresh),
+            None => fresh,
+        };
+        if id == fresh {
+            self.counters.push(0);
+        }
+        id
+    }
+    // Commit the first arm, from this select's turn on, that is under its limit
+    // and can take all it needs. A group takes its first ready inputs in source
+    // order, or nothing at all.
     fn commit(&mut self, site: usize) {
-        if self.sites[site].winner.is_some() {
+        if self.dry || self.sites[site].winner.is_some() {
             return;
         }
-        for (index, arm) in self.sites[site].arms.iter().enumerate() {
+        let s = &self.sites[site];
+        let turn = if s.first { 0 } else { self.counters[s.turn] as usize };
+        for k in 0..s.arms.len() {
+            let index = if k < s.live { (turn + k) % s.live } else { k };
+            let arm = &s.arms[index];
+            if self.counters[arm.wins] >= arm.limit {
+                continue;
+            }
             let mut left = arm.take;
             let chosen: Vec<bool> = arm
                 .channels
@@ -829,6 +965,10 @@ impl Compiler {
             let mut taken = vec![];
             for (c, yes) in arm.channels.iter().zip(chosen) {
                 taken.push(yes.then(|| self.channels[*c].queue.remove(0)));
+            }
+            if index < s.live {
+                self.counters[arm.wins] += 1;
+                self.counters[s.turn] = index as u64 + 1;
             }
             self.sites[site].winner = Some((index, taken));
             return;
@@ -860,7 +1000,7 @@ impl Compiler {
     }
     fn branch(&mut self, l: Code, op: &str, r: Code, yes: Code, no: Code) -> R<Code> {
         let text = format!(
-            "  if {} {op} {} then return {}; fi\n  return {};\n",
+            "  if {} {op} {} do return {}; fi\n  return {};\n",
             l.text, r.text, yes.text, no.text
         );
         let vars = &(&l.vars | &r.vars) | &(&yes.vars | &no.vars);
@@ -906,7 +1046,7 @@ impl Compiler {
         let fixed = |text: &str| Code { text: text.into(), vars: Vars::new() };
         let held = |id: usize| Code { text: format!("s{id}"), vars: [id].into() };
         match e {
-            Expr::Lit(t) => Ok(fixed(t)),
+            Expr::Lit(n) => Ok(fixed(&literal(*n))),
             Expr::Local(id, _) => Ok(held(*id)),
             // Absent inputs are unreachable here: selected() already chose.
             Expr::Input(i, _) => Ok(taken[*i].map_or_else(|| fixed("0"), held)),
@@ -929,7 +1069,53 @@ impl Compiler {
             _ => self.choose(e, taken, fixed("1"), fixed("0")),
         }
     }
-    fn store(&mut self, code: &Code) -> usize {
+    // What `e` computes, with a bool as 0 or 1, or None when it overflows. Only
+    // loop exits and ranges use this. The guest still computes every value.
+    fn evaluate(&self, e: &Expr, taken: &[Option<usize>]) -> Option<i64> {
+        let run = |e: &Expr| self.evaluate(e, taken);
+        match e {
+            Expr::Lit(n) => Some(*n),
+            Expr::Flag(v) => Some(i64::from(*v)),
+            Expr::Local(id, _) => self.known[*id],
+            Expr::Input(i, _) => taken[*i].map_or(Some(0), |id| self.known[id]),
+            Expr::Selected(i) => Some(i64::from(taken[*i].is_some())),
+            Expr::Neg(a) => run(a)?.checked_neg(),
+            Expr::Not(a) => Some(1 - run(a)?),
+            Expr::And(a, b) => if run(a)? == 0 { Some(0) } else { run(b) },
+            Expr::Or(a, b) => if run(a)? == 0 { run(b) } else { Some(1) },
+            Expr::If(c, a, b) => if run(c)? == 0 { run(b) } else { run(a) },
+            Expr::Arith(op, a, b) => {
+                let (a, b) = (run(a)?, run(b)?);
+                match *op {
+                    "+" => a.checked_add(b),
+                    "-" => a.checked_sub(b),
+                    _ => a.checked_mul(b),
+                }
+            }
+            Expr::Compare(op, a, b) => {
+                let (a, b) = (run(a)?, run(b)?);
+                Some(i64::from(match *op {
+                    "==" => a == b,
+                    "!=" => a != b,
+                    "<=" => a <= b,
+                    ">=" => a >= b,
+                    "<" => a < b,
+                    _ => a > b,
+                }))
+            }
+        }
+    }
+    fn lower(&mut self, e: &Expr, taken: &[Option<usize>]) -> R<(Code, Option<i64>)> {
+        if self.dry {
+            return Ok((Code { text: "0".into(), vars: Vars::new() }, None));
+        }
+        Ok((self.value(e, taken)?, self.evaluate(e, taken)))
+    }
+    fn store(&mut self, code: &Code, known: Option<i64>) -> usize {
+        if self.dry {
+            return 0;
+        }
+        self.known.push(known);
         let id = self.values;
         self.values += 1;
         self.body.push(format!("  val int s{id} = {};\n", code.text));
@@ -937,10 +1123,10 @@ impl Compiler {
     }
 
     // `await f`, `await select ...` or a scalar expression.
-    fn initializer(&mut self) -> R<(Code, Ty)> {
+    fn initializer(&mut self) -> R<((Code, Option<i64>), Ty)> {
         if !self.is("await") {
             let e = self.expr()?;
-            return Ok((self.value(&e, &[])?, type_of(&e)));
+            return Ok((self.lower(&e, &[])?, type_of(&e)));
         }
         let at = self.at;
         self.at += 1;
@@ -949,7 +1135,12 @@ impl Compiler {
         } else {
             let from = self.at;
             let name = self.name()?;
+            let here = self.loops.len();
             match self.slots.get_mut(&name) {
+                Some(Slot::Future { nest, .. }) if *nest != here => {
+                    let message = format!("{name} would be awaited on every pass of this loop");
+                    return self.fail_at(from, "SCOPE", &message);
+                }
                 Some(Slot::Future { site, used, .. }) if !*used => {
                     *used = true;
                     *site
@@ -961,16 +1152,43 @@ impl Compiler {
                 None => return self.fail_at(from, "SCOPE", &format!("unknown name {name}")),
             }
         };
+        let ty = self.sites[site].ty;
+        if self.dry {
+            return Ok((self.lower(&Expr::Lit(0), &[])?, ty));
+        }
         let Some((arm, taken)) = self.sites[site].winner.clone() else {
+            let arms = &self.sites[site].arms;
+            if arms.iter().all(|arm| self.counters[arm.wins] >= arm.limit) {
+                let message = if arms.iter().any(|arm| arm.limit == 0) {
+                    "every arm of this select has a false guard or has reached its limit"
+                } else {
+                    "every arm of this select has reached its limit"
+                };
+                return self.fail_at(at, "EXHAUSTED", message);
+            }
             return self.fail_at(at, "NEVER_READY", "no arm of this select can ever commit");
         };
         let body = self.sites[site].arms[arm].body.clone();
-        Ok((self.value(&body, &taken)?, self.sites[site].ty))
+        Ok((self.lower(&body, &taken)?, ty))
+    }
+    fn bind(&mut self, name: String, slot: Slot) {
+        self.slots.insert(name.clone(), slot);
+        self.names.push(name);
+    }
+    // Every Future declared since `from` must have been awaited.
+    fn settled(&self, from: usize) -> R<()> {
+        for name in &self.names[from..] {
+            if let Some(Slot::Future { used: false, line, col, .. }) = self.slots.get(name) {
+                return Err(error("UNUSED_FUTURE", "this Future is never awaited", *line, *col));
+            }
+        }
+        Ok(())
     }
     fn declare(&mut self) -> R<()> {
         let constant = self.eat("const");
         let writable = !constant || self.eat("mut");
-        if !constant && !self.eat("val") {
+        let mutable = !constant && !self.eat("val");
+        if mutable {
             self.need("let")?;
         }
         if self.is("Channel") {
@@ -994,7 +1212,7 @@ impl Compiler {
             let capacity = self.number(CAPACITY_LIMIT, "LIMIT")? as usize;
             self.need(")")?;
             self.channels.push(Channel { ty, capacity, queue: vec![] });
-            self.slots.insert(name, Slot::Channel(self.channels.len() - 1));
+            self.bind(name, Slot::Channel(self.channels.len() - 1));
             return Ok(());
         }
         let mut declared = None;
@@ -1023,7 +1241,8 @@ impl Compiler {
                 self.expect_type(from, self.sites[site].ty, want)?;
             }
             let (line, col) = (self.tokens[at].line, self.tokens[at].col);
-            self.slots.insert(name, Slot::Future { site, used: false, line, col });
+            let nest = self.loops.len();
+            self.bind(name, Slot::Future { site, used: false, line, col, nest });
             return Ok(());
         }
         if future {
@@ -1032,12 +1251,12 @@ impl Compiler {
         if self.is("select") {
             return self.fail("TYPE", "select yields a Future, use await select");
         }
-        let (code, ty) = self.initializer()?;
+        let ((code, known), ty) = self.initializer()?;
         if let Some(want) = declared {
             self.expect_type(from, ty, want)?;
         }
-        let id = self.store(&code);
-        self.slots.insert(name, Slot::Value(id, ty));
+        let id = self.store(&code, known);
+        self.bind(name, Slot::Value(id, ty, mutable));
         Ok(())
     }
     fn fresh(&mut self) -> R<String> {
@@ -1054,14 +1273,212 @@ impl Compiler {
         }
         self.fail("UNSUPPORTED", "try select and do select are not in this profile")
     }
-    fn statement(&mut self) -> R<()> {
+    // `++` or `--`, as the operator it applies.
+    fn counting(&mut self) -> Option<&'static str> {
+        if self.pair("+", "+") {
+            return Some("+");
+        }
+        self.pair("-", "-").then_some("-")
+    }
+    fn assign(&mut self) -> R<()> {
+        let front = self.counting();
+        let at = self.at;
+        let name = self.name()?;
+        let (old, ty) = match self.slots.get(&name) {
+            Some(Slot::Value(id, ty, true)) => (*id, *ty),
+            Some(_) => return self.fail_at(at, "TYPE", &format!("{name} is not a let value")),
+            None => return self.fail_at(at, "SCOPE", &format!("unknown name {name}")),
+        };
+        let mut by = front.or_else(|| self.counting());
+        let (code, known) = if by.is_none() && self.pair("<", "-") {
+            let from = self.at;
+            let (code, got) = self.initializer()?;
+            self.expect_type(from, got, ty)?;
+            code
+        } else {
+            self.expect_type(at, ty, Ty::Int)?;
+            let mut right = Expr::Lit(1);
+            if by.is_none() {
+                by = ["+", "-", "*"].into_iter().find(|op| self.pair(op, "="));
+                if by.is_none() {
+                    return self.fail("SYNTAX", "set needs <-, +=, -=, *=, ++ or --");
+                }
+                let from = self.at;
+                let ((code, known), got) = self.initializer()?;
+                self.expect_type(from, got, Ty::Int)?;
+                right = Expr::Local(self.store(&code, known), Ty::Int);
+            }
+            let old = Box::new(Expr::Local(old, ty));
+            self.lower(&Expr::Arith(by.unwrap_or("+"), old, Box::new(right)), &[])?
+        };
+        let id = self.store(&code, known);
+        if !self.dry {
+            self.slots.insert(name, Slot::Value(id, ty, true));
+        }
+        Ok(())
+    }
+
+    // The value a loop depends on. A dry pass only checks, so any value will do.
+    fn decide(&self, at: usize, e: &Expr, problem: &str) -> R<i64> {
+        if self.dry {
+            return Ok(0);
+        }
+        match self.evaluate(e, &[]) {
+            Some(n) => Ok(n),
+            None => self.fail_at(at, "UNSUPPORTED", &format!("this value overflows, so the {problem}")),
+        }
+    }
+    fn bound(&mut self) -> R<i64> {
+        let at = self.at;
+        let e = self.expr()?;
+        self.expect_type(at, type_of(&e), Ty::Int)?;
+        self.decide(at, &e, LOOP)
+    }
+    fn step(&mut self) -> R<()> {
+        self.steps += usize::from(!self.dry);
+        if self.dry || self.steps <= STATEMENT_LIMIT {
+            return Ok(());
+        }
+        let looping = !self.loops.is_empty();
+        self.fail("LIMIT", if looping { "loops run more than 256 statements" } else { "main exceeds 256 statements" })
+    }
+    fn activate(&mut self) {
+        self.loops.push(Activation { from: self.names.len(), counters: BTreeMap::new() });
+    }
+    // A loop is checked once without effects, then followed pass by pass.
+    fn repeat(&mut self) -> R<()> {
+        self.enter()?;
+        let word = self.peek().text.clone();
+        let (dry, sites) = (self.dry, self.sites.len());
+        self.at += 1;
+        let (mut name, mut low, mut high, mut more) = (None, 0, 0, true);
+        if word == "for" {
+            if self.peek().kind != Kind::Word || !self.next_is(1, "in") {
+                return self.fail("UNSUPPORTED", "only for name in start..end is in this profile");
+            }
+            name = Some(self.fresh()?);
+            self.at += 1;
+            low = self.bound()?;
+            if !self.pair(".", ".") {
+                return self.fail("SYNTAX", "expected ..");
+            }
+            let inclusive = self.eat("=");
+            high = self.bound()?;
+            more = if inclusive { low <= high } else { low < high };
+            high -= i64::from(more && !inclusive);
+        }
+        let start = self.at;
+        self.dry = true;
+        self.activate();
+        self.pass(start, &word, &name, low)?;
+        self.loops.pop();
+        self.sites.truncate(sites);
+        self.dry = dry;
+        let after = self.at;
+        if word == "loop" && self.is("while") {
+            return self.fail("UNSUPPORTED", "loop with a trailing while is not in this profile, end the loop with ;");
+        }
+        if !dry {
+            self.activate();
+            while more && self.pass(start, &word, &name, low)? {
+                more = word != "for" || low < high;
+                low += i64::from(name.is_some() && more);
+            }
+            self.loops.pop();
+        }
+        self.at = after;
+        self.depth -= 1;
+        Ok(())
+    }
+    // One pass through a loop. False when the loop ends here.
+    fn pass(&mut self, start: usize, word: &str, name: &Option<String>, n: i64) -> R<bool> {
+        self.at = start;
+        self.step()?;
         self.operators = 0;
+        if word == "while" {
+            let cond = self.condition()?;
+            if self.decide(start, &cond, LOOP)? == 0 && !self.dry {
+                return Ok(false);
+            }
+        }
+        let (open, braced) = (self.eat("do"), self.eat("{"));
+        if !open && !braced {
+            self.need("{")?;
+        }
+        let from = self.loops.last().map_or(0, |home| home.from);
+        if let Some(name) = name {
+            let id = self.store(&Code { text: literal(n), vars: Vars::new() }, Some(n));
+            self.bind(name.clone(), Slot::Value(id, Ty::Int, false));
+        }
+        let mut exit = Exit::None;
+        while exit == Exit::None && !(if braced { self.is("}") } else { self.is("end") || self.is("done") }) {
+            exit = self.statement()?;
+        }
+        self.at += usize::from(exit == Exit::None);
+        self.settled(from)?;
+        for gone in self.names.split_off(from) {
+            self.slots.remove(&gone);
+        }
+        Ok(exit != Exit::Break)
+    }
+    // `break;` or `continue;`, when this pass takes it.
+    fn exit(&mut self, taken: bool) -> R<Exit> {
+        let exit = if self.is("break") { Exit::Break } else { Exit::Continue };
+        let Some(from) = self.loops.last().map(|home| home.from) else {
+            return self.fail("SYNTAX", &format!("{} outside a loop", self.peek().text));
+        };
+        self.at += 1;
+        self.need(";")?;
+        self.settled(from)?;
+        Ok(if taken && !self.dry { exit } else { Exit::None })
+    }
+    // Runs one statement and its separator.
+    fn statement(&mut self) -> R<Exit> {
+        self.step()?;
+        self.operators = 0;
+        if self.is("loop") || self.is("while") || self.is("for") {
+            self.repeat()?;
+            self.eat(";");
+            return Ok(Exit::None);
+        }
+        if self.is("break") || self.is("continue") {
+            return self.exit(true);
+        }
+        if self.is("if") || (self.is("do") && self.next_is(1, "if")) {
+            let prefixed = self.eat("do");
+            self.at += 1;
+            let from = self.at;
+            let cond = self.condition()?;
+            let close = if self.eat("{") { "}" } else { "fi" };
+            if close == "fi" {
+                self.opener(prefixed)?;
+            }
+            if !self.is("break") && !self.is("continue") {
+                return self.fail("UNSUPPORTED", "a statement if can only break or continue in this profile");
+            }
+            let taken = self.decide(from, &cond, LOOP)? != 0;
+            let exit = self.exit(taken)?;
+            self.need(close)?;
+            self.eat(";");
+            return Ok(exit);
+        }
+        if !self.loops.is_empty() && (self.is("return") || self.is("^")) {
+            return self.fail("UNSUPPORTED", "return inside a loop is not in this profile, use break");
+        }
+        self.simple()?;
+        self.need(";")?;
+        Ok(Exit::None)
+    }
+    fn simple(&mut self) -> R<()> {
+        if self.eat("set") {
+            return self.assign();
+        }
         if self.is("val") || self.is("const") || self.is("let") {
             return self.declare();
         }
         if self.is("await") {
-            let (code, _) = self.initializer()?;
-            self.store(&code);
+            let ((code, known), _) = self.initializer()?;
+            self.store(&code, known);
             return Ok(());
         }
         if self.is("select") {
@@ -1085,11 +1502,14 @@ impl Compiler {
         let from = self.at;
         let e = self.expr()?;
         self.expect_type(from, type_of(&e), self.channels[id].ty)?;
+        if self.dry {
+            return Ok(());
+        }
         if self.channels[id].queue.len() >= self.channels[id].capacity {
             return self.fail_at(at, "WOULD_BLOCK", "this write can never complete, the channel is full");
         }
-        let code = self.value(&e, &[])?;
-        let value = self.store(&code);
+        let (code, known) = self.lower(&e, &[])?;
+        let value = self.store(&code, known);
         self.channels[id].queue.push(value);
         // Waits already registered are served first, oldest first.
         for site in 0..self.sites.len() {
@@ -1109,35 +1529,23 @@ impl Compiler {
             return self.fail("TYPE", "main returns int");
         }
         self.need("{")?;
-        let mut count = 0;
         while !self.is("return") && !self.is("^") {
-            count += 1;
-            if count > STATEMENT_LIMIT {
-                return self.fail("LIMIT", "main exceeds 256 statements");
-            }
             self.statement()?;
-            self.need(";")?;
         }
         self.at += 1;
         self.operators = 0;
         let from = self.at;
-        let (code, ty) = self.initializer()?;
+        let ((code, _), ty) = self.initializer()?;
         self.expect_type(from, ty, Ty::Int)?;
         self.need(";")?;
         self.need("}")?;
         if self.peek().kind != Kind::End {
             return self.fail("SYNTAX", "expected the end of the file");
         }
-        if self.sites.is_empty() {
+        if !self.selects {
             return self.fail("SYNTAX", "main has no select");
         }
-        let unused = self.slots.values().filter_map(|s| match s {
-            Slot::Future { used: false, line, col, .. } => Some((*line, *col)),
-            _ => None,
-        });
-        if let Some((line, col)) = unused.min() {
-            return Err(error("UNUSED_FUTURE", "this Future is never awaited", line, col));
-        }
+        self.settled(0)?;
         let (helpers, body) = (self.helpers.concat(), self.body.concat());
         Ok(format!("{helpers}pub fnc main(): int {{\n{body}  return {};\n}}\n", code.text))
     }
@@ -1161,6 +1569,14 @@ pub fn lower(source: &str) -> Result<String, String> {
         values: 0,
         helpers: vec![],
         body: vec![],
+        known: vec![],
+        names: vec![],
+        counters: vec![],
+        loops: vec![],
+        steps: 0,
+        dry: false,
+        selects: false,
+        angle: false,
     }
     .program()
 }

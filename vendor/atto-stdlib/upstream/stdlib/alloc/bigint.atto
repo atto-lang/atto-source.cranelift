@@ -1,0 +1,389 @@
+// Shared AttoLang alloc source: stdlib/alloc/bigint.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+//
+// alloc/bigint: exact integers of up to 24576 bits, which is about 7400 decimal
+// digits. The rules are in contracts/library/v1/bigint-exact.json. A value never
+// changes. An operation with a result above the limit answers Err("LimitExceeded"),
+// so the work and the memory of every call are bounded.
+//
+// The magnitude is stored in limbs of 24 bits, the lowest first, without zero limbs
+// at the end. A product of two limbs plus two carries stays far below the limit of
+// int, so nothing here can overflow.
+define module bigint as
+  fnc max_limbs(): int { return 1024; }
+
+  // Drops the zero limbs at the end.
+  fnc trim(mut Array<int> limbs): void {
+    while limbs.size > 0 && limbs.get(limbs.size - 1) == 0 do
+      val dropped = limbs.pop();
+    done
+  }
+
+  fnc zeros(int count): Array<int> {
+    let mut Array<int> out = new Array<int>();
+    for (let int i = 0; i < count; set i <- i + 1) do out.add(0); done
+    return take! out;
+  }
+
+  fnc copied(Array<int> limbs): Array<int> {
+    let mut Array<int> out = new Array<int>();
+    for (let int i = 0; i < limbs.size; set i <- i + 1) do out.add(limbs.get(i)); done
+    return take! out;
+  }
+
+  fnc limb_or_zero(Array<int> limbs, int index): int {
+    if index < limbs.size do return limbs.get(index); fi
+    return 0;
+  }
+
+  // How many bits a limb needs: 0 for 0, 24 for 2^24 - 1.
+  fnc width(int limb): int {
+    let int rest = limb;
+    let int bits = 0;
+    while rest != 0 do
+      set rest <- rest >>> 1;
+      set bits <- bits + 1;
+    done
+    return bits;
+  }
+
+  // -1, 0 or 1.
+  fnc compare_limbs(Array<int> left, Array<int> right): int {
+    if left.size != right.size do return left.size < right.size ? -1 : 1; fi
+    for (let int i = left.size - 1; i >= 0; set i <- i - 1) do
+      val int a = left.get(i);
+      val int b = right.get(i);
+      if a != b do return a < b ? -1 : 1; fi
+    done
+    return 0;
+  }
+
+  fnc add_limbs(Array<int> left, Array<int> right): Array<int> {
+    val int count = left.size > right.size ? left.size : right.size;
+    let mut Array<int> out = new Array<int>();
+    let int carry = 0;
+    for (let int i = 0; i < count; set i <- i + 1) do
+      val int total = limb_or_zero(left, i) + limb_or_zero(right, i) + carry;
+      out.add(total & 16777215);
+      set carry <- total >>> 24;
+    done
+    if carry != 0 do out.add(carry); fi
+    return take! out;
+  }
+
+  // left is not below right.
+  fnc subtract_limbs(Array<int> left, Array<int> right): Array<int> {
+    let mut Array<int> out = new Array<int>();
+    let int lent = 0;
+    for (let int i = 0; i < left.size; set i <- i + 1) do
+      let int digit = left.get(i) - limb_or_zero(right, i) - lent;
+      set lent <- 0;
+      if digit < 0 do
+        set digit <- digit + 16777216;
+        set lent <- 1;
+      fi
+      out.add(digit);
+    done
+    trim(borrow! out);
+    return take! out;
+  }
+
+  fnc multiply_limbs(Array<int> left, Array<int> right): Array<int> {
+    let mut Array<int> out = zeros(left.size + right.size);
+    for (let int i = 0; i < left.size; set i <- i + 1) do
+      val int factor = left.get(i);
+      let int carry = 0;
+      for (let int j = 0; j < right.size; set j <- j + 1) do
+        val int total = out.get(i + j) + factor * right.get(j) + carry;
+        out.set(i + j, total & 16777215);
+        set carry <- total >>> 24;
+      done
+      out.set(i + right.size, carry);
+    done
+    trim(borrow! out);
+    return take! out;
+  }
+
+  // limbs * factor + more, in place. Both are below 2^24.
+  fnc grow_by(mut Array<int> limbs, int factor, int more): void {
+    let int carry = more;
+    for (let int i = 0; i < limbs.size; set i <- i + 1) do
+      val int total = limbs.get(i) * factor + carry;
+      limbs.set(i, total & 16777215);
+      set carry <- total >>> 24;
+    done
+    if carry != 0 do limbs.add(carry); fi
+  }
+
+  // Divides in place by a divisor in 1 .. 2^24 - 1 and answers the remainder.
+  fnc shrink_by(mut Array<int> limbs, int divisor): int {
+    let int rest = 0;
+    for (let int i = limbs.size - 1; i >= 0; set i <- i - 1) do
+      val int part = rest * 16777216 + limbs.get(i);
+      limbs.set(i, Integer.div_trunc(part, divisor));
+      set rest <- Integer.rem(part, divisor);
+    done
+    trim(borrow! limbs);
+    return rest;
+  }
+
+  // limbs * 2^bits for bits in 0 .. 23, with one more limb at the end.
+  fnc shifted_up(Array<int> limbs, int bits): Array<int> {
+    let mut Array<int> out = new Array<int>();
+    let int carry = 0;
+    for (let int i = 0; i < limbs.size; set i <- i + 1) do
+      val int total = (limbs.get(i) <<< bits) + carry;
+      out.add(total & 16777215);
+      set carry <- total >>> 24;
+    done
+    out.add(carry);
+    return take! out;
+  }
+
+  // Long division with limbs as digits (Knuth, The Art of Computer Programming,
+  // volume 2, algorithm D). Answers the quotient and leaves the remainder in rest,
+  // which starts empty. The divisor is not zero.
+  fnc divide_limbs(Array<int> dividend, Array<int> divisor, mut Array<int> rest): Array<int> {
+    if compare_limbs(dividend, divisor) < 0 do
+      for (let int i = 0; i < dividend.size; set i <- i + 1) do rest.add(dividend.get(i)); done
+      return new Array<int>();
+    fi
+    if divisor.size == 1 do
+      let mut Array<int> quotient = copied(dividend);
+      val int left_over = shrink_by(borrow! quotient, divisor.get(0));
+      if left_over != 0 do rest.add(left_over); fi
+      return take! quotient;
+    fi
+
+    // With the top bit of the divisor set, each guess below is at most 2 too high.
+    val int count = divisor.size;
+    val int shift = 24 - width(divisor.get(count - 1));
+    val Array<int> by = shifted_up(divisor, shift);
+    let mut Array<int> left = shifted_up(dividend, shift);
+    let mut Array<int> quotient = zeros(dividend.size - count + 1);
+    val int top = by.get(count - 1);
+    val int second = by.get(count - 2);
+    for (let int at = dividend.size - count; at >= 0; set at <- at - 1) do
+      val int head = left.get(at + count) * 16777216 + left.get(at + count - 1);
+      let int guess = Integer.div_trunc(head, top);
+      let int excess = Integer.rem(head, top);
+      while excess < 16777216 && (guess >= 16777216 || guess * second > excess * 16777216 + left.get(at + count - 2)) do
+        set guess <- guess - 1;
+        set excess <- excess + top;
+      done
+
+      let int carry = 0;
+      let int lent = 0;
+      for (let int i = 0; i < count; set i <- i + 1) do
+        val int part = guess * by.get(i) + carry;
+        set carry <- part >>> 24;
+        let int digit = left.get(at + i) - (part & 16777215) - lent;
+        set lent <- 0;
+        if digit < 0 do
+          set digit <- digit + 16777216;
+          set lent <- 1;
+        fi
+        left.set(at + i, digit);
+      done
+      if left.get(at + count) - carry - lent < 0 do
+        // The guess was still 1 too high, so the divisor goes back once.
+        set guess <- guess - 1;
+        let int back = 0;
+        for (let int i = 0; i < count; set i <- i + 1) do
+          val int total = left.get(at + i) + by.get(i) + back;
+          left.set(at + i, total & 16777215);
+          set back <- total >>> 24;
+        done
+      fi
+      left.set(at + count, 0);
+      quotient.set(at, guess);
+    done
+
+    for (let int i = 0; i < count; set i <- i + 1) do
+      rest.add((left.get(i) >>> shift) + ((left.get(i + 1) <<< (24 - shift)) & 16777215));
+    done
+    trim(borrow! rest);
+    trim(borrow! quotient);
+    return take! quotient;
+  }
+
+  pub define class BigInt as
+    val int sign;
+    val Array<int> limbs;
+
+    // sign is -1 or 1, or 0 without limbs. Programs use from_int and parse.
+    constructor(int sign, rebind Array<int> limbs) {
+      self.sign = sign;
+      self.limbs = take! limbs;
+    }
+
+    // -1, 0 or 1.
+    pub signum(): int { return self.sign; }
+
+    // The bits of the magnitude: 0 for 0, 1 for 1 and -1, 65 for 2^64.
+    pub bit_length(): int {
+      if self.sign == 0 do return 0; fi
+      val int last = self.limbs.size - 1;
+      return last * 24 + width(self.limbs.get(last));
+    }
+
+    // -1, 0 or 1.
+    pub compare(BigInt other): int {
+      if self.sign != other.sign do return self.sign < other.sign ? -1 : 1; fi
+      return compare_limbs(self.limbs, other.limbs) * self.sign;
+    }
+
+    pub equal(BigInt other): bool { return self.compare(other) == 0; }
+
+    pub neg(): BigInt { return new BigInt(-self.sign, copied(self.limbs)); }
+
+    pub abs(): BigInt { return new BigInt(self.sign * self.sign, copied(self.limbs)); }
+
+    pub add(BigInt other): Result<BigInt, String> {
+      return self.combine(other, other.sign);
+    }
+
+    pub sub(BigInt other): Result<BigInt, String> {
+      return self.combine(other, -other.sign);
+    }
+
+    // self + other, where other has the given sign.
+    combine(BigInt other, int sign): Result<BigInt, String> {
+      if sign == 0 do return Ok(new BigInt(self.sign, copied(self.limbs))); fi
+      if self.sign == 0 do return Ok(new BigInt(sign, copied(other.limbs))); fi
+      if self.sign == sign do
+        let mut Array<int> total = add_limbs(self.limbs, other.limbs);
+        if total.size > max_limbs() do return Err("LimitExceeded"); fi
+        return Ok(new BigInt(sign, take! total));
+      fi
+      val int order = compare_limbs(self.limbs, other.limbs);
+      if order == 0 do return Ok(new BigInt(0, new Array<int>())); fi
+      if order > 0 do return Ok(new BigInt(self.sign, subtract_limbs(self.limbs, other.limbs))); fi
+      return Ok(new BigInt(sign, subtract_limbs(other.limbs, self.limbs)));
+    }
+
+    pub mul(BigInt other): Result<BigInt, String> {
+      if self.sign == 0 || other.sign == 0 do return Ok(new BigInt(0, new Array<int>())); fi
+      // A product has the limbs of both factors, or one less.
+      if self.limbs.size + other.limbs.size > max_limbs() + 1 do return Err("LimitExceeded"); fi
+      let mut Array<int> product = multiply_limbs(self.limbs, other.limbs);
+      if product.size > max_limbs() do return Err("LimitExceeded"); fi
+      return Ok(new BigInt(self.sign * other.sign, take! product));
+    }
+
+    // Rounds toward zero, so -7 by 3 is -2.
+    pub quot(BigInt other): Result<BigInt, String> {
+      if other.sign == 0 do return Err("DIVISOR_ZERO"); fi
+      let mut Array<int> rest = new Array<int>();
+      let mut Array<int> quotient = divide_limbs(self.limbs, other.limbs, borrow! rest);
+      val int sign = quotient.size == 0 ? 0 : self.sign * other.sign;
+      return Ok(new BigInt(sign, take! quotient));
+    }
+
+    // Has the sign of self, so -7 by 3 leaves -1. quot(b) * b + rem(b) is self.
+    pub rem(BigInt other): Result<BigInt, String> {
+      if other.sign == 0 do return Err("DIVISOR_ZERO"); fi
+      let mut Array<int> rest = new Array<int>();
+      val Array<int> quotient = divide_limbs(self.limbs, other.limbs, borrow! rest);
+      val int sign = rest.size == 0 ? 0 : self.sign;
+      return Ok(new BigInt(sign, take! rest));
+    }
+
+    // Both from one division.
+    pub div_rem(BigInt other): Result<DivRem, String> {
+      if other.sign == 0 do return Err("DIVISOR_ZERO"); fi
+      let mut Array<int> rest = new Array<int>();
+      let mut Array<int> quotient = divide_limbs(self.limbs, other.limbs, borrow! rest);
+      val int sign = quotient.size == 0 ? 0 : self.sign * other.sign;
+      val int rest_sign = rest.size == 0 ? 0 : self.sign;
+      return Ok(new DivRem(new BigInt(sign, take! quotient), new BigInt(rest_sign, take! rest)));
+    }
+
+    pub to_i64_checked(): Result<int, String> {
+      val int bits = self.bit_length();
+      if bits > 64 do return Err("OVERFLOW"); fi
+      // Counted down from zero, because the smallest int has no positive twin.
+      let int value = 0;
+      for (let int i = self.limbs.size - 1; i >= 0; set i <- i - 1) do
+        val int limb = self.limbs.get(i);
+        // value * 2^24 - limb is not below -2^63.
+        if value < -549755813888 || (value == -549755813888 && limb > 0) do return Err("OVERFLOW"); fi
+        set value <- value * 16777216 - limb;
+      done
+      if self.sign < 0 do return Ok(value); fi
+      if value == -9223372036854775808 do return Err("OVERFLOW"); fi
+      return Ok(-value);
+    }
+
+    // Decimal digits, with a minus sign for values below zero.
+    pub to_text(): String {
+      if self.sign == 0 do return "0"; fi
+      let mut Array<int> rest = copied(self.limbs);
+      let mut Array<int> backwards = new Array<int>();
+      while rest.size > 0 do
+        let int part = shrink_by(borrow! rest, 1000000);
+        for (let int i = 0; i < 6; set i <- i + 1) do
+          // Zeros in front of the first digit are left out.
+          if rest.size > 0 || part > 0 do backwards.add(48 + Integer.rem(part, 10)); fi
+          set part <- Integer.div_trunc(part, 10);
+        done
+      done
+      let mut Array<int> points = new Array<int>();
+      if self.sign < 0 do points.add(45); fi
+      for (let int i = backwards.size - 1; i >= 0; set i <- i - 1) do points.add(backwards.get(i)); done
+      return String.from_codepoints(borrow! points).unwrap();
+    }
+  end
+
+  pub define class DivRem as
+    pub val BigInt quotient;
+    pub val BigInt remainder;
+
+    constructor(rebind BigInt quotient, rebind BigInt remainder) {
+      self.quotient = take! quotient;
+      self.remainder = take! remainder;
+    }
+  end
+
+  pub fnc from_int(int value): BigInt {
+    let mut Array<int> limbs = new Array<int>();
+    // Counted in negative numbers, because the smallest int has no positive twin.
+    let int rest = value < 0 ? value : -value;
+    while rest != 0 do
+      limbs.add(-Integer.rem(rest, 16777216));
+      set rest <- Integer.div_trunc(rest, 16777216);
+    done
+    val int sign = value == 0 ? 0 : value < 0 ? -1 : 1;
+    return new BigInt(sign, take! limbs);
+  }
+
+  // Decimal digits, with `-` in front for a value below zero. `-0` is 0.
+  pub fnc parse(String text): Result<BigInt, String> {
+    val Array<int> points = text.codepoints();
+    val bool negative = points.size > 0 && points.get(0) == 45;
+    let int at = negative ? 1 : 0;
+    if at == points.size do return Err("InvalidDecimal"); fi
+    for (let int i = at; i < points.size; set i <- i + 1) do
+      if points.get(i) < 48 || points.get(i) > 57 do return Err("InvalidDecimal"); fi
+    done
+    while at < points.size && points.get(at) == 48 do set at <- at + 1; done
+    // A number with more digits is above 2^24576.
+    if points.size - at > 7399 do return Err("LimitExceeded"); fi
+
+    let mut Array<int> limbs = new Array<int>();
+    while at < points.size do
+      // Six digits at a time.
+      let int part = 0;
+      let int scale = 1;
+      while scale < 1000000 && at < points.size do
+        set part <- part * 10 + points.get(at) - 48;
+        set scale <- scale * 10;
+        set at <- at + 1;
+      done
+      grow_by(borrow! limbs, scale, part);
+    done
+    if limbs.size > max_limbs() do return Err("LimitExceeded"); fi
+    val int sign = limbs.size == 0 ? 0 : negative ? -1 : 1;
+    return Ok(new BigInt(sign, take! limbs));
+  }
+end

@@ -1,0 +1,21 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// exit: 2
+// order: not ready
+// never: mail
+// A start that fails after a wait ends the actor. Its mail is dropped, and tear_down does not run.
+define actor Worker as
+  susp on_start(): void {
+    await process.sleep_async(5);
+    if 1 == 1 do throw! new Error("no luck"); fi
+  }
+  receive(ActorMail<int> mail): void { stdio.println("mail"); }
+  susp tear_down(): void { await process.sleep_async(1); stdio.println("down"); }
+end
+pub susp fnc main(): int {
+  val w = spawn Worker();
+  w.send(1);
+  val r = trap! await w.get_ready();
+  if r.is_ok() { stdio.println("ready"); } else { stdio.println("not ready"); }
+  return 7;
+}

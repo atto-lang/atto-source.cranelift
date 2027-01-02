@@ -1,0 +1,18 @@
+// exit 42
+define class Ticker as
+  let (fnc(int) => int) f;
+  pub constructor(rebind (fnc(int) => int) f) { self.f = take! f; }
+  pub fnc tick(int by): int { return self.f(by); }
+end
+fnc ticker(): Ticker {
+  let int sum = 0;
+  return new Ticker(|int by| : int -> { set sum <- sum + by; return sum; });
+}
+pub fnc main(): int {
+  val t = ticker();
+  val u = ticker();
+  t.tick(10);
+  u.tick(1);
+  t.tick(20);
+  return t.tick(10) + u.tick(1);
+}

@@ -1,0 +1,16 @@
+// A server whose actor asks another server with the proxy client of the same module.
+import namespace http from std.http;
+define actor Proxy as
+  susp receive(ActorMail<String> mail): void {
+    val request = http.claim(mail.value);
+    val opened = trap! await http.request("GET", "http://127.0.0.1:18081/", Array.of(Tuple.of("Accept", "text/plain")));
+    if opened.is_err() do await request.respond(502, "text/plain", "unavailable"); return; fi
+    val response = (take! opened).unwrap();
+    val body = response.take_body();
+    val chunk = await body.read_chunk(8192);
+    await body.close();
+    await response.close();
+    await request.respond_bytes(200, "application/octet-stream", borrow! chunk);
+  }
+end
+pub susp fnc main(): void { return; }

@@ -1,0 +1,15 @@
+// order: still 5 | taken 6
+// never: WRONG
+define class Box as pub val int n; pub constructor(int n) { self.n = n; } end
+fnc box(bool some): Option<Box> { if some { return Some(new Box(6)); } return None; }
+pub susp fnc main(): int {
+  val kept = new Box(5);
+  let int rounds = 0;
+  while rounds < 20000 do
+    try { val b = box(false).unwrap(); stdio.println("WRONG"); } catch (e) { set rounds <- rounds + 1; }
+  done
+  stdio.println("still " + to_string(kept.n));
+  val b = box(true).unwrap();
+  stdio.println("taken " + to_string(b.n));
+  return 42;
+}

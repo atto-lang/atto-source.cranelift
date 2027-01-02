@@ -1,0 +1,7 @@
+// E_BORROW: kept belongs to a function value, so it cannot keep a loan
+// replaced with a loan of a parameter
+fnc bad(): (fnc(Array<int>) => int) {
+  let mut Array<int> kept = new Array<int>();
+  return |Array<int> x| : int -> { set kept <- x; return kept.size; };
+}
+pub fnc main(): int { val f = bad(); return f([1]); }

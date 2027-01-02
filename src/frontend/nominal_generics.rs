@@ -13,12 +13,20 @@ const MAX_COPIES: usize = 256;
 const MAX_COPY_NAME: usize = 1024;
 pub(super) const UNIT: &str = "$unit";
 
-/// `T`, or `T: Eq` for a type whose values `eq` can compare. `T = int` is used
-/// where nothing else says what `T` is.
+/// What a type argument has to be.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Limit {
+    /// `eq` can compare its values.
+    Eq,
+    /// Its values can go to a task and come back as the result of one.
+    Sendable,
+}
+/// `T`, or `T: Eq` with a limit. `T = int` is used where nothing else says what
+/// `T` is.
 #[derive(Clone)]
 pub(super) struct TypeParameter {
     pub(super) name: String,
-    pub(super) equality: bool,
+    pub(super) limit: Option<Limit>,
     pub(super) default: Option<TypeSyntax>,
 }
 impl TypeParameter {
@@ -27,7 +35,9 @@ impl TypeParameter {
     pub(super) fn repeats(receiver: &[Self], class: &[Self]) -> bool {
         receiver.len() == class.len()
             && receiver.iter().zip(class).all(|(own, of)| {
-                own.name == of.name && own.default.is_none() && (of.equality || !own.equality)
+                own.name == of.name
+                    && own.default.is_none()
+                    && (own.limit.is_none() || own.limit == of.limit)
             })
     }
 }
@@ -47,6 +57,7 @@ const RESERVED: &[&str] = &[
     "Option",
     "Result",
     "Shared",
+    "TaskFuture",
     "TryWriteResult",
 ];
 
@@ -72,12 +83,22 @@ impl Parser {
             if names.iter().any(|known| known.name == name) {
                 return Err(error(format!("E_GENERIC: duplicate type parameter {name}")));
             }
-            let equality = self.eat(":");
-            if equality && !self.eat("Eq") {
+            let limit = if !self.eat(":") {
+                None
+            } else if self.eat("Eq") {
+                Some(Limit::Eq)
+            } else if self.eat("Sendable") {
+                Some(Limit::Sendable)
+            } else {
                 return Err(error(format!(
-                    "E_GENERIC: Eq is the only limit of a type parameter yet, found {}",
+                    "E_GENERIC: Eq and Sendable are the only limits of a type parameter, found {}",
                     self.peek()
                 )));
+            };
+            if limit.is_some() && matches!(self.peek(), "+" | "&") {
+                return Err(error(
+                    "E_GENERIC: a type parameter has at most one limit yet",
+                ));
             }
             let default = if self.eat("=") {
                 Some(self.ty(0)?)
@@ -86,7 +107,7 @@ impl Parser {
             };
             names.push(TypeParameter {
                 name,
-                equality,
+                limit,
                 default,
             });
             if names.len() > 4 {
@@ -110,7 +131,6 @@ impl Parser {
                 )));
             }
         }
-        self.cover_refuse("generic declarations");
         Ok(names)
     }
     /// Builders are made per written `ActorTargets<T>`, before copies exist.
@@ -139,11 +159,15 @@ impl Parser {
         }
         self.type_arguments_before(|parser| parser.peek() == "(")
     }
-    /// `Poll<int>` directly before the `.` of a variant. A comparison never
-    /// has a `.` there.
+    /// `Poll<int>` directly before the `.` of a variant or the fields of a
+    /// struct. A comparison never has a `.` or `{ name:` there.
     pub(super) fn variant_owner(&mut self, owner: &Expr) -> Option<Expr> {
         let name = owner_path(owner)?;
-        let args = self.type_arguments_before(|parser| parser.peek() == ".")?;
+        let args = self.type_arguments_before(|parser| {
+            parser.peek() == "."
+                || parser.peek() == "{"
+                    && parser.tokens.get(parser.at + 2).is_some_and(|v| v == ":")
+        })?;
         Some(owner_type(name, args))
     }
     /// `Poll.Pending with <T=int>`, which means `Poll<T=int>.Pending`.
@@ -244,6 +268,43 @@ pub(super) fn labeled(label: &str, ty: TypeSyntax) -> TypeSyntax {
 fn mentions(ty: &TypeSyntax, names: &dyn Fn(&str) -> bool) -> bool {
     matches!(ty.name.as_slice(), [name] if names(name))
         || ty.args.iter().any(|ty| mentions(ty, names))
+}
+/// A suspending function or lambda may go on in another thread, so a type
+/// parameter in its signature needs `T: Sendable` (atto-spec,
+/// `language/generic-callables-v1.md`). Classes and methods cannot say that: a
+/// call of a suspending method checks its type arguments.
+pub(super) fn waits_with_sendable(function: &mut RawFunction) -> Result<(), String> {
+    let open: Vec<_> = (function.type_parameters.iter())
+        .filter(|parameter| parameter.limit != Some(Limit::Sendable))
+        .map(|parameter| parameter.name.clone())
+        .collect();
+    let refuse = |what: &str, types: &[&TypeSyntax]| {
+        let used = |name: &&String| {
+            let is = |written: &str| written == name.as_str();
+            types.iter().any(|ty| mentions(ty, &is))
+        };
+        open.iter().find(used).map_or(Ok(()), |name| {
+            Err(error(format!(
+                "E_GENERIC_BOUND: a suspending {what} takes or returns a value of type {name}, and may go on in another thread; declare <{name}: Sendable>"
+            )))
+        })
+    };
+    if open.is_empty() {
+        return Ok(());
+    }
+    if function.suspends {
+        let params = function.params.iter().map(|param| &param.ty);
+        let types: Vec<_> = params.chain([&function.result]).collect();
+        refuse("function", &types)?;
+    }
+    walk_function(function, &mut |node| match node {
+        Node::Expr(Expr::Function(lambda)) if lambda.suspends => {
+            let params = lambda.params.iter().filter_map(|(ty, _)| ty.as_ref());
+            let types: Vec<_> = params.chain(&lambda.result).collect();
+            refuse("lambda", &types)
+        }
+        _ => Ok(()),
+    })
 }
 /// Type arguments in the order of the parameters, as far as they are given:
 /// first by position, then by name (atto-spec 02-types-and-patterns).
@@ -447,6 +508,7 @@ fn walk_statement(statement: &mut Stmt, visit: &mut Visit<'_>) -> Result<(), Str
         | Stmt::Panic(value)
         | Stmt::Throw(value)
         | Stmt::Raise(value)
+        | Stmt::Give(value)
         | Stmt::Eval(value) => walk_expr(value, visit),
         Stmt::Set(place, value) => {
             visit(Node::Store(place, value))?;
@@ -567,7 +629,8 @@ pub(super) fn walk_expr(expr: &mut Expr, visit: &mut Visit<'_>) -> Result<(), St
         }
         Expr::Index(left, right)
         | Expr::Binary(_, left, right)
-        | Expr::TryChannelWrite(left, right) => {
+        | Expr::TryChannelWrite(left, right)
+        | Expr::StartChannelWrite(left, right) => {
             walk_expr(left, visit)?;
             walk_expr(right, visit)
         }
@@ -594,6 +657,7 @@ pub(super) fn walk_expr(expr: &mut Expr, visit: &mut Visit<'_>) -> Result<(), St
             walk_expr(yes, visit)?;
             walk_expr(no, visit)
         }
+        Expr::Try(attempt) => walk_statements(attempt, visit),
         Expr::Arm(before, value) => {
             // The value sees what the arm binds.
             visit(Node::Open)?;
@@ -616,7 +680,9 @@ pub(super) fn walk_expr(expr: &mut Expr, visit: &mut Visit<'_>) -> Result<(), St
             walk_expr(value, visit)
         }
         Expr::Task(ty, body) => {
-            visit(Node::Type(ty))?;
+            if let Some(ty) = ty {
+                visit(Node::Type(ty))?;
+            }
             walk_body(body, visit)
         }
         Expr::List(values) => values
@@ -689,6 +755,8 @@ struct Expander {
     methods: HashMap<MethodKey, RawFunction>,
     /// The names and parameter counts of all generic methods.
     method_names: HashSet<(String, usize)>,
+    /// The units that hold the shared methods of `Option` and `Result`.
+    members: HashMap<members::Of, usize>,
     /// The functions that are not generic.
     plain: HashSet<(usize, String, usize)>,
     made: HashSet<(usize, String, Option<usize>)>,
@@ -699,6 +767,8 @@ struct Expander {
     site: Site,
     /// Copies whose own types and calls are still to be expanded.
     queue: VecDeque<(usize, Copy)>,
+    /// `T` of each `InvertedArray<T>` whose `T` is a copy, by the unit that writes it.
+    stores: Vec<(usize, TypeSyntax)>,
     /// Copies of methods, made once their class is there.
     method_queue: VecDeque<(MethodKey, String, Vec<TypeSyntax>)>,
 }
@@ -768,10 +838,14 @@ pub(super) fn expand(units: &mut [RawUnit], answers: &Answers) -> Result<Templat
     }
     expander.remember_signatures()?;
     expander.remember_enums();
+    for (unit, row) in expander.stores {
+        units[unit].stores.push(row);
+    }
     let mut templates = expander.templates;
     templates.functions = expander.functions;
     templates.enums = expander.enums;
     templates.methods = expander.methods;
+    templates.members = expander.members;
     Ok(templates)
 }
 
@@ -783,6 +857,9 @@ impl Expander {
         self.reach.push(unit.reach.clone());
         if unit.facade {
             self.facades.insert(index);
+        }
+        if let Some(of) = unit.members_of {
+            self.members.insert(of, index);
         }
         let key = |name: &str| (index, name.to_owned());
         let (generic_interfaces, plain): (Vec<_>, Vec<_>) = std::mem::take(&mut unit.interfaces)
@@ -960,6 +1037,13 @@ impl Expander {
             .ok_or_else(|| error(format!("E_GENERIC: no generic method {name}")))?;
         let places = (*unit, *unit);
         let (_, arguments) = self.bind(places, name, &method.type_parameters, arguments)?;
+        if method.suspends {
+            // The method cannot state the limit, so each of its copies proves it.
+            for ty in arguments.values() {
+                let limit = (Limit::Sendable, name.clone(), ty.clone());
+                self.templates.limits.push(limit);
+            }
+        }
         self.site = (*unit, format!("{class}.{copy}/{arity}"), 0);
         method.name = copy;
         method.type_parameters.clear();
@@ -996,7 +1080,12 @@ impl Expander {
         arity: usize,
     ) -> Result<(), String> {
         let name = match callee {
-            Expr::Member(_, name) if self.method_names.contains(&(name.clone(), arity)) => name,
+            Expr::Member(_, name)
+                if self.method_names.contains(&(name.clone(), arity))
+                    || self.shares_member(name, arity) =>
+            {
+                name
+            }
             Expr::Name(name) | Expr::Member(_, name) if written.is_some() => {
                 return Err(error(format!(
                     "E_GENERIC: no generic function {name} with {arity} parameters"
@@ -1016,6 +1105,16 @@ impl Expander {
                 }
                 *name = copy;
             }
+            Some(Answer::Member(of, receiver, mut arguments)) => {
+                let owner = self.members[&of];
+                self.settle(unit, &mut arguments)?;
+                let function = members::function_name(name).to_owned();
+                let function = self.functions[&(owner, function, arity + 1)].clone();
+                let copy = self.function_copy(unit, owner, function, &arguments)?;
+                let local = members::local(of, receiver, &copy);
+                self.called.push((unit, local.clone(), (owner, copy)));
+                *name = local;
+            }
             Some(_) => {}
             None => {
                 let mut written = written;
@@ -1032,9 +1131,24 @@ impl Expander {
     fn node(&mut self, unit: usize, node: Node<'_>) -> Result<(), String> {
         match node {
             Node::Type(ty) => self.ty(unit, ty),
-            Node::Expr(Expr::Call(callee, arguments)) => self.callee(unit, callee, arguments.len()),
+            Node::Expr(Expr::Call(callee, arguments)) => {
+                self.callee(unit, callee, arguments.len())?;
+                members::pass_receiver(callee, arguments);
+                Ok(())
+            }
             Node::Expr(Expr::Member(owner, _)) => self.variant(unit, owner),
+            Node::Expr(Expr::Variant(built, _)) => self.complete_struct(unit, built),
             _ => Ok(()),
+        }
+    }
+    /// `Pair { a: 1 }` names its type arguments, as `new Pair<int>(1)` does.
+    fn complete_struct(&self, unit: usize, built: &Expr) -> Result<(), String> {
+        let path = owner_path(built).and_then(|path| self.place(unit, &path));
+        match path.filter(|key| self.classes.contains_key(key)) {
+            Some((_, name)) => Err(error(format!(
+                "E_GENERIC: write the type arguments, as in {name}<...> {{ field: value }}"
+            ))),
+            None => Ok(()),
         }
     }
     /// `Poll.Ready` where `Poll` is generic. The type arguments that are not
@@ -1150,6 +1264,13 @@ impl Expander {
         }
         for argument in &mut ty.args {
             self.ty(unit, argument)?;
+        }
+        if let ([name], [row]) = (ty.name.as_slice(), ty.args.as_slice())
+            && name == "InvertedArray"
+            && row.name.first().is_some_and(|name| name == UNIT)
+            && !self.stores.iter().any(|(_, known)| known.name == row.name)
+        {
+            self.stores.push((unit, row.clone()));
         }
         let Some(key) = self.place(unit, &ty.name) else {
             return Ok(());
@@ -1296,18 +1417,14 @@ impl Expander {
             written
         };
         let mut arguments = found.unwrap_or_default();
-        let mut function = function.clone();
+        let function = function.clone();
         for ty in &mut arguments {
             self.ty(unit, ty)?;
         }
-        let (copy, arguments) = self.bind(
-            (unit, owner),
-            &function.name,
-            &function.type_parameters,
-            &arguments,
-        )?;
+        let bare = function.name.len();
+        let copy = self.function_copy(unit, owner, function, &arguments)?;
         // `f<int>` of another file, under the name it has here.
-        let local = format!("{name}{}", &copy[function.name.len()..]);
+        let local = format!("{name}{}", &copy[bare..]);
         let caller = match path.as_slice() {
             [_] => Some(unit),
             [module, _] => {
@@ -1317,10 +1434,29 @@ impl Expander {
             _ => None,
         };
         if let Some(caller) = caller.filter(|caller| *caller != owner) {
-            let copy = (owner, copy.clone());
-            self.called.push((caller, local.clone(), copy));
+            self.called.push((caller, local.clone(), (owner, copy)));
         }
-        if self.is_new((owner, copy.clone(), Some(arity)))? {
+        if let Expr::Name(name) | Expr::Member(_, name) = callee {
+            *name = local;
+        }
+        Ok(())
+    }
+    /// The name of the copy of `function`, a function of `owner`, for a call in
+    /// `unit` with these type arguments.
+    fn function_copy(
+        &mut self,
+        unit: usize,
+        owner: usize,
+        mut function: RawFunction,
+        arguments: &[TypeSyntax],
+    ) -> Result<String, String> {
+        let (copy, arguments) = self.bind(
+            (unit, owner),
+            &function.name,
+            &function.type_parameters,
+            arguments,
+        )?;
+        if self.is_new((owner, copy.clone(), Some(function.params.len())))? {
             function.name.clone_from(&copy);
             function.type_parameters.clear();
             function.copy = true;
@@ -1332,10 +1468,18 @@ impl Expander {
             })?;
             self.queue.push_back((owner, Copy::Function(function)));
         }
-        if let Expr::Name(name) | Expr::Member(_, name) = callee {
-            *name = local;
-        }
-        Ok(())
+        Ok(copy)
+    }
+    /// Whether `Option` or `Result` has a shared method with this many arguments.
+    fn shares_member(&self, name: &str, arity: usize) -> bool {
+        let mut units = self.members.values();
+        units.any(|unit| {
+            self.functions.contains_key(&(
+                *unit,
+                members::function_name(name).to_owned(),
+                arity + 1,
+            ))
+        })
     }
     /// Inference reads the signatures of generic functions and methods and the
     /// fields of generic enums once the generics are gone from the units.
@@ -1455,10 +1599,10 @@ impl Expander {
             arguments.push(ty);
         }
         for (parameter, argument) in parameters.iter().zip(&arguments) {
-            if parameter.equality {
+            if let Some(limit) = parameter.limit {
                 self.templates
-                    .equalities
-                    .push((name.to_owned(), argument.clone()));
+                    .limits
+                    .push((limit, name.to_owned(), argument.clone()));
             }
         }
         let name = copy_name(name, &arguments);
@@ -1490,9 +1634,21 @@ impl Expander {
             }
         }
         let written = ty.name.join(".");
-        let key = self
-            .place(unit, &ty.name)
-            .ok_or_else(|| error(format!("unknown type {written}")))?;
+        let place = self.place(unit, &ty.name);
+        // A program may have a class of its own with this name.
+        if written == "List"
+            && !place
+                .as_ref()
+                .is_some_and(|key| self.types.contains_key(key))
+        {
+            let args = ty.args.iter().map(|ty| self.resolved(unit, ty));
+            return Ok(TypeSyntax {
+                name: ty.name.clone(),
+                args: args.collect::<Result<_, _>>()?,
+                lifetime: None,
+            });
+        }
+        let key = place.ok_or_else(|| error(format!("unknown type {written}")))?;
         if self.actors.contains(&key) {
             return Err(error("E_GENERIC: an actor cannot be a type argument yet"));
         }
@@ -1530,14 +1686,16 @@ pub(super) fn placed(unit: usize, name: String) -> TypeSyntax {
         lifetime: None,
     }
 }
-fn shown(ty: &TypeSyntax) -> String {
+pub(super) fn shown(ty: &TypeSyntax) -> String {
     let args: Vec<_> = ty.args.iter().map(shown).collect();
     match ty.name.as_slice() {
         [marker, unit, name] if marker == UNIT => format!("{name}@{unit}"),
         [marker, label] if marker == LABEL => format!("{label} = {}", args.join(", ")),
         [name] if name == "$product" => format!("({})", args.join(", ")),
         [name] if name == "$union" => args.join(" | "),
-        [name] if name == "$fnc" => format!("fnc({}) => {}", args[1..].join(", "), args[0]),
+        [name] if function::is_function(ty) => {
+            function::shown(name, &args, ", ", " => ").unwrap_or_default()
+        }
         name if args.is_empty() => name.join("."),
         name => format!("{}<{}>", name.join("."), args.join(", ")),
     }

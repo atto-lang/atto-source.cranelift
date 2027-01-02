@@ -27,22 +27,22 @@ pub fnc vrtl_dsp_quotient(int magnitude, int count): int {
     if count < 1 || count > 65536 then return -9223372036854775807; fi
     if magnitude < 0 || magnitude > count * 32768 then return -9223372036854775807; fi
     let int q = 0;
-    if (q + 32768) * count <= magnitude then set q = q + 32768; fi
-    if (q + 16384) * count <= magnitude then set q = q + 16384; fi
-    if (q + 8192) * count <= magnitude then set q = q + 8192; fi
-    if (q + 4096) * count <= magnitude then set q = q + 4096; fi
-    if (q + 2048) * count <= magnitude then set q = q + 2048; fi
-    if (q + 1024) * count <= magnitude then set q = q + 1024; fi
-    if (q + 512) * count <= magnitude then set q = q + 512; fi
-    if (q + 256) * count <= magnitude then set q = q + 256; fi
-    if (q + 128) * count <= magnitude then set q = q + 128; fi
-    if (q + 64) * count <= magnitude then set q = q + 64; fi
-    if (q + 32) * count <= magnitude then set q = q + 32; fi
-    if (q + 16) * count <= magnitude then set q = q + 16; fi
-    if (q + 8) * count <= magnitude then set q = q + 8; fi
-    if (q + 4) * count <= magnitude then set q = q + 4; fi
-    if (q + 2) * count <= magnitude then set q = q + 2; fi
-    if (q + 1) * count <= magnitude then set q = q + 1; fi
+    if (q + 32768) * count <= magnitude then set q <- q + 32768; fi
+    if (q + 16384) * count <= magnitude then set q <- q + 16384; fi
+    if (q + 8192) * count <= magnitude then set q <- q + 8192; fi
+    if (q + 4096) * count <= magnitude then set q <- q + 4096; fi
+    if (q + 2048) * count <= magnitude then set q <- q + 2048; fi
+    if (q + 1024) * count <= magnitude then set q <- q + 1024; fi
+    if (q + 512) * count <= magnitude then set q <- q + 512; fi
+    if (q + 256) * count <= magnitude then set q <- q + 256; fi
+    if (q + 128) * count <= magnitude then set q <- q + 128; fi
+    if (q + 64) * count <= magnitude then set q <- q + 64; fi
+    if (q + 32) * count <= magnitude then set q <- q + 32; fi
+    if (q + 16) * count <= magnitude then set q <- q + 16; fi
+    if (q + 8) * count <= magnitude then set q <- q + 8; fi
+    if (q + 4) * count <= magnitude then set q <- q + 4; fi
+    if (q + 2) * count <= magnitude then set q <- q + 2; fi
+    if (q + 1) * count <= magnitude then set q <- q + 1; fi
     return q;
 }
 pub fnc vrtl_dsp_average(int sum, int count): int {

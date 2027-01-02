@@ -1,0 +1,23 @@
+// A page, its headers, and both kinds of failure.
+import namespace http from std.http;
+
+susp fnc show(String url): int {
+  try {
+    val page = await http.get(url);
+    val kinds = page.header_values("Content-Type");
+    if !page.ok || kinds.size != 1 do return page.status; fi
+    val body = await page.text();
+    val again = trap! await page.text();
+    if again.is_ok() do return 1; fi
+    await page.close();
+    return body.length;
+  } catch (http.HttpError e) {
+    stdio.println(e.message);
+    if e.kind == http.HttpErrorKind.permission_denied do return 2; fi
+    return 3;
+  }
+}
+
+pub susp fnc main(): int {
+  return await show("https://example.com/");
+}

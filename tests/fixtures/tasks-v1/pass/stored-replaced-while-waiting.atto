@@ -1,0 +1,11 @@
+// The holder of a stored task is replaced while the task is awaited.
+define class Holder as pub let Future<int> f; pub constructor(rebind Future<int> f) { self.f = take! f; } end
+susp fnc slow(int n): int { await process.sleep_async(20); return n; }
+pub susp fnc main(): int {
+  let mut List<Future<int>> all = [task { return await slow(20); }, task { return await slow(5); }];
+  val second = all.pop().unwrap();
+  val waiting = task<int> { await process.sleep_async(1); return 17; };
+  val int a = await second;
+  set all <- [task { return await slow(3); }];
+  return a + await waiting + await all.pop().unwrap() + 17;
+}

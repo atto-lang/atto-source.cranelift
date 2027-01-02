@@ -1,0 +1,35 @@
+// says: left right 3 4 kept 2
+// Text, objects and arrays go through a started operation as through a plain one: the
+// value is the one at the start, and the channel owns it from then on.
+define class Box as
+  pub let String name;
+  pub let Array<int> items;
+  constructor(String name, rebind Array<int> items) { self.name = name; self.items = take! items; }
+end
+susp fnc texts(): String {
+  val Channel<String> ch = Channel<String>.bounded(1);
+  val Future<String> f = nb readch ch;
+  let String word = "left";
+  nb writech ch, word;
+  set word <- "changed";
+  nb writech ch, "right";
+  val String second = readch ch;
+  val String first = await f;
+  return first + " " + second;
+}
+susp fnc objects(): String {
+  val Channel<Box> ch = Channel<Box>.bounded(1);
+  val Future<Box> f = nb readch ch;
+  val Array<int> items = [3, 4];
+  val Box box = new Box("kept", take! items);
+  val Future<void> sent = nb writech ch, take! box;
+  await sent;
+  val Box back = await f;
+  return to_string(back.items[0]) + " " + to_string(back.items[1]) + " " + back.name + " " + to_string(back.items.size);
+}
+pub susp fnc main(): int {
+  val String a = await texts();
+  val String b = await objects();
+  stdio.println(a + " " + b);
+  return 42;
+}

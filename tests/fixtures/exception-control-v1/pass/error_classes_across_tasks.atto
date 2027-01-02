@@ -14,7 +14,7 @@ susp fnc work(int n): int {
   return n;
 }
 define actor Worker as
-  let int n = 0;
+  state { let int n = 0; }
   susp receive(ActorMail<int> mail): void using state.read, state.write {
     try {
       try { val int v = await work(mail.value); }
@@ -30,7 +30,7 @@ pub susp fnc main(): int {
   val b = task<int> { return await work(1); };
   val r = trap! await b.get_ready();
   try {
-    do match r over
+    do match take! r over
       on Ok(v) -> { stdio.println("WRONG"); }
       on Err(e) -> { throw! e; }
     end

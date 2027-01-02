@@ -1,0 +1,16 @@
+define pub class Button as
+    let (fnc(int) => int) on_press;
+    pub constructor(rebind (fnc(int) => int) on_press) { self.on_press = take! on_press; }
+    pub fnc press(int times): int { return self.on_press(times); }
+end
+fnc twice(int n): int { return n * 2; }
+define pub class Shelf as
+    let int size;
+    pub constructor(int size) { self.size = size; }
+    pub fnc count(int n): int { return self.size + n; }
+end
+pub fnc main(): int {
+    val Shelf s = new Shelf(40);
+    val Button b = new Button(|int n| -> s.count(n));
+    return b.press(2);
+}

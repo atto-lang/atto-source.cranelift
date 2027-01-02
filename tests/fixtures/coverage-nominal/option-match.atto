@@ -11,8 +11,8 @@ pub fnc main(): int {
   let int t = look(a) + look(b) + look(c);
   val Option<int> d = Some(4);
   match d over
-    on Some(v) -> { t = t + v; }
-    on None -> { t = 0; }
+    on Some(v) -> { set t <- t + v; }
+    on None -> { set t <- 0; }
   end
   if t > 2 { return t; }
   return 0;

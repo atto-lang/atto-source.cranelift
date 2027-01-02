@@ -8,14 +8,14 @@ class LockPolicyTest(unittest.TestCase):
     def setUp(self):
         self.manifest = {
             "package": {"name": "orescranelift", "version": "0.1.0"},
-            "dependencies": {"cranelift-codegen": "=0.137.0", "libc": "=0.2.191"},
+            "dependencies": {"cranelift-codegen": "=0.137.5", "libc": "=0.2.191"},
         }
         self.lock = {
             "version": 4,
             "package": [
                 {"name": "orescranelift", "version": "0.1.0",
                  "dependencies": ["cranelift-codegen", "libc"]},
-                {"name": "cranelift-codegen", "version": "0.137.0",
+                {"name": "cranelift-codegen", "version": "0.137.5",
                  "source": "registry+https://github.com/rust-lang/crates.io-index",
                  "checksum": "a" * 64},
                 {"name": "libc", "version": "0.2.191",

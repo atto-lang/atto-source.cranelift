@@ -1,0 +1,65 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// exit: 0
+// order: no number | name first | no mood | no nested | no flag | no ratio | number 7 | no name | busy 3 work | nested none | true | 0.5 | no number | name second | calm | nested 9 | false | no ratio | no number | name second | calm | nested 9 | false | no ratio | number 7 | no name | busy 3 work | nested none | true | 0.5
+// An Option field holds its value in the actor's own memory. A failed step
+// gives back what the last finished step left, a missing value included.
+define enum Mood { Calm, Busy { level: int, why: String } }
+define actor Box as
+  state {
+    let Option<int> number = None;
+    let Option<String> name = Some("first");
+    let Option<Mood> mood = None;
+    let Option<Option<int>> nested = None;
+    let Option<bool> flag = None;
+    let Option<double> ratio = None;
+  }
+  show(): void using state.read {
+    val n = self.handle_state(critical-read |s| -> s.number);
+    val text = self.handle_state(critical-read |s| -> s.name);
+    val mood = self.handle_state(critical-read |s| -> s.mood);
+    val nested = self.handle_state(critical-read |s| -> s.nested);
+    val flag = self.handle_state(critical-read |s| -> s.flag);
+    val ratio = self.handle_state(critical-read |s| -> s.ratio);
+    do match n over on Some(v) -> { stdio.println("number " + to_string(v)); } on None -> { stdio.println("no number"); } end
+    do match text over on Some(v) -> { stdio.println("name " + v); } on None -> { stdio.println("no name"); } end
+    do match mood over
+      on Some(v) -> {
+        do match v over on Mood.Calm -> { stdio.println("calm"); } on Mood.Busy { level, why } -> { stdio.println("busy " + to_string(level) + " " + why); } end
+      }
+      on None -> { stdio.println("no mood"); }
+    end
+    do match nested over
+      on Some(v) -> {
+        do match v over on Some(w) -> { stdio.println("nested " + to_string(w)); } on None -> { stdio.println("nested none"); } end
+      }
+      on None -> { stdio.println("no nested"); }
+    end
+    do match flag over on Some(v) -> { stdio.println(v); } on None -> { stdio.println("no flag"); } end
+    do match ratio over on Some(v) -> { stdio.println(v); } on None -> { stdio.println("no ratio"); } end
+  }
+  receive(ActorMail<int> mail): void using state.read, state.write {
+    val int n = mail.value;
+    self.handle_state(critical-write |s| -> {
+      if n eq 1 do
+        s.number = Some(7); s.name = None; s.mood = Some(Mood.Busy { level: 3, why: "work" });
+        s.nested = Some(None); s.flag = Some(true); s.ratio = Some(0.5);
+      fi
+      if n eq 2 do
+        s.number = None; s.name = Some("second"); s.mood = Some(Mood.Calm);
+        s.nested = Some(Some(9)); s.flag = Some(false); s.ratio = None;
+      fi
+      if n eq 3 do
+        s.number = Some(100); s.name = Some("lost"); s.mood = None;
+        s.nested = None; s.flag = None; s.ratio = Some(1.5);
+      fi
+    });
+    if n eq 3 do panic! new Error("three"); fi
+    self.show();
+  }
+end
+pub fnc main(): int {
+  val box = spawn Box();
+  box.send(0); box.send(1); box.send(2); box.send(3); box.send(0); box.send(1);
+  return 0;
+}

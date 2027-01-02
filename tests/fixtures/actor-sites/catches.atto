@@ -1,0 +1,110 @@
+// Each message goes on from a failure in its own way. `//# NAME REASON` marks a
+// statement that fails, `//@ NAME` one that goes on from that failure, and `//!`
+// one that ends the turn. Each of them does so exactly once.
+define class Missing extends Error as pub val int id; end
+fnc refuse(int n): int {
+  if n == 1 {
+    throw new Error("one"); //# helper throw
+  }
+  if n == 4 {
+    throw new Error("four"); //# other throw
+  }
+  if n == 6 {
+    throw new Error("six"); //# trapped throw
+  }
+  if n == 7 {
+    throw new Error("seven"); //# cleaned throw
+  }
+  return n;
+}
+fnc grow(int n): int {
+  let mut r = 9223372036854775807;
+  try { //@ sum
+    set r <- r + n; //# sum overflow
+  } catch (e) {
+    return 2;
+  }
+  return r;
+}
+fnc typed(int n): int {
+  try { //@ other
+    try {
+      return refuse(n);
+    } catch (Missing e) {
+      return e.id;
+    }
+  } catch (e) {
+    return 4;
+  }
+}
+fnc again(int n): int {
+  try { //@ second
+    try { //@ first
+      return Integer.mod(n, n - 5); //# first division_by_zero
+    } catch (e) {
+      throw new Error("again"); //# second throw
+    }
+  } catch (e) {
+    return 5;
+  }
+}
+fnc cleaned(int n): int {
+  let mut r = 0;
+  try { //@ cleaned
+    try {
+      set r <- refuse(n);
+    } finally {
+      set r <- r + 1;
+    }
+  } catch (e) {
+    return r + 6;
+  }
+  return r;
+}
+define actor Careful as
+  receive(ActorMail<int> mail): void {
+    val n = mail.value;
+    if n == 1 {
+      try { //@ helper
+        stdio.println(refuse(n));
+      } catch (e) {
+        stdio.println(1);
+      }
+    }
+    if n == 2 {
+      stdio.println(grow(n));
+    }
+    if n == 3 {
+      try { //@ early
+        stdio.println(Integer.div_trunc(1, n - 3)); //# early division_by_zero
+      } catch (e) {
+        stdio.println(3);
+      }
+      panic! new Error("three"); //! panic
+    }
+    if n == 4 {
+      stdio.println(typed(n));
+    }
+    if n == 5 {
+      stdio.println(again(n));
+    }
+    if n == 6 {
+      val kept = trap! refuse(n); //@ trapped
+      stdio.println(6);
+    }
+    if n == 7 {
+      stdio.println(cleaned(n));
+    }
+    return;
+  }
+end
+pub fnc main(): int {
+  val careful = spawn Careful();
+  for (let int i = 0; i < 8; set i <- i + 1) { careful.send(i); }
+  try { //@ whole
+    val none = Integer.div_trunc(1, 0); //# whole division_by_zero
+  } catch (e) {
+    return 0;
+  }
+  return 1;
+}

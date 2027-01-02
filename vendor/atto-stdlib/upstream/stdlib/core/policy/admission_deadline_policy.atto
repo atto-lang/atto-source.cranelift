@@ -1,0 +1,26 @@
+// Shared AttoLang core source: stdlib/core/policy/admission_deadline_policy.atto (atto-common-source).
+// Compilers pin and vendor it via vendor/atto-stdlib/lock.json; see docs/SHARED_STDLIB.md.
+// Deadline arithmetic for work that must be admitted in time. Times are
+// nanoseconds since the start, measured by the host; there is no clock here.
+define module admission_deadline_policy as
+  // From 1 nanosecond to 5 minutes.
+  pub fnc valid_timeout_ns(int timeout_ns): bool {
+    return timeout_ns >= 1 && timeout_ns <= 300000000000;
+  }
+
+  // A negative time means that the clock went back, so it counts as too late.
+  pub fnc within_window(int elapsed_ns, int timeout_ns): bool {
+    return valid_timeout_ns(timeout_ns) &&
+           elapsed_ns >= 0 && elapsed_ns < timeout_ns;
+  }
+
+  pub fnc should_revoke(int elapsed_ns, int timeout_ns): bool {
+    return !within_window(elapsed_ns, timeout_ns);
+  }
+
+  // A proposal only: the host checks again after it has published the work.
+  pub fnc can_propose_publication(bool admission_running,
+                                  int elapsed_ns, int timeout_ns): bool {
+    return admission_running && within_window(elapsed_ns, timeout_ns);
+  }
+end

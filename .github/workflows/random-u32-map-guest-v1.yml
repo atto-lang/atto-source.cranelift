@@ -1,17 +1,27 @@
 name: Actual shared RNG map Cranelift native guest
+# Runs nightly, and on a change to its own files. ci.yml and nominal-native-guests.yml test every change.
 on:
+  push:
+    branches:
+      - main
+      - test/random-u32-map-guest-v1
+    paths:
+      - .github/workflows/random-u32-map-guest-v1.yml
+      - tests/fixtures/philox-word-at-v1.atto
+      - tests/fixtures/random-u32-map-guest-v1.atto
+      - tests/shared_library_guests.rs
+      - tests/support/nominal_guest.rs
   pull_request:
     paths:
-      - 'src/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'tests/fixtures/random-u32-map-guest-v1.atto'
-      - 'tests/fixtures/philox-word-at-v1.atto'
-      - 'tests/shared_library_guests.rs'
-      - 'tests/support/nominal_guest.rs'
-      - '.github/workflows/random-u32-map-guest-v1.yml'
-  push:
-    branches: [main, test/random-u32-map-guest-v1]
+      - tests/fixtures/random-u32-map-guest-v1.atto
+      - tests/fixtures/philox-word-at-v1.atto
+      - tests/shared_library_guests.rs
+      - tests/support/nominal_guest.rs
+      - .github/workflows/random-u32-map-guest-v1.yml
+  schedule:
+    - cron: 38 12 * * *
+  workflow_dispatch:
+
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

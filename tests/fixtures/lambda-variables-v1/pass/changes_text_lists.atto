@@ -1,0 +1,25 @@
+// exit 42
+// Strings, options and arrays of text replaced in a function value. It waits, because
+// only the whole runtime joins text.
+fnc words(): (fnc(string) => string) {
+  let mut Array<string> list = new Array<string>();
+  let mut Option<Array<int>> last = None;
+  return |string w| : string -> {
+    if w == ""; do
+      set list <- ["new", "list"];
+      set last <- Some([1, 2, 3]);
+      return "";
+    fi
+    list.add(w);
+    let string s = "";
+    for (const x of list) { set s <- s + x + ","; }
+    val int n = match last over on Some(l) -> l.size, on None -> 0 end;
+    return s + n.to_string();
+  };
+}
+pub susp fnc main(): int {
+  await sleep(1);
+  val f = words();
+  val a = f("a"); val b = f("b"); val c = f(""); val d = f("d");
+  return if a == "a,0" && b == "a,b,0" && d == "new,list,d,3" then 42 else 1 fi;
+}

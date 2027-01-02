@@ -1,0 +1,14 @@
+// exit 42
+susp fnc add(int x, int y): int { await process.sleep_async(1); return x + y; }
+susp fnc fold(Array<int> all, (susp fnc(int, int) => int) f): int {
+  let int sum = 0;
+  for (val x in all) { set sum <- await f(sum, x); }
+  return sum;
+}
+pub susp fnc main(): int {
+  val Array<int> all = [1, 2, 3, 4];
+  val sum = await fold(all, add);
+  val squares = await fold(all, susp |a, b| -> { await process.sleep_async(1); return a + b * b; });
+  val plain = await fold(all, susp |a, b| -> a);
+  return sum + squares + plain + 2;
+}

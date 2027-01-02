@@ -3,7 +3,7 @@
 // `take!` gives away a value as it does an int or a string: the name cannot be used after it.
 define enum Level { Low, High { by: int, note: String } }
 define actor Meter as
-  let Level level = Level.Low;
+  state { let Level level = Level.Low; }
   init(Level first): void using state.write { self.handle_state(critical-write |s| -> { s.level = first; }); }
   receive(ActorMail<Level> mail): void using state.read {
     val got = mail.value;

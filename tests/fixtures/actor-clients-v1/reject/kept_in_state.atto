@@ -1,0 +1,15 @@
+// expect: E_STATE: actor state fields are
+// Not supported here yet. The runtime lets only the turn that started a request actor use it.
+define class Add implements UnaryRequest<int> as pub val int n; end
+define actor Adder receives Add sends int as
+  receive(ActorMail<Add> mail): void { mail.respond_with(mail.value.n + 2).unwrap(); }
+end
+define class Box as pub val ActorRef<Adder> adder; end
+define actor Client as
+  state { let Array<int> seen = new Array<int>(); let Option<ActorRef<Adder>> box = None; }
+  susp receive(ActorMail<int> mail): void using state.write {
+    val adder = await spawn Adder();
+    self.handle_state(critical-write |s| -> { set s.box <- Some(adder); });
+  }
+end
+pub susp fnc main(): int { val c = await spawn Client(); c.send(1).unwrap(); stop! c; await c.get_done(); return 42; }

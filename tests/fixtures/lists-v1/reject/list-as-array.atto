@@ -1,0 +1,3 @@
+// expect: type mismatch
+fnc size(Array<int> xs): int { return xs.size; }
+pub fnc main(): int { val List<int> xs = [1]; return size(xs); }

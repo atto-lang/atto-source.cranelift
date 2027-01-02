@@ -351,12 +351,30 @@ mod tests {
             + "_portable_i64a0";
         let mut checks = 0;
         for (index, (expr, status, value)) in cases.iter().enumerate() {
-            let src = format!("namespace billing;\npub fnc value(): int {{ return {expr}; }}\n");
+            // The shared rows write truncating division as `/`. Atto spells it
+            // `Integer.div_trunc`; `/` on two integers gives a double.
+            let atto = match *expr {
+                "(0-7)/3" => "Integer.div_trunc((0-7), 3)",
+                "(0-9223372036854775807-1)/(0-1)" => {
+                    "Integer.div_trunc((0-9223372036854775807-1), (0-1))"
+                }
+                "1/0" => "Integer.div_trunc(1, 0)",
+                "0/0" => "Integer.div_trunc(0, 0)",
+                "(9223372036854775807+1)/0" => "Integer.div_trunc((9223372036854775807+1), 0)",
+                "(1/0)+(9223372036854775807+1)" => {
+                    "(Integer.div_trunc(1, 0))+(9223372036854775807+1)"
+                }
+                "(9223372036854775807+1)+(1/0)" => {
+                    "(9223372036854775807+1)+(Integer.div_trunc(1, 0))"
+                }
+                other => other,
+            };
+            let src = format!("namespace billing;\npub fnc value(): int {{ return {atto}; }}\n");
             let object = compile_portable(&src, "pkg", "1.0.0", "billing", "value").unwrap();
             let obj = dir.join("guest.o");
             let c = dir.join("observer.c");
             let exe = dir.join("observer");
-            assert!(object.starts_with(b"\x7fELF"));
+            assert!(object.starts_with(NATIVE_OBJECT_MAGIC));
             fs::write(&obj, object).unwrap();
             // Vary every reserved ABI argument and the output pre-state.
             // A failed invocation must preserve output AND neighboring canaries.

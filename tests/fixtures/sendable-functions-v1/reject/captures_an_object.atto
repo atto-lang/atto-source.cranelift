@@ -1,0 +1,10 @@
+// expect: E_TASK_CAPTURE
+define class Client as
+  pub val int base;
+  pub fnc get(int x): int { return self.base + x; }
+end
+fnc run(int item, Sendable<fnc(int) -> int> worker): Future<int> { return task { return worker(item); }; }
+pub susp fnc main(): int {
+  val client = new Client(1);
+  return await run(4, |int x| -> client.get(x));
+}

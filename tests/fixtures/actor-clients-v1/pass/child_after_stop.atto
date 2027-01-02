@@ -1,0 +1,23 @@
+// order: child 6
+// After `stop!` an actor still handles the messages it had accepted, and may start actors for them.
+// flags: --threads 1
+// flags: --threads 8
+define actor Child as
+  receive(ActorMail<int> mail): void { stdio.println("child " + to_string(mail.value)); }
+end
+define actor Client as
+  susp receive(ActorMail<int> mail): void {
+    val n = mail.value;
+    val c = await spawn Child();
+    c.send(n);
+    stop! c;
+    await c.get_done();
+  }
+end
+pub susp fnc main(): int {
+  val client = await spawn Client();
+  client.send(6);
+  stop! client;
+  await client.get_done();
+  return 42;
+}

@@ -1,0 +1,4 @@
+// E_ARITY: ::compose takes one function, found 2
+fnc inc(int n): int { return n + 1; }
+fnc twice(int n): int { return n * 2; }
+pub fnc main(): int { val f = inc::compose(twice, twice); return f(5); }

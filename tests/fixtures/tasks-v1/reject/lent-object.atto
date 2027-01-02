@@ -1,0 +1,4 @@
+// expect: E_TASK_CAPTURE: b is only lent here
+define class Box as pub let int n; pub constructor(int n) { self.n = n; } end
+fnc start(Box b): Future<int> { return task { return b.n; }; }
+pub susp fnc main(): int { return await start(new Box(3)); }

@@ -1,0 +1,11 @@
+// expect: E_STATE
+// An object in state is kept as the values of its fields, so not an array yet.
+define class Rows as
+  pub let Array<int> rows;
+  constructor() { self.rows = [1, 2]; }
+end
+define actor Keeper as
+  state { let Rows all = new Rows(); }
+  receive(ActorMail<int> mail): void { val int n = mail.value; stdio.println(n); }
+end
+pub fnc main(): int { val k = spawn Keeper(); k.send(1); return 0; }

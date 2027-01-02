@@ -1,0 +1,72 @@
+// An actor keeps text in an array and in a column of its state. The rows own
+// their text: what a turn read or wrote earlier may change or go away.
+define inverted class Item as
+  pub let String title;
+  pub let bool ticked;
+  pub constructor(String title) { self.title = title; self.ticked = false; }
+  pub rename(String title): void { self.title = title; return; }
+  pub label(): String { return self.ticked ? "[x] " + self.title : "[ ] " + self.title; }
+end
+fnc joined(Array<String> words): String {
+  let String all = "";
+  for (let int i = 0; i < words.size; i++) { set all <- all + words[i] + ","; }
+  return all;
+}
+define actor Todo as
+  state {
+    let String draft = "";
+    let bool ended = false;
+    let Array<String> log = new Array<String>();
+    let InvertedArray<Item> items = new InvertedArray<Item>();
+  }
+  susp receive(ActorMail<String> mail): void using state.read, state.write {
+    val String word = mail.value;
+    self.handle_state(critical-write |s| -> {
+      set s.draft <- word + "!";
+      s.items.push(new Item(s.draft));
+      set s.draft <- "";
+      s.log.add(word);
+      s.log.add("");
+    });
+    val String first = self.handle_state(critical-read |s| -> s.items[0].title);
+    self.handle_state(critical-write |s| -> {
+      s.items[0].rename("renamed by " + word);
+      val String once = s.items[0].title;
+      s.items[0].rename(once + ", twice");
+      set s.items[0].ticked <- !s.items[0].ticked;
+      if s.items.size > 3 do
+        s.items.erase_swap(1);
+        s.log.set(0, "gone");
+      fi
+    });
+    // The first receive goes on after all the others. Its text is still its own.
+    while first eq "牛乳を買う!" && !self.handle_state(critical-read |s| -> s.ended) do await process.sleep_async(5); done
+    stdio.println("first was " + first);
+    stdio.println(self.handle_state(critical-read |s| -> {
+      let String all = "";
+      for (const item of s.items) { set all <- all + item.label() + "; "; }
+      return all + joined(s.log);
+    }));
+    if word eq "e" do
+      stdio.println(self.handle_state(critical-write |s| -> {
+        const mut fresh = new Array<String>();
+        fresh.add("one " + word); fresh.add(s.log[2]);
+        set s.log <- take! fresh;
+        s.log.add("three");
+        val last = s.log.pop();
+        set s.ended <- true;
+        return joined(s.log);
+      }));
+    fi
+  }
+  tear_down(): void using state.read {
+    stdio.println("left " + self.handle_state(critical-read |s| -> joined(s.log)));
+  }
+end
+pub susp fnc main(): int {
+  val t = await spawn Todo();
+  t.send("牛乳を買う"); t.send("b"); t.send("c"); t.send("d"); t.send("e");
+  stop! t;
+  await t.get_done();
+  return 0;
+}

@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 const REGISTRY: &str = "registry+https://github.com/rust-lang/crates.io-index";
-const CRANELIFT_VERSION: &str = "0.137.0";
+const CRANELIFT_VERSION: &str = "0.137.5";
 const REAL_LOCK: &str = include_str!("../Cargo.lock");
 const REAL_MANIFEST: &str = include_str!("../Cargo.toml");
 
@@ -338,7 +338,7 @@ const FIXTURE_MANIFEST: &str = r#"[package]
 name = "orescranelift"
 version = "0.1.0"
 [dependencies]
-cranelift-codegen = "=0.137.0"
+cranelift-codegen = "=0.137.5"
 libc = "=0.2.191"
 "#;
 
@@ -352,7 +352,7 @@ dependencies = [
 ]
 [[package]]
 name = "cranelift-codegen"
-version = "0.137.0"
+version = "0.137.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 [[package]]
@@ -409,7 +409,7 @@ fn rejects_unapproved_sources_checksums_and_cranelift_drift() {
             "checksum",
         ),
         (
-            "cranelift-codegen\"\nversion = \"0.137.0",
+            "cranelift-codegen\"\nversion = \"0.137.5",
             "cranelift-codegen\"\nversion = \"0.136.0",
             "Cranelift version drift",
         ),

@@ -12,7 +12,7 @@ fnc bump(mut InvertedArray<Cell> cells): void {
 }
 fnc total(InvertedArray<Cell> cells): int {
   let int sum = 0;
-  for (const c of cells) { sum = sum * 100 + c.a * 10 + c.b; }
+  for (const c of cells) { set sum <- sum * 100 + c.a * 10 + c.b; }
   return sum;
 }
 define actor Grid as

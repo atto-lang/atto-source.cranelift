@@ -1,0 +1,20 @@
+// flags: --carriers 1
+// scheduled: yes
+// flags: --carriers 4
+// exit: 2
+// order: cleanup | actor Worker restarted after a failure | cleanup | actor Worker restarted after a failure | cleanup | actor Worker restarted after a failure | cleanup | actor Worker ended after a failure
+// never: late
+// An actor that fails too often ends. The cleanup runs then as well.
+define actor Worker as
+  susp receive(ActorMail<int> mail): void {
+    if Integer.rem(mail.value, 2) == 0 do throw! new Error("asked"); fi
+    try { await process.sleep_async(600000); stdio.println("late"); } finally { stdio.println("cleanup"); }
+  }
+end
+pub susp fnc main(): int {
+  val w = await spawn Worker() under workers;
+  for (let int i = 1; i <= 8; set i <- i + 1) do w.send(i); done
+  stop! w;
+  val outcome = trap! await w.get_done();
+  return 42;
+}

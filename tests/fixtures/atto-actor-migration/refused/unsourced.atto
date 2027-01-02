@@ -1,7 +1,6 @@
 // expect: E_UPGRADE_FIELD_UNSOURCED: upgrade from: field 'extra' is neither assigned nor carried
 define serial actor Counter as
-  let int sum = 0;
-  let int extra = 3;
+  state { let int sum = 0; let int extra = 3; }
 
   upgrade from (int total) as |old, s| -> { s.sum = old.total; }
 

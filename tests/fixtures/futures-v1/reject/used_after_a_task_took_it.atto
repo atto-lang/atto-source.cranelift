@@ -1,0 +1,8 @@
+// expect: E_MOVED
+fnc later(int n): Future<int> { return task { await sleep(1); return n; }; }
+
+pub susp fnc main(): int {
+  val first = later(1);
+  val other = task<int> { return await first; };
+  return (await first) + (await other);
+}

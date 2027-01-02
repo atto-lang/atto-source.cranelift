@@ -8,7 +8,7 @@ susp fnc late(int ms, int n): int {
   return n;
 }
 define actor Worker as
-  let int sum = 0;
+  state { let int sum = 0; }
   susp receive(ActorMail<int> mail): void using state.write {
     val n = mail.value;
     val name = "one";

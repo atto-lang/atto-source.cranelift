@@ -22,7 +22,7 @@ fn elements_are_read_where_they_are_after_a_push() {
            xs.add(1); xs.set(0, 2);
            val seen = grow(borrow! mut xs, 9);
            let int sum = 0;
-           for (const x of xs) { sum = sum + x; }
+           for (const x of xs) { set sum <- sum + x; }
            return seen * 1000 + sum;
          }",
         // 2, 4, .. 20
@@ -33,14 +33,14 @@ fn elements_are_read_where_they_are_after_a_push() {
 #[test]
 fn a_local_of_a_loop_reads_the_array_of_its_round() {
     check(
-        "fnc make(int from): Array<int> {
+        "fnc make(int first): Array<int> {
            const mut made = new Array<int>();
-           for (let int i = 0; i < 3; i++) { made.add(from + i); }
+           for (let int i = 0; i < 3; i++) { made.add(first + i); }
            return take! made;
          }
          fnc total(Array<int> xs): int {
            let int sum = 0;
-           for (let int i = 0; i < xs.size; i++) { sum = sum + xs[i]; }
+           for (let int i = 0; i < xs.size; i++) { set sum <- sum + xs[i]; }
            return sum;
          }
          pub fnc main(): int {
@@ -48,8 +48,8 @@ fn a_local_of_a_loop_reads_the_array_of_its_round() {
            for (let int round = 0; round < 30; round++) {
              const mut xs = make(round);
              const Array<int> same = xs;
-             if (round > 27) { const inner = make(100); sum = sum + inner[round - 28]; }
-             sum = sum + same[1] + total(same);
+             if (round > 27) { const inner = make(100); set sum <- sum + inner[round - 28]; }
+             set sum <- sum + same[1] + total(same);
            }
            return sum;
          }",
@@ -61,11 +61,11 @@ fn a_local_of_a_loop_reads_the_array_of_its_round() {
 #[test]
 fn two_names_and_two_arrays_are_kept_apart() {
     check(
-        "fnc copy(Array<int> from, mut Array<int> to): void {
-           for (let int i = 0; i < from.size; i++) { to.set(i, from[i] * 2); }
+        "fnc copy(Array<int> source, mut Array<int> to): void {
+           for (let int i = 0; i < source.size; i++) { to.set(i, source[i] * 2); }
            return;
          }
-         fnc later(mut Array<int> to, Array<int> from): int { copy(to: borrow! mut to, from: from); return to[1]; }
+         fnc later(mut Array<int> to, Array<int> source): int { copy(to: borrow! mut to, source: source); return to[1]; }
          pub fnc main(): int {
            const mut a = new Array<int>(); const mut b = new Array<int>();
            for (let int i = 0; i < 4; i++) { a.add(i + 1); b.add(0); }
@@ -84,7 +84,7 @@ fn loops_over_elements_keep_their_edges() {
         "define enum Color as RED, GREEN end
          fnc evens(Array<int> xs): int {
            let int sum = 0;
-           for (const x of xs) { if ((x & 1) == 1) { continue; } if (x > 6) { break; } sum = sum + x; }
+           for (const x of xs) { if ((x & 1) == 1) { continue; } if (x > 6) { break; } set sum <- sum + x; }
            return sum;
          }
          pub fnc main(): int {
@@ -93,10 +93,10 @@ fn loops_over_elements_keep_their_edges() {
            for (let int i = 0; i < 9; i++) { xs.add(i); }
            const mut flags = new Array<bool>(); flags.add(true); flags.add(false); flags.add(true);
            let int both = 0;
-           for (const flag of flags) { for (const again of flags) { if (flag && again) { both = both + 1; } } }
+           for (const flag of flags) { for (const again of flags) { if (flag && again) { set both <- both + 1; } } }
            const mut colors = new Array<Color>(); colors.add(Color.RED); colors.add(Color.GREEN);
            let int green = 0;
-           for (const color of colors) { if (color == Color.GREEN) { green = green + 1; } }
+           for (const color of colors) { if (color == Color.GREEN) { set green <- green + 1; } }
            return evens(xs) * 100 + both * 10 + green;
          }",
         1200 + 40 + 1,
@@ -110,7 +110,7 @@ fn temporaries_and_recursion_pass_their_arrays() {
          fnc sum(Array<int> xs, int at): int { if (at == xs.size) { return 0; } return xs[at] + sum(xs, at + 1); }
          pub fnc main(): int {
            let int all = 0;
-           for (let int i = 0; i < 100; i++) { all = all + sum(make(i), 0); }
+           for (let int i = 0; i < 100; i++) { set all <- all + sum(make(i), 0); }
            return all;
          }",
         10_000,
@@ -147,7 +147,7 @@ const GRID: &str = "define class Grid as
   pub at(int x, int y): int { return self.cells[y * self.width + x]; }
   pub put(mut self)(int x, int y, int to): void { self.cells.set(y * self.width + x, to); return; }
   pub grow(mut self)(): void { self.cells.add(self.cells[self.cells.size - 1] + 1); return; }
-  pub sum(): int { let int sum = 0; for (const cell of self.cells) { sum = sum + cell; } return sum; }
+  pub sum(): int { let int sum = 0; for (const cell of self.cells) { set sum <- sum + cell; } return sum; }
   pub spares(): int { return self.spare.size; }
 end
 ";
@@ -191,7 +191,7 @@ fn an_array_that_an_object_replaces_is_read_anew() {
          pub fnc main(): int {
            const mut b = new Buffers();
            let int sum = 0;
-           for (let int i = 0; i < 5; i++) { sum = sum * 10 + b.first() + b.front[0]; b.swap(); }
+           for (let int i = 0; i < 5; i++) { set sum <- sum * 10 + b.first() + b.front[0]; b.swap(); }
            return sum + b.back[0];
          }",
         24_690 + 50,
@@ -221,7 +221,7 @@ fn objects_of_a_loop_and_stores_in_objects() {
            for (let int id = 1; id < 4; id++) {
              const mut world = new World(id, id * 2);
              for (let int t = 0; t < 10; t++) { world.tick(); }
-             sum = sum * 1000 + world.far(1) * 10 + world.balls.size + world.far(99);
+             set sum <- sum * 1000 + world.far(1) * 10 + world.balls.size + world.far(99);
            }
            return sum;
          }",
@@ -236,7 +236,7 @@ fn a_function_value_gets_only_the_arguments_of_its_type() {
     check(
         "fnc total(Array<int> xs): int {
            let int sum = 0;
-           for (const x of xs) { sum = sum + x; }
+           for (const x of xs) { set sum <- sum + x; }
            return sum + xs[0];
          }
          fnc twice((fnc(Array<int>) => int) f, Array<int> xs): int { return f(xs) + f(xs); }
@@ -246,11 +246,45 @@ fn a_function_value_gets_only_the_arguments_of_its_type() {
            val int by = xs[1]; val bool up = xs.size > 3;
            val scaled = |Array<int> ys| : int -> {
              let int sum = 0;
-             for (let int i = 0; i < ys.size; i++) { sum = sum + ys[i] * (up ? by : 1); }
+             for (let int i = 0; i < ys.size; i++) { set sum <- sum + ys[i] * (up ? by : 1); }
              return sum;
            };
            return twice(total, xs) * 1000 + twice(scaled, xs) * 10 + total(xs) - 11;
          }",
         22 * 1000 + 40 * 10,
+    );
+}
+
+#[test]
+fn a_loop_over_a_field_may_write_the_other_fields() {
+    check(
+        "define class C as pub let mut int x; constructor(int x) { self.x = x; } end
+         define class Bag as
+           pub let mut Array<C> items;
+           pub let mut Array<int> sizes;
+           pub let mut C last;
+           pub let mut int total;
+           constructor() {
+             self.items = [new C(1), new C(2), new C(3)];
+             self.sizes = [10, 20];
+             self.last = new C(0);
+             self.total = 0;
+           }
+           pub run(mut self)(): void {
+             for (const v of self.items) {
+               self.last = new C(self.last.x + v.x);
+               for (const n of self.sizes) { self.total = self.total + n * v.x; }
+             }
+             self.items = [new C(1000)];
+           }
+         end
+         pub fnc main(): int {
+           let mut Bag b = new Bag();
+           b.run();
+           for (const v of b.items) { b.total = b.total + v.x; }
+           return b.total * 10 + b.last.x;
+         }",
+        // 30 * 6 and 1000, then 1 + 2 + 3
+        1180 * 10 + 6,
     );
 }

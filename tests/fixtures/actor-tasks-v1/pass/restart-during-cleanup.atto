@@ -1,0 +1,37 @@
+// flags: --carriers 1
+// flags: --carriers 4
+// order: closes | boom | closed | open 0
+// says: actor Worker restarted after a failure
+// never: goes on
+// A receive is already in its finally, which its body came to by itself, when
+// another one throws. That cleanup ends, and what it wrote is there after the
+// restart. The receive stops at its next wait.
+define actor Worker as
+  state { let int open = 0; }
+  susp receive(ActorMail<int> mail): void using state.read, state.write {
+    if mail.value == 2 do stdio.println("boom"); throw! new Error("asked"); fi
+    if mail.value == 3 do
+      val n = self.handle_state(critical-read |s| -> s.open);
+      if n == 0 do stdio.println("open 0"); else stdio.println("open 1"); fi
+      return;
+    fi
+    self.handle_state(critical-write |s| -> { s.open = s.open + 1; });
+    try { await process.sleep_async(1); }
+    finally {
+      stdio.println("closes");
+      await process.sleep_async(600);
+      self.handle_state(critical-write |s| -> { s.open = s.open - 1; });
+      stdio.println("closed");
+    }
+    await process.sleep_async(1);
+    stdio.println("goes on");
+  }
+end
+pub susp fnc main(): int {
+  val w = await spawn Worker();
+  w.send(1);
+  await process.sleep_async(300);
+  w.send(2);
+  w.send(3);
+  return 42;
+}

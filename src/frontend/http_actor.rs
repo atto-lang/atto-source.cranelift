@@ -385,11 +385,16 @@ pub(crate) fn parse(source: &str, units: &[SourceModule<'_>]) -> Result<Actor, S
     p.word("as")?;
     let mut field_names = HashMap::new();
     let mut fields = Vec::new();
-    let sealed_state = p.take_word("state")?;
-    if sealed_state {
+    if matches!(p.0.current, Token::Word("let" | "val" | "var")) {
+        return Err(format!(
+            "E_ACTOR_FIELD: {PROFILE}: an actor keeps its fields in a state block: state {{ let int count = 0; }}"
+        ));
+    }
+    let has_state = p.take_word("state")?;
+    if has_state {
         p.punct(b'{')?;
     }
-    while p.take_word("let")? {
+    while has_state && p.take_word("let")? {
         if fields.len() == 16 {
             return Err(format!("{PROFILE}: field budget"));
         }
@@ -403,7 +408,7 @@ pub(crate) fn parse(source: &str, units: &[SourceModule<'_>]) -> Result<Actor, S
         fields.push(value);
         p.punct(b';')?;
     }
-    if sealed_state {
+    if has_state {
         p.punct(b'}')?;
     }
     if !p.take_word("susp")? {
@@ -424,7 +429,7 @@ pub(crate) fn parse(source: &str, units: &[SourceModule<'_>]) -> Result<Actor, S
     let mut state_write = false;
     let mut state_read = false;
     if p.take_word("using")? {
-        if !sealed_state {
+        if !has_state {
             return Err(format!("{PROFILE}: state effect requires sealed state"));
         }
         loop {
@@ -512,7 +517,7 @@ pub(crate) fn parse(source: &str, units: &[SourceModule<'_>]) -> Result<Actor, S
             if p.take_word("self")? {
                 p.punct(b'.')?;
             }
-            if !sealed_state || !state_write {
+            if !has_state || !state_write {
                 return Err(format!(
                     "{PROFILE}: critical write requires declared state.write"
                 ));
@@ -553,23 +558,7 @@ pub(crate) fn parse(source: &str, units: &[SourceModule<'_>]) -> Result<Actor, S
             p.punct(b')')?;
             p.punct(b';')?;
         } else if p.take_word("set")? {
-            if sealed_state {
-                return Err(format!("{PROFILE}: state field access requires a guard"));
-            }
-            p.word("self")?;
-            p.punct(b'.')?;
-            let field = p.name()?;
-            let index = *field_names
-                .get(&field)
-                .ok_or_else(|| format!("{PROFILE}: unknown field"))?;
-            p.word("<-")?;
-            p.word("self")?;
-            p.punct(b'.')?;
-            p.binding(&field)?;
-            p.punct(b'+')?;
-            let delta = p.number()?;
-            p.punct(b';')?;
-            actions.push(Action::AddField(index, delta));
+            return Err(format!("{PROFILE}: state field access requires a guard"));
         } else if p.take_word("await")? {
             break None;
         } else {
@@ -672,11 +661,11 @@ mod tests {
     use super::*;
     const SOURCE: &str = r#"
         define isolated actor Echo receives String as
-          let int count = 0;
-          susp receive(ActorMail<String> mail): void {
+          state { let int count = 0; }
+          susp receive(ActorMail<String> mail): void using state.write {
             val exchange = http.claim(mail.value);
             val body = await exchange.body_text();
-            set self.count <- self.count + 1;
+            self.handle_state(critical-write |s| -> { set s.count <- s.count + 1; });
             exchange.set_header("X-Test", exchange.target);
             val Future<void> response = wire.text(mut exchange, 201, body);
             await response;
@@ -773,7 +762,7 @@ mod tests {
         for (before, after) in [
             ("mail.value", "\"forged\""),
             ("exchange.body_text()", "other.body_text()"),
-            ("self.count + 1", "self.other + 1"),
+            ("s.count + 1", "s.other + 1"),
             ("mut exchange, 201", "mut other, 201"),
             ("await response;", "await wrong;"),
             ("await response;", "await response; await response;"),

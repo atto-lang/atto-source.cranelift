@@ -1,0 +1,6 @@
+// expect: a Future has no cancel_task
+pub susp fnc main(): int {
+  val Future<int> kept = task { return 7; };
+  kept.cancel_task();
+  return await kept;
+}

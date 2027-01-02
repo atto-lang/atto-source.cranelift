@@ -1,0 +1,19 @@
+// flags: --allow-read=data,out --allow-write=out
+// flags: --allow-read=. --allow-write --carriers 1
+// before: mkdir data out; printf 'hé, file\n' > data/input.txt; printf 'old and longer text' > out/copy.txt
+// after: cmp data/input.txt out/copy.txt; [[ "$(ls -A out | tr '\n' ' ')" == "copy.txt empty.txt " ]]
+// order: again: hé, file | empty: [] | made: new
+import namespace fs from std.fs;
+pub susp fnc main(): int {
+  val content = await fs.read_text("./data/input.txt");
+  await fs.write_text("./out/copy.txt", content);
+  val again = await fs.read_text("out/copy.txt");
+  stdio.print("again: " + again);
+  await fs.write_text("out/empty.txt", "");
+  val empty = await fs.read_text("out/empty.txt");
+  stdio.println("empty: [" + empty + "]");
+  await fs.write_text("out/empty.txt", "new");
+  val made = await fs.read_text("out/empty.txt");
+  stdio.println("made: " + made);
+  return 42;
+}

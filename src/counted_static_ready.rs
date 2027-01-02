@@ -10,6 +10,10 @@ type R<T> = Result<T, String>;
 fn err(s: impl AsRef<str>) -> String {
     format!("E_COUNTED_STATIC_READY: {}", s.as_ref())
 }
+/// After `set NAME`, `<-` is one sign. Elsewhere `a <-1` compares with minus one.
+fn writes_a_variable(tokens: &[String]) -> bool {
+    tokens.len() >= 2 && tokens[tokens.len() - 2] == "set"
+}
 fn boxed(e: Expr) -> Box<Expr> {
     Box::new(e)
 }
@@ -124,9 +128,9 @@ impl Parser {
                 while i < raw.len() && raw[i].is_ascii_digit() {
                     i += 1
                 }
-            } else if i < raw.len()
-                && matches!(
-                    (b, raw[i]),
+            } else if raw.get(i).is_some_and(|next| {
+                matches!(
+                    (b, *next),
                     (b'-', b'>')
                         | (b'=', b'=')
                         | (b'!', b'=')
@@ -134,8 +138,8 @@ impl Parser {
                         | (b'>', b'=')
                         | (b'&', b'&')
                         | (b'|', b'|')
-                )
-            {
+                ) || (b, *next) == (b'<', b'-') && writes_a_variable(&tokens)
+            }) {
                 i += 1
             } else if !b"(){}[]:;,+-*<>=.".contains(&b) {
                 return Err(err("unsupported token"));
@@ -665,14 +669,19 @@ impl Parser {
                 }
                 self.bind(true)?
             } else if self.tokens.get(self.pos + 1).is_some_and(|s| s == "=") {
+                return Err(crate::frontend::old_write(self.peek()));
+            } else if self.eat("set") {
                 if !conditions.is_empty() {
                     return Err(err("assignment after terminal branch"));
                 }
                 let n = self.name()?;
+                if self.peek() == "=" {
+                    return Err(crate::frontend::old_write(&n));
+                }
                 if !matches!(self.slots.get(&n), Some(Slot::Scalar(_, true))) {
                     return Err(err("immutable or unknown scalar"));
                 }
-                self.need("=")?;
+                self.need("<-")?;
                 let v = self.expr(0, None, false)?.int()?;
                 self.need(";")?;
                 let i = self.local(v)?;
@@ -729,4 +738,29 @@ impl Parser {
 }
 pub fn compile(source: &str) -> R<Program> {
     Parser::new(source)?.parse()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::compile;
+
+    fn program(write: &str) -> String {
+        format!(
+            "suspends fnc main(): int {{ val Channel<int> a = Channel.new<int>(2); writech a, 21; \
+             writech a, 99; let int c = 2 - 1; val Future<Array<int>> p = select<int>(c) {{ when readch a: \
+             int n -> {{ return n * 2; }} }}; {write} val Array[int] b = await p; return b[0]; }}"
+        )
+    }
+
+    #[test]
+    fn a_count_is_written_with_set_and_an_arrow() {
+        compile(&program("set c <- 0;")).unwrap();
+        for write in ["c = 0;", "set c = 0;"] {
+            let error = compile(&program(write)).err().unwrap();
+            assert!(
+                error.starts_with("E_ASSIGN_NEEDS_ARROW: write `set c <- value`"),
+                "{write}: {error}"
+            );
+        }
+    }
 }

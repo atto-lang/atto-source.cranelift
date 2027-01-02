@@ -65,6 +65,7 @@ fn operation_spec(op: HttpOp) -> Option<(&'static str, usize, bool)> {
         HandlerCreated => ("ores_source_http_handler_created", 1, true),
         HandlerReused => ("ores_source_http_handler_reused", 1, true),
         Listen => ("ores_source_http_listen", 5, true),
+        ListenProxy => ("ores_source_http_listen_proxy", 5, true),
         ServerPort => ("ores_source_http_server_port", 1, true),
         ServerActive => ("ores_source_http_server_active", 1, true),
         ServerAccepted => ("ores_source_http_server_accepted", 1, true),
@@ -105,6 +106,10 @@ fn operation_spec(op: HttpOp) -> Option<(&'static str, usize, bool)> {
         RespondBytes => ("ores_source_http_exchange_respond_bytes", 5, true),
         ClientConfigurePool(_) => ("ores_source_http_client_configure_pool", 8, false),
         ClientRequest(_) => ("ores_source_http_client_request", 4, true),
+        ClientForward(_) => ("ores_source_http_client_forward", 6, true),
+        Relay => ("ores_source_http_exchange_relay", 5, true),
+        RelayResponse => ("ores_source_http_exchange_relay_response", 3, true),
+        Tunnel => ("ores_source_http_exchange_tunnel", 3, true),
         ClientStatus => ("ores_source_http_client_response_status", 1, true),
         ClientHeaderValues => ("ores_source_http_client_response_header_count", 2, true),
         ClientHeaderValueAt => ("ores_source_http_client_response_header_at", 3, true),
@@ -162,6 +167,10 @@ impl HttpImports<FuncId> {
                 matches!(
                     op,
                     HttpOp::ClientRequest(_)
+                        | HttpOp::ClientForward(_)
+                        | HttpOp::Relay
+                        | HttpOp::RelayResponse
+                        | HttpOp::Tunnel
                         | HttpOp::ClientConfigurePool(_)
                         | HttpOp::ClientStatus
                         | HttpOp::ClientHeaderValues
@@ -481,6 +490,7 @@ impl Lower<'_, '_> {
         self.builder.ins().brif(success, normal, &[], failed, &[]);
         self.builder.switch_to_block(failed);
         self.builder.seal_block(failed);
+        self.failure(control::Reason::Other);
         let known = self.builder.ins().iadd_imm_s(status, -2);
         let known = self
             .builder
@@ -684,6 +694,13 @@ impl Lower<'_, '_> {
             };
             let (pairs, count) = self.client_header_pairs(*headers, schema)?;
             args = vec![*method, *url, pairs, count];
+        }
+        if let HttpOp::ClientForward(schema) = op {
+            let [exchange, method, url, headers, max_body] = args.as_slice() else {
+                return Err("E_HTTP_CLIENT_FORWARD_ARITY".into());
+            };
+            let (pairs, count) = self.client_header_pairs(*headers, schema)?;
+            args = vec![*exchange, *method, *url, pairs, count, *max_body];
         }
         let binding = self
             .imports
