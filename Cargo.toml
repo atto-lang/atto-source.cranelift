@@ -47,6 +47,7 @@ overflow-checks = true
 # does not enable Loom or add a dependency; register only its expected cfg value.
 [features]
 native-session-v1 = []
+native-buffer-v1 = []
 sqlite-native-host-v1 = []
 
 [lints.rust]

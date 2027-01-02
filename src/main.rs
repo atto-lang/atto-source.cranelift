@@ -1520,6 +1520,10 @@ fn portable_jsonl(args: &[std::ffi::OsString]) -> i32 {
 
 #[cfg(feature = "native-session-v1")]
 mod native_session;
+#[cfg(all(feature = "native-buffer-v1", target_os = "linux"))]
+mod native_buffer;
+#[cfg(any(feature = "native-session-v1", all(feature = "native-buffer-v1", target_os = "linux")))]
+mod native_object;
 
 mod machine_v1;
 // Vendored byte for byte, so it keeps its own formatting.
@@ -1538,6 +1542,14 @@ fn main() {
         );
     }
 
+    #[cfg(all(feature = "native-buffer-v1", target_os = "linux"))]
+    if args.first().is_some_and(|a| a == "--native-dep-v1") {
+        if let Err(error) = native_buffer::run(&args) {
+            eprintln!("orescranelift: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     #[cfg(feature = "native-session-v1")]
     if args.first().is_some_and(|a| a == "--native-session-v1") {
         if let Err(error) = native_session::run(&args[1..]) {
