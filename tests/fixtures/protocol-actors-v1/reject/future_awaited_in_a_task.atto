@@ -1,4 +1,4 @@
-// expect: E_
+// expect: unbound name adding
 define protocol Counting as
   initial Idle
   state Idle as
