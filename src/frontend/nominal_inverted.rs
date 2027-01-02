@@ -533,6 +533,7 @@ impl Declarations {
             signature: Rc::new(Signature {
                 copy: signature.copy,
                 checked_on_call: false,
+                instance_receiver: signature.instance_receiver,
                 implicit_receiver: false,
                 name: format!("{} on stored rows", signature.name),
                 unit: signature.unit,

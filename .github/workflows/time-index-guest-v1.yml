@@ -1,8 +1,17 @@
 name: Exact shared temporal scalar guest (Cranelift native)
+# Runs nightly, and on a change to its own files. ci.yml and nominal-native-guests.yml test every change.
 on:
   pull_request:
-    paths: ['tests/fixtures/time-index-guest-v1/**','tests/run-time-index-guest-v1.sh','tests/shared_library_guests.rs','tests/support/nominal_guest.rs','.github/workflows/time-index-guest-v1.yml','src/**']
+    paths:
+      - tests/fixtures/time-index-guest-v1/**
+      - tests/run-time-index-guest-v1.sh
+      - tests/shared_library_guests.rs
+      - tests/support/nominal_guest.rs
+      - .github/workflows/time-index-guest-v1.yml
+  schedule:
+    - cron: 2 13 * * *
   workflow_dispatch:
+
 permissions:
   contents: read
 # A newer push to a branch or pull request replaces the older run. Runs on main are kept.

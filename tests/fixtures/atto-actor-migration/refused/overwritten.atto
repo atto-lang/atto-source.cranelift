@@ -1,6 +1,6 @@
 // expect: E_UPGRADE_FIELD_UNDISPOSED: upgrade from: field 'sum' is neither read nor carried
 define serial actor Counter as
-  let int sum = 0;
+  state { let int sum = 0; }
 
   upgrade from (int sum, int total) as |old, s| -> { s.sum = old.total; }
 

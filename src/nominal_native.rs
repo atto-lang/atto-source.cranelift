@@ -21,6 +21,9 @@ use std::collections::{BTreeMap, BTreeSet};
 mod array_generation_test;
 #[path = "nominal_array_lifetime.rs"]
 mod array_lifetime;
+#[cfg(test)]
+#[path = "nominal_array_table_test.rs"]
+mod array_table_test;
 #[path = "nominal_http_native.rs"]
 mod http;
 #[path = "nominal_http_program.rs"]
@@ -82,15 +85,19 @@ const ARRAY_GENERATION: i32 = 16;
 const ARRAY_MARK_COUNT: i32 = 24;
 const ARRAY_MARK_REGIONS: i32 = 32;
 const ARRAY_SCRATCH_ACTIVE: i32 = 40;
-const ARRAY_REGIONS: i32 = 48;
-const ARRAY_TOKENS: i32 = ARRAY_REGIONS + ROOT_REGION_LIMIT as i32 * 8;
-const ARRAY_GENERATIONS: i32 = ARRAY_TOKENS + ROOT_ARRAY_LIMIT as i32 * 8;
-const ARRAY_CLI_ROOT: i32 = ARRAY_GENERATIONS + ROOT_ARRAY_LIMIT as i32 * 8;
+const ARRAY_CLI_ROOT: i32 = 48;
 const ARRAY_CLI_SCRATCH: i32 = ARRAY_CLI_ROOT + 8;
 const ARRAY_ACTOR_STATE: i32 = ARRAY_CLI_SCRATCH + 8;
 /// The generation of the first array made in the open scratch turn.
 const ARRAY_SCRATCH_GENERATION: i32 = ARRAY_ACTOR_STATE + 8;
-const ARRAY_CONTEXT_BYTES: i32 = ARRAY_SCRATCH_GENERATION + 8;
+/// How many arrays the tables behind this header have room for. A frame that can
+/// never hold an array has the header only.
+const ARRAY_LIMIT: i32 = ARRAY_SCRATCH_GENERATION + 8;
+const ARRAY_HEADER_BYTES: i32 = ARRAY_LIMIT + 8;
+const ARRAY_REGIONS: i32 = ARRAY_HEADER_BYTES;
+const ARRAY_TOKENS: i32 = ARRAY_REGIONS + ROOT_REGION_LIMIT as i32 * 8;
+const ARRAY_GENERATIONS: i32 = ARRAY_TOKENS + ROOT_ARRAY_LIMIT as i32 * 8;
+const ARRAY_CONTEXT_BYTES: i32 = ARRAY_GENERATIONS + ROOT_ARRAY_LIMIT as i32 * 8;
 fn declare(
     module: &mut ObjectModule,
     name: &str,
@@ -624,6 +631,19 @@ fn tail_output(function: &Function) -> Option<PreparedOutput> {
     }
 }
 
+/// The functions that this one can call, directly or through others.
+fn reached_functions(edges: &[Vec<usize>], function: &Function) -> BTreeSet<usize> {
+    let mut called = Vec::new();
+    collect_code(&function.body, &mut BTreeMap::new(), &mut called);
+    let mut reached = BTreeSet::new();
+    while let Some(index) = called.pop() {
+        if reached.insert(index) {
+            called.extend(&edges[index]);
+        }
+    }
+    reached
+}
+
 struct FunctionGraph<'a> {
     program: &'a Program,
     /// The functions that each function calls itself.
@@ -644,6 +664,9 @@ struct FunctionGraph<'a> {
     counters: Counters<'a, cranelift_module::DataId>,
 }
 impl<'a> FunctionGraph<'a> {
+    fn reached(&self, function: &Function) -> BTreeSet<usize> {
+        reached_functions(self.edges, function)
+    }
     /// The site counters for the body of an actor hook, a task or the root.
     fn counters(
         &self,
@@ -981,10 +1004,14 @@ impl Lower<'_, '_> {
             .builder
             .ins()
             .load(I64, MemFlagsData::new(), context, ARRAY_COUNT);
-        let admitted =
-            self.builder
-                .ins()
-                .icmp_imm_s(IntCC::UnsignedLessThan, count, ROOT_ARRAY_LIMIT);
+        let limit = self
+            .builder
+            .ins()
+            .load(I64, MemFlagsData::new(), context, ARRAY_LIMIT);
+        let admitted = self
+            .builder
+            .ins()
+            .icmp(IntCC::UnsignedLessThan, count, limit);
         guard(self.builder, admitted, self.fail);
         let region_slot = region_address(self.builder, context, count);
         // Regions stay open when their arrays are freed, so this one may be open.
@@ -2948,6 +2975,14 @@ fn first_array_generation() -> i64 {
     1
 }
 fn init_array_context(builder: &mut FunctionBuilder<'_>, context: Value) {
+    init_array_context_for(builder, context, ROOT_ARRAY_LIMIT);
+}
+/// The same for tables with room for `limit` arrays.
+fn init_array_context_for(builder: &mut FunctionBuilder<'_>, context: Value, limit: i64) {
+    let limit = constant(builder, limit);
+    builder
+        .ins()
+        .store(MemFlagsData::new(), limit, context, ARRAY_LIMIT);
     let zero = constant(builder, 0);
     let first = constant(builder, first_array_generation());
     for offset in [

@@ -4,7 +4,7 @@ fnc start(): int {
   return 1;
 }
 define actor Counter as
-  let int n = 0;
+  state { let int n = 0; }
   susp receive(ActorMail<int> mail): void using state.write {
     self.handle_state(critical-write |s| -> { set s.n <- start(); });
   }

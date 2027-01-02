@@ -18,7 +18,7 @@ use std::{
 
 const V1: &str = "
 define actor Counter as
-  let int count;
+  state { let int count; }
   on_start(): void {
     self.handle_state(critical-write |s| -> { s.count = 5; });
     return;
@@ -34,7 +34,7 @@ pub routine main(): void { return; }
 
 const V2: &str = "
 define actor Counter as
-  let int count;
+  state { let int count; }
   on_start(): void {
     self.handle_state(critical-write |s| -> { s.count = 999; });
     return;
@@ -49,8 +49,7 @@ end
 
 const V2_BONUS: &str = "
 define actor Counter as
-  let int count;
-  let int bonus = 1000;
+  state { let int count; let int bonus = 1000; }
   receive(ActorMail<int> mail): void {
     self.handle_state(critical-write |s| -> { s.count = s.count + mail.value; });
     self.send(self.handle_state(critical-read |s| -> s.count + s.bonus));
@@ -118,33 +117,31 @@ fn refused_upgrades_leave_v1_serving(build: Build) {
     let cases: [(&str, &str, UpgradeStatus, &str); 6] = [
         ("new field without initializer", "
 define actor Counter as
-  let int count;
-  let int seen;
+  state { let int count; let int seen; }
   on_start(): void { self.handle_state(critical-write |s| -> { s.seen = 0; }); return; }
   receive(ActorMail<int> mail): void { self.handle_state(critical-write |s| -> { s.count = s.count + mail.value; }); self.send(self.handle_state(critical-read |s| -> s.count)); return; }
 end", UpgradeStatus::Shape, "has no compile-time constant initializer"),
         ("new field whose literal on_start replaces", "
 define actor Counter as
-  let int count;
-  let int seen = 3;
+  state { let int count; let int seen = 3; }
   on_start(): void { self.handle_state(critical-write |s| -> { s.seen = 0; }); return; }
   receive(ActorMail<int> mail): void { self.handle_state(critical-write |s| -> { s.count = s.count + mail.value; }); self.send(self.handle_state(critical-read |s| -> s.count)); return; }
 end", UpgradeStatus::Shape, "is set by on_start"),
         ("rename reports the removed field", "
 define actor Counter as
-  let int total;
+  state { let int total; }
   on_start(): void { self.handle_state(critical-write |s| -> { s.total = 0; }); return; }
   receive(ActorMail<int> mail): void { self.handle_state(critical-write |s| -> { s.total = s.total + mail.value; }); self.send(self.handle_state(critical-read |s| -> s.total)); return; }
 end", UpgradeStatus::Shape, "removed field count"),
         ("actor type change", "
 define actor Gauge as
-  let int count = 0;
+  state { let int count = 0; }
   receive(ActorMail<int> mail): void { self.send(mail.value); return; }
 end", UpgradeStatus::Identity, "actor type changed"),
         ("same image", V1, UpgradeStatus::Identity, "installed image"),
         ("let -> val flip carries", "
 define actor Counter as
-  val int count;
+  state { val int count; }
   on_start(): void { self.handle_state(critical-write |s| -> { s.count = 0; }); return; }
   receive(ActorMail<int> mail): void { self.send(self.handle_state(critical-read |s| -> s.count + mail.value)); return; }
 end", UpgradeStatus::Ok, ""),
@@ -201,31 +198,31 @@ fn the_profile_stays_closed(build: Build) {
     for (label, source) in [
         (
             "non-constant initializer",
-            "define actor C as let int a = 1 + 1; receive(ActorMail<int> mail): void { return; } end",
+            "define actor C as state { let int a = 1 + 1; } receive(ActorMail<int> mail): void { return; } end",
         ),
         (
             "four fields",
-            "define actor C as let int a = 0; let int b = 0; let int c = 0; let int d = 0; receive(ActorMail<int> mail): void { return; } end",
+            "define actor C as state { let int a = 0; let int b = 0; let int c = 0; let int d = 0; } receive(ActorMail<int> mail): void { return; } end",
         ),
         (
             "val reassigned",
-            "define actor C as val int a = 0; receive(ActorMail<int> mail): void { self.handle_state(critical-write |s| -> { s.a = 1; }); return; } end",
+            "define actor C as state { val int a = 0; } receive(ActorMail<int> mail): void { self.handle_state(critical-write |s| -> { s.a = 1; }); return; } end",
         ),
         (
             "comment",
-            "define actor C as let int a = 0; // x\n receive(ActorMail<int> mail): void { return; } end",
+            "define actor C as state { let int a = 0; } // x\n receive(ActorMail<int> mail): void { return; } end",
         ),
         (
             "unknown field",
-            "define actor C as let int a = 0; receive(ActorMail<int> mail): void { self.handle_state(critical-write |s| -> { s.b = 1; }); return; } end",
+            "define actor C as state { let int a = 0; } receive(ActorMail<int> mail): void { self.handle_state(critical-write |s| -> { s.b = 1; }); return; } end",
         ),
         (
             "block in expression",
-            "define actor C as let int a = 0; receive(ActorMail<int> mail): void { self.handle_state(critical-write |s| -> { s.a = { 1 }; }); return; } end",
+            "define actor C as state { let int a = 0; } receive(ActorMail<int> mail): void { self.handle_state(critical-write |s| -> { s.a = { 1 }; }); return; } end",
         ),
         (
             "colliding field name",
-            "define actor C as let int value = 0; receive(ActorMail<int> mail): void { return; } end",
+            "define actor C as state { let int value = 0; } receive(ActorMail<int> mail): void { return; } end",
         ),
     ] {
         assert!(build(source).is_err(), "{label} must be refused");
@@ -233,7 +230,7 @@ fn the_profile_stays_closed(build: Build) {
     // An uninitialized field is legal for an upgrade-only candidate (it is
     // carried), but a fresh incarnation must initialize every field.
     let carried_only =
-        build("define actor C as let int a; receive(ActorMail<int> mail): void { self.send(self.handle_state(critical-read |s| -> s.a)); return; } end")
+        build("define actor C as state { let int a; } receive(ActorMail<int> mail): void { self.send(self.handle_state(critical-read |s| -> s.a)); return; } end")
             .unwrap();
     assert!(
         ScalarActorV1::spawn(carried_only).is_err(),
@@ -256,9 +253,7 @@ fn a_chain_of_upgrades_and_a_code_only_downgrade_keep_state(build: Build) {
     // Reordered fields carry by name, not by position.
     let v3 = "
 define actor Counter as
-  let int extra = 7;
-  let int bonus;
-  let int count;
+  state { let int extra = 7; let int bonus; let int count; }
   receive(ActorMail<int> mail): void {
     self.handle_state(critical-write |s| -> { s.count = s.count + mail.value; });
     self.send(self.handle_state(critical-read |s| -> s.count + s.bonus + s.extra));
@@ -479,7 +474,7 @@ fn images_are_deterministic_and_bad_manifests_are_refused() {
 fn the_build_time_upgrade_verdict_equals_the_live_one() {
     let actor = |name: &str, fields: &str| {
         format!(
-            "define actor {name} as {fields} receive(ActorMail<int> mail): void {{ return; }} end"
+            "define actor {name} as state {{ {fields} }} receive(ActorMail<int> mail): void {{ return; }} end"
         )
     };
     let mut versions = Vec::new();
@@ -554,8 +549,7 @@ fn a_refused_version_lists_every_reason() {
     let elsewhere = older.replacen("target\t", "target\tother-", 1);
     let why = emit_upgrade_image(V2_BONUS, &elsewhere).err().unwrap();
     assert!(why.contains("the image was built for other-"), "{why}");
-    let newer =
-        "define actor Counter as let int total; receive(ActorMail<int> mail): void { return; } end";
+    let newer = "define actor Counter as state { let int total; } receive(ActorMail<int> mail): void { return; } end";
     assert_eq!(
         emit_upgrade_image(newer, &older).err().unwrap(),
         "E_UPGRADE_MIGRATE_MISSING: actor Counter: field 'count' was removed or renamed, which needs an explicit migrator\n\
@@ -794,7 +788,7 @@ fn damaged_migration_manifests_are_refused() {
 fn state_is_reached_only_through_guards() {
     let actor = |kind: &str, start: &str, receive: &str| {
         format!(
-            "define {kind}actor C as let int a = 0; let int b = 0; on_start(): void {{ {start} return; }} \
+            "define {kind}actor C as state {{ let int a = 0; let int b = 0; }} on_start(): void {{ {start} return; }} \
              receive(ActorMail<int> mail): void {{ {receive} return; }} end"
         )
     };
@@ -885,7 +879,7 @@ fn state_is_reached_only_through_guards() {
 fn a_hook_that_declares_state_effects_declares_every_guard_it_uses() {
     let actor = |start: &str, receive: &str| {
         format!(
-            "define serial actor C as let int a = 0; \
+            "define serial actor C as state {{ let int a = 0; }} \
              on_start(): void {start} {{ self.handle_state(critical-write |s| -> {{ s.a = 4; }}); return; }} \
              receive(ActorMail<int> mail): void {receive} {{ \
              self.handle_state(critical-write |s| -> {{ s.a = s.a + mail.value; }}); \

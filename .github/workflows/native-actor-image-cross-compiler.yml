@@ -42,7 +42,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: atto-lang/atto-source.llvm
-          ref: ${{ inputs.llvm_ref || '35ee7e0b97ff79cbee62311ff67018e2926cd7ff' }}
+          ref: ${{ inputs.llvm_ref || '16f5abffa9d4dd2cc6a25d5f0a436063462d34c1' }}
           path: _llvm
           persist-credentials: false
       - name: atto-polyglot-actors

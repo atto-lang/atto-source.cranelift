@@ -342,9 +342,9 @@ fn a_function_value_has_one_owner() {
             "E_BORROW",
         ),
         (
-            "setting an outer variable",
+            "setting an outer variable that is not `let`",
             "",
-            "let int n = 1; val g = |int x| : int -> { set n <- x; return n; }; return g(1);".into(),
+            "val int n = 1; val g = |int x| : int -> { set n <- x; return n; }; return g(1);".into(),
             "E_CAPTURE: a function value cannot set n",
         ),
         (
@@ -397,7 +397,7 @@ fn a_function_value_has_one_owner() {
         ),
         (
             "actor state with a function inside",
-            "define actor Worker as let Option<fnc(int) => int> f = None; receive(ActorMail<int> mail): void { } end",
+            "define actor Worker as state { let Option<fnc(int) => int> f = None; } receive(ActorMail<int> mail): void { } end",
             "return 1;".into(),
             "E_",
         ),

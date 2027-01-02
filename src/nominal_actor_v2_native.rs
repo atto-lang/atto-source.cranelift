@@ -18,6 +18,7 @@ v2_imports! {
     await_spawn:"ores_source_cli_actor_await_spawn_v2",2;
     spawn_result:"ores_source_cli_actor_spawn_result_v2",2;
     request:"ores_source_cli_actor_request_v2",5;
+    ask:"ores_source_cli_actor_ask_v2",6;
     stage:"ores_source_cli_actor_stage_reply_v2",3;
     request_result:"ores_source_cli_actor_request_result_v2",2;
     actor_storage:"ores_source_cli_actor_storage_v2",4;
@@ -671,7 +672,12 @@ impl Lower<'_, '_> {
                 Ok(self.http_out(function, vec![index, ptr, count, access]))
             }
             CliOp::ActorRequestV2(protocol) => {
-                let function = self.imports.v2.as_ref().ok_or("E_V2_RUNTIME")?.request;
+                let imports = self.imports.v2.as_ref().ok_or("E_V2_RUNTIME")?;
+                let function = if args.len() == 3 {
+                    imports.ask
+                } else {
+                    imports.request
+                };
                 let access = self.value_access()?;
                 args.insert(1, constant(self.builder, protocol as i64));
                 args.push(access);

@@ -1,0 +1,7 @@
+// exit 42
+susp fnc twice(int x): int { return x * 2; }
+susp fnc apply((susp fnc(int) => int) f, int x): int { return await f(x); }
+pub susp fnc main(): int {
+  val k = 2;
+  return await apply(susp |x| -> await twice(x) + k, 20);
+}

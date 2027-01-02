@@ -16,6 +16,8 @@ define module delivery as
   // Whether a sender may use this route. An epoch belongs to one owner, so the
   // same epoch is the same route again after a new connection.
   pub fnc route_accepts(int current_epoch, int current_incarnation, int epoch, int incarnation): bool {
+    if current_epoch < 0 || current_incarnation < 0 do return false; fi
+    if (current_epoch == 0) != (current_incarnation == 0) do return false; fi
     if epoch < 1 || incarnation < 1 do return false; fi
     if epoch == current_epoch do return incarnation == current_incarnation; fi
     return epoch > current_epoch;
@@ -76,7 +78,22 @@ define module delivery as
   // that session, what the earlier one sent is late and must not run.
   //   0 the same session, 1 a later one: forget the old numbers, 2 refuse
   pub fnc session(int current, int offered): int {
-    if offered < 1 || offered < current do return 2; fi
+    if current < 0 || offered < 1 || offered < current do return 2; fi
     return offered == current ? 0 : 1;
+  }
+
+  // Incarnation numbers can be reused by another node. An in-memory retry
+  // requires the very same ownership grant on which we wrote the call.
+  pub fnc same_owner(int written_epoch, int written_incarnation, int epoch, int incarnation): bool {
+    return epoch > 0 && incarnation > 0 && written_epoch == epoch && written_incarnation == incarnation;
+  }
+
+  // Only a valid call for this owner can start a session and retire the
+  // previous answer. 0 keep, 1 advance, 2 ignore, 3 return to sender.
+  pub fnc call_session(int current, int offered, int id, bool route_matches): int {
+    if id < 1 do return 2; fi
+    val decision = session(current, offered);
+    if decision == 2 do return 2; fi
+    return route_matches ? decision : 3;
   }
 end

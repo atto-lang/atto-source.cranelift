@@ -264,7 +264,7 @@ fn receives(bodies: &[&str]) -> Vec<String> {
         .map(|body| {
             format!(
                 "return 0; }} define actor Sink as receive(ActorMail<Box> mail): void {{ return; }} end \
-                 define actor Worker as let int total = 0; let ActorRef<Sink> sink; \
+                 define actor Worker as state {{ let int total = 0; let ActorRef<Sink> sink; }} \
                  init(ActorRef<Sink> to): void using state.write {{ \
                  self.handle_state(critical-write |s| -> {{ s.sink = to; }}); }} \
                  receive(ActorMail<Box> mail): void using state.read, state.write {{ \
@@ -317,7 +317,7 @@ fn a_refused_use_of_a_message_is_in_the_graph() {
 
 #[test]
 fn state_that_owns_objects_has_no_graph() {
-    let source = "return 0; } define actor Keeper as let Array<int> kept = [1, 2]; \
+    let source = "return 0; } define actor Keeper as state { let Array<int> kept = [1, 2]; } \
                   receive(ActorMail<Box> mail): void { show(mail.value); } end \
                   fnc unused(): int { return 0;";
     for record in records_of("$actor_0", &[source]) {

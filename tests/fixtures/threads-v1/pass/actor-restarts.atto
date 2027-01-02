@@ -7,7 +7,7 @@ fnc spin(int n): int {
   return n;
 }
 define actor Worker as
-  let int kept = 0;
+  state { let int kept = 0; }
   susp receive(ActorMail<Job> mail): void using state.read, state.write {
     do match mail.value over
       on Slow -> {

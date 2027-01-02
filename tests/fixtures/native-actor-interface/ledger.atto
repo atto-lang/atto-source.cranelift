@@ -1,7 +1,5 @@
 define serial actor Ledger as
-  let int total = 0;
-  val int step = 10;
-  let int seen = -7;
+  state { let int total = 0; val int step = 10; let int seen = -7; }
 
   upgrade from (int total, int count) as |old, s| -> { s.seen = old.count; }
   upgrade from (int amount) as |old, s| -> { s.total = old.amount; }

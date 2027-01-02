@@ -14,7 +14,7 @@ susp fnc work(int n): int {
   return n;
 }
 define actor Worker as
-  let int n = 0;
+  state { let int n = 0; }
   susp receive(ActorMail<int> mail): void using state.read, state.write {
     try {
       try { val int v = await work(mail.value); }

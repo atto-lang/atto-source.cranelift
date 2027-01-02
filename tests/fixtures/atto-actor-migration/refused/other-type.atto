@@ -1,6 +1,6 @@
 // expect: native actor fields are int-only
 define serial actor Counter as
-  let int sum = 0;
+  state { let int sum = 0; }
 
   upgrade from (bool total) as |old, s| -> { s.sum = 1; drop! old.total; }
 

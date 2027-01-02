@@ -25,6 +25,7 @@ const HELPER_LIMIT: usize = 1024;
 const CAPTURE_LIMIT: usize = 8;
 const CAPACITY_LIMIT: u64 = 256;
 const COUNT_LIMIT: u64 = 2147483647;
+const LOOP: &str = "loop cannot be followed";
 const MAX: u64 = i64::MAX as u64;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -258,6 +259,8 @@ struct Compiler {
     // Check only: no commits, writes or output.
     dry: bool,
     selects: bool,
+    // Inside a guard, where a bare `>` closes the policy list.
+    angle: bool,
 }
 
 const RESERVED: &str = " pub susp suspends fnc int i64 int64 bool if then else fi true false \
@@ -417,11 +420,14 @@ impl Compiler {
             s.proven = saved;
         }
     }
+    fn relation(&self, op: &str) -> bool {
+        self.is(op) && !(self.angle && op == ">")
+    }
     fn comparison(&mut self) -> R<Expr> {
         let start = self.at;
         let left = self.sum()?;
         for op in ["==", "!=", "<=", ">=", "<", ">"] {
-            if !self.is(op) {
+            if !self.relation(op) {
                 continue;
             }
             self.operator()?;
@@ -431,7 +437,7 @@ impl Compiler {
                 self.expect_type(start, type_of(&left), Ty::Int)?;
             }
             self.expect_type(from, type_of(&right), type_of(&left))?;
-            if ["==", "!=", "<=", ">=", "<", ">"].iter().any(|o| self.is(o)) {
+            if ["==", "!=", "<=", ">=", "<", ">"].iter().any(|o| self.relation(o)) {
                 return self.fail("SYNTAX", "comparisons do not chain");
             }
             return Ok(Expr::Compare(op, Box::new(left), Box::new(right)));
@@ -502,7 +508,9 @@ impl Compiler {
             return Ok(Expr::Flag(false));
         }
         if self.eat("(") {
+            let angle = std::mem::replace(&mut self.angle, false);
             let e = self.expr()?;
+            self.angle = angle;
             self.need(")")?;
             return Ok(e);
         }
@@ -663,7 +671,8 @@ impl Compiler {
                 self.need("=")?;
                 n = self.duration()?;
             } else if key == "guard" {
-                return self.fail_at(at, "UNSUPPORTED", "guard policies are not in this profile");
+                self.need("=")?;
+                n = self.guard()?;
             } else if !combination {
                 return self.fail_at(at, "POLICY", &format!("unknown policy {key}"));
             }
@@ -686,8 +695,23 @@ impl Compiler {
         if seen.get("burst").copied().unwrap_or(0) > rl {
             return self.fail_at(open, "POLICY", "burst cannot exceed rl");
         }
+        if seen.get("guard") == Some(&0) {
+            return Ok((group, 0));
+        }
         let limit = seen.get("count").or(seen.get("limit")).copied().unwrap_or(usual);
         Ok((group, limit))
+    }
+    /// The value of a guard, read once when the select starts.
+    fn guard(&mut self) -> R<u64> {
+        self.operators = 0;
+        self.angle = true;
+        let at = self.at;
+        let e = self.expr()?;
+        self.angle = false;
+        if type_of(&e) != Ty::Bool {
+            return self.fail_at(at, "TYPE", "a guard is a bool, and a comparison with > needs parentheses");
+        }
+        Ok(self.decide(at, &e, "guard is not known")? as u64)
     }
     fn channel(&mut self) -> R<usize> {
         let at = self.at;
@@ -1100,8 +1124,14 @@ impl Compiler {
             return Ok((self.lower(&Expr::Lit(0), &[])?, ty));
         }
         let Some((arm, taken)) = self.sites[site].winner.clone() else {
-            if self.sites[site].arms.iter().all(|arm| self.counters[arm.wins] >= arm.limit) {
-                return self.fail_at(at, "EXHAUSTED", "every arm of this select has reached its limit");
+            let arms = &self.sites[site].arms;
+            if arms.iter().all(|arm| self.counters[arm.wins] >= arm.limit) {
+                let message = if arms.iter().any(|arm| arm.limit == 0) {
+                    "every arm of this select has a false guard or has reached its limit"
+                } else {
+                    "every arm of this select has reached its limit"
+                };
+                return self.fail_at(at, "EXHAUSTED", message);
             }
             return self.fail_at(at, "NEVER_READY", "no arm of this select can ever commit");
         };
@@ -1256,20 +1286,20 @@ impl Compiler {
     }
 
     // The value a loop depends on. A dry pass only checks, so any value will do.
-    fn decide(&self, at: usize, e: &Expr) -> R<i64> {
+    fn decide(&self, at: usize, e: &Expr, problem: &str) -> R<i64> {
         if self.dry {
             return Ok(0);
         }
         match self.evaluate(e, &[]) {
             Some(n) => Ok(n),
-            None => self.fail_at(at, "UNSUPPORTED", "this value overflows, so the loop cannot be followed"),
+            None => self.fail_at(at, "UNSUPPORTED", &format!("this value overflows, so the {problem}")),
         }
     }
     fn bound(&mut self) -> R<i64> {
         let at = self.at;
         let e = self.expr()?;
         self.expect_type(at, type_of(&e), Ty::Int)?;
-        self.decide(at, &e)
+        self.decide(at, &e, LOOP)
     }
     fn step(&mut self) -> R<()> {
         self.steps += usize::from(!self.dry);
@@ -1334,7 +1364,7 @@ impl Compiler {
         self.operators = 0;
         if word == "while" {
             let cond = self.condition()?;
-            if self.decide(start, &cond)? == 0 && !self.dry {
+            if self.decide(start, &cond, LOOP)? == 0 && !self.dry {
                 return Ok(false);
             }
         }
@@ -1393,7 +1423,7 @@ impl Compiler {
             if !self.is("break") && !self.is("continue") {
                 return self.fail("UNSUPPORTED", "a statement if can only break or continue in this profile");
             }
-            let taken = self.decide(from, &cond)? != 0;
+            let taken = self.decide(from, &cond, LOOP)? != 0;
             let exit = self.exit(taken)?;
             self.need(close)?;
             self.eat(";");
@@ -1513,6 +1543,7 @@ pub fn lower(source: &str) -> Result<String, String> {
         steps: 0,
         dry: false,
         selects: false,
+        angle: false,
     }
     .program()
 }

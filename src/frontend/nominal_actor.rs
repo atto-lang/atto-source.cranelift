@@ -667,9 +667,19 @@ impl Checker<'_> {
                     .as_ref()
                     .ok_or_else(|| error("generic actor reference contract"))?;
                 match name {
-                    "request" => {
-                        let [message] = args else {
-                            return Err(error("actor request arity"));
+                    "request" | "ask" => {
+                        let (message, timeout) = match args {
+                            [message] => (message, None),
+                            [message, Expr::NamedArg(label, value)]
+                                if name == "ask" && label == "timeout_ms" =>
+                            {
+                                (message, Some(value))
+                            }
+                            _ => {
+                                return Err(error(
+                                    "expected message and optional timeout_ms on ask",
+                                ));
+                            }
                         };
                         let message = self.expression(scope, message)?;
                         let Ty::Class(class) = message.ty else {
@@ -688,6 +698,10 @@ impl Checker<'_> {
                         else {
                             unreachable!()
                         };
+                        let mut operands = vec![receiver.value, message];
+                        if let Some(timeout) = timeout {
+                            operands.push(self.expression(scope, timeout)?.expect(Ty::Int, false)?);
+                        }
                         Ok(self.cli_value(
                             if contract.v2 {
                                 Ty::RequestFutureV2(result)
@@ -699,7 +713,7 @@ impl Checker<'_> {
                             } else {
                                 CliOp::ActorRequest
                             },
-                            vec![receiver.value, message],
+                            operands,
                         ))
                     }
                     "get_done" => {
@@ -713,7 +727,7 @@ impl Checker<'_> {
                     )),
                 }
             }
-            Ty::GenericMail(_) | Ty::UnionMail(_) if name == "respond_with" => {
+            Ty::GenericMail(_) | Ty::UnionMail(_) if matches!(name, "respond_with" | "reply") => {
                 let actor = self
                     .signature
                     .actor
@@ -820,6 +834,7 @@ impl Checker<'_> {
             routine: false,
             suspends: true,
             actor: None,
+            instance_receiver: false,
             implicit_receiver: false,
             params: vec![],
             result: requested.unwrap_or(Ty::Void),
@@ -880,6 +895,7 @@ impl Checker<'_> {
             capture_limit: Some(self.locals),
             return_type: requested,
             external_reads: Vec::new(),
+            kept_variables: self.kept_variables.clone(),
             lends_lambda: false,
             uses_pop: false,
             uses_codepoints: false,
@@ -900,6 +916,7 @@ impl Checker<'_> {
             member_suspends: None,
             loop_edges: Vec::new(),
             exceptional_ownership: Vec::new(),
+            caught: Vec::new(),
             enclosing_loans: EnclosingLoans::default(),
             needs: Default::default(),
             arm_needs: Default::default(),

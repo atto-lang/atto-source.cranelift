@@ -1,0 +1,9 @@
+// exit 42
+susp fnc down((susp fnc(int) => int) f, int n): int {
+  if n == 0 { return 0; }
+  return await f(n) + await down(f, n - 1);
+}
+pub susp fnc main(): int {
+  val one = await down(susp |x| -> { await process.sleep_async(1); return x * 2; }, 6);
+  return one + await down(susp |x| -> 0, 3);
+}

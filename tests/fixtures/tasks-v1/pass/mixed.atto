@@ -13,7 +13,7 @@ define unary actor Echo receives Ask sends int as
   receive(ActorMail<Ask> mail): int { return mail.value.value; }
 end
 define actor Shared as
-  let int sum = 0;
+  state { let int sum = 0; }
   susp receive(ActorMail<int> mail): void using state.write {
     await process.sleep_async(1);
     self.handle_state(critical-write |s| -> { set s.sum <- s.sum + mail.value; });
@@ -24,7 +24,7 @@ define actor Shared as
   }
 end
 define isolated actor Own as
-  let int sum = 0;
+  state { let int sum = 0; }
   susp receive(ActorMail<int> mail): void using state.write {
     let value = await thread.create(spin, mail.value).run().join();
     self.handle_state(critical-write |s| -> { set s.sum <- s.sum + value; });
