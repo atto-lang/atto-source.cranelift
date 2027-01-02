@@ -522,13 +522,13 @@ impl Declarations {
             _ => return Ok(vec![]),
         };
         let kind = |ty: &Ty| match ty {
-            Ty::Int | Ty::Double | Ty::Bool | Ty::Enum(_) => Ok(STATE_ARRAY),
+            Ty::Int | Ty::Double | Ty::Bool | Ty::Enum(_) | Ty::ActorRef(_) => Ok(STATE_ARRAY),
             Ty::Text => {
                 self.text_in_state.set(true);
                 Ok(STATE_TEXT_ARRAY)
             }
             _ => Err(error(
-                "E_STATE: an array in actor state holds int, double, bool, String or plain enum values",
+                "E_STATE: an array in actor state holds int, double, bool, String, plain enum values or actor references",
             )),
         };
         elements.iter().map(kind).collect()
@@ -540,6 +540,7 @@ impl Declarations {
             match ty {
                 Ty::ActorRef(_) => return true,
                 Ty::Option(id) => open.push(self.option_types.borrow()[id]),
+                Ty::Array(id) => open.push(self.array_element(id)),
                 Ty::Class(id) if objects.insert(id) => {
                     open.extend(self.classes[id].fields.iter().map(|field| field.ty));
                 }
