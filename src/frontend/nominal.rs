@@ -13229,6 +13229,9 @@ fn checked_units(
     let mut uses_nio = false;
     let mut uses_files = false;
     let mut uses_http_get = false;
+    // What the library's `http` file uses, apart from what the program itself uses.
+    let mut web_client = BTreeSet::new();
+    let (mut web_cli, mut web_get) = (false, false);
     let mut uses_durable_calls = false;
     let mut uses_env = false;
     let mut uses_cleanup = false;
@@ -13301,13 +13304,20 @@ fn checked_units(
         uses_process |= checker.uses_process;
         uses_http |= checker.uses_http;
         awaits_future |= checker.awaits_future;
-        uses_cli |= checker.uses_cli;
+        let unit = &declarations.units[signature.unit];
+        if unit.library.is_some() && unit.provider == Some(cli::Provider::HttpClient) {
+            web_client.insert(function_index);
+            web_cli |= checker.uses_cli;
+            web_get |= checker.uses_http_get;
+        } else {
+            uses_cli |= checker.uses_cli;
+            uses_http_get |= checker.uses_http_get;
+        }
         uses_channel_probe |= checker.uses_channel_probe;
         starts_channels |= checker.starts_channels;
         uses_futures |= checker.uses_futures;
         uses_nio |= checker.uses_nio;
         uses_files |= checker.uses_files;
-        uses_http_get |= checker.uses_http_get;
         uses_durable_calls |= checker.uses_durable_calls;
         uses_env |= checker.uses_env;
         uses_cleanup |= checker.uses_cleanup;
@@ -13340,6 +13350,16 @@ fn checked_units(
     uses_nio |= kept.discards_task;
     uses_http |= awaits_future && kept.awaits_runtime || kept.discards_response;
     uses_dispatch |= kept.dispatch;
+    // A server imports the same file for its proxy client. The functions that wait as
+    // a command-line program does are part of it only if the server can reach one.
+    if uses_http && !purity::reaches(&functions, &tasks, &web_client) {
+        for index in web_client {
+            functions[index] = declarations.functions[index].never_called();
+        }
+    } else {
+        uses_cli |= web_cli;
+        uses_http_get |= web_get;
+    }
     purity::task_scopes(&declarations, &mut functions, &mut tasks, entry)?;
     purity::check(&declarations, &functions, &tasks)?;
     // A suspending main without HTTP is a CLI root even if nothing in it
